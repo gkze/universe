@@ -1,0 +1,388 @@
+use capnp::capability::Promise;
+
+use sequoia_ipc::capnp_rpc as capnp_rpc;
+use capnp_rpc::pry;
+use capnp_rpc::rpc_twoparty_capnp::Side;
+use capnp_rpc::{RpcSystem, twoparty};
+
+use sequoia_openpgp as openpgp;
+use openpgp::Fingerprint;
+use openpgp::crypto::mpi::Ciphertext;
+use openpgp::types::HashAlgorithm;
+use openpgp::types::PublicKeyAlgorithm;
+use openpgp::packet::PKESK;
+use sequoia_openpgp::parse::Parse;
+
+use sequoia_ipc as ipc;
+
+use crate::keystore_protocol_capnp::keystore;
+use crate::Result;
+
+mod backend;
+use backend::SERVER;
+
+pub struct Keystore {
+    #[allow(unused)]
+    descriptor: ipc::Descriptor,
+    ks: keystore::Client,
+}
+
+impl Keystore {
+    /// Instantiates a new `Keystore` server.
+    pub fn new(descriptor: ipc::Descriptor,
+               _local: &tokio::task::LocalSet)
+        -> Result<Self>
+    {
+        let home = descriptor.context().home();
+        eprintln!("home: {:?}", home);
+        (*SERVER).lock().unwrap().init(Some(home))?;
+
+        Ok(Keystore {
+            descriptor,
+            ks: capnp_rpc::new_client(KeystoreServer::new()),
+        })
+    }
+
+    /// A generic variant of [`Keystore::new`].
+    ///
+    /// This is a variant of [`Keystore::new`], which returns a
+    /// generic type instead of a [`Keystore`].  This is useful in
+    /// conjunction with [`sequoia_ipc::Descriptor::new`].
+    pub fn new_descriptor(descriptor: ipc::Descriptor,
+                          local: &tokio::task::LocalSet)
+        -> Result<Box<dyn ipc::Handler>>
+    {
+        Self::new(descriptor, local).map(|d| Box::new(d) as Box<dyn ipc::Handler>)
+    }
+}
+
+impl ipc::Handler for Keystore {
+    fn handle(&self,
+              network: twoparty::VatNetwork<tokio_util::compat::Compat<tokio::net::tcp::OwnedReadHalf>>)
+        -> RpcSystem<Side>
+    {
+        RpcSystem::new(Box::new(network), Some(self.ks.clone().client))
+    }
+}
+
+struct KeystoreServer {
+}
+
+impl KeystoreServer {
+    pub fn new() -> Self {
+        Self {
+        }
+    }
+}
+
+impl keystore::Server for KeystoreServer {
+    srpc!(fn backends(&mut self,
+                      _params: keystore::BackendsParams,
+                      mut results: keystore::BackendsResults)
+        -> Result<()>
+    {
+        let server = SERVER.lock().unwrap();
+
+        let backends = server.iter();
+        let mut ok = results.initn_ok(backends.len() as u32);
+        for (i, backend) in backends.enumerate() {
+            let server: BackendServer = BackendServer::new(backend.id());
+            let cap: keystore::backend::Client = capnp_rpc::new_client(server);
+            ok.reborrow().set(i as u32, cap.client.hook);
+        }
+
+        Ok(())
+    });
+
+    srpc!(fn decrypt(&mut self,
+                     params: keystore::DecryptParams,
+                     mut results: keystore::DecryptResults)
+              -> Result<()>
+    {
+        let pkesks = params
+            .get()?
+            .get_pkesks()?
+            .iter()
+            .enumerate()
+            .map(|(i, pkesk)| {
+                Ok((i, PKESK::from_bytes(pkesk?)?))
+            })
+            .collect::<Result<Vec<(usize, PKESK)>>>()?;
+
+        let (wildcard, known): (Vec<&(usize, PKESK)>, Vec<&(usize, PKESK)>)
+            = pkesks
+            .iter()
+            .partition(|(_i, pkesk)| pkesk.recipient().is_wildcard());
+
+        // Keys that are not available, but that could become
+        // available with a little help from the user (e.g., unlock a
+        // password, insert a device, etc.)
+        let _unavailable: Vec<Fingerprint> = Vec::new();
+
+        let mut server = SERVER.lock().unwrap();
+
+        if ! known.is_empty() {
+            for backend in server.backends.iter_mut() {
+                for device in backend.list() {
+                    for mut key in device.list() {
+                        // if key.locked() {
+                        //     unavailable.push(key.fingerprint());
+                        //     continue;
+                        // }
+
+                        for (i, pkesk) in known.iter() {
+                            if let Some((sym_algo, sk)) = key.decrypt_pkesk(pkesk) {
+                                let mut ok = results.init_ok();
+
+                                ok.set_index(*i as u32);
+                                ok.set_fingerprint(
+                                    key.fingerprint().as_bytes());
+                                ok.set_algo(u8::from(sym_algo));
+                                ok.set_session_key(&sk);
+
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if ! wildcard.is_empty() {
+            unimplemented!();
+        }
+
+        Err(keystore::Error::Eof.into())
+    });
+}
+
+//struct BackendIterServer {
+//}
+//
+//impl BackendIterServer {
+//    fn open() -> Self {
+//        let server = Self {
+//        };
+//
+//        server
+//    }
+//}
+//
+//impl keystore::backend_iter::Server for BackendIterServer {
+//    srpc!(fn next(params: keystore::backend_iter::NextParams,
+//                 mut results: keystore::backend_iter::NextResults)
+//             as (&mut self)
+//             -> Result<keystore::backend::Client>
+//    {
+//        eprintln!("BackendIter::next called!");
+//        // Ok(capnp_rpc::new_client(BackendServer::open()))
+//        Err(keystore::Error::Eof.into())
+//    });
+//}
+
+struct BackendServer {
+    id: String,
+}
+
+impl BackendServer {
+    fn new<S: AsRef<str>>(id: S) -> Self {
+        let server = Self {
+            id: id.as_ref().into(),
+        };
+
+        server
+    }
+}
+
+impl keystore::backend::Server for BackendServer {
+    srpc!(fn id(&mut self,
+                _params: keystore::backend::IdParams,
+                mut _results: keystore::backend::IdResults)
+             -> Result<&str>
+    {
+        Ok(&self.id)
+    });
+
+    srpc!(fn list(&mut self, _params: keystore::backend::ListParams,
+                  mut results: keystore::backend::ListResults)
+              -> Result<()>
+    {
+        let mut server = SERVER.lock().unwrap();
+        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.id) {
+            let devices: Vec<_> = backend.list().collect();
+
+            let mut ok = results.initn_ok(devices.len() as u32);
+            for (i, device) in devices.into_iter().enumerate() {
+                let server = DeviceServer::new(&self.id, device.id());
+                let cap: keystore::device::Client
+                    = capnp_rpc::new_client(server);
+
+                ok.set(i as u32, cap.client.hook);
+            }
+
+            Ok(())
+        } else {
+            Err(keystore::Error::Eof.into())
+        }
+    });
+}
+
+struct DeviceServer {
+    backend: String,
+    id: String,
+}
+
+impl DeviceServer {
+    fn new<B: AsRef<str>, I: AsRef<str>>(backend: B, id: I) -> Self {
+        let device = Self {
+            backend: backend.as_ref().into(),
+            id: id.as_ref().into(),
+        };
+
+        device
+    }
+}
+
+impl keystore::device::Server for DeviceServer {
+    srpc!(fn id(&mut self,
+                _params: keystore::device::IdParams,
+                mut _results: keystore::device::IdResults)
+             -> Result<&str>
+    {
+        Ok(&self.id)
+    });
+
+    srpc!(fn list(&mut self,
+                  _params: keystore::device::ListParams,
+                  mut results: keystore::device::ListResults)
+              -> Result<()>
+    {
+        let mut server = SERVER.lock().unwrap();
+        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
+            if let Some(device) = backend.list().find(|d| d.id() == self.id) {
+                let keys: Vec<_> = device.list().collect();
+
+                let mut ok = results.initn_ok(keys.len() as u32);
+                for (i, key) in keys.into_iter().enumerate() {
+                    let server: KeyServer
+                        = KeyServer::new(&self.backend, &self.id, key.id());
+                    let cap: keystore::key::Client
+                        = capnp_rpc::new_client(server);
+
+                    use openpgp::serialize::MarshalInto;
+                    let bytes = key.public_key().to_vec()
+                        .expect("serializing to a vec is infallible");
+
+                    let mut r = ok.reborrow().get(i as u32);
+
+                    r.set_handle(cap);
+                    r.set_public_key(&bytes[..]);
+                }
+
+                return Ok(())
+            }
+        }
+
+        Err(keystore::Error::Eof.into())
+    });
+}
+
+struct KeyServer {
+    backend: String,
+    device: String,
+    key: String,
+}
+
+impl KeyServer {
+    fn new<B, D, K>(backend: B, device: D, key: K)
+        -> Self
+        where B: AsRef<str>, D: AsRef<str>, K: AsRef<str>
+    {
+        let key = Self {
+            backend: backend.as_ref().into(),
+            device: device.as_ref().into(),
+            key: key.as_ref().into(),
+        };
+
+        key
+    }
+}
+
+impl keystore::key::Server for KeyServer {
+    srpc!(fn id(&mut self,
+                _params: keystore::key::IdParams,
+                 mut _results: keystore::key::IdResults)
+             -> Result<&str>
+    {
+        Ok(&self.key)
+    });
+
+    srpc!(fn decrypt_ciphertext(
+                  &mut self,
+                  params: keystore::key::DecryptCiphertextParams,
+                  mut results: keystore::key::DecryptCiphertextResults)
+              -> Result<()>
+    {
+        let algo = PublicKeyAlgorithm::from(params.get()?.get_algo());
+        let ciphertext = params.get()?.get_ciphertext()?;
+        let ciphertext = Ciphertext::parse(algo, ciphertext)?;
+
+        let mut server = SERVER.lock().unwrap();
+        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
+            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
+                if let Some(mut key) = device.list().find(|k| k.id() == self.key) {
+                    match key.decrypt(&ciphertext, None) {
+                        Ok(sk) => {
+                            let ok = results.initn_ok(sk.len() as u32);
+                            ok.copy_from_slice(&sk);
+                            return Ok(())
+                        }
+                        Err(err) => {
+                            return Err(err.into());
+                        }
+                    }
+                }
+            }
+        }
+
+        return Err(keystore::Error::Eof.into());
+    });
+
+    srpc!(fn sign_message(
+                  &mut self,
+                  params: keystore::key::SignMessageParams,
+                  mut results: keystore::key::SignMessageResults)
+              -> Result<()>
+    {
+        let hash_algo = HashAlgorithm::from(params.get()?.get_hash_algo());
+        let digest = params.get()?.get_digest()?;
+
+        let mut server = SERVER.lock().unwrap();
+        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
+            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
+                if let Some(mut key) = device.list().find(|k| k.id() == self.key) {
+                    match key.sign(hash_algo, digest) {
+                        Ok((pk_algo, sig)) => {
+                            let mut ok = results.init_ok();
+
+                            ok.set_pk_algo(u8::from(pk_algo));
+
+                            use openpgp::serialize::MarshalInto;
+                            let bytes = sig.to_vec()
+                                .expect("serializing to a vec is infallible");
+                            let mpis = ok.init_mpis(bytes.len() as u32);
+                            mpis.copy_from_slice(&bytes);
+
+                            return Ok(())
+                        }
+                        Err(err) => {
+                            return Err(err.into());
+                        }
+                    }
+                }
+            }
+        }
+
+        return Err(keystore::Error::Eof.into());
+    });
+}

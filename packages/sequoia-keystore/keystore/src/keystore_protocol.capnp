@@ -1,0 +1,101 @@
+@0xc996c4872a6820ae;
+
+interface Keystore {
+  backends @0 () -> (result: Result(List(Backend)));
+
+  decrypt @1 (pkesks: List(Data)) -> (result: Result(DecryptedPkesk));
+  # Decrypts a PKESK.  This function tries to use the most
+  # convenient key from the user's perspective.  In particular, it
+  # tries to use an unlocked key before trying a locked key.
+
+  struct DecryptedPkesk {
+    index @0: UInt32;
+    # The index of the PKESK that was decrypted.
+
+    fingerprint @1: Data;
+    # The fingerprint of the key used to decrypt the data.
+
+    algo @2: UInt8;
+    sessionKey @3: Data;
+  }
+
+  interface Backend {
+    id @0 () -> (result: Result(Text));
+    # Returns the backend's identifier
+
+    scan @1 () -> (result: VoidResult);
+    # Search for devices.
+
+    list @2 () -> (result: Result(List(Device)));
+    # List known devices.
+
+    register @3 (description: Text) -> (result: Result(Device));
+    # Register a device.
+  }
+
+  interface Device {
+    id @0 () -> (result: Result(Text));
+
+    list @1 () -> (result: Result(List(KeyDescriptor)));
+    # List known devices.
+    #
+    # Returns a unique device identifier.
+    #
+    # It should be a well-formed UTF-8 string, which should give a
+    # curious user a pretty good idea of what backend is.
+  }
+
+  struct KeyDescriptor {
+    handle @0 :Key;
+
+    publicKey @1 : Data;
+    # The serialized PublicKey or PublicSubkey packet without OpenPGP framing.
+  }
+
+  interface Key {
+    id @0 () -> (result: Result(Text));
+
+    decryptCiphertext @1 (algo: UInt8, ciphertext: Data, plaintextLen: UInt32)
+      -> (result: Result(Data));
+    # Decrypts the ciphertext.
+
+    signMessage @2 (hash_algo: UInt8, digest: Data)
+      -> (result: Result(SignedData));
+    # Signs the digest.
+  }
+
+  struct SignedData {
+    pkAlgo @0 : UInt8;
+
+    mpis @1 : Data;
+    # The serialized mpi::Signature, without OpenPGP framing.
+  }
+
+  struct Unit {}
+  # Unit struct.  Useful with Result.
+
+  enum Error {
+    unspecified @0;
+    protocol @1;
+    eof @2;
+#     notFound @3;
+  }
+
+  struct Result(T) {
+    union {
+      ok @0 :T;
+      err @1 :Error;
+    }
+  }
+
+  struct VoidResult {
+    # Generic types can only be pointers.  So to return Result<()>, we
+    # need a different type.  See:
+    #
+    #   https://www.mail-archive.com/capnproto@googlegroups.com/msg01286.html
+    union {
+      ok @0 :Void;
+      err @1 :Error;
+    }
+  }
+}

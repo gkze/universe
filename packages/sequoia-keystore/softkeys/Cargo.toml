@@ -1,0 +1,33 @@
+[package]
+name = "sequoia-keystore-softkeys"
+description = "A soft key (in-memory key) backend for Sequoia's key store."
+version = "0.1.0"
+authors = ["Neal H. Walfield <neal@pep.foundation>"]
+homepage = "https://sequoia-pgp.org/"
+repository = "https://gitlab.com/sequoia-pgp/sequoia-key-store"
+readme = "README.md"
+keywords = ["cryptography", "openpgp", "trust-model",
+         "authentication", "web-of-trust"]
+categories = ["cryptography", "authentication", "email",
+           "command-line-utilities"]
+license = "LGPL-2.0-or-later"
+edition = "2021"
+build = "build.rs"
+
+[badges]
+maintenance = { status = "actively-developed" }
+
+[dependencies]
+sequoia-keystore-backend = { path = "../backend", version = "0.1" }
+anyhow = "1.0.18"
+clap = { version = "2.33", features = ["wrap_help"] }
+dirs = "1.0.4"
+lazy_static = "1.4.0"
+log = "0.4.17"
+sequoia-openpgp = "1.5"
+
+[dev-dependencies]
+env_logger = "*"
+test-log = "0.2.10"
+tracing = {version = "0.1", default-features = false}
+tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}

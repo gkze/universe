@@ -97,7 +97,7 @@ Individual devices may be locked.  For instance, a soft key database
 like `keys.db` in the above figure may be encrypted and require a
 password before it can enumerate any keys that it contains.  Likewise,
 individual keys may be locked.  They may be protected by a password,
-or a presense sensor.
+or a presence sensor.
 
 ## Scope
 
@@ -275,7 +275,7 @@ functionality:
 
   - Scan for devices.
 
-      backend_scan(backend_t) -> Result<array of device_handle_t>
+      backend_scan(backend_t) -> Result<()>
 
     Causes the backend to search for devices.  For some backends, only
     registered devices will ever be returned.  For other backends, like
@@ -284,6 +284,10 @@ functionality:
 
     This function should not initialize the device for use, e.g., it
     should not create an ssh tunnel.
+
+  - List the known devices.
+
+      backend_scan(backend_t) -> Result<array of device_handle_t>
 
   - Register a device.
 

@@ -1,0 +1,44 @@
+[package]
+name = "sequoia-keystore"
+description = "Sequoia's key store."
+version = "0.1.0"
+authors = ["Neal H. Walfield <neal@pep.foundation>"]
+homepage = "https://sequoia-pgp.org/"
+repository = "https://gitlab.com/sequoia-pgp/sequoia-keystore"
+readme = "README.md"
+keywords = ["cryptography", "openpgp", "trust-model",
+         "authentication", "web-of-trust"]
+categories = ["cryptography", "authentication", "email",
+           "command-line-utilities"]
+license = "LGPL-2.0-or-later"
+edition = "2021"
+build = "build.rs"
+
+[badges]
+maintenance = { status = "actively-developed" }
+
+[dependencies]
+anyhow = "1.0.18"
+capnp = "0.14"
+dirs = "1.0.4"
+futures-util = "0.3.5"
+lazy_static = "1.4.0"
+log = "0.4.17"
+paste = "*"
+sequoia-ipc = "0.28"
+sequoia-keystore-backend = { path = "../backend", version = "0.1" }
+sequoia-keystore-softkeys = { path = "../softkeys", version = "0.1" }
+sequoia-openpgp = "1.5"
+thiserror = "1.0.2"
+tokio = { version = "1.21", features = ["rt", "net", "io-std", "macros"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+
+[build-dependencies]
+capnpc = "0.14"
+
+[dev-dependencies]
+env_logger = "*"
+test-log = "0.2.10"
+tracing = {version = "0.1", default-features = false}
+tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}
+dircpy = "0.3"
