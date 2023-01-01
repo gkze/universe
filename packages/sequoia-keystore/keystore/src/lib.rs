@@ -22,6 +22,7 @@ use openpgp::types::HashAlgorithm;
 use openpgp::types::PublicKeyAlgorithm;
 use openpgp::types::SymmetricAlgorithm;
 
+pub use sequoia_ipc;
 use sequoia_ipc as ipc;
 pub use ipc::Context;
 
