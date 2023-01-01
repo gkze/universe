@@ -787,12 +787,7 @@ impl Decryptor for Key {
         ciphertext: &Ciphertext,
         plaintext_len: Option<usize>
     ) -> Result<SessionKey> {
-        log::debug!("Key::decrypt");
-
-        log::debug!("Key::decrypt: calling decrypt_ciphertext");
-        let r = self.decrypt_ciphertext(ciphertext, plaintext_len);
-        log::debug!("Key::decrypt -> {:?}", r);
-        r
+        self.decrypt_ciphertext(ciphertext, plaintext_len)
     }
 }
 
@@ -820,12 +815,7 @@ impl Signer for Key {
         hash_algo: HashAlgorithm,
         digest: &[u8]
     ) -> Result<Signature> {
-        log::debug!("Key::sign");
-
-        log::debug!("Key::sign: calling sign");
-        let r = self.sign_message(hash_algo, digest);
-        log::debug!("Key::sign -> {:?}", r);
-        r
+        self.sign_message(hash_algo, digest)
     }
 }
 
