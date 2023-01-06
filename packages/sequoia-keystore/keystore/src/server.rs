@@ -40,6 +40,10 @@ impl Keystore {
                _local: &tokio::task::LocalSet)
         -> Result<Self>
     {
+        // The application may not use the rust logging framework.
+        // Try to initialize it so that the user can get some output.
+        let _ = env_logger::Builder::from_default_env().try_init();
+
         let home = descriptor.context().home();
         let home = backend::Server::home(Some(home))?.to_path_buf();
         log::debug!("KeystoreServer::new: keystore directory: {}",
