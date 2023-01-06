@@ -90,7 +90,7 @@ impl Server {
             match backend {
                 Ok(backend) => backends.push(backend),
                 Err(err) => {
-                    eprintln!("Failed to initialize backend: {:#}", err);
+                    log::error!("Failed to initialize backend: {:#}", err);
                 }
             }
         };

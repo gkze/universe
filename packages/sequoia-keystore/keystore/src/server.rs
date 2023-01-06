@@ -42,7 +42,8 @@ impl Keystore {
     {
         let home = descriptor.context().home();
         let home = backend::Server::home(Some(home))?.to_path_buf();
-        eprintln!("home: {:?}", home);
+        log::debug!("KeystoreServer::new: keystore directory: {}",
+                    home.display());
         Ok(Keystore {
             descriptor,
             ks: capnp_rpc::new_client(KeystoreServer::new(Arc::new(home))),
