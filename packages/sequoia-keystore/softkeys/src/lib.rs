@@ -515,6 +515,9 @@ impl backend::KeyHandle for Key {
         let mut err = None;
         for k in variants {
             if k.secret().is_encrypted() {
+                if err.is_none() {
+                    err = Some(Error::Locked(k.fingerprint().to_hex()).into());
+                }
                 continue;
             }
 
