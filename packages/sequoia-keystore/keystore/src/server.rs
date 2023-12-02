@@ -1,3 +1,6 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use capnp::capability::Promise;
 
 use sequoia_ipc::capnp_rpc as capnp_rpc;
@@ -19,7 +22,7 @@ use crate::keystore_protocol_capnp::keystore;
 use crate::Result;
 
 mod backend;
-use backend::SERVER;
+use backend::Servers;
 
 pub struct Keystore {
     #[allow(unused)]
@@ -34,12 +37,11 @@ impl Keystore {
         -> Result<Self>
     {
         let home = descriptor.context().home();
+        let home = backend::Server::home(Some(home))?.to_path_buf();
         eprintln!("home: {:?}", home);
-        (*SERVER).lock().unwrap().init(Some(home))?;
-
         Ok(Keystore {
             descriptor,
-            ks: capnp_rpc::new_client(KeystoreServer::new()),
+            ks: capnp_rpc::new_client(KeystoreServer::new(Arc::new(home))),
         })
     }
 
@@ -66,11 +68,14 @@ impl ipc::Handler for Keystore {
 }
 
 struct KeystoreServer {
+    home: Arc<PathBuf>,
 }
 
 impl KeystoreServer {
-    pub fn new() -> Self {
+    fn new(home: Arc<PathBuf>) -> Self
+    {
         Self {
+            home,
         }
     }
 }
@@ -81,12 +86,14 @@ impl keystore::Server for KeystoreServer {
                       mut results: keystore::BackendsResults)
         -> Result<()>
     {
-        let server = SERVER.lock().unwrap();
+        let server = Servers::get(&self.home)?;
+        let server = server.lock().unwrap();
 
         let backends = server.iter();
         let mut ok = results.initn_ok(backends.len() as u32);
         for (i, backend) in backends.enumerate() {
-            let server: BackendServer = BackendServer::new(backend.id());
+            let server: BackendServer = BackendServer::new(
+                Arc::clone(&self.home), backend.id());
             let cap: keystore::backend::Client = capnp_rpc::new_client(server);
             ok.reborrow().set(i as u32, cap.client.hook);
         }
@@ -119,7 +126,8 @@ impl keystore::Server for KeystoreServer {
         // with a little help from the user (e.g., unlock a password,
         // insert a device, etc.)
 
-        let mut server = SERVER.lock().unwrap();
+        let server = Servers::get(&self.home)?;
+        let mut server = server.lock().unwrap();
 
         if ! known.is_empty() {
             for backend in server.backends.iter_mut() {
@@ -181,12 +189,14 @@ impl keystore::Server for KeystoreServer {
 //}
 
 struct BackendServer {
+    home: Arc<PathBuf>,
     id: String,
 }
 
 impl BackendServer {
-    fn new<S: AsRef<str>>(id: S) -> Self {
+    fn new<S: AsRef<str>>(home: Arc<PathBuf>, id: S) -> Self {
         let server = Self {
+            home,
             id: id.as_ref().into(),
         };
 
@@ -207,13 +217,16 @@ impl keystore::backend::Server for BackendServer {
                   mut results: keystore::backend::ListResults)
               -> Result<()>
     {
-        let mut server = SERVER.lock().unwrap();
+        let server = Servers::get(&self.home)?;
+        let mut server = server.lock().unwrap();
+
         if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.id) {
             let devices: Vec<_> = backend.list().collect();
 
             let mut ok = results.initn_ok(devices.len() as u32);
             for (i, device) in devices.into_iter().enumerate() {
-                let server = DeviceServer::new(&self.id, device.id());
+                let server = DeviceServer::new(
+                    Arc::clone(&self.home), &self.id, device.id());
                 let cap: keystore::device::Client
                     = capnp_rpc::new_client(server);
 
@@ -228,13 +241,17 @@ impl keystore::backend::Server for BackendServer {
 }
 
 struct DeviceServer {
+    home: Arc<PathBuf>,
     backend: String,
     id: String,
 }
 
 impl DeviceServer {
-    fn new<B: AsRef<str>, I: AsRef<str>>(backend: B, id: I) -> Self {
+    fn new<B, I>(home: Arc<PathBuf>, backend: B, id: I) -> Self
+        where B: AsRef<str>, I: AsRef<str>
+    {
         let device = Self {
+            home,
             backend: backend.as_ref().into(),
             id: id.as_ref().into(),
         };
@@ -257,15 +274,18 @@ impl keystore::device::Server for DeviceServer {
                   mut results: keystore::device::ListResults)
               -> Result<()>
     {
-        let mut server = SERVER.lock().unwrap();
+        let server = Servers::get(&self.home)?;
+        let mut server = server.lock().unwrap();
+
         if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
             if let Some(device) = backend.list().find(|d| d.id() == self.id) {
                 let keys: Vec<_> = device.list().collect();
 
                 let mut ok = results.initn_ok(keys.len() as u32);
                 for (i, key) in keys.into_iter().enumerate() {
-                    let server: KeyServer
-                        = KeyServer::new(&self.backend, &self.id, key.id());
+                    let server: KeyServer = KeyServer::new(
+                        Arc::clone(&self.home), &self.backend,
+                        &self.id, key.id());
                     let cap: keystore::key::Client
                         = capnp_rpc::new_client(server);
 
@@ -288,17 +308,19 @@ impl keystore::device::Server for DeviceServer {
 }
 
 struct KeyServer {
+    home: Arc<PathBuf>,
     backend: String,
     device: String,
     key: String,
 }
 
 impl KeyServer {
-    fn new<B, D, K>(backend: B, device: D, key: K)
+    fn new<B, D, K>(home: Arc<PathBuf>, backend: B, device: D, key: K)
         -> Self
         where B: AsRef<str>, D: AsRef<str>, K: AsRef<str>
     {
         let key = Self {
+            home: home,
             backend: backend.as_ref().into(),
             device: device.as_ref().into(),
             key: key.as_ref().into(),
@@ -327,7 +349,9 @@ impl keystore::key::Server for KeyServer {
         let ciphertext = params.get()?.get_ciphertext()?;
         let ciphertext = Ciphertext::parse(algo, ciphertext)?;
 
-        let mut server = SERVER.lock().unwrap();
+        let server = Servers::get(&self.home)?;
+        let mut server = server.lock().unwrap();
+
         if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
             if let Some(device) = backend.list().find(|d| d.id() == self.device) {
                 if let Some(mut key) = device.list().find(|k| k.id() == self.key) {
@@ -357,7 +381,9 @@ impl keystore::key::Server for KeyServer {
         let hash_algo = HashAlgorithm::from(params.get()?.get_hash_algo());
         let digest = params.get()?.get_digest()?;
 
-        let mut server = SERVER.lock().unwrap();
+        let server = Servers::get(&self.home)?;
+        let mut server = server.lock().unwrap();
+
         if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
             if let Some(device) = backend.list().find(|d| d.id() == self.device) {
                 if let Some(mut key) = device.list().find(|k| k.id() == self.key) {

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry as BTreeEntry;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -10,29 +12,67 @@ use std::path::PathBuf;
 use sequoia_keystore_softkeys as softkeys;
 use sequoia_keystore_backend::Backend;
 
-/// The Server.
-pub struct Server {
-    /// Whether we have done an initial scan.
+/// The keystore servers.
+///
+/// We have one root for each "home" directory.
+pub struct Servers {
+    servers: BTreeMap<PathBuf, Arc<Mutex<Server>>>,
+}
+
+impl Servers {
+    const fn new() -> Self {
+        Servers {
+            servers: BTreeMap::new(),
+        }
+    }
+
+    /// Returns the server for the specified "home" directory.
     ///
-    /// The first time that the backend is referenced, we
-    /// automatically do a scan.
-    init: bool,
-    home: Option<PathBuf>,
+    /// To use the default, use `Server::home(None)`.
+    pub(crate) fn get(home: &Path) -> Result<Arc<Mutex<Server>>> {
+        let mut servers = SERVERS.lock().unwrap();
+        let home = home.to_path_buf();
+
+        match servers.servers.entry(home.clone()) {
+            BTreeEntry::Occupied(oe) => Ok(Arc::clone(oe.get())),
+            BTreeEntry::Vacant(ve) => {
+                let server = Arc::new(Mutex::new(Server::new(home)?));
+
+                ve.insert(Arc::clone(&server));
+
+                Ok(server)
+            }
+        }
+    }
+}
+
+/// A thread-safe reference to the SERVERS singleton.
+pub static SERVERS: Mutex<Servers> = Mutex::new(Servers::new());
+
+/// A Server.
+pub struct Server {
     pub backends: Vec<Box<dyn Backend + Send>>,
 }
 
-lazy_static::lazy_static! {
-    /// A thread-safe reference to the actual Server singleton.
-    pub static ref SERVER: Arc<Mutex<Server>> = {
-        Arc::new(Mutex::new(Server {
-                init: false,
-                home: None,
-                backends: Vec::new(),
-        }))
-    };
-}
-
 impl Server {
+    /// Returns the specified path, or the default, if `None` is
+    /// provided.
+    pub(crate) fn home(home: Option<&Path>) -> Result<PathBuf> {
+        let home = if let Some(home) = home {
+            PathBuf::from(home)
+        } else if let Ok(home) = std::env::var("SQHOME") {
+            PathBuf::from(home)
+        } else if let Some(home) = dirs::home_dir() {
+            PathBuf::from(home).join(".sq")
+        } else {
+            return Err(anyhow::anyhow!("Failed get the home directory"));
+        };
+
+        let home = home.join("keystore");
+
+        Ok(home)
+    }
+
     /// Initializes the server.
     ///
     /// This may be called at most once.
@@ -41,48 +81,31 @@ impl Server {
     /// environment variable `SQHOME` is set, this uses `$SQHOME`.
     /// Otherwise, uses `$HOME/.sq`.  Each backend is initialized with
     /// `.../.sq/keystore/$BACKEND`.
-    pub(crate) fn init(&mut self, home: Option<&Path>) -> Result<()> {
-        eprintln!("Server::init ({})", self.init);
+    fn new(home: PathBuf) -> Result<Self> {
+        log::info!("Server::new({})", home.display());
 
-        if ! self.init {
-            let mut backends = Vec::new();
+        let mut backends = Vec::new();
 
-            let mut add = |backend: Result<Box<dyn Backend + Send>>| {
-                match backend {
-                    Ok(backend) => backends.push(backend),
-                    Err(err) => {
-                        eprintln!("Failed to initialize backend: {:#}", err);
-                    }
+        let mut add = |backend: Result<Box<dyn Backend + Send>>| {
+            match backend {
+                Ok(backend) => backends.push(backend),
+                Err(err) => {
+                    eprintln!("Failed to initialize backend: {:#}", err);
                 }
-            };
+            }
+        };
 
-            let home = if let Some(home) = home {
-                PathBuf::from(home)
-            } else if let Ok(home) = std::env::var("SQHOME") {
-                PathBuf::from(home)
-            } else if let Some(home) = dirs::home_dir() {
-                PathBuf::from(home).join(".sq")
-            } else {
-                return Err(anyhow::anyhow!("Failed get the home directory"));
-            };
+        add(softkeys::Backend::init(Some(home.clone().join("softkeys")))
+            .map(|b| {
+                b as Box<dyn sequoia_keystore_backend::Backend + Send>
+            }));
 
-            let home = home.join("keystore");
+        log::info!("Server::new({}) -> {} backends",
+                   home.display(), backends.len());
 
-            log::info!("Home directory is: {:?}", home);
-
-            add(softkeys::Backend::init(Some(home.clone().join("softkeys")))
-                .map(|b| {
-                    b as Box<dyn sequoia_keystore_backend::Backend + Send>
-                }));
-
-            self.home = Some(home);
-            self.backends = backends;
-            self.init = true;
-        }
-
-        eprintln!("Server::init -> {} backends", self.backends.len());
-
-        Ok(())
+        Ok(Server {
+            backends,
+        })
     }
 }
 
