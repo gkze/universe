@@ -105,3 +105,27 @@ pub mod simple {
         super::dir().join("simple")
     }
 }
+
+#[allow(non_upper_case_globals)]
+pub mod password {
+    use super::*;
+
+    // The encryption subkeys.
+    lazy_static! {
+        pub static ref frank_pri: Fingerprint
+            = "D7347AEF97CCAF209FCC4DBBFEB42E3C9D46ED92".parse().unwrap();
+        pub static ref frank: Fingerprint
+            = "9FB98AB6ADEBCCD0D11943258738B7C8950072AE".parse().unwrap();
+
+        // The string is the password needed to decrypt the message.
+        //
+        // - Frank: encrypted.
+        pub static ref MSGS: [(EncryptedMessage, Option<&'static str>); 1] = [
+            (em!("password", "for-frank", frank), Some("foo")),
+        ];
+    }
+
+    pub fn dir() -> PathBuf {
+        super::dir().join("password")
+    }
+}

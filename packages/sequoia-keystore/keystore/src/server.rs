@@ -339,6 +339,30 @@ impl keystore::key::Server for KeyServer {
         Ok(&self.key)
     });
 
+    srpc!(fn unlock(&mut self,
+                    params: keystore::key::UnlockParams,
+                    mut _results: keystore::key::UnlockResults)
+                    -> Result<()>
+    {
+        let password = params.get()?.get_password()?;
+
+        let server = Servers::get(&self.home)?;
+        let mut server = server.lock().unwrap();
+
+        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
+            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
+                if let Some(mut key) = device.list().find(|k| k.id() == self.key) {
+                    match key.unlock(&password.into()) {
+                        Ok(()) => return Ok(()),
+                        Err(err) => return Err(err.into()),
+                    }
+                }
+            }
+        }
+
+        return Err(keystore::Error::Eof.into());
+    });
+
     srpc!(fn decrypt_ciphertext(
                   &mut self,
                   params: keystore::key::DecryptCiphertextParams,

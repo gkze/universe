@@ -502,15 +502,34 @@ impl Key {
             }
         });
 
-    /// Unlocks a key.
-    ///
-    /// A key is typically unlocked by providing a password or pin.  Not
-    /// all keys are locked.  If the key is not available, this should
-    /// attempt to connect to the device.  If the device is not available
-    /// or cannot be initialized, then this should fail.
-    pub fn unlock(&mut self, _password: &Password) -> Result<()> {
-        todo!()
-    }
+    crpc!(
+        /// Unlocks a key.
+        ///
+        /// A key is typically unlocked by providing a password or pin.  Not
+        /// all keys are locked.  If the key is not available, this should
+        /// attempt to connect to the device.  If the device is not available
+        /// or cannot be initialized, then this should fail.
+        fn [keystore::key]unlock/3(&mut self, password: Password) -> Result<()>
+            // Marshal.
+            |mut root: keystore::key::unlock_params::Builder| -> Result<()> {
+                password.map(|password| {
+                    root.set_password(&password[..]);
+                });
+                Ok(())
+            };
+            // Extract.
+            |_captable, response: keystore::key::unlock_results::Reader| {
+                use keystore::void_result::Which;
+                match response.get_result()?.which()? {
+                    // The RPC's result:
+                    Which::Ok(()) => Ok(()),
+                    Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+
+                    // Protocol violations:
+                    // Protocol error:
+                    Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
+                }
+            });
 
     /// Lock a key (optional)
     ///
@@ -712,6 +731,7 @@ mod tests {
     use openpgp::parse::Parse;
     use openpgp::types::SignatureType;
 
+    use testdata::password;
     use testdata::simple;
 
     // A simple test that lists all of the keys.
@@ -1231,6 +1251,128 @@ mod tests {
                     }
                 }
             }
+        }
+
+        if bad > 0 {
+            panic!("{} tests failed", bad);
+        }
+
+        Ok(())
+    }
+
+    // Test Key::decrypt_pkesk using the password keystore.
+    #[test]
+    fn password_key_decrypt_pkesk() -> Result<()> {
+        let _ = env_logger::Builder::from_default_env().try_init();
+
+        let home = PathBuf::from(
+            concat!(env!("OUT_DIR"), "/tests/password_key_decrypt_pkesk"));
+        eprintln!("Using {:?}", home);
+
+        // Copy over the data.  If this fails, it's probably just
+        // because the directory does not exist from a previous run.
+        // That's okay.  (And, if it is something else, then something
+        // later will probably blow up.)
+        let _ = std::fs::remove_dir_all(&home);
+
+        let source = password::dir().join("keystore");
+        dircpy::copy_dir(&source, home.join("keystore"))
+            .with_context(|| format!("Copying {:?} to {:?}",
+                                     source, home.join("keystore")))?;
+
+        // Start and connect to the keystore.
+        let c = Context::configure()
+            .ephemeral()
+            .home(home)
+            .build()?;
+        let mut ks = Keystore::connect(&c)?;
+
+        // Run the tests.
+        let mut bad = 0;
+        for (msg, pw) in password::MSGS.iter() {
+            eprintln!("Decrypting {}", msg.filename);
+
+            let mut saw_pkesk = false;
+            let mut ppr = PacketParserBuilder::from_bytes(
+                    testdata::file(msg.filename))?
+                .buffer_unread_content()
+                .build()?;
+            while let PacketParserResult::Some(pp) = ppr {
+                // Get the packet out of the parser and start parsing
+                // the next packet, recursing.
+                let (packet, next_ppr) = pp.recurse()?;
+                ppr = next_ppr;
+
+                if let Packet::PKESK(pkesk) = packet {
+                    saw_pkesk = true;
+
+                    let recip = KeyHandle::from(pkesk.recipient());
+
+                    let should_decrypt = msg.recipients
+                        .iter()
+                        .any(|&r| {
+                            KeyHandle::from(r).aliases(recip.clone())
+                        });
+
+                    let kh = ks.find_key(recip.clone())?;
+                    let mut kh = if let Some(kh) = kh.into_iter().next() {
+                        kh
+                    } else {
+                        // No key corresponding to recip in the key
+                        // store.
+                        if should_decrypt {
+                            eprintln!("Should decrypt PKESK ({}), \
+                                       but there is no key for it on the \
+                                       key store.",
+                                      recip);
+                            bad += 1;
+                        }
+                        continue;
+                    };
+
+                    let decrypted = kh.decrypt_pkesk(&pkesk);
+
+                    match (decrypted, should_decrypt) {
+                        (Ok(_), true) => {
+                            eprintln!("PKESK ({}) decrypted as expected.",
+                                      recip);
+                        }
+                        (Ok(_), false) => {
+                            eprintln!("PKESK ({}) unexpectedly decrypted!",
+                                      recip);
+                            bad += 1;
+                        }
+                        (Err(err), true) => {
+                            if let Some(pw) = pw {
+                                if let Err(err) = kh.unlock(Password::from(*pw)) {
+                                    eprintln!("Failed to unlock key: {}", err);
+                                    bad += 1;
+                                } else {
+                                    if let Err(err) = kh.decrypt_pkesk(&pkesk) {
+                                        eprintln!("Failed to decrypt PKESK ({}) \
+                                                   after unlocking it: {}",
+                                                  recip, err);
+                                        bad += 1;
+                                    }
+                                }
+                            } else {
+                                eprintln!("Failed to decrypt PKESK ({}), \
+                                           but should have: {}!",
+                                          recip, err);
+                                bad += 1;
+                            }
+                        }
+                        (Err(err), false) => {
+                            eprintln!("Failed to decrypt PKESK ({}), \
+                                       and shouldn't have: {}.",
+                                      recip, err);
+                        }
+                    }
+                }
+            }
+
+            // All messages have at least one PKESK.
+            assert!(saw_pkesk);
         }
 
         if bad > 0 {

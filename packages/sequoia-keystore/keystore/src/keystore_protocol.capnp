@@ -62,6 +62,19 @@ interface Keystore {
     signMessage @2 (hash_algo: UInt8, digest: Data)
       -> (result: Result(SignedData));
     # Signs the digest.
+
+    unlock @3 (password: Data) -> (result: VoidResult);
+    # Unlocks the key.
+    #
+    # If the key is not available, this first attempts to connect to
+    # the device (e.g., bring up an ssh tunnel).
+    #
+    # If the key is already unlocked, this returns an error.
+    #
+    # If the password is wrong, thus returns an error.
+    #
+    # If the key can be unlocked, the key remains unlocked until
+    # the cache flushes unlocked key.
   }
 
   struct SignedData {
