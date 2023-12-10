@@ -111,18 +111,21 @@ macro_rules! crpc {
 
             let message = message::TypedReader::from(message);
 
-            let extract1: Box<dyn FnOnce(&mut crate::CapTable, results::Reader)
-                                      -> Result<$irt> + Send + Sync>
+            let extract1: Box<dyn FnOnce(
+                std::sync::Arc<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+                &mut crate::CapTable, results::Reader)
+                -> Result<$irt> + Send + Sync>
                 = Box::new($extract1);
 
-            let f = |cap_table: &mut crate::CapTable,
+            let f = |relay: std::sync::Arc<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+                     cap_table: &mut crate::CapTable,
                      response: capability::Response<any_pointer::Owned>|
                     -> Result<Box<dyn Any + Send + Sync>>
             {
                 // e.g., keystore::key::sign_message_results::Reader
                 let response: results::Reader = response.get()?.get_as()?;
 
-                Ok(extract1(cap_table, response).map(|r| {
+                Ok(extract1(relay, cap_table, response).map(|r| {
                     Box::new(r) as Box<dyn std::any::Any + Send + Sync>
                 })?)
             };

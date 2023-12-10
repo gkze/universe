@@ -67,9 +67,9 @@ impl Keystore {
         let descriptor = descriptor(&c);
 
         let relay = CapnProtoRelay::new(descriptor)?;
-        let root = relay.root();
+        let root = relay.lock().unwrap().root();
         Ok(Self {
-            relay: Arc::new(Mutex::new(relay)),
+            relay: relay,
             cap: root,
         })
     }
@@ -84,7 +84,7 @@ impl Keystore {
             Ok(())
         };
         // Extract.
-        |captable, response: keystore::backends_results::Reader| {
+        |_relay, captable, response: keystore::backends_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -207,7 +207,7 @@ impl Keystore {
             Ok(())
         };
         // Extract.
-        |_captable, response: keystore::decrypt_results::Reader| {
+        |_relay, _captable, response: keystore::decrypt_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -246,7 +246,7 @@ impl Backend {
             Ok(())
         };
         // Extract.
-        |_captable, response: keystore::backend::id_results::Reader| {
+        |_relay, _captable, response: keystore::backend::id_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -278,7 +278,7 @@ impl Backend {
             Ok(())
         };
         // Extract.
-        |captable, response: keystore::backend::list_results::Reader| {
+        |_relay, captable, response: keystore::backend::list_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -337,7 +337,7 @@ impl Device {
             Ok(())
         };
         // Extract.
-        |_captable, response: keystore::device::id_results::Reader| {
+        |_relay, _captable, response: keystore::device::id_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -372,7 +372,7 @@ impl Device {
             Ok(())
         };
         // Extract.
-        |captable, response: keystore::device::list_results::Reader| {
+        |_relay, captable, response: keystore::device::list_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -485,7 +485,7 @@ impl Key {
             Ok(())
         };
         // Extract.
-        |_captable, response: keystore::key::id_results::Reader| {
+        |_relay, _captable, response: keystore::key::id_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -518,7 +518,7 @@ impl Key {
                 Ok(())
             };
             // Extract.
-            |_captable, response: keystore::key::unlock_results::Reader| {
+            |_relay, _captable, response: keystore::key::unlock_results::Reader| {
                 use keystore::void_result::Which;
                 match response.get_result()?.which()? {
                     // The RPC's result:
@@ -571,7 +571,7 @@ impl Key {
             Ok(())
         };
         // Extract.
-        |_captable, response: keystore::key::decrypt_ciphertext_results::Reader| {
+        |_relay, _captable, response: keystore::key::decrypt_ciphertext_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -620,7 +620,7 @@ impl Key {
             Ok(())
         };
         // Extract.
-        |_captable, response: keystore::key::sign_message_results::Reader| {
+        |_relay, _captable, response: keystore::key::sign_message_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:

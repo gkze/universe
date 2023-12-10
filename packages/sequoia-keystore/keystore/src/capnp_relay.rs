@@ -127,7 +127,8 @@ type CapnProtoRelayRequest = (
     // Response from the server.
     mpsc::Sender<CapnProtoRelayResponse>,
     // Function to extract the result.
-    Box<dyn FnOnce(&mut CapTable,
+    Box<dyn FnOnce(Arc<Mutex<CapnProtoRelay>>,
+                   &mut CapTable,
                    capability::Response<any_pointer::Owned>)
                    -> Result<Box<dyn Any + Send + Sync>>
                              + Send + Sync>
@@ -146,7 +147,7 @@ pub struct CapnProtoRelay {
 
 impl CapnProtoRelay {
     /// Instantiates a new relay.
-    pub fn new(descriptor: Descriptor) -> Result<Self> {
+    pub fn new(descriptor: Descriptor) -> Result<Arc<Mutex<Self>>> {
         log::trace!("CapnProtoRelay::new");
 
         // To get any errors regarding the initialization of the
@@ -164,17 +165,21 @@ impl CapnProtoRelay {
                                          mpsc::Receiver<CapnProtoRelayRequest>)
             = mpsc::channel(8);
 
+        let relay = Arc::new(Mutex::new(CapnProtoRelay {
+            sender: rpc_sender,
+        }));
+
+        let relay_ref = Arc::downgrade(&relay);
         thread::spawn(move || {
-            CapnProtoRelay::worker(init_sender, descriptor, rpc_receiver);
+            CapnProtoRelay::worker(
+                relay_ref, init_sender, descriptor, rpc_receiver);
         });
 
         // Wait for the worker thread to signal us that startup went
         // ok.
         let () = init_receiver.recv()??;
 
-        Ok(CapnProtoRelay {
-            sender: rpc_sender,
-        })
+        Ok(relay)
     }
 
     /// Returns the root capability.
@@ -182,7 +187,8 @@ impl CapnProtoRelay {
         CapTable::root()
     }
 
-    fn worker(init_sender: std::sync::mpsc::Sender<Result<()>>,
+    fn worker(relay: std::sync::Weak<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+              init_sender: std::sync::mpsc::Sender<Result<()>>,
               descriptor: ipc::Descriptor,
               mut rpc_receiver: mpsc::Receiver<CapnProtoRelayRequest>) {
         log::trace!("CapnProtoRelay::worker");
@@ -250,23 +256,32 @@ impl CapnProtoRelay {
                                     // This only happens if there are no
                                     // senders.  In that case, CapnProtoRelay
                                     // has been dropped and we should exit.
-                                    log::debug!("CapnProtoRelay: no senders");
+                                    log::debug!("CapnProtoRelay: no senders, exiting");
                                     break;
                                 }
                                 Some(r) => r,
                             };
 
                         log::trace!("CapnProtoRelay::worker: processing message");
-                        let r = Self::relay(&mut caps, cap,
-                                            interface_id, method_id,
-                                            params, f).await;
+                        let relay = if let Some(relay) = relay.upgrade() {
+                            relay
+                        } else {
+                            log::debug!("Aborting.  Capability relay dropped.");
+                            return;
+                        };
+
+                        let r = Self::relay(
+                            relay,
+                            &mut caps, cap,
+                            interface_id, method_id,
+                            params, f).await;
                         if let Err(ref err) = r {
-                            log::debug!("CapnProtoRelay: relaying rpc: {}",
-                                        err);
+                            log::debug!("CapnProtoRelay: relaying rpc {:x}/{}: {}",
+                                        interface_id, method_id, err);
                         }
                         if let Err(err) = reply.send(r).await {
-                            log::debug!("CapnProtoRelay: forwarding reply: {}",
-                                        err);
+                            log::debug!("CapnProtoRelay: forwarding reply {:x}/{}: {}",
+                                        interface_id, method_id, err);
                         }
                     }
                 }
@@ -275,17 +290,20 @@ impl CapnProtoRelay {
     }
 
     async fn relay<F>(
+        relay: std::sync::Arc<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
         caps: &mut CapTable,
         cap: Cap,
         interface_id: u64, method_id: u16,
         params: message::Reader<message::Builder<message::HeapAllocator>>,
         f: F)
         -> Result<Box<dyn Any + Send + Sync>>
-        where F: FnOnce(&mut CapTable,
+        where F: FnOnce(std::sync::Arc<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+                        &mut CapTable,
                         capability::Response<any_pointer::Owned>)
                      -> Result<Box<dyn Any + Send + Sync>>
     {
-        log::trace!("CapnProtoRelay::relay");
+        log::trace!("CapnProtoRelay::relay(interface: {}, method: {})",
+                    interface_id, method_id);
 
         let cap = caps.lookup(&cap)
             // XXX: Use an Error variant.
@@ -301,7 +319,7 @@ impl CapnProtoRelay {
             = request.send().promise.await;
         log::trace!("CapnProtoRelay::relay: got response");
 
-        f(caps, response?)
+        f(relay, caps, response?)
     }
 
     /// Sends an RPC and returns a handle that can be waited on.
@@ -316,10 +334,10 @@ impl CapnProtoRelay {
                    f: F)
         -> Result<mpsc::Receiver<CapnProtoRelayResponse>>
         where F: 'static
-                 + FnOnce(&mut CapTable,
-                          capability::Response<any_pointer::Owned>)
-                       -> Result<Box<dyn Any + Send + Sync + 'static>>
-                 + Send + Sync
+            + FnOnce(std::sync::Arc<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+                     &mut CapTable,
+                     capability::Response<any_pointer::Owned>)
+                     -> Result<Box<dyn Any + Send + Sync + 'static>> + Send + Sync
     {
         log::trace!("CapnProtoRelay::send_rpc");
 
