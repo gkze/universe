@@ -14,7 +14,7 @@ use openpgp::types::SymmetricAlgorithm;
 /// Note: This enum cannot be exhaustively matched to allow for future
 /// extensions.
 #[non_exhaustive]
-#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
+#[derive(thiserror::Error, Debug)]
 pub enum Error {
     /// Invalid argument.
     #[error("Invalid argument: {0}")]

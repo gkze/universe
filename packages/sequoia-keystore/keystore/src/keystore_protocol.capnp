@@ -87,11 +87,13 @@ interface Keystore {
   struct Unit {}
   # Unit struct.  Useful with Result.
 
-  enum Error {
-    unspecified @0;
-    protocol @1;
-    eof @2;
+  struct Error {
+    union {
+      unspecified @0 :Void;
+      protocol @1: Void;
+      eof @2: Void;
 #     notFound @3;
+    }
   }
 
   struct Result(T) {

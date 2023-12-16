@@ -20,6 +20,7 @@ use sequoia_ipc as ipc;
 
 use crate::keystore_protocol_capnp::keystore;
 use crate::Result;
+use crate::Error;
 
 mod backend;
 use backend::Servers;
@@ -160,7 +161,7 @@ impl keystore::Server for KeystoreServer {
             unimplemented!();
         }
 
-        Err(keystore::Error::Eof.into())
+            Err(Error::EOF.into())
     });
 }
 
@@ -235,7 +236,7 @@ impl keystore::backend::Server for BackendServer {
 
             Ok(())
         } else {
-            Err(keystore::Error::Eof.into())
+            Err(Error::EOF.into())
         }
     });
 }
@@ -303,7 +304,7 @@ impl keystore::device::Server for DeviceServer {
             }
         }
 
-        Err(keystore::Error::Eof.into())
+        Err(Error::EOF.into())
     });
 }
 
@@ -360,7 +361,7 @@ impl keystore::key::Server for KeyServer {
             }
         }
 
-        return Err(keystore::Error::Eof.into());
+        return Err(Error::EOF.into());
     });
 
     srpc!(fn decrypt_ciphertext(
@@ -393,7 +394,7 @@ impl keystore::key::Server for KeyServer {
             }
         }
 
-        return Err(keystore::Error::Eof.into());
+        return Err(Error::EOF.into());
     });
 
     srpc!(fn sign_message(
@@ -433,6 +434,6 @@ impl keystore::key::Server for KeyServer {
             }
         }
 
-        return Err(keystore::Error::Eof.into());
+        return Err(Error::EOF.into());
     });
 }

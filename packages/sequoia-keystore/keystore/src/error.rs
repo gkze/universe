@@ -1,3 +1,9 @@
+use std::sync::Arc;
+use std::sync::Mutex;
+
+use crate::capnp_relay;
+use crate::capnp_relay::CapnProtoRelay;
+
 use crate::keystore;
 
 #[derive(thiserror::Error, Debug)]
@@ -9,6 +15,7 @@ pub enum Error {
     /// A requested key was not found.
     #[error("Unspecified error")]
     UnspecifiedError,
+
     #[error("Unspecified protocol error")]
     ProtocolError,
 
@@ -27,24 +34,48 @@ pub enum Error {
     // following function.
 }
 
-impl From<Error> for keystore::Error {
-    fn from(err: Error) -> Self {
-        match err {
-            Error::UnspecifiedError => keystore::Error::Unspecified,
-            Error::ProtocolError => keystore::Error::Protocol,
-            Error::EOF => keystore::Error::Eof,
-            _ => keystore::Error::Unspecified,
+impl Error {
+    /// Converts an error returned via capnp to our local error type.
+    pub fn from_capnp(_relay: Arc<Mutex<CapnProtoRelay>>,
+                      _captable: &mut capnp_relay::CapTable,
+                      err: keystore::error::Reader<'_>)
+        -> anyhow::Error
+    {
+        match err.which() {
+            Ok(keystore::error::Unspecified(())) => Error::UnspecifiedError.into(),
+            Ok(keystore::error::Protocol(())) => Error::ProtocolError.into(),
+            Ok(keystore::error::Eof(())) => Error::EOF.into(),
+            Err(err) => {
+                // The error is incorrectly formatted.  Turn that into
+                // a protocol error.
+                log::debug!("Protocol violation while parsing error: {}",
+                            err);
+                Error::ProtocolError.into()
+            }
         }
     }
 }
 
-// Converts capnproto errors to Error.
-impl From<keystore::Error> for anyhow::Error {
-    fn from(error: keystore::Error) -> Self {
-        match error {
-            keystore::Error::Unspecified => Error::UnspecifiedError.into(),
-            keystore::Error::Protocol => Error::ProtocolError.into(),
-            keystore::Error::Eof => Error::EOF.into(),
+impl keystore::error::Builder<'_> {
+    /// Sets the wire error from an `anyhow::Error`.
+    ///
+    /// This converts an error to the wire format.  This only handles
+    /// the local error type, [`keystore::error::Error]`; everything
+    /// else is mapped to [`Error::UnspecifiedError`].
+    pub fn from_anyhow(&mut self, err: &anyhow::Error) {
+        match err.downcast_ref::<Error>() {
+            Some(Error::UnspecifiedError) =>
+                self.set_unspecified(()),
+            Some(Error::ProtocolError) =>
+                self.set_protocol(()),
+            Some(Error::EOF) =>
+                self.set_eof(()),
+            Some(Error::RpcError(_err)) =>
+                self.set_protocol(()),
+            None => {
+                // This is the best we can do.
+                self.set_unspecified(());
+            }
         }
     }
 }
@@ -52,16 +83,5 @@ impl From<keystore::Error> for anyhow::Error {
 impl From<capnp::NotInSchema> for Error {
     fn from(_: capnp::NotInSchema) -> Self {
         Error::ProtocolError
-    }
-}
-
-impl From<anyhow::Error> for keystore::Error {
-    fn from(err: anyhow::Error) -> Self {
-        if let Ok(err) = err.downcast::<Error>() {
-            err.into()
-        } else {
-            // This is the best we can do.
-            keystore::Error::Unspecified
-        }
     }
 }

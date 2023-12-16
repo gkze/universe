@@ -84,7 +84,7 @@ impl Keystore {
             Ok(())
         };
         // Extract.
-        |_relay, captable, response: keystore::backends_results::Reader| {
+        |relay, captable, response: keystore::backends_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -98,7 +98,7 @@ impl Keystore {
 
                     Ok(backends)
                 },
-                Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
 
                 // Protocol violations:
                 // Protocol error:
@@ -207,7 +207,7 @@ impl Keystore {
             Ok(())
         };
         // Extract.
-        |_relay, _captable, response: keystore::decrypt_results::Reader| {
+        |relay, captable, response: keystore::decrypt_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -221,7 +221,7 @@ impl Keystore {
                         = (i, fpr, algo, session_key);
                     Ok(r)
                 },
-                Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
 
                 // Protocol violations:
                 // Protocol error:
@@ -246,14 +246,14 @@ impl Backend {
             Ok(())
         };
         // Extract.
-        |_relay, _captable, response: keystore::backend::id_results::Reader| {
+        |relay, captable, response: keystore::backend::id_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
                 Which::Ok(Ok(r)) => {
                     Ok(r.to_string()?)
                 },
-                Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
 
                 // Protocol violations:
                 // Protocol error:
@@ -278,7 +278,7 @@ impl Backend {
             Ok(())
         };
         // Extract.
-        |_relay, captable, response: keystore::backend::list_results::Reader| {
+        |relay, captable, response: keystore::backend::list_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -292,7 +292,8 @@ impl Backend {
 
                     Ok(devices)
                 },
-                Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(
+                    Arc::clone(&relay), captable, e)),
 
                 // Protocol violations:
                 // Protocol error:
@@ -337,14 +338,14 @@ impl Device {
             Ok(())
         };
         // Extract.
-        |_relay, _captable, response: keystore::device::id_results::Reader| {
+        |relay, captable, response: keystore::device::id_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
                 Which::Ok(Ok(r)) => {
                     Ok(r.to_string()?)
                 },
-                Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
 
                 // Protocol violations:
                 // Protocol error:
@@ -372,7 +373,7 @@ impl Device {
             Ok(())
         };
         // Extract.
-        |_relay, captable, response: keystore::device::list_results::Reader| {
+        |relay, captable, response: keystore::device::list_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -393,7 +394,8 @@ impl Device {
 
                     Ok(r?)
                 },
-                Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(
+                    Arc::clone(&relay), captable, e)),
 
                 // Protocol violations:
                 // Protocol error:
@@ -485,14 +487,14 @@ impl Key {
             Ok(())
         };
         // Extract.
-        |_relay, _captable, response: keystore::key::id_results::Reader| {
+        |relay, captable, response: keystore::key::id_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
                 Which::Ok(Ok(r)) => {
                     Ok(r.to_string()?)
                 },
-                Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
 
                 // Protocol violations:
                 // Protocol error:
@@ -518,12 +520,12 @@ impl Key {
                 Ok(())
             };
             // Extract.
-            |_relay, _captable, response: keystore::key::unlock_results::Reader| {
+            |relay, captable, response: keystore::key::unlock_results::Reader| {
                 use keystore::void_result::Which;
                 match response.get_result()?.which()? {
                     // The RPC's result:
                     Which::Ok(()) => Ok(()),
-                    Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+                    Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
 
                     // Protocol violations:
                     // Protocol error:
@@ -571,7 +573,7 @@ impl Key {
             Ok(())
         };
         // Extract.
-        |_relay, _captable, response: keystore::key::decrypt_ciphertext_results::Reader| {
+        |relay, captable, response: keystore::key::decrypt_ciphertext_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -579,7 +581,7 @@ impl Key {
                     let r: capnp::data::Reader = r;
                     Ok(SessionKey::from(r))
                 },
-                Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
 
                 // Protocol violations:
                 // Protocol error:
@@ -620,7 +622,7 @@ impl Key {
             Ok(())
         };
         // Extract.
-        |_relay, _captable, response: keystore::key::sign_message_results::Reader| {
+        |relay, captable, response: keystore::key::sign_message_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -631,7 +633,7 @@ impl Key {
                     let sig = mpi::Signature::parse(pk_algo, mpis)?;
                     Ok(sig)
                 },
-                Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
 
                 // Protocol violations:
                 // Protocol error:

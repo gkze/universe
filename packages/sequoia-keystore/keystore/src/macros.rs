@@ -242,12 +242,16 @@ macro_rules! srpc {
                         $save_ret(ret_value)
                     };
                     if let Err(err) = save_ret(v) {
-                        pry!($results.get().get_result()).set_err(err.into());
+                        pry!($results.get().get_result())
+                            .init_err()
+                            .from_anyhow(&err);
                     }
                     return Promise::ok(());
                 }
                 Err(err) => {
-                    pry!($results.get().get_result()).set_err(err.into());
+                    pry!($results.get().get_result())
+                        .init_err()
+                        .from_anyhow(&err);
                     return Promise::ok(());
                 }
             }
