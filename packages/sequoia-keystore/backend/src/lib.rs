@@ -1,5 +1,6 @@
 use sequoia_openpgp as openpgp;
 use openpgp::Fingerprint;
+use openpgp::KeyID;
 use openpgp::Result;
 use openpgp::crypto::Password;
 use openpgp::crypto::SessionKey;
@@ -368,6 +369,11 @@ pub trait KeyHandle {
 
     /// Returns the key's fingerprint.
     fn fingerprint(&self) -> Fingerprint;
+
+    /// Returns the key's key ID.
+    fn keyid(&self) -> KeyID {
+        KeyID::from(self.fingerprint())
+    }
 
     /// Returns the corresponding public key.
     ///
