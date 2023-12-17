@@ -882,7 +882,7 @@ mod tests {
                             eprintln!("Decrypted, but should have failed");
                             bad += 1;
                         }
-                        // Decryped, and should have.
+                        // Decrypted, and should have.
                         Ok((i, fpr, algo, sk)) => {
                             let fpr = KeyHandle::from(fpr);
 
