@@ -20,7 +20,6 @@ maintenance = { status = "actively-developed" }
 [dependencies]
 sequoia-keystore-backend = { path = "../backend", version = "0.1" }
 anyhow = "1.0.18"
-clap = { version = "2.33", features = ["wrap_help"] }
 dirs = "1.0.4"
 lazy_static = "1.4.0"
 log = "0.4.17"

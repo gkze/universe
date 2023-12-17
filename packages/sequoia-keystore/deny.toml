@@ -1,11 +1,6 @@
 [advisories]
 ignore = [
   "RUSTSEC-2020-0071", # chrono not affected by time 0.1 issue
-
-  # XXX: These two are because we are using clap 2.  Remove these when
-  # we upgrade clap.
-  "RUSTSEC-2020-0163",
-  "RUSTSEC-2021-0139",
 ]
 unmaintained = "deny"
 yanked = "deny"
