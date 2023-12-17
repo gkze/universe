@@ -24,7 +24,7 @@ clap = { version = "2.33", features = ["wrap_help"] }
 dirs = "1.0.4"
 lazy_static = "1.4.0"
 log = "0.4.17"
-sequoia-openpgp = "1.5"
+sequoia-openpgp = "1.17"
 
 [dev-dependencies]
 env_logger = "*"

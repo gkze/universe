@@ -251,7 +251,7 @@ impl Backend {
             match response.get_result()?.which()? {
                 // The RPC's result:
                 Which::Ok(Ok(r)) => {
-                    Ok(String::from(r))
+                    Ok(r.to_string()?)
                 },
                 Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
 
@@ -342,7 +342,7 @@ impl Device {
             match response.get_result()?.which()? {
                 // The RPC's result:
                 Which::Ok(Ok(r)) => {
-                    Ok(String::from(r))
+                    Ok(r.to_string()?)
                 },
                 Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
 
@@ -490,7 +490,7 @@ impl Key {
             match response.get_result()?.which()? {
                 // The RPC's result:
                 Which::Ok(Ok(r)) => {
-                    Ok(String::from(r))
+                    Ok(r.to_string()?)
                 },
                 Which::Err(Ok(e)) => Err(anyhow::Error::from(e)),
 

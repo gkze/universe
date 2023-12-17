@@ -4,9 +4,3 @@ members = [
     "softkeys",
     "keystore",
 ]
-
-
-[patch.crates-io]
-# We need 1.10, which uses the right version of Tokio and Capnproto.
-# Remove this when 1.10 is released.
-sequoia-ipc = { git = 'https://gitlab.com/sequoia-pgp/sequoia.git' }

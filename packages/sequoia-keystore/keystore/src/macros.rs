@@ -130,7 +130,7 @@ macro_rules! crpc {
             let relay = $self.relay.lock().unwrap();
             let handle = relay
                 .send_rpc($self.cap.clone(),
-                          <m::Client as HasTypeId>::type_id(),
+                          <m::Client as HasTypeId>::TYPE_ID,
                           $method_id,
                           message.into_inner(),
                           f)?;
@@ -172,6 +172,24 @@ macro_rules! srpc {
             fn $f(&mut $self, $params: $pty, mut $results: $rty)
               -> Result<()>;
               |_ret_value| Ok(());
+            $body);
+    };
+
+    // We can't directly set a &str.
+    ($(#[$outer:meta])*
+     fn $f:ident(&mut $self:ident, $params:ident: $pty:ty,
+                 mut $results:ident: $rty:ty)
+        -> Result<&str>
+        $body:block) =>
+    {
+        srpc!(
+            $(#[$outer])*
+            fn $f(&mut $self, $params: $pty, mut $results: $rty)
+              -> Result<&str>;
+              |s: &str| {
+                  let s = capnp::text::Reader(s.as_bytes());
+                  Ok($results.get().get_result()?.set_ok(s)?)
+              };
             $body);
     };
 
