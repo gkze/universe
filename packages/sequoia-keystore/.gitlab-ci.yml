@@ -1,14 +1,7 @@
-# Only ever create pipelines for tags or branches.
-# Avoid creation of detached pipelines for merge requests.
-workflow:
-  rules:
-    - if: $CI_COMMIT_TAG
-    - if: $CI_COMMIT_BRANCH
-
 stages:
-  - lint
+  - pre-check
+  - build
   - test
-  - deploy
 
 # These stanzas do some common management tasks before and after the
 # job-specific before_script and after_script stanzas are run.
@@ -42,6 +35,7 @@ stages:
   - if [ -d $CARGO_HOME ]; then find $CARGO_HOME | wc --lines; du -sh $CARGO_HOME; fi
 
 .after_script_end: &after_script_end
+  - if [ -d $CARGO_TARGET_DIR ]; then find $CARGO_TARGET_DIR -type f -atime +7 -delete; fi
   - if [ -d $CARGO_TARGET_DIR ]; then du -sh $CARGO_TARGET_DIR; fi
   - if [ -d $CARGO_HOME ]; then du -sh $CARGO_HOME; fi
 
@@ -52,90 +46,175 @@ before_script:
 after_script:
   - *after_script_end
 
-cache: &general_cache_config
-  # default key is default
-  # default policy is pull-push
-  paths:
-    - $CARGO_TARGET_DIR
-    - $CARGO_HOME
+trixie:
+  tags:
+    - linux
+  stage: build
+  interruptible: true
+  image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/trixie:latest
+  script:
+    - cargo test
+    - if ! git diff --quiet Cargo.lock ; then echo "Cargo.lock changed.  Please add the change to the corresponding commit." ; git diff ; false ; fi
+    - if ! git diff --quiet ; then echo "The build changed the source.  Please investigate." ; git diff ; fi
+  variables:
+    CARGO_TARGET_DIR: /target
+    CARGO_HOME: /cargo
 
-.rust-stable:
-  image: registry.gitlab.com/sequoia-pgp/build-docker-image/rust-stable:latest
-  before_script:
-    - *before_script_start
-    - *before_script_end
-  after_script:
-    - *after_script_end
-  cache:
-    # inherit all general cache settings
-    <<: *general_cache_config
-    # override the key
-    key: "rust-stable"
+trixie-crypto-openssl:
+  tags:
+    - linux
+  stage: build
+  interruptible: true
+  image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/trixie:latest
+  dependencies:
+    - codespell
+  script:
+    - cargo test --no-default-features --features sequoia-openpgp/crypto-openssl
+  variables:
+    CARGO_TARGET_DIR: /target
+    CARGO_HOME: /cargo
 
-.bookworm:
-  image: registry.gitlab.com/sequoia-pgp/build-docker-image/bookworm:latest
-  before_script:
-    - *before_script_start
-    - *before_script_end
-  after_script:
-    - *after_script_end
-  cache:
-    # inherit all general cache settings
-    <<: *general_cache_config
-    # override the key
-    key: "bookworm"
+all_commits:
+  # Test each commit up to main, to facilitate bisecting.
+  stage: test
+  interruptible: true
+  image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/rust-stable:latest
+  needs: ["rust-stable"]
+  script:
+    - .ci/all_commits.sh
+  variables:
+    CARGO_TARGET_DIR: /target
+    CARGO_HOME: /cargo
+    GIT_STRATEGY: clone
 
 codespell:
-  stage: lint
-  extends: .bookworm
+  tags:
+    - linux
+  stage: pre-check
+  interruptible: true
+  image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/trixie:latest
 
   before_script:
     - *before_script_start
     - codespell --version
     - *before_script_end
   script:
-    - codespell --config .codespellrc --summary
-  after_script: []
-
-# Disabled, because our code triggers an ICE in rustc 1.57+
-# https://github.com/rust-lang/rust/issues/95406
-
-# test-bookworm:
-#   stage: test
-#   extends: .bookworm
-#   script:
-#     - cargo test --all
-
-test-rust-stable:
-  stage: test
-  extends: .rust-stable
-  script:
-    - cargo test --all
+    - codespell --summary -L "crate,ede,iff,mut,nd,te,uint,KeyServer,keyserver,Keyserver,keyservers,Keyservers,keypair,keypairs,KeyPair,fpr,dedup,deriver,certi,certp,certo" -S "*.bin,*.gpg,*.pgp,./.git,*/target,Cargo.lock"
 
 deny:
-  stage: lint
-  extends: .rust-stable
+  tags:
+    - linux
+  stage: test
+  interruptible: true
+  image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/rust-stable:latest
+
+  before_script:
+    - *before_script_start
+    - cargo install --locked cargo-deny
+    - *before_script_end
   script:
     - cargo deny check
-  rules:
-    - if: '$CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH'
-      when: manual
-      allow_failure: true
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
-      allow_failure: false
-  cache: []
 
-all_commits:
-  # Test each commit up to main, to facilitate bisecting.
-  stage: test
-  extends: .rust-stable
+rust-stable:
+  tags:
+    - linux
+  stage: build
+  interruptible: true
+  image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/rust-stable:latest
+  before_script:
+    - *before_script_start
+    - rustup override set stable
+    - *before_script_end
   script:
-    - .ci/all_commits.sh
+    - cargo test
   variables:
-    GIT_STRATEGY: clone
+    CARGO_TARGET_DIR: /target
+    CARGO_HOME: /cargo
+
+clippy:
+  tags:
+    - linux
+  stage: build
+  interruptible: true
+  image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/rust-stable:latest
+  before_script:
+    - *before_script_start
+    - apt-get -y install libssl-dev capnproto libsqlite3-dev
+    - rustup default 1.70.0
+    - rustup component add clippy
+    - cargo clippy --version
+    - *before_script_end
+  script:
+    - cargo clippy
+  variables:
+    CARGO_TARGET_DIR: /target
+    CARGO_HOME: /cargo
+
+windows-gnu-cng:
+  when: manual
+  tags:
+    - win
+    - win2019
+  stage: build
+  interruptible: true
+  image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/windows-gnu
+  only:
+    variables:
+      # Forks of this project most likely use gitlab's shared windows runners, which
+      # do not use the docker executor, so disable the windows jobs for forks.
+      - $CI_PROJECT_NAMESPACE == "sequoia-pgp"
+  before_script:
+    # We don't call *before_script_start or *before_script_end as we
+    # don't have bash, clang, etc.
+    - rustup default "1.70.0"
+    - rustc --version --verbose
+    - cargo --version
+  script:
+    # https://github.com/rust-lang/cargo/issues/5015
+    - pacman --noconfirm --needed -S mingw-w64-x86_64-openssl
+    - cargo test --tests --no-default-features --features sequoia-openpgp/crypto-cng
+  after_script: [] # scriptlet doesn't work on Powershell
+  variables:
+    CFLAGS: "" # Silence some C warnings when compiling under Windows
+
+docker-build-push:
+  # Official docker image.
+  image: docker:stable
+  stage: build
+  services:
+    - docker:dind
+  tags:
+    - docker
+    - self-hosted
+  before_script:
+    - docker login -u gitlab-ci-token -p $CI_JOB_TOKEN $CI_REGISTRY
+  script:
+    - >
+      docker build
+      --no-cache
+      --target sq
+      --tag "$IMAGE":latest
+      .
+    # smoke test
+    - docker run "$IMAGE":latest --help
+    - docker push "$IMAGE":latest
+  after_script: []
+  only:
+    refs:
+      - /docker/i # refs containing 'docker' keyword
+      - tags
+      - web
+      - schedules
+  variables:
+    CI_REGISTRY: "registry.gitlab.com"
+    IMAGE: "$CI_REGISTRY/sequoia-pgp/sequoia-sq"
+    DOCKER_HOST: tcp://docker:2376
 
 variables:
-  CARGO_HOME: cargo/
+  DEBIAN_FRONTEND: noninteractive
+  CARGO_HOME: $CI_PROJECT_DIR/../cargo
   CARGO_FLAGS: --color always
   CARGO_INCREMENTAL: 0
-  CARGO_TARGET_DIR: target/
+  RUST_BACKTRACE: full
+  CFLAGS: -Werror
+  QUICKCHECK_GENERATOR_SIZE: 500 # https://github.com/BurntSushi/quickcheck/pull/240
