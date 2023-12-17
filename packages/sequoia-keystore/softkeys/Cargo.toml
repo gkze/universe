@@ -24,10 +24,22 @@ clap = { version = "2.33", features = ["wrap_help"] }
 dirs = "1.0.4"
 lazy_static = "1.4.0"
 log = "0.4.17"
-sequoia-openpgp = "1.17"
+sequoia-openpgp = { version = "1.17", default-features = false, features = ["compression"] }
 
 [dev-dependencies]
 env_logger = "*"
 test-log = "0.2.10"
 tracing = {version = "0.1", default-features = false}
 tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}
+
+# Enables a crypto backend for the tests:
+[target.'cfg(not(windows))'.dev-dependencies]
+sequoia-openpgp = { version = "1", default-features = false, features = ["crypto-nettle", "__implicit-crypto-backend-for-tests"] }
+
+# Enables a crypto backend for the tests:
+[target.'cfg(windows)'.dev-dependencies]
+sequoia-openpgp = { version = "1", default-features = false, features = ["crypto-cng", "__implicit-crypto-backend-for-tests"] }
+
+# Enables a crypto backend for the docs.rs generation:
+[package.metadata.docs.rs]
+features = ["sequoia-openpgp/default"]

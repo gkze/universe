@@ -25,7 +25,7 @@ crossbeam = "0.8.1"
 enumber = "0.3"
 lazy_static = "1.4.0"
 num_cpus = "1"
-sequoia-openpgp = "1.17"
+sequoia-openpgp = { version = "1.17", default-features = false, features = ["compression"] }
 thiserror = "1.0.2"
 
 [dev-dependencies]
@@ -34,3 +34,15 @@ clap = "2.33"
 predicates = "2.1.0"
 quickcheck = { version = "0.9", default-features = false }
 tempfile = "3"
+
+# Enables a crypto backend for the tests:
+[target.'cfg(not(windows))'.dev-dependencies]
+sequoia-openpgp = { version = "1", default-features = false, features = ["crypto-nettle", "__implicit-crypto-backend-for-tests"] }
+
+# Enables a crypto backend for the tests:
+[target.'cfg(windows)'.dev-dependencies]
+sequoia-openpgp = { version = "1", default-features = false, features = ["crypto-cng", "__implicit-crypto-backend-for-tests"] }
+
+# Enables a crypto backend for the docs.rs generation:
+[package.metadata.docs.rs]
+features = ["sequoia-openpgp/default"]

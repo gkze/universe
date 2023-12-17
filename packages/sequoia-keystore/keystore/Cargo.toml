@@ -28,7 +28,7 @@ paste = "*"
 sequoia-ipc = "0.31"
 sequoia-keystore-backend = { path = "../backend", version = "0.1" }
 sequoia-keystore-softkeys = { path = "../softkeys", version = "0.1" }
-sequoia-openpgp = "1.17"
+sequoia-openpgp = { version = "1.17", default-features = false }
 thiserror = "1.0.2"
 tokio = { version = "1.21", features = ["rt", "net", "io-std", "macros"] }
 tokio-util = { version = "0.7", features = ["compat"] }
@@ -42,3 +42,32 @@ test-log = "0.2.10"
 tracing = {version = "0.1", default-features = false}
 tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}
 dircpy = "0.3"
+
+[features]
+default = [
+    "crypto-nettle",
+]
+crypto-nettle = [
+    "sequoia-openpgp/crypto-nettle",
+    "sequoia-openpgp/compression-bzip2",
+]
+crypto-openssl = [
+    "sequoia-openpgp/crypto-openssl",
+    "sequoia-openpgp/compression-bzip2",
+]
+crypto-botan = [
+    "sequoia-openpgp/crypto-botan",
+    "sequoia-openpgp/compression-bzip2",
+]
+crypto-botan2 = [
+    "sequoia-openpgp/crypto-botan2",
+    "sequoia-openpgp/compression-bzip2",
+]
+crypto-cng = [
+   "sequoia-openpgp/crypto-cng",
+   "sequoia-openpgp/compression-bzip2",
+]
+crypto-rust = [
+    "sequoia-openpgp/crypto-rust",
+    "sequoia-openpgp/compression-bzip2",
+]
