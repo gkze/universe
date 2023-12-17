@@ -13,6 +13,7 @@ categories = ["cryptography", "authentication", "email",
 license = "LGPL-2.0-or-later"
 edition = "2021"
 build = "build.rs"
+rust-version = "1.70"
 
 [badges]
 maintenance = { status = "actively-developed" }
