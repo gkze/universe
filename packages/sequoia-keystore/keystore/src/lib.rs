@@ -770,7 +770,7 @@ mod tests {
         use std::thread;
 
         let home = PathBuf::from(
-            concat!(env!("OUT_DIR"), "/tests/simple_ping"));
+            concat!(env!("OUT_DIR"), "/tests/simple_bash"));
         eprintln!("Using {:?}", home);
 
         // Copy over the data.  If this fails, it's probably just
