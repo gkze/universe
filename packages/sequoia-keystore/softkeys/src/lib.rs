@@ -25,7 +25,6 @@ use openpgp::packet;
 use openpgp::parse::Parse;
 use openpgp::types::HashAlgorithm;
 use openpgp::types::PublicKeyAlgorithm;
-use openpgp::types::SymmetricAlgorithm;
 
 use sequoia_keystore_backend as backend;
 use backend::Backend as _;
@@ -485,41 +484,6 @@ impl backend::KeyHandle for Key {
 
         let k = self.0.lock().unwrap().variants[0].clone();
         k.take_secret().0
-    }
-
-    fn decrypt_pkesk(&mut self, pkesk: &packet::PKESK)
-        -> Option<(SymmetricAlgorithm, SessionKey)>
-    {
-        log::trace!("KeyHandle::decrypt_pkesk");
-
-        let kh = self.0.lock().unwrap();
-
-        // We may have multiple variants.  We try them in turn unless
-        // a key is already unlocked in which case we only try that
-        // one.
-        let variants: Box<dyn Iterator<Item=&packet::Key<_, _>>>
-            = if let Some(k) = kh.unlocked.as_ref() {
-                Box::new(std::iter::once(k))
-            } else {
-                Box::new(kh.variants.iter())
-            };
-
-        for k in variants {
-            if k.secret().is_encrypted() {
-                continue;
-            }
-
-            // `into_keypair` fails if the key is encrypted, but we
-            // already checked that it isn't.
-            let mut keypair = k.clone().into_keypair().expect("decrypted");
-
-            if let Some((algo, sk)) = pkesk.decrypt(&mut keypair, None) {
-                log::info!("Decrypted PKESK using {}", k.keyid());
-                return Some((algo, sk));
-            }
-        }
-
-        None
     }
 
     fn decrypt(&mut self,

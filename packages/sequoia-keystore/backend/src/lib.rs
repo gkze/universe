@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use sequoia_openpgp as openpgp;
 use openpgp::Fingerprint;
 use openpgp::KeyID;
@@ -397,15 +399,49 @@ pub trait KeyHandle {
 
     /// Decrypts a PKESK.
     ///
-    /// Returns `None` on errors.  This prevents leaking information
-    /// to an attacker, which could lead to compromise of secret key
-    /// material with certain algorithms (RSA).
-    ///
-    /// This also returns `None` if the device is unavailable.  This
-    /// can be checked for explicitly by checking
-    /// [`DeviceHandle::available`].
     fn decrypt_pkesk(&mut self, pkesk: &PKESK)
-        -> Option<(SymmetricAlgorithm, SessionKey)>;
+        -> Option<(SymmetricAlgorithm, SessionKey)>
+    {
+        // We want to use `PKESK::decrypt`.  For that, we need
+        // something that implements the `Decryptor` interface.  We
+        // could implement `Decryptor` for `KeyHandle`, but then that
+        // is part of our public API.  Instead, we do a bit of
+        // acrobatics here.
+        struct Decryptor<T>
+            where T: KeyHandle
+        {
+            slf: T,
+            pk: OnceCell<
+                    openpgp::packet::Key<
+                            openpgp::packet::key::PublicParts,
+                            openpgp::packet::key::UnspecifiedRole>>,
+        }
+
+        impl<T> openpgp::crypto::Decryptor for Decryptor<T>
+            where T: KeyHandle
+        {
+            fn public(&self)
+                -> &openpgp::packet::Key<
+                    openpgp::packet::key::PublicParts,
+                    openpgp::packet::key::UnspecifiedRole>
+            {
+                self.pk.get_or_init(|| self.slf.public_key())
+            }
+
+            fn decrypt(&mut self, ciphertext: &mpi::Ciphertext,
+                       plaintext_len: Option<usize>)
+                -> Result<SessionKey>
+            {
+                self.slf.decrypt(ciphertext, plaintext_len)
+            }
+        }
+        let mut decryptor = Decryptor {
+            slf: self,
+            pk: OnceCell::new(),
+        };
+
+        pkesk.decrypt(&mut decryptor, None)
+    }
 
     /// Decrypts a ciphertext.
     ///
