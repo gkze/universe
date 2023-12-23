@@ -408,6 +408,35 @@ impl backend::KeyHandle for Key {
         self.0.lock().unwrap().id.clone()
     }
 
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn locked(&self) -> bool {
+        let kh = self.0.lock().unwrap();
+        let unlocked = kh.unlocked.is_some()
+            || kh.variants.iter().any(|k| k.has_unencrypted_secret());
+        ! unlocked
+    }
+
+    fn decryption_capable(&self) -> bool {
+        let kh = self.0.lock().unwrap();
+        let key = &kh.variants[0];
+
+        // XXX: Also look up the certificate in the cert store and
+        // check the key flags.
+        key.pk_algo().for_encryption()
+    }
+
+    fn signing_capable(&self) -> bool {
+        let kh = self.0.lock().unwrap();
+        let key = &kh.variants[0];
+
+        // XXX: Also look up the certificate in the cert store and
+        // check the key flags.
+        key.pk_algo().for_signing()
+    }
+
     fn unlock(&mut self, password: &Password) -> Result<()> {
         log::trace!("KeyHandle::unlock");
 

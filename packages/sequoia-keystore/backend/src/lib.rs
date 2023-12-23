@@ -348,6 +348,18 @@ pub trait KeyHandle {
     /// identifier.
     fn id(&self) -> String;
 
+    /// Returns whether the key is available.
+    fn available(&self) -> bool;
+
+    /// Returns whether the key is locked.
+    fn locked(&self) -> bool;
+
+    /// Returns whether the key is decryption capable.
+    fn decryption_capable(&self) -> bool;
+
+    /// Returns whether the key is signing capable.
+    fn signing_capable(&self) -> bool;
+
     /// Unlocks a key.
     ///
     /// A key is typically unlocked by providing a password or pin.

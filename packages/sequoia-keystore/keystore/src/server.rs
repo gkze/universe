@@ -436,4 +436,80 @@ impl keystore::key::Server for KeyServer {
 
         return Err(Error::EOF.into());
     });
+
+    srpc!(fn available(&mut self,
+                    _params: keystore::key::AvailableParams,
+                    mut _results: keystore::key::AvailableResults)
+             -> Result<bool>
+    {
+        let server = Servers::get(&self.home)?;
+        let mut server = server.lock().unwrap();
+
+        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
+            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
+                if let Some(key) = device.list().find(|k| k.id() == self.key) {
+                    return Ok(key.available());
+                }
+            }
+        }
+
+        return Err(Error::EOF.into());
+    });
+
+    srpc!(fn locked(&mut self,
+                    _params: keystore::key::LockedParams,
+                    mut _results: keystore::key::LockedResults)
+             -> Result<bool>
+    {
+        let server = Servers::get(&self.home)?;
+        let mut server = server.lock().unwrap();
+
+        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
+            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
+                if let Some(key) = device.list().find(|k| k.id() == self.key) {
+                    return Ok(key.locked());
+                }
+            }
+        }
+
+        return Err(Error::EOF.into());
+    });
+
+    srpc!(fn decryption_capable(&mut self,
+                                _params: keystore::key::DecryptionCapableParams,
+                                mut _results: keystore::key::DecryptionCapableResults)
+             -> Result<bool>
+    {
+        let server = Servers::get(&self.home)?;
+        let mut server = server.lock().unwrap();
+
+        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
+            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
+                if let Some(key) = device.list().find(|k| k.id() == self.key) {
+                    return Ok(key.decryption_capable());
+                }
+            }
+        }
+
+        return Err(Error::EOF.into());
+    });
+
+    srpc!(fn signing_capable(&mut self,
+                                _params: keystore::key::SigningCapableParams,
+                                mut _results: keystore::key::SigningCapableResults)
+             -> Result<bool>
+    {
+        let server = Servers::get(&self.home)?;
+        let mut server = server.lock().unwrap();
+
+        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
+            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
+                if let Some(key) = device.list().find(|k| k.id() == self.key) {
+                    return Ok(key.signing_capable());
+                }
+            }
+        }
+
+        return Err(Error::EOF.into());
+    });
 }

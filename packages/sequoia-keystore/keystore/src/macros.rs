@@ -196,6 +196,23 @@ macro_rules! srpc {
             $body);
     };
 
+    // We can't directly set a bool.
+    ($(#[$outer:meta])*
+     fn $f:ident(&mut $self:ident, $params:ident: $pty:ty,
+                 mut $results:ident: $rty:ty)
+        -> Result<bool>
+        $body:block) =>
+    {
+        srpc!(
+            $(#[$outer])*
+            fn $f(&mut $self, $params: $pty, mut $results: $rty)
+              -> Result<bool>;
+              |b: bool| {
+                  Ok($results.get().get_result()?.set_ok(b))
+              };
+            $body);
+    };
+
     // For functions that return a type that can be set directly.
     ($(#[$outer:meta])*
      fn $f:ident(&mut $self:ident, $params:ident: $pty:ty,

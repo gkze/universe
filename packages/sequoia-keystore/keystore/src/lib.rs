@@ -642,6 +642,95 @@ impl Key {
                 Which::Ok(Err(e)) => Err(anyhow::Error::from(e)),
             }
         });
+
+    crpc!(
+        fn [keystore::key]available/4(&mut self) -> Result<bool>
+        // Marshal.
+        |_root: keystore::key::available_params::Builder| -> Result<()> {
+            Ok(())
+        };
+        // Extract.
+        |relay, captable, response: keystore::key::available_results::Reader| {
+            use keystore::bool_result::Which;
+            match response.get_result()?.which()? {
+                // The RPC's result:
+                Which::Ok(b) => {
+                    Ok(b)
+                },
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
+
+                // Protocol violations:
+                // Protocol error:
+                Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
+            }
+        });
+
+    crpc!(
+        fn [keystore::key]locked/5(&mut self) -> Result<bool>
+        // Marshal.
+        |_root: keystore::key::locked_params::Builder| -> Result<()> {
+            Ok(())
+        };
+        // Extract.
+        |relay, captable, response: keystore::key::locked_results::Reader| {
+            use keystore::bool_result::Which;
+            match response.get_result()?.which()? {
+                // The RPC's result:
+                Which::Ok(b) => {
+                    Ok(b)
+                },
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
+
+                // Protocol violations:
+                // Protocol error:
+                Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
+            }
+        });
+
+    crpc!(
+        fn [keystore::key]decryption_capable/6(&mut self) -> Result<bool>
+        // Marshal.
+        |_root: keystore::key::decryption_capable_params::Builder| -> Result<()> {
+            Ok(())
+        };
+        // Extract.
+        |relay, captable, response: keystore::key::decryption_capable_results::Reader| {
+            use keystore::bool_result::Which;
+            match response.get_result()?.which()? {
+                // The RPC's result:
+                Which::Ok(b) => {
+                    Ok(b)
+                },
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
+
+                // Protocol violations:
+                // Protocol error:
+                Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
+            }
+        });
+
+    crpc!(
+        /// Whether the key can be used for signing.
+        fn [keystore::key]signing_capable/7(&mut self) -> Result<bool>
+        // Marshal.
+        |_root: keystore::key::signing_capable_params::Builder| -> Result<()> {
+            Ok(())
+        };
+        // Extract.
+        |relay, captable, response: keystore::key::signing_capable_results::Reader| {
+            use keystore::bool_result::Which;
+            match response.get_result()?.which()? {
+                // The RPC's result:
+                Which::Ok(b) => {
+                    Ok(b)
+                },
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
+
+                // Protocol violations:
+                // Protocol error:
+                Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
+            }
+        });
 }
 
 use openpgp::crypto::Decryptor;

@@ -75,6 +75,20 @@ interface Keystore {
     #
     # If the key can be unlocked, the key remains unlocked until
     # the cache flushes unlocked key.
+
+    available @4 () -> (result: BoolResult);
+    # Whether the key is available.
+    #
+    # If false, this usually means the device needs to be connected.
+
+    locked @5 () -> (result: BoolResult);
+    # Whether the key is locked.
+
+    decryptionCapable @6 () -> (result: BoolResult);
+    # Whether the key can be used for decryption.
+
+    signingCapable @7 () -> (result: BoolResult);
+    # Whether the key can be used for signing.
   }
 
   struct SignedData {
@@ -110,6 +124,20 @@ interface Keystore {
     #   https://www.mail-archive.com/capnproto@googlegroups.com/msg01286.html
     union {
       ok @0 :Void;
+      err @1 :Error;
+    }
+  }
+
+  struct BoolResult {
+    # Generic types can only be pointers.  So to return Result<Bool>, we
+    # need a different type.  See:
+    #
+    #   'Kenton Varda' via Cap'n Proto Thu, 30 Apr 2020 15:19:13 -0700
+    #   Subject: Re: [capnproto] Why "Sorry, only pointer types can be used as generic parameters."?
+    #
+    #   https://www.mail-archive.com/capnproto@googlegroups.com/msg01286.html
+    union {
+      ok @0 :Bool;
       err @1 :Error;
     }
   }
