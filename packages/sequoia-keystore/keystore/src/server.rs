@@ -427,13 +427,18 @@ impl keystore::key::Server for KeyServer {
         let ciphertext = params.get()?.get_ciphertext()?;
         let ciphertext = Ciphertext::parse(algo, ciphertext)?;
 
+        let plaintext_len = match params.get()?.get_plaintext_len() {
+            0 => None,
+            n => Some(n as usize),
+        };
+
         let server = Servers::get(&self.home)?;
         let mut server = server.lock().unwrap();
 
         if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
             if let Some(device) = backend.list().find(|d| d.id() == self.device) {
                 if let Some(mut key) = device.list().find(|k| k.id() == self.key) {
-                    match key.decrypt(&ciphertext, None) {
+                    match key.decrypt(&ciphertext, plaintext_len) {
                         Ok(sk) => {
                             let ok = results.initn_ok(sk.len() as u32);
                             ok.copy_from_slice(&sk);
