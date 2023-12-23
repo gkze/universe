@@ -112,6 +112,14 @@ pub mod password {
 
     // The encryption subkeys.
     lazy_static! {
+        pub static ref alice_pri: Fingerprint
+            = "B9D905221577435EC69E6C10F9DF67187D2BF8B2".parse().unwrap();
+        pub static ref alice: Fingerprint
+            = "9B980721629F4A98332438635AE7278072A2D0D2".parse().unwrap();
+        pub static ref bob_pri: Fingerprint
+            = "7E0622ECF641D2FFE9A47C854A04BA480CE3E102".parse().unwrap();
+        pub static ref bob: Fingerprint
+            = "568078BB9A65285B8A7B4498E3B63B9AE4D10DD5".parse().unwrap();
         pub static ref frank_pri: Fingerprint
             = "D7347AEF97CCAF209FCC4DBBFEB42E3C9D46ED92".parse().unwrap();
         pub static ref frank: Fingerprint
@@ -119,9 +127,16 @@ pub mod password {
 
         // The string is the password needed to decrypt the message.
         //
+        // - Alice: unencrypted.
+        // - Bob: two variants: unencrypted and encrypted.
         // - Frank: encrypted.
-        pub static ref MSGS: [(EncryptedMessage, Option<&'static str>); 1] = [
+        pub static ref MSGS: [(EncryptedMessage, Option<&'static str>); 6] = [
+            (em!("password", "for-alice-bob", alice, bob), None),
+            (em!("password", "for-bob-alice", bob, alice), None),
+            (em!("password", "for-bob", bob), None),
             (em!("password", "for-frank", frank), Some("foo")),
+            (em!("password", "for-frank-bob", frank, bob), None),
+            (em!("password", "for-frank-bob", frank, bob), None),
         ];
     }
 

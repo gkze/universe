@@ -731,7 +731,47 @@ impl Key {
                 Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
             }
         });
+
 }
+
+#[derive(Clone)]
+pub struct InaccessibleDecryptionKey {
+    key: Key,
+    pkesk: PKESK,
+}
+
+impl std::fmt::Debug for InaccessibleDecryptionKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "InaccessibleDecryptionKey {{ {} }}",
+               self.key.fingerprint())
+    }
+}
+
+impl InaccessibleDecryptionKey {
+    /// Returns the key handle.
+    pub fn key(&self) -> &Key {
+        &self.key
+    }
+
+    /// Returns the key handle.
+    pub fn key_mut(&mut self) -> &mut Key {
+        &mut self.key
+    }
+
+    /// Returns the key handle.
+    pub fn into_key(self) -> Key {
+        self.key
+    }
+
+    /// Returns the PKESK that could not be decrypted.
+    ///
+    /// Normally, you'd follow up the failed generic decryption by
+    /// retrying with the unlocked key, and the relevant PKESK.
+    pub fn pkesk(&self) -> &PKESK {
+        &self.pkesk
+    }
+}
+
 
 use openpgp::crypto::Decryptor;
 use openpgp::crypto::Signer;
@@ -815,7 +855,10 @@ mod tests {
     use anyhow::Context as _;
 
     use openpgp::Cert;
+    use openpgp::PacketPile;
+    use openpgp::packet::PKESK;
     use openpgp::packet::Packet;
+    use openpgp::packet::SEIP;
     use openpgp::packet::signature::SignatureBuilder;
     use openpgp::parse::PacketParserBuilder;
     use openpgp::parse::PacketParserResult;
@@ -1468,6 +1511,104 @@ mod tests {
 
         if bad > 0 {
             panic!("{} tests failed", bad);
+        }
+
+        Ok(())
+    }
+
+    // Test Key::decrypt_pkesk using the password keystore.
+    #[test]
+    fn password_key_decrypt_pkesk2() -> Result<()> {
+        let home = PathBuf::from(
+            concat!(env!("OUT_DIR"), "/tests/password_key_decrypt_pkesk2"));
+        eprintln!("Using {:?}", home);
+
+        // Copy over the data.  If this fails, it's probably just
+        // because the directory does not exist from a previous run.
+        // That's okay.  (And, if it is something else, then something
+        // later will probably blow up.)
+        let _ = std::fs::remove_dir_all(&home);
+
+        let source = testdata::password::dir().join("keystore");
+        dircpy::copy_dir(&source, home.join("keystore"))
+            .with_context(|| format!("Copying {:?} to {:?}",
+                                     source, home.join("keystore")))?;
+
+        // Start and connect to the keystore.
+        let c = Context::configure()
+            .ephemeral()
+            .home(home)
+            .build()?;
+        let mut ks = Keystore::connect(&c)?;
+
+        for (msg, password) in testdata::password::MSGS.iter() {
+            eprintln!("{}", msg.filename);
+
+            let pp = PacketPile::from_bytes(testdata::file(msg.filename))
+                .expect("valid OpenPGP message");
+
+            pp.children().enumerate().for_each(|(i, p)| {
+                eprintln!("  {}: {}", i, p.tag());
+            });
+
+            let pkesks: Vec<PKESK> = pp.children()
+                .filter_map(|p| {
+                    match p {
+                        Packet::PKESK(p) => Some(p.clone()),
+                        _ => None,
+                    }
+                })
+                .collect();
+            assert!(pkesks.len() > 0);
+
+            let seip: Vec<&SEIP> = pp.children()
+                .filter_map(|p| {
+                    match p {
+                        Packet::SEIP(p) => Some(p),
+                        _ => None,
+                    }
+                })
+                .collect();
+            assert!(seip.len() == 1);
+
+            match (ks.decrypt(&pkesks), password) {
+                (Ok(_), None) => {
+                    // Decrypted and no password is required.  Success.
+                }
+                (Ok(_), Some(_password)) => {
+                    panic!("Decrypted, but a password should be required.");
+                }
+                (Err(err), None) => {
+                    panic!("Failed to decrypt, but a password isn't required: {}.",
+                           err);
+                }
+                (Err(mut err), Some(password)) => {
+                    let keys = if let Some(Error::InaccessibleDecryptionKey(keys))
+                        = err.downcast_mut()
+                    {
+                        keys
+                    } else {
+                        panic!("Unexpected error decrypting message: {}",
+                               err);
+                    };
+
+                    // There's only one.
+                    assert_eq!(keys.len(), 1);
+                    let key = &mut keys[0];
+                    let pkesk = key.pkesk().clone();
+
+                    // Try to decryt it; it should still be locked.
+                    let r = key.key_mut().decrypt_pkesk(&pkesk);
+                    assert!(r.is_err());
+
+                    // Unlock it and try again.
+                    key.key_mut().unlock(Password::from(*password))
+                        .expect("correct password");
+
+                    let r = key.key_mut().decrypt_pkesk(&pkesk);
+                    assert!(r.is_ok());
+                }
+            }
         }
 
         Ok(())

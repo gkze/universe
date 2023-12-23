@@ -8,6 +8,16 @@ interface Keystore {
   # convenient key from the user's perspective.  In particular, it
   # tries to use an unlocked key before trying a locked key.
 
+  struct InaccessibleDecryptionKey {
+    # Returned by Keystore::decrypt.
+
+    keyDescriptor @0: KeyDescriptor;
+    # The inaccessible key.
+
+    pkesk @1: Data;
+    # The serialized PKESK that triggered this error.
+  }
+
   struct DecryptedPkesk {
     index @0: UInt32;
     # The index of the PKESK that was decrypted.
@@ -106,7 +116,14 @@ interface Keystore {
       unspecified @0 :Void;
       protocol @1: Void;
       eof @2: Void;
-#     notFound @3;
+
+      inaccessibleDecryptionKey @3: List(InaccessibleDecryptionKey);
+      # Returned by `KeyStore::decrypt`.
+      #
+      # The operation failed, because no keys that could be used to
+      # complete the operation are accessible.  This could be because
+      # they are locked, or a device that contains a key is
+      # registered, but not connected.
     }
   }
 

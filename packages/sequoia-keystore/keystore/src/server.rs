@@ -9,18 +9,21 @@ use capnp_rpc::rpc_twoparty_capnp::Side;
 use capnp_rpc::{RpcSystem, twoparty};
 
 use sequoia_openpgp as openpgp;
-use openpgp::Fingerprint;
 use openpgp::crypto::mpi::Ciphertext;
+use openpgp::packet::Key;
+use openpgp::packet::PKESK;
+use openpgp::packet::key;
+use openpgp::parse::Parse;
 use openpgp::types::HashAlgorithm;
 use openpgp::types::PublicKeyAlgorithm;
-use openpgp::packet::PKESK;
-use sequoia_openpgp::parse::Parse;
 
 use sequoia_ipc as ipc;
 
 use crate::keystore_protocol_capnp::keystore;
-use crate::Result;
+
 use crate::Error;
+use crate::Result;
+use crate::error::ServerError;
 
 mod backend;
 use backend::Servers;
@@ -68,6 +71,7 @@ impl ipc::Handler for Keystore {
     }
 }
 
+#[derive(Clone, Debug)]
 struct KeystoreServer {
     home: Arc<PathBuf>,
 }
@@ -117,15 +121,23 @@ impl keystore::Server for KeystoreServer {
             })
             .collect::<Result<Vec<(usize, PKESK)>>>()?;
 
+        log::trace!("KeystoreServer::decrypt({})",
+                    pkesks.iter()
+                    .map(|(_i, pkesk)| {
+                        pkesk.recipient().to_string()
+                    })
+                    .collect::<Vec<String>>()
+                    .join(", "));
+
         let (wildcard, known): (Vec<&(usize, PKESK)>, Vec<&(usize, PKESK)>)
             = pkesks
             .iter()
             .partition(|(_i, pkesk)| pkesk.recipient().is_wildcard());
 
-        let _unavailable: Vec<Fingerprint> = Vec::new();
         // Keys that are inaccessible, but that could become available
         // with a little help from the user (e.g., unlock a password,
         // insert a device, etc.)
+        let mut inaccessible: Vec<InaccessibleDecryptionKey> = Vec::new();
 
         let server = Servers::get(&self.home)?;
         let mut server = server.lock().unwrap();
@@ -134,12 +146,37 @@ impl keystore::Server for KeystoreServer {
             for backend in server.backends.iter_mut() {
                 for device in backend.list() {
                     for mut key in device.list() {
-                        // if key.locked() {
-                        //     unavailable.push(key.fingerprint());
-                        //     continue;
-                        // }
-
                         for (i, pkesk) in known.iter() {
+                            let keyid = key.keyid();
+                            if pkesk.recipient() != &keyid {
+                                log::trace!("PKESK for {}, key: {}, skipping",
+                                            pkesk.recipient(), keyid);
+                                continue;
+                            }
+
+                            let mut abort = false;
+                            if key.locked() {
+                                log::trace!("{} is locked", keyid);
+                                abort = true;
+                            }
+                            if ! key.available() {
+                                log::trace!("{} is unavailable", key.fingerprint());
+                                abort = true;
+                            }
+                            if abort {
+                                inaccessible.push(InaccessibleDecryptionKey {
+                                    key: KeyDescriptor {
+                                        server: KeyServer::new(
+                                            Arc::clone(&self.home),
+                                            backend.id(),
+                                            device.id(), key.id()),
+                                        key: key.public_key().clone(),
+                                    },
+                                    pkesk: pkesk.clone(),
+                                });
+                                continue;
+                            }
+
                             if let Some((sym_algo, sk)) = key.decrypt_pkesk(pkesk) {
                                 let mut ok = results.init_ok();
 
@@ -150,6 +187,10 @@ impl keystore::Server for KeystoreServer {
                                 ok.set_session_key(&sk);
 
                                 return Ok(());
+                            } else {
+                                log::trace!("PKESK for {} matches key {}, \
+                                             but failed to decrypt it!",
+                                            pkesk.recipient(), keyid);
                             }
                         }
                     }
@@ -161,7 +202,16 @@ impl keystore::Server for KeystoreServer {
             unimplemented!();
         }
 
+        if ! inaccessible.is_empty() {
+            log::debug!("Failed to decrypt, but have {} candidate keys \
+                         that are inaccessible",
+                        inaccessible.len());
+            Err(ServerError::InaccessibleDecryptionKey(inaccessible).into())
+        } else {
+            // XXX: The right error is: no known secret key can decrypt
+            // it.
             Err(Error::EOF.into())
+        }
     });
 }
 
@@ -189,6 +239,7 @@ impl keystore::Server for KeystoreServer {
 //    });
 //}
 
+#[derive(Clone, Debug)]
 struct BackendServer {
     home: Arc<PathBuf>,
     id: String,
@@ -241,6 +292,7 @@ impl keystore::backend::Server for BackendServer {
     });
 }
 
+#[derive(Clone, Debug)]
 struct DeviceServer {
     home: Arc<PathBuf>,
     backend: String,
@@ -308,6 +360,7 @@ impl keystore::device::Server for DeviceServer {
     });
 }
 
+#[derive(Clone, Debug)]
 struct KeyServer {
     home: Arc<PathBuf>,
     backend: String,
@@ -512,4 +565,67 @@ impl keystore::key::Server for KeyServer {
 
         return Err(Error::EOF.into());
     });
+}
+
+// Basically, a wrapper around a KeyHandle that we want to return
+// later.  This isn't just a wrapper around a `dyn
+// sequoia_keystore_backend::KeyHandle` due to lifetimes.
+#[derive(Clone)]
+pub(crate) struct KeyDescriptor {
+    server: KeyServer,
+    key: Key<key::PublicParts, key::UnspecifiedRole>,
+}
+
+impl std::fmt::Debug for KeyDescriptor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "server::KeyDescriptor {{ {} }}",
+               self.key.fingerprint())
+    }
+}
+
+impl KeyDescriptor {
+    /// Returns a capability.
+    pub fn cap(&self) -> keystore::key::Client {
+        capnp_rpc::new_client(self.server.clone())
+    }
+
+    /// Returns the key handle.
+    pub fn public_key(&self) -> &Key<key::PublicParts, key::UnspecifiedRole> {
+        &self.key
+    }
+
+    pub fn serialize(&self, mut builder: keystore::key_descriptor::Builder) {
+        use openpgp::serialize::MarshalInto;
+
+        builder.set_handle(self.cap());
+
+        let bytes = self.public_key().to_vec()
+            .expect("serializing to a vec is infallible");
+        builder.set_public_key(&bytes[..]);
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct InaccessibleDecryptionKey {
+    key: KeyDescriptor,
+    pkesk: PKESK,
+}
+
+impl std::fmt::Debug for InaccessibleDecryptionKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "server::InaccessibleDecryptionKey {{ {} }}",
+               self.key.key.fingerprint())
+    }
+}
+
+impl InaccessibleDecryptionKey {
+    pub fn serialize(&self, mut builder: keystore::inaccessible_decryption_key::Builder) {
+        use openpgp::serialize::MarshalInto;
+
+        self.key.serialize(builder.reborrow().init_key_descriptor());
+
+        let bytes = self.pkesk.to_vec()
+            .expect("serializing to a vec is infallible");
+        builder.set_pkesk(&bytes[..]);
+    }
 }

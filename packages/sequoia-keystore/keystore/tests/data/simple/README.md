@@ -3,15 +3,16 @@ all unlocked.  Bob's certificate is expired (which shouldn't matter
 for the purpose of decrypting).  Alice's and Bob's keys use ECC
 whereas Carol's key uses RSA.
 
-Some messages are also encrypted for a different key, dave.  (It is
-stored next to this file.)  One message is encrypt just to dave.  Some
-of the messages also include dave as a recipient.
+Some messages are also encrypted for a different key, Dave.  (It is
+stored next to this file, but not imported into the `keystore`
+directory.)  One message is encrypt just to dave.  Some of the
+messages also include dave as a recipient.
 
 Files are named after the recipients (in the order of the PKESKs),
 e.g., `for-dave-alice.pgp`.  The content is the filename without the
 extension plus a newline.
 
-```
+```text
 $ sq inspect alice.pgp
     Fingerprint: AE81192975C08CA56C257BD3A29F4223DDD881B2
 Public-key algo: EdDSA
