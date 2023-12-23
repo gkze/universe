@@ -432,7 +432,7 @@ pub trait KeyHandle {
                        plaintext_len: Option<usize>)
                 -> Result<SessionKey>
             {
-                self.slf.decrypt(ciphertext, plaintext_len)
+                self.slf.decrypt_ciphertext(ciphertext, plaintext_len)
             }
         }
         let mut decryptor = Decryptor {
@@ -445,10 +445,13 @@ pub trait KeyHandle {
 
     /// Decrypts a ciphertext.
     ///
+    /// This method has the same semantics as
+    /// [`sequoia_openpgp::crypto::Decryptor::decrypt`].
+    ///
     /// Returns the session key.
-    fn decrypt(&mut self,
-               ciphertext: &mpi::Ciphertext,
-               plaintext_len: Option<usize>)
+    fn decrypt_ciphertext(&mut self,
+                          ciphertext: &mpi::Ciphertext,
+                          plaintext_len: Option<usize>)
         -> Result<SessionKey>;
 
     /// Signs a message.

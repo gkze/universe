@@ -438,7 +438,7 @@ impl keystore::key::Server for KeyServer {
         if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
             if let Some(device) = backend.list().find(|d| d.id() == self.device) {
                 if let Some(mut key) = device.list().find(|k| k.id() == self.key) {
-                    match key.decrypt(&ciphertext, plaintext_len) {
+                    match key.decrypt_ciphertext(&ciphertext, plaintext_len) {
                         Ok(sk) => {
                             let ok = results.initn_ok(sk.len() as u32);
                             ok.copy_from_slice(&sk);

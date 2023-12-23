@@ -486,12 +486,12 @@ impl backend::KeyHandle for Key {
         k.take_secret().0
     }
 
-    fn decrypt(&mut self,
-               ciphertext: &mpi::Ciphertext,
-               plaintext_len: Option<usize>)
-               -> Result<SessionKey>
+    fn decrypt_ciphertext(&mut self,
+                          ciphertext: &mpi::Ciphertext,
+                          plaintext_len: Option<usize>)
+        -> Result<SessionKey>
     {
-        log::trace!("KeyHandle::decrypt");
+        log::trace!("KeyHandle::decrypt_ciphertext");
 
         let kh = self.0.lock().unwrap();
 
