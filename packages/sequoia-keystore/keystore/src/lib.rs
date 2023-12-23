@@ -591,21 +591,6 @@ impl Key {
             }
         });
 
-    /// Decrypts a PKESK.
-    ///
-    /// This function is just a thin wrapper around
-    /// [`Key::decrypt_ciphertext`].
-    ///
-    /// When decrypting a message you normally don't want to manually
-    /// try to decrypt each PKESK using this function, but use
-    /// [`Keystore::decrypt`], which first tries to use keys that
-    /// don't require user interaction.
-    ///
-    /// [`Decryptor::decrypt`]: https://docs.sequoia-pgp.org/sequoia_openpgp/crypto/trait.Decryptor.html#tymethod.decrypt
-    pub fn decrypt_pkesk(&mut self, pkesk: &PKESK) -> Result<SessionKey> {
-        self.decrypt_ciphertext(pkesk.esk(), None)
-    }
-
     crpc!(
         /// Signs a message.
         ///
@@ -1219,25 +1204,25 @@ mod tests {
                         continue;
                     };
 
-                    let decrypted = kh.decrypt_pkesk(&pkesk).is_ok();
+                    let decrypted = pkesk.decrypt(&mut kh, None);
 
                     match (decrypted, should_decrypt) {
-                        (true, true) => {
+                        (Some(_), true) => {
                             eprintln!("PKESK ({}) decrypted as expected.",
                                       recip);
                         }
-                        (true, false) => {
+                        (Some(_), false) => {
                             eprintln!("PKESK ({}) unexpectedly decrypted!",
                                       recip);
                             bad += 1;
                         }
-                        (false, true) => {
+                        (None, true) => {
                             eprintln!("Failed to decrypt PKESK ({}), \
                                        but should have!",
                                       recip);
                             bad += 1;
                         }
-                        (false, false) => {
+                        (None, false) => {
                             eprintln!("Failed to decrypt PKESK ({}), \
                                        and shouldn't have.",
                                       recip);
@@ -1246,12 +1231,12 @@ mod tests {
 
                     // Make sure we can't decrypt using alice's or
                     // carol's primary keys.
-                    if alice_pri.decrypt_pkesk(&pkesk).is_ok() {
+                    if pkesk.decrypt(&mut alice_pri, None).is_some() {
                         eprintln!("Unexpected decrypted message using \
                                    alice's primary key");
                         bad += 1;
                     }
-                    if carol_pri.decrypt_pkesk(&pkesk).is_ok() {
+                    if pkesk.decrypt(&mut carol_pri, None).is_some() {
                         eprintln!("Unexpected decrypted message using \
                                    carol's primary key");
                         bad += 1;
@@ -1464,42 +1449,42 @@ mod tests {
                         continue;
                     };
 
-                    let decrypted = kh.decrypt_pkesk(&pkesk);
+                    let decrypted = pkesk.decrypt(&mut kh, None);
 
                     match (decrypted, should_decrypt) {
-                        (Ok(_), true) => {
+                        (Some(_), true) => {
                             eprintln!("PKESK ({}) decrypted as expected.",
                                       recip);
                         }
-                        (Ok(_), false) => {
+                        (Some(_), false) => {
                             eprintln!("PKESK ({}) unexpectedly decrypted!",
                                       recip);
                             bad += 1;
                         }
-                        (Err(err), true) => {
+                        (None, true) => {
                             if let Some(pw) = pw {
                                 if let Err(err) = kh.unlock(Password::from(*pw)) {
                                     eprintln!("Failed to unlock key: {}", err);
                                     bad += 1;
                                 } else {
-                                    if let Err(err) = kh.decrypt_pkesk(&pkesk) {
+                                    if pkesk.decrypt(&mut kh, None).is_none() {
                                         eprintln!("Failed to decrypt PKESK ({}) \
-                                                   after unlocking it: {}",
-                                                  recip, err);
+                                                   after unlocking it",
+                                                  recip);
                                         bad += 1;
                                     }
                                 }
                             } else {
                                 eprintln!("Failed to decrypt PKESK ({}), \
-                                           but should have: {}!",
-                                          recip, err);
+                                           but should have!",
+                                          recip);
                                 bad += 1;
                             }
                         }
-                        (Err(err), false) => {
+                        (None, false) => {
                             eprintln!("Failed to decrypt PKESK ({}), \
-                                       and shouldn't have: {}.",
-                                      recip, err);
+                                       and shouldn't have.",
+                                      recip);
                         }
                     }
                 }
@@ -1598,15 +1583,15 @@ mod tests {
                     let pkesk = key.pkesk().clone();
 
                     // Try to decryt it; it should still be locked.
-                    let r = key.key_mut().decrypt_pkesk(&pkesk);
-                    assert!(r.is_err());
+                    let r = pkesk.decrypt(key.key_mut(), None);
+                    assert!(r.is_none());
 
                     // Unlock it and try again.
                     key.key_mut().unlock(Password::from(*password))
                         .expect("correct password");
 
-                    let r = key.key_mut().decrypt_pkesk(&pkesk);
-                    assert!(r.is_ok());
+                    let r = pkesk.decrypt(key.key_mut(), None);
+                    assert!(r.is_some());
                 }
             }
         }
