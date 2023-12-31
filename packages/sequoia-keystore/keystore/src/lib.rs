@@ -263,14 +263,11 @@ impl Backend {
             }
         });
 
-//    crpc!(fn [keystore::backend]scan/1(&mut self) -> Result<()>
-//          });
-
     crpc!(
         /// Lists all devices.
         ///
         /// Lists the devices managed by a backend.
-        fn [keystore::backend] list/2(&mut self)
+        fn [keystore::backend] list/1(&mut self)
             -> Result<Vec<Cap>>
             -> Result<Vec<Device>>
         // Marshal.
@@ -314,6 +311,9 @@ impl Backend {
                 .collect();
             Ok(devices)
         });
+
+//    crpc!(fn [keystore::backend]scan/2(&mut self) -> Result<()>
+//          });
 
 //    crpc!(fn register(&mut self, description: &str) -> Result<Device>
 //          |slf: &mut Self, device| {
@@ -418,40 +418,40 @@ impl Device {
             Ok(keys)
         });
 
-    /// Forget a device.
-    ///
-    /// Unregister the device from the backend.  This should not
-    /// destroy any secret key material stored on the device.
-    pub fn unregister(&mut self) -> Result<()> {
-        todo!()
-    }
+    // /// Forget a device.
+    // ///
+    // /// Unregister the device from the backend.  This should not
+    // /// destroy any secret key material stored on the device.
+    // pub fn unregister(&mut self) -> Result<()> {
+    //     todo!()
+    // }
 
-    /// Unlock a device.
-    ///
-    /// Connects to and unlocks a device.
-    ///
-    /// Some devices need to be initialized.  For instance, to access a
-    /// remote key, it may be necessary to create an ssh tunnel.  Some
-    /// devices need to be unlocked before the keys can be enumerated.
-    /// For instance, if soft keys are stored in a database and the
-    /// database is encrypted, it may be necessary to supply a password to
-    /// decrypt the database.  In this case, the parameter might be
-    /// "password='1234'".
-    pub fn unlock(&mut self, _password: &[u8]) -> Result<()> {
-        todo!();
-    }
+    // /// Unlock a device.
+    // ///
+    // /// Connects to and unlocks a device.
+    // ///
+    // /// Some devices need to be initialized.  For instance, to access a
+    // /// remote key, it may be necessary to create an ssh tunnel.  Some
+    // /// devices need to be unlocked before the keys can be enumerated.
+    // /// For instance, if soft keys are stored in a database and the
+    // /// database is encrypted, it may be necessary to supply a password to
+    // /// decrypt the database.  In this case, the parameter might be
+    // /// "password='1234'".
+    // pub fn unlock(&mut self, _password: &[u8]) -> Result<()> {
+    //     todo!();
+    // }
 
-    /// Lock a device.
-    ///
-    /// Locks the device if it has been previously unlock.  If the device
-    /// is locked or can't be locked, this is a noop.  If the device needs
-    /// to be deinitialized, it MAY be deinitialized lazily if doing so
-    /// cannot result in a user-visible error.  For instance, if the
-    /// device uses an ssh tunnel, the ssh tunnel be closed later.  A
-    /// smartcard, however, should be released immediately.
-    pub fn lock(&mut self) -> Result<()> {
-        todo!()
-    }
+    // /// Lock a device.
+    // ///
+    // /// Locks the device if it has been previously unlock.  If the device
+    // /// is locked or can't be locked, this is a noop.  If the device needs
+    // /// to be deinitialized, it MAY be deinitialized lazily if doing so
+    // /// cannot result in a user-visible error.  For instance, if the
+    // /// device uses an ssh tunnel, the ssh tunnel be closed later.  A
+    // /// smartcard, however, should be released immediately.
+    // pub fn lock(&mut self) -> Result<()> {
+    //     todo!()
+    // }
 }
 
 #[derive(Clone)]
@@ -533,14 +533,14 @@ impl Key {
                 }
             });
 
-    /// Lock a key (optional)
-    ///
-    /// Relocks the key.  This usually causes the backend to forget the
-    /// key's password.  If the key can't be locked or is already locked,
-    /// this is a noop.
-    pub fn lock(&mut self) -> Result<()> {
-        todo!()
-    }
+    // /// Lock a key (optional)
+    // ///
+    // /// Relocks the key.  This usually causes the backend to forget the
+    // /// key's password.  If the key can't be locked or is already locked,
+    // /// this is a noop.
+    // pub fn lock(&mut self) -> Result<()> {
+    //     todo!()
+    // }
 
     crpc!(
         /// Decrypts a ciphertext.

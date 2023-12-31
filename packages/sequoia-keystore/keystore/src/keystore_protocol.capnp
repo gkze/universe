@@ -33,14 +33,14 @@ interface Keystore {
     id @0 () -> (result: Result(Text));
     # Returns the backend's identifier
 
-    scan @1 () -> (result: VoidResult);
-    # Search for devices.
-
-    list @2 () -> (result: Result(List(Device)));
+    list @1 () -> (result: Result(List(Device)));
     # List known devices.
 
-    register @3 (description: Text) -> (result: Result(Device));
-    # Register a device.
+#    scan @2 () -> (result: VoidResult);
+#    # Search for devices.
+#
+#    register @3 (description: Text) -> (result: Result(Device));
+#    # Register a device.
   }
 
   interface Device {
