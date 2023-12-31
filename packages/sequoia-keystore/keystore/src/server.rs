@@ -215,30 +215,6 @@ impl keystore::Server for KeystoreServer {
     });
 }
 
-//struct BackendIterServer {
-//}
-//
-//impl BackendIterServer {
-//    fn open() -> Self {
-//        let server = Self {
-//        };
-//
-//        server
-//    }
-//}
-//
-//impl keystore::backend_iter::Server for BackendIterServer {
-//    srpc!(fn next(params: keystore::backend_iter::NextParams,
-//                 mut results: keystore::backend_iter::NextResults)
-//             as (&mut self)
-//             -> Result<keystore::backend::Client>
-//    {
-//        eprintln!("BackendIter::next called!");
-//        // Ok(capnp_rpc::new_client(BackendServer::open()))
-//        Err(keystore::Error::Eof.into())
-//    });
-//}
-
 #[derive(Clone, Debug)]
 struct BackendServer {
     home: Arc<PathBuf>,
