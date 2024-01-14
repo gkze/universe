@@ -62,7 +62,7 @@ pub struct Keystore {
 }
 
 impl Keystore {
-    /// Connects to the key store.
+    /// Connects to the keystore.
     pub fn connect(c: &Context) -> Result<Self> {
         let descriptor = descriptor(&c);
 
@@ -176,8 +176,8 @@ impl Keystore {
     crpc!(
         /// Decrypt a PKESK.
         ///
-        /// The secret key store will try to decrypt the pkesks in an
-        /// arbitrary order.  When it succeeds in decrypting a pkesk, it
+        /// The secret key store will try to decrypt the PKESKs in an
+        /// arbitrary order.  When it succeeds in decrypting a PKESK, it
         /// stops and returns the session key.  By not enforcing an order,
         /// the secret key store is able to first try keys that are
         /// immediately available, and only try keys that need to be

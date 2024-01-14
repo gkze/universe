@@ -50,7 +50,7 @@
 /// module is trying to solve, executing it in the same thread as the
 /// relay gets around the problem that capnproto capabilities are not
 /// `Send` and `Sync`, and consequently a message that contains
-/// capabilities can't be sent to another thread.  An result of this
+/// capabilities can't be sent to another thread.  A result of this
 /// is that the closure must be `Send` and `Sync`, since it is
 /// executed by a different thread.  The closure is passed the relay's
 /// capability table (`CapTable`), and the root of the response
@@ -86,9 +86,9 @@ macro_rules! crpc {
     ($(#[$outer:meta])*
      fn [$mod:path] $f:ident/$method_id:literal(&mut $self:ident $(, $v:ident: $t:ty)*)
          -> Result<$irt:ty> -> Result<$rt:ty>
-     $marshal:expr;  // A close called as f(root) -> Result<()>
+     $marshal:expr;  // A closure called as f(root) -> Result<()>
      $extract1:expr; // A closure called as f(response) -> Result<$irt>
-     $extract2:expr  // A closure called as f($irt) -> Result<rt>
+     $extract2:expr  // A closure called as f($irt) -> Result<$rt>
     ) => {
         $(#[$outer])*
         pub fn $f(&mut $self $(, $v: $t)*) -> Result<$rt> {

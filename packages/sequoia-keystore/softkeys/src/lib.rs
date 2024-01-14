@@ -98,7 +98,7 @@ struct KeyInternal {
     #[allow(dead_code)]
     backend: Weak<Mutex<BackendInternal>>,
 
-    // The key's id (this is just the certificate's fingerprint).
+    // The key's id (this is just the key's fingerprint).
     id: String,
 
     // The Key data structure.
@@ -151,11 +151,11 @@ impl Backend {
 }
 
 impl BackendRef<'_> {
-    /// Ingest a certificate.
+    /// Ingests a certificate.
     ///
     /// This merges the secret key of a certificate into the backend.
     /// If the certificate does not contain any secret key material,
-    /// then as error is returned.
+    /// then an error is returned.
     pub fn ingest(&mut self, cert: Cert) -> Result<()> {
         log::trace!("BackendRef::ingest");
 

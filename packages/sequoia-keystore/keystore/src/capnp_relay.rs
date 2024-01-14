@@ -136,7 +136,7 @@ type CapnProtoRelayRequest = (
 /// A capnproto relay.
 ///
 /// We want capabilities to be Send + Sync, but capnproto capabilities
-/// aren't.  This relay makes that possible, but wrapping capabilities
+/// aren't.  This relay makes that possible by wrapping capabilities
 /// and forwarding messages to a dedicated thread that is responsible
 /// for dispatching RPCs.
 pub struct CapnProtoRelay {

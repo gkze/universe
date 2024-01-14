@@ -114,10 +114,10 @@ impl keystore::Server for KeystoreServer {
             .iter()
             .partition(|(_i, pkesk)| pkesk.recipient().is_wildcard());
 
-        // Keys that are not available, but that could become
-        // available with a little help from the user (e.g., unlock a
-        // password, insert a device, etc.)
         let _unavailable: Vec<Fingerprint> = Vec::new();
+        // Keys that are inaccessible, but that could become available
+        // with a little help from the user (e.g., unlock a password,
+        // insert a device, etc.)
 
         let mut server = SERVER.lock().unwrap();
 

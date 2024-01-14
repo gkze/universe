@@ -24,7 +24,7 @@ pub enum Error {
     #[error("Not found: {0}")]
     NotFound(String),
 
-    /// Operation not support.
+    /// Operation not supported.
     #[error("Operation not supported: {0}")]
     OperationNotSupported(String),
 
@@ -127,7 +127,7 @@ pub trait Backend: Send {
 
     /// Returns a handle for the specified key.
     ///
-    /// id is a string as returned by [`KeyHandle::id`].
+    /// `id` is a string as returned by [`KeyHandle::id`].
     ///
     /// If the key is not available or not registered, then this
     /// should return [`Error::NotFound`].
@@ -146,7 +146,7 @@ pub trait Backend: Send {
 ///
 /// A device is available if the secret key material can be used.
 /// (This is independent of whether the secret key material is
-/// locked.)  A smart key, for instance, is available when it is
+/// locked.)  A smart card, for instance, is available when it is
 /// inserted, and it is not available when it is not inserted.
 /// Devices that are available are always returned by
 /// [`Backend::list`].
@@ -163,7 +163,7 @@ pub trait Backend: Send {
 /// smartcards don't normally contain the OpenPGP certificate
 /// corresponding to the secret keys, but they do contain the keys'
 /// OpenPGP fingerprints, and an OpenPGP card backend could fetch
-/// those without user intervention.
+/// the certificate's without user intervention.
 ///
 /// Devices that are available, but not configured should still be
 /// returned by [`Backend::list`].  However, because the keys may not
@@ -242,7 +242,7 @@ pub trait Backend: Send {
 /// Not Available, Not Configured, Not Registered: Unknown
 /// ```
 ///
-/// A device is only ever instantiated if it is available or register.
+/// A device is only ever instantiated if it is available or registered.
 #[blanket::blanket(derive(Box, Mut))]
 pub trait DeviceHandle {
     /// Returns the device's id.
@@ -379,8 +379,8 @@ pub trait KeyHandle {
 
     /// Decrypts a PKESK.
     ///
-    /// Returns None on errors.  This prevents leaking information to
-    /// an attacker, which could lead to compromise of secret key
+    /// Returns `None` on errors.  This prevents leaking information
+    /// to an attacker, which could lead to compromise of secret key
     /// material with certain algorithms (RSA).
     ///
     /// This also returns `None` if the device is unavailable.  This
