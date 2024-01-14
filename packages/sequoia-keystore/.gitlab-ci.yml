@@ -145,7 +145,7 @@ clippy:
     - cargo clippy --version
     - *before_script_end
   script:
-    - cargo clippy
+    - cargo clippy --no-default-features --features sequoia-openpgp/crypto-nettle
   variables:
     CARGO_TARGET_DIR: /target
     CARGO_HOME: /cargo

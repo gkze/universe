@@ -44,31 +44,14 @@ tracing = {version = "0.1", default-features = false}
 tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}
 dircpy = "0.3"
 
-[features]
-default = [
-    "crypto-nettle",
-]
-crypto-nettle = [
-    "sequoia-openpgp/crypto-nettle",
-    "sequoia-openpgp/compression-bzip2",
-]
-crypto-openssl = [
-    "sequoia-openpgp/crypto-openssl",
-    "sequoia-openpgp/compression-bzip2",
-]
-crypto-botan = [
-    "sequoia-openpgp/crypto-botan",
-    "sequoia-openpgp/compression-bzip2",
-]
-crypto-botan2 = [
-    "sequoia-openpgp/crypto-botan2",
-    "sequoia-openpgp/compression-bzip2",
-]
-crypto-cng = [
-   "sequoia-openpgp/crypto-cng",
-   "sequoia-openpgp/compression-bzip2",
-]
-crypto-rust = [
-    "sequoia-openpgp/crypto-rust",
-    "sequoia-openpgp/compression-bzip2",
-]
+# Enables a crypto backend for the tests:
+[target.'cfg(not(windows))'.dev-dependencies]
+sequoia-openpgp = { version = "1", default-features = false, features = ["crypto-nettle", "__implicit-crypto-backend-for-tests"] }
+
+# Enables a crypto backend for the tests:
+[target.'cfg(windows)'.dev-dependencies]
+sequoia-openpgp = { version = "1", default-features = false, features = ["crypto-cng", "__implicit-crypto-backend-for-tests"] }
+
+# Enables a crypto backend for the docs.rs generation:
+[package.metadata.docs.rs]
+features = ["sequoia-openpgp/default"]
