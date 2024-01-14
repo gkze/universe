@@ -692,6 +692,8 @@ mod tests {
 
         if let PacketParserResult::EOF(ppr) = ppr {
             assert!(ppr.is_message().is_ok());
+            // A possible reason this may fail is if the message uses
+            // compression, but compression support is not enabled.
             assert!(good);
         }
 

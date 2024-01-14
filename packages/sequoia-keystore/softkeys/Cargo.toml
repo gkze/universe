@@ -24,10 +24,11 @@ anyhow = "1.0.18"
 dirs = "1.0.4"
 lazy_static = "1.4.0"
 log = "0.4.17"
-sequoia-openpgp = { version = "1.17", default-features = false, features = ["compression"] }
+sequoia-openpgp = { version = "1.17", default-features = false }
 
 [dev-dependencies]
 env_logger = "*"
+sequoia-openpgp = { version = "1", default-features = false, features = ["compression"] }
 test-log = "0.2.10"
 tracing = {version = "0.1", default-features = false}
 tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}
