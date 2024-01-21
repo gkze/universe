@@ -159,6 +159,12 @@ impl keystore::Server for KeystoreServer {
                                 continue;
                             }
 
+                            if ! key.decryption_capable() {
+                                log::trace!("{} cannot be used for decryption",
+                                            key.fingerprint());
+                                continue;
+                            }
+
                             let mut abort = false;
                             if key.locked() {
                                 log::trace!("{} is locked", keyid);
