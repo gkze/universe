@@ -33,6 +33,9 @@ pub enum Error {
 
     /// The device or key is locked.
     ///
+    /// A device is locked when a pin, password, or some other
+    /// interaction is needed to unlock the device.
+    ///
     /// When this error is received, the caller should prompt the user
     /// for the password, unlock the object, and then retry the
     /// operation.
@@ -53,7 +56,7 @@ pub enum Error {
     /// The device is not configured.
     ///
     /// The device may contain keys, but it first needs to be
-    /// configured.
+    /// configured before it can be used.
     #[error("Device needs to be configured: {0}")]
     Unconfigured(String),
 
@@ -270,12 +273,20 @@ pub trait DeviceHandle {
     }
 
     /// Returns whether the device is available.
+    ///
+    /// A device is available if it is plugged-in.
     fn available(&self) -> bool;
 
     /// Returns whether the device is configured.
+    ///
+    /// A device is configured if the keys can be used without further
+    /// configuration.
     fn configured(&self) -> bool;
 
     /// Returns whether the device is registered.
+    ///
+    /// A device is registered if the device is locally memorized.  In
+    /// this case, the user may be prompted to insert the device.
     fn registered(&self) -> bool;
 
     /// Registers the device.
@@ -347,7 +358,10 @@ pub trait KeyHandle {
     /// Returns the key's id.
     ///
     /// The id is a globally unique, stable, and mostly human readable
-    /// identifier.
+    /// identifier.  An example of a good id is the concatenation of
+    /// the the key's fingerprint, and the device's serial number,
+    /// e.g., "Key 8F17777118A33DDA9BA48E62AACB3243630052D9 on Yubikey
+    /// 5 #217813388320."
     fn id(&self) -> String;
 
     /// Returns whether the key is available.
@@ -375,8 +389,7 @@ pub trait KeyHandle {
     /// Lock a key.
     ///
     /// Relocks the key.  This usually causes the backend to forget the
-    /// key's password.  If the key can't be locked or is already locked,
-    /// this is a noop.
+    /// key's password.
     fn lock(&mut self) -> Result<()> {
         Ok(())
     }

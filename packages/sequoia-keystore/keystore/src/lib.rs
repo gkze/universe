@@ -166,7 +166,7 @@ impl Keystore {
         Ok((keys, missing))
     }
 
-    /// Finds the specified keys.
+    /// Finds the specified key.
     ///
     /// As a key may reside on multiple devices, this may return
     /// multiple keys for a given id.
@@ -175,19 +175,19 @@ impl Keystore {
     }
 
     crpc!(
-        /// Decrypt a PKESK.
+        /// Decrypts a PKESK.
         ///
-        /// The secret key store will try to decrypt the PKESKs in an
-        /// arbitrary order.  When it succeeds in decrypting a PKESK, it
-        /// stops and returns the session key.  By not enforcing an order,
-        /// the secret key store is able to first try keys that are
+        /// The keystore tries to decrypt the PKESKs in an arbitrary
+        /// order.  When it succeeds in decrypting a PKESK, it stops
+        /// and returns the decrypted session key.  By not enforcing
+        /// an order, the keystore is able to first try keys that are
         /// immediately available, and only try keys that need to be
         /// unlocked or connected to if that fails.
         ///
-        /// On success, this function returns the index of the PKESK that
-        /// was decrypted, the fingerprint of the key that decrypted the
-        /// PKESK, and the plaintext (the symmetric algorithm and the
-        /// session key).
+        /// On success, this function returns the index of the PKESK
+        /// that was decrypted, the fingerprint of the key that
+        /// decrypted the PKESK, and the plaintext (the symmetric
+        /// algorithm and the session key).
         fn [keystore]decrypt/1(&mut self, pkesks: &[PKESK])
             -> Result<(usize, Fingerprint, SymmetricAlgorithm, SessionKey)>
         // Marshal.
@@ -554,6 +554,9 @@ impl Key {
         /// don't require user interaction.
         ///
         /// [`Decryptor::decrypt`]: https://docs.sequoia-pgp.org/sequoia_openpgp/crypto/trait.Decryptor.html#tymethod.decrypt
+        ///
+        /// If you want to decrypt a `PKESK`, then you should pass the
+        /// `Key` to `PKESK::decrypt`.
         fn [keystore::key]decrypt_ciphertext/1(&mut self,
                                                ciphertext: &Ciphertext,
                                                plaintext_len: Option<usize>)

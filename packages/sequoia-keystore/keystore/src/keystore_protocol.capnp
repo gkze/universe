@@ -1,12 +1,23 @@
 @0xc996c4872a6820ae;
 
+# This file describes the interface between a client of the keystore
+# (e.g., sq) and the keystore.  Keystore backends implement the traits
+# defined in the sequoia-keystore-backend crate.
+
 interface Keystore {
   backends @0 () -> (result: Result(List(Backend)));
+  # Returns the backends.
 
   decrypt @1 (pkesks: List(Data)) -> (result: Result(DecryptedPkesk));
-  # Decrypts a PKESK.  This function tries to use the most
+  # Decrypts a PKESK.
+  #
+  # If multiple PKESKs are provided, this tries to use the most
   # convenient key from the user's perspective.  In particular, it
   # tries to use an unlocked key before trying a locked key.
+  #
+  # If no keys could be used, but there is at least one registered key
+  # that could be used, this returns `Error::Inaccessible` and the
+  # list of keys that could be used, and why they can't be used.
 
   struct InaccessibleDecryptionKey {
     # Returned by Keystore::decrypt.
@@ -26,12 +37,22 @@ interface Keystore {
     # The fingerprint of the key used to decrypt the data.
 
     algo @2: UInt8;
+    # The decrypted symmetric algorithm identifier.
+    #
+    # See https://datatracker.ietf.org/doc/html/rfc4880#section-5.1
+
     sessionKey @3: Data;
+    # The decrypted session key.
+    #
+    # See https://datatracker.ietf.org/doc/html/rfc4880#section-5.1
   }
 
   interface Backend {
     id @0 () -> (result: Result(Text));
-    # Returns the backend's identifier
+    # Returns the backend's unique identifier.
+    #
+    # It should be a well-formed UTF-8 string, which should give a
+    # curious user a pretty good idea of what backend this is.
 
     list @1 () -> (result: Result(List(Device)));
     # List known devices.
@@ -45,29 +66,40 @@ interface Keystore {
 
   interface Device {
     id @0 () -> (result: Result(Text));
-
-    list @1 () -> (result: Result(List(KeyDescriptor)));
-    # List known devices.
-    #
     # Returns a unique device identifier.
     #
     # It should be a well-formed UTF-8 string, which should give a
-    # curious user a pretty good idea of what backend is.
+    # curious user a pretty good idea of what device this is.
+
+    list @1 () -> (result: Result(List(KeyDescriptor)));
+    # List known keys associated with this device.
   }
 
   struct KeyDescriptor {
-    handle @0 :Key;
+    handle @0: Key;
 
-    publicKey @1 : Data;
+    publicKey @1: Data;
     # The serialized PublicKey or PublicSubkey packet without OpenPGP framing.
+    #
+    # If the creation time is not known, the backend should set the
+    # creation time to 0.
   }
 
   interface Key {
     id @0 () -> (result: Result(Text));
+    # Returns a unique key identifier.
+    #
+    # It should be a well-formed UTF-8 string, which should give a
+    # curious user a pretty good idea of what key this is.
 
     decryptCiphertext @1 (algo: UInt8, ciphertext: Data, plaintextLen: UInt32)
       -> (result: Result(Data));
     # Decrypts the ciphertext.
+    #
+    # The semantics are identical to
+    # `sequoia_openpgp::crypto::Decryptor::decrypt`.
+    #
+    # https://docs.sequoia-pgp.org/sequoia_openpgp/crypto/trait.Decryptor.html#tymethod.decrypt
 
     signMessage @2 (hash_algo: UInt8, digest: Data)
       -> (result: Result(SignedData));
@@ -137,6 +169,9 @@ interface Keystore {
   struct VoidResult {
     # Generic types can only be pointers.  So to return Result<()>, we
     # need a different type.  See:
+    #
+    #   'Kenton Varda' via Cap'n Proto Thu, 30 Apr 2020 15:19:13 -0700
+    #   Subject: Re: [capnproto] Why "Sorry, only pointer types can be used as generic parameters."?
     #
     #   https://www.mail-archive.com/capnproto@googlegroups.com/msg01286.html
     union {
