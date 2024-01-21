@@ -451,6 +451,9 @@ impl keystore::key::Server for KeyServer {
         if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
             if let Some(device) = backend.list().find(|d| d.id() == self.device) {
                 if let Some(mut key) = device.list().find(|k| k.id() == self.key) {
+                    log::trace!("Signing digest with {} (hash: {})",
+                                key.keyid(), hash_algo);
+
                     match key.sign(hash_algo, digest) {
                         Ok((pk_algo, sig)) => {
                             let mut ok = results.init_ok();
@@ -466,12 +469,17 @@ impl keystore::key::Server for KeyServer {
                             return Ok(())
                         }
                         Err(err) => {
+                            log::info!("Failed to sign {} digest with {}: {}",
+                                       hash_algo, key.keyid(), err);
                             return Err(err.into());
                         }
                     }
                 }
             }
         }
+
+        log::debug!("Invalid key capability: {}/{}/{} not found",
+                    self.backend, self.device, self.key);
 
         return Err(Error::EOF.into());
     });
