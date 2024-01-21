@@ -43,6 +43,10 @@ pub enum Error {
     #[error("Can't decrypt a PKESK, the candidate keys are inaccessible")]
     InaccessibleDecryptionKey(Vec<InaccessibleDecryptionKey>),
 
+    /// The key cannot be used for decryption.
+    #[error("Key {0} cannot be used for decryption")]
+    NotDecryptionCapable(String),
+
     /// A `capnp::Error` occurred.
     #[error("Internal RPC error")]
     RpcError(#[from] capnp::Error),
@@ -78,6 +82,10 @@ impl Error {
                 Ok(keystore::error::Unspecified(())) => Ok(Error::UnspecifiedError.into()),
                 Ok(keystore::error::Protocol(())) => Ok(Error::ProtocolError.into()),
                 Ok(keystore::error::Eof(())) => Ok(Error::EOF.into()),
+                Ok(keystore::error::NotDecryptionCapable(s)) => {
+                    let s = s?.to_string()?;
+                    Ok(Error::NotDecryptionCapable(s).into())
+                }
                 Ok(keystore::error::InaccessibleDecryptionKey(keys)) => {
                     let keys = keys?.into_iter()
                         .map(|inaccessible_key| {
@@ -153,6 +161,11 @@ impl keystore::error::Builder<'_> {
                 self.set_protocol(()),
             Some(Error::EOF) =>
                 self.set_eof(()),
+            Some(Error::NotDecryptionCapable(fpr)) => {
+                let mut builder = self.reborrow()
+                    .init_not_decryption_capable(fpr.len() as u32);
+                builder.push_str(&fpr);
+            }
             Some(Error::InaccessibleDecryptionKey(_keys)) => {
                 // We never have to serialize an Error::Inaccessible:
                 // that's a client variant.  On the server, we use

@@ -156,6 +156,9 @@ interface Keystore {
       # complete the operation are accessible.  This could be because
       # they are locked, or a device that contains a key is
       # registered, but not connected.
+
+      notDecryptionCapable @4: Text;
+      # The key cannot be used for decryption.
     }
   }
 
