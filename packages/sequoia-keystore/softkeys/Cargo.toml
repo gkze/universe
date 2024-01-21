@@ -19,7 +19,7 @@ maintenance = { status = "actively-developed" }
 [dependencies]
 sequoia-keystore-backend = { path = "../backend", version = "0.1" }
 anyhow = "1.0.18"
-dirs = "1.0.4"
+dirs = "5"
 lazy_static = "1.4.0"
 log = "0.4.17"
 sequoia-openpgp = { version = "1.17", default-features = false }

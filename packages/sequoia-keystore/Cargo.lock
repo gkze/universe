@@ -1719,7 +1719,7 @@ name = "sequoia-keystore-softkeys"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "dirs 1.0.5",
+ "dirs 5.0.1",
  "env_logger",
  "lazy_static",
  "log",
