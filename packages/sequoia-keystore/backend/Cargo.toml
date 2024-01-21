@@ -17,7 +17,7 @@ maintenance = { status = "actively-developed" }
 
 [dependencies]
 anyhow = "1.0.18"
-blanket = "0.2"
+blanket = "0.3"
 chrono = "0.4"
 crossbeam = "0.8.1"
 enumber = "0.3"
