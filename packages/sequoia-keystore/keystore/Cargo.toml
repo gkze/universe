@@ -23,7 +23,6 @@ dirs = "1.0.4"
 # Our MSRV is only compatible with 0.10, but we're compatible with
 # 0.11.
 env_logger = ">=0.10, <0.12"
-futures-util = "0.3.5"
 lazy_static = "1.4.0"
 log = "0.4.17"
 paste = "1"

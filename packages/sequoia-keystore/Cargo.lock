@@ -1688,7 +1688,6 @@ dependencies = [
  "dircpy",
  "dirs 1.0.5",
  "env_logger",
- "futures-util",
  "lazy_static",
  "log",
  "paste",
