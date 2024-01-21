@@ -18,19 +18,8 @@ maintenance = { status = "actively-developed" }
 [dependencies]
 anyhow = "1.0.18"
 blanket = "0.3"
-chrono = "0.4"
-crossbeam = "0.8.1"
-enumber = "0.3"
-lazy_static = "1.4.0"
-num_cpus = "1"
 sequoia-openpgp = { version = "1.17", default-features = false }
 thiserror = "1.0.2"
-
-[dev-dependencies]
-assert_cmd = "2.0.2"
-predicates = "2.1.0"
-quickcheck = { version = "0.9", default-features = false }
-tempfile = "3"
 
 # Enables a crypto backend for the tests:
 [target.'cfg(not(windows))'.dev-dependencies]
