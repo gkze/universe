@@ -159,6 +159,9 @@ interface Keystore {
 
       notDecryptionCapable @4: Text;
       # The key cannot be used for decryption.
+
+      notSigningCapable @5: Text;
+      # The key cannot be used for signing.
     }
   }
 

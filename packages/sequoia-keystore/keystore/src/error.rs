@@ -47,6 +47,10 @@ pub enum Error {
     #[error("Key {0} cannot be used for decryption")]
     NotDecryptionCapable(String),
 
+    /// The key cannot be used for signing.
+    #[error("Key {0} cannot be used for signing")]
+    NotSigningCapable(String),
+
     /// A `capnp::Error` occurred.
     #[error("Internal RPC error")]
     RpcError(#[from] capnp::Error),
@@ -85,6 +89,10 @@ impl Error {
                 Ok(keystore::error::NotDecryptionCapable(s)) => {
                     let s = s?.to_string()?;
                     Ok(Error::NotDecryptionCapable(s).into())
+                }
+                Ok(keystore::error::NotSigningCapable(s)) => {
+                    let s = s?.to_string()?;
+                    Ok(Error::NotSigningCapable(s).into())
                 }
                 Ok(keystore::error::InaccessibleDecryptionKey(keys)) => {
                     let keys = keys?.into_iter()
@@ -164,6 +172,11 @@ impl keystore::error::Builder<'_> {
             Some(Error::NotDecryptionCapable(fpr)) => {
                 let mut builder = self.reborrow()
                     .init_not_decryption_capable(fpr.len() as u32);
+                builder.push_str(&fpr);
+            }
+            Some(Error::NotSigningCapable(fpr)) => {
+                let mut builder = self.reborrow()
+                    .init_not_signing_capable(fpr.len() as u32);
                 builder.push_str(&fpr);
             }
             Some(Error::InaccessibleDecryptionKey(_keys)) => {

@@ -461,6 +461,12 @@ impl keystore::key::Server for KeyServer {
                     log::trace!("Signing digest with {} (hash: {})",
                                 key.keyid(), hash_algo);
 
+                    if ! key.signing_capable() {
+                        log::trace!("{} is not for signing",
+                                    key.fingerprint());
+                        return Err(Error::NotSigningCapable(
+                            key.fingerprint().to_string()).into());
+                    }
                     match key.sign(hash_algo, digest) {
                         Ok((pk_algo, sig)) => {
                             let mut ok = results.init_ok();
