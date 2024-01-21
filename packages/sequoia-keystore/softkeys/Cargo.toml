@@ -25,7 +25,7 @@ log = "0.4.17"
 sequoia-openpgp = { version = "1.17", default-features = false }
 
 [dev-dependencies]
-env_logger = "*"
+env_logger = ">=0.10, <0.12"
 sequoia-openpgp = { version = "1", default-features = false, features = ["compression"] }
 test-log = "0.2.10"
 tracing = {version = "0.1", default-features = false}
