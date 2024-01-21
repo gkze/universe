@@ -38,7 +38,7 @@ tokio-util = { version = "0.7", features = ["compat"] }
 capnpc = "0.18"
 
 [dev-dependencies]
-env_logger = "*"
+env_logger = ">=0.10, <0.12"
 test-log = "0.2.10"
 tracing = {version = "0.1", default-features = false}
 tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}
