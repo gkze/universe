@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use std::thread;
 
 use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::TryRecvError;
 
 use capnp::any_pointer;
 use capnp::capability;
@@ -232,61 +233,80 @@ impl CapnProtoRelay {
         rpc_task.block_on(&rt, async move {
             let mut dead_caps_receiver = Some(dead_caps_receiver);
 
-            loop {
-                log::trace!("CapnProtoRelay::worker: waiting for a message");
-
-                tokio::select! {
-                    // Clean up any dead capabilities.
-                    r = dead_caps_receiver.as_mut().unwrap().recv(),
-                        if dead_caps_receiver.is_some() =>
-                    {
-                        if let Some(i) = r {
-                            log::trace!("Killing cap {}", i);
-                            caps.caps.remove(&i).expect("valid capability");
-                        } else {
-                            log::trace!("dead caps receiver is... dead");
-                            dead_caps_receiver = None;
-                        }
-                    }
-
-                    r = rpc_receiver.recv() => {
-                        let (cap, interface_id, method_id, params, reply, f) =
-                            match r {
-                                None => {
-                                    // This only happens if there are no
-                                    // senders.  In that case, CapnProtoRelay
-                                    // has been dropped and we should exit.
-                                    log::debug!("CapnProtoRelay: no senders, exiting");
-                                    break;
-                                }
-                                Some(r) => r,
-                            };
-
-                        log::trace!("CapnProtoRelay::worker: processing message");
-                        let relay = if let Some(relay) = relay.upgrade() {
-                            relay
-                        } else {
-                            log::debug!("Aborting.  Capability relay dropped.");
-                            return;
-                        };
-
-                        let r = Self::relay(
-                            relay,
-                            &mut caps, cap,
-                            interface_id, method_id,
-                            params, f).await;
-                        if let Err(ref err) = r {
-                            log::debug!("CapnProtoRelay: relaying rpc {:x}/{}: {}",
-                                        interface_id, method_id, err);
-                        }
-                        if let Err(err) = reply.send(r).await {
-                            log::debug!("CapnProtoRelay: forwarding reply {:x}/{}: {}",
-                                        interface_id, method_id, err);
+            'message: loop {
+                // Clean up any dead capabilities.
+                if let Some(recv) = dead_caps_receiver.as_mut() {
+                    'dead_caps: loop {
+                        match recv.try_recv() {
+                            Ok(i) => {
+                                log::trace!("CapnProtoRelay::worker: \
+                                             Removing dead cap {}", i);
+                                caps.caps.remove(&i).expect("valid capability");
+                            }
+                            Err(TryRecvError::Empty) => {
+                                // No pending messages.
+                                break 'dead_caps;
+                            }
+                            Err(err) => {
+                                log::trace!("CapnProtoRelay::worker: \
+                                             dead caps receiver is... dead ({})",
+                                            err);
+                                dead_caps_receiver = None;
+                                break 'dead_caps;
+                            }
                         }
                     }
                 }
+
+                // Process a message.
+                log::trace!("CapnProtoRelay::worker: waiting for a message");
+                let (cap, interface_id, method_id, params, reply, f) =
+                    match rpc_receiver.recv().await {
+                        None => {
+                            // This only happens if there are no
+                            // senders.  In that case, CapnProtoRelay
+                            // has been dropped and we should exit.
+                            log::debug!("CapnProtoRelay::worker: \
+                                         no senders, exiting");
+                            break 'message;
+                        }
+                        Some(r) => r,
+                    };
+
+                log::trace!("CapnProtoRelay::worker: processing message");
+                let relay = if let Some(relay) = relay.upgrade() {
+                    relay
+                } else {
+                    log::debug!("CapnProtoRelay::worker: \
+                                 Aborting.  Capability relay dropped.");
+                    break 'message;
+                };
+
+                let r = Self::relay(
+                    relay,
+                    &mut caps, cap,
+                    interface_id, method_id,
+                    params, f).await;
+                if let Err(ref err) = r {
+                    log::debug!("CapnProtoRelay::worker: \
+                                 error relaying rpc {:x}/{}: {}",
+                                interface_id, method_id, err);
+                }
+                if let Err(err) = reply.send(r).await {
+                    log::debug!("CapnProtoRelay::worker: \
+                                 error forwarding reply {:x}/{}: {}",
+                                interface_id, method_id, err);
+                } else {
+                    log::trace!("CapnProtoRelay::worker: \
+                                 forwarded reply: {:x}/{}",
+                                interface_id, method_id);
+                }
             }
+
+            log::trace!("CapnProtoRelay::worker: exited message processing loop");
         });
+
+        log::trace!("CapnProtoRelay::worker: exiting function");
     }
 
     async fn relay<F>(
@@ -368,7 +388,7 @@ impl CapnProtoRelay {
 
         let response = handle.blocking_recv().expect("worker is alive")?;
 
-        log::trace!("CapnProtoRelay::await_reply => done");
+        log::trace!("CapnProtoRelay::await_reply: relay thread responded");
 
         Ok(response)
     }
