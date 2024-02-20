@@ -1,13 +1,13 @@
 [package]
 name = "sequoia-keystore-backend"
-description = "A private key store for Sequoia."
+description = "Traits for private key store backends."
 version = "0.1.0"
 authors = ["Neal H. Walfield <neal@sequoia-pgp.org>"]
 homepage = "https://sequoia-pgp.org/"
 repository = "https://gitlab.com/sequoia-pgp/sequoia-keystore"
 readme = "README.md"
 keywords = ["cryptography", "openpgp" ]
-categories = ["cryptography", "authentication"]
+categories = ["cryptography"]
 license = "LGPL-2.0-or-later"
 edition = "2021"
 rust-version = "1.70"
