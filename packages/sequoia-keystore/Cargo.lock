@@ -1565,9 +1565,9 @@ checksum = "b97ed7a9823b74f99c7742f5336af7be5ecd3eeafcb1507d1fa93347b1d589b0"
 
 [[package]]
 name = "sequoia-ipc"
-version = "0.32.0"
+version = "0.33.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d23c83e4b173a6d97eba1656750e008ff466a561e2342495b5d55f8f226fdd6"
+checksum = "218f799a7e3b06b08952927c2efaea09ba89bd76e290bd2231396553cb318b40"
 dependencies = [
  "anyhow",
  "buffered-reader",
