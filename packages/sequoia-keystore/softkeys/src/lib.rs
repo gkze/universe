@@ -142,7 +142,7 @@ impl Backend {
         })));
 
         if let Err(err) = backend.scan() {
-            log::error!("Scanning {:?} for keys: {}", home, err);
+            log::debug!("Scanning {:?} for keys: {}", home, err);
         }
 
         Ok(Box::new(backend))
