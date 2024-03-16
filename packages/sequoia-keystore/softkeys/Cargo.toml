@@ -19,7 +19,9 @@ maintenance = { status = "actively-developed" }
 [dependencies]
 sequoia-keystore-backend = { path = "../backend", version = "0.2" }
 anyhow = "1.0.18"
+async-trait = "0.1"
 dirs = "5"
+futures = "0.3"
 lazy_static = "1.4.0"
 log = "0.4.17"
 sequoia-openpgp = { version = "1.17", default-features = false }
@@ -27,7 +29,7 @@ sequoia-openpgp = { version = "1.17", default-features = false }
 [dev-dependencies]
 env_logger = ">=0.10, <0.12"
 sequoia-openpgp = { version = "1", default-features = false, features = ["compression"] }
-test-log = "0.2.10"
+tokio = "1.35.0"
 tracing = {version = "0.1", default-features = false}
 tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}
 

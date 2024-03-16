@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry as BTreeEntry;
 use std::sync::Arc;
-use std::sync::Mutex;
+
+use tokio::sync::Mutex;
 
 use sequoia_openpgp as openpgp;
 use openpgp::Result;
@@ -29,14 +30,14 @@ impl Servers {
     /// Returns the server for the specified "home" directory.
     ///
     /// To use the default, use `Server::home(None)`.
-    pub(crate) fn get(home: &Path) -> Result<Arc<Mutex<Server>>> {
-        let mut servers = SERVERS.lock().unwrap();
+    pub(crate) async fn get(home: &Path) -> Result<Arc<Mutex<Server>>> {
+        let mut servers = SERVERS.lock().await;
         let home = home.to_path_buf();
 
         match servers.servers.entry(home.clone()) {
             BTreeEntry::Occupied(oe) => Ok(Arc::clone(oe.get())),
             BTreeEntry::Vacant(ve) => {
-                let server = Arc::new(Mutex::new(Server::new(home)?));
+                let server = Arc::new(Mutex::new(Server::new(home).await?));
 
                 ve.insert(Arc::clone(&server));
 
@@ -46,12 +47,16 @@ impl Servers {
     }
 }
 
-/// A thread-safe reference to the SERVERS singleton.
-pub static SERVERS: Mutex<Servers> = Mutex::new(Servers::new());
+lazy_static::lazy_static! {
+    /// A thread-safe reference to the SERVERS singleton.
+    static ref SERVERS: Mutex<Servers> = {
+        Mutex::new(Servers::new())
+    };
+}
 
 /// A Server.
 pub struct Server {
-    pub backends: Vec<Box<dyn Backend + Send>>,
+    pub backends: Vec<Box<dyn Backend + Send + Sync>>,
 }
 
 impl Server {
@@ -81,12 +86,12 @@ impl Server {
     /// environment variable `SQHOME` is set, this uses `$SQHOME`.
     /// Otherwise, uses `$HOME/.sq`.  Each backend is initialized with
     /// `.../.sq/keystore/$BACKEND`.
-    fn new(home: PathBuf) -> Result<Self> {
+    async fn new(home: PathBuf) -> Result<Self> {
         log::info!("Server::new({})", home.display());
 
         let mut backends = Vec::new();
 
-        let mut add = |backend: Result<Box<dyn Backend + Send>>| {
+        let mut add = |backend: Result<Box<dyn Backend + Send + Sync>>| {
             match backend {
                 Ok(backend) => backends.push(backend),
                 Err(err) => {
@@ -95,9 +100,9 @@ impl Server {
             }
         };
 
-        add(softkeys::Backend::init(Some(home.clone().join("softkeys")))
+        add(softkeys::Backend::init(Some(home.clone().join("softkeys"))).await
             .map(|b| {
-                b as Box<dyn sequoia_keystore_backend::Backend + Send>
+                b as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));
 
         log::info!("Server::new({}) -> {} backends",
@@ -111,7 +116,7 @@ impl Server {
 
 impl Server {
     pub fn iter(&self)
-        -> impl Iterator<Item=&Box<dyn Backend + Send>> + ExactSizeIterator
+        -> impl Iterator<Item=&Box<dyn Backend + Send + Sync>> + ExactSizeIterator
     {
         self.backends.iter()
     }

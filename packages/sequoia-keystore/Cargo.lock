@@ -92,6 +92,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-trait"
+version = "0.1.77"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c980ee35e870bd1a4d2c8294d4c04d0499e67bca1e4b5cefcc693c2fa00caea9"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -170,17 +181,6 @@ name = "bitflags"
 version = "2.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed570934406eb16438a4e976b1b4500774099c13b8cb96eec99f620f05090ddf"
-
-[[package]]
-name = "blanket"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0b121a9fe0df916e362fb3271088d071159cdf11db0e4182d02152850756eff"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn",
-]
 
 [[package]]
 name = "block-buffer"
@@ -1621,7 +1621,9 @@ name = "sequoia-keystore-backend"
 version = "0.2.0"
 dependencies = [
  "anyhow",
- "blanket",
+ "async-trait",
+ "futures",
+ "lazy_static",
  "sequoia-openpgp",
  "thiserror",
 ]
@@ -1631,22 +1633,24 @@ name = "sequoia-keystore-softkeys"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "dirs",
  "env_logger",
+ "futures",
  "lazy_static",
  "log",
  "sequoia-keystore-backend",
  "sequoia-openpgp",
- "test-log",
+ "tokio",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "sequoia-openpgp"
-version = "1.18.0"
+version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26e9c71323d9848404e343a6b5c3a73de10bc496ca3481b66586ba9064de027e"
+checksum = "ebf154ce4af3d7983de8fded403f98ff9eb3ee38dffccea0472ac38aa4276df4"
 dependencies = [
  "aes-gcm",
  "anyhow",

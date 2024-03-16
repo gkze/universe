@@ -20,6 +20,8 @@ use crate::server;
 // add a variant here, then you'll probably need to add it there as
 // well.
 pub enum Error {
+    // keystore_protocol.capnp errors:
+
     /// A requested key was not found.
     #[error("Unspecified error")]
     UnspecifiedError,
@@ -50,6 +52,12 @@ pub enum Error {
     /// The key cannot be used for signing.
     #[error("Key {0} cannot be used for signing")]
     NotSigningCapable(String),
+
+    /// An internal server error occurred.
+    #[error("Internal server error")]
+    InternalError(String),
+
+    // Other errors:
 
     /// A `capnp::Error` occurred.
     #[error("Internal RPC error")]
@@ -122,6 +130,10 @@ impl Error {
                         .collect::<Result<Vec<_>>>()?;
                     Ok(Error::InaccessibleDecryptionKey(keys).into())
                 }
+                Ok(keystore::error::InternalError(s)) => {
+                    let s = s?.to_string()?;
+                    Ok(Error::InternalError(s).into())
+                }
                 Err(err) => {
                     // The error is incorrectly formatted.  Turn that into
                     // a protocol error.
@@ -185,6 +197,11 @@ impl keystore::error::Builder<'_> {
                 // ServerError::Inaccessible.
                 log::debug!("Invalid attempt to serialize Error::InaccessibleDecryptionKey");
                 self.set_unspecified(());
+            }
+            Some(Error::InternalError(err)) => {
+                let mut builder = self.reborrow()
+                    .init_internal_error(err.len() as u32);
+                builder.push_str(&err);
             }
             Some(Error::RpcError(_err)) =>
                 self.set_protocol(()),

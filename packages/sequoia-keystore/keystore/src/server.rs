@@ -28,6 +28,8 @@ use crate::error::ServerError;
 mod backend;
 use backend::Servers;
 
+type JoinResult<T> = std::result::Result<T, tokio::task::JoinError>;
+
 pub struct Keystore {
     #[allow(unused)]
     descriptor: ipc::Descriptor,
@@ -90,41 +92,128 @@ impl KeystoreServer {
     }
 }
 
-impl keystore::Server for KeystoreServer {
-    srpc!(fn backends(&mut self,
-                      _params: keystore::BackendsParams,
-                      mut results: keystore::BackendsResults)
-        -> Result<()>
-    {
-        let server = Servers::get(&self.home)?;
-        let server = server.lock().unwrap();
+// Like try!, but stores the error in `$results`.
+macro_rules! ary {
+    ($results:expr, $r:expr) => {
+        match $r {
+            Ok(r) => r,
+            Err(err) => {
+                pry!($results.get().get_result())
+                    .init_err()
+                    .from_anyhow(&anyhow::Error::from(err));
+                return Promise::ok(());
+            }
+        }
+    }
+}
 
-        let backends = server.iter();
-        let mut ok = results.initn_ok(backends.len() as u32);
-        for (i, backend) in backends.enumerate() {
-            let server: BackendServer = BackendServer::new(
-                Arc::clone(&self.home), backend.id());
-            let cap: keystore::backend::Client = capnp_rpc::new_client(server);
-            ok.reborrow().set(i as u32, cap.client.hook);
+// Server stubs run in three phases:
+//
+// - Phase 1 extracts the parameters, and copies any required data from
+//   self.
+//
+// - Phase 2 executes the method's body in a separate async task so
+//   that tasks that are bound to this thread are not blocked.
+//
+// - Phase 3 serializes the result in the main thread.
+//
+// This macro avoids some boilerplate in phase 2 and phase 3.
+//
+// `phase2` is an async block, which runs the server's body.  It is
+// spawned as a separate async task, which, unlike the current task,
+// can run on other threads.
+//
+// `phase3` is a closure, which is fed phase 2's return value, and
+// serializes the results.
+macro_rules! run {
+    ($results: expr, $phase2: expr, $phase3: expr) => {
+        Promise::from_future(async move {
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            let r: JoinResult<Result<_>> = tokio::task::spawn($phase2).await;
+
+            // Convert a join error to an internal server error.
+            let r = match r {
+                Ok(r) => r,
+                Err(err) => {
+                    let err = err.to_string();
+                    let mut builder = $results.get().get_result()?.init_err()
+                        .init_internal_error(err.len() as u32);
+                    builder.push_str(&err);
+
+                    return Ok(());
+                }
+            };
+
+            // Phase 3: Serialize the result in the main thread.
+            let r: Result<_> = r.and_then($phase3);
+
+            if let Err(err) = r {
+                $results.get().get_result()?
+                    .init_err()
+                    .from_anyhow(&anyhow::Error::from(err));
+            }
+            Ok(())
+        })
+    };
+}
+
+impl keystore::Server for KeystoreServer {
+    fn backends(&mut self,
+                _params: keystore::BackendsParams,
+                mut results: keystore::BackendsResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
+    {
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let home = Arc::clone(&self.home);
+        let home2 = Arc::clone(&self.home);
+
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let server = server.lock().await;
+
+                let ids = server.iter()
+                    .map(|backend| backend.id())
+                    .collect::<Vec<String>>();
+
+                Ok(ids)
+            },
+            // Phase 3: Serialize the result in the main thread.
+            |ids: Vec<String>| {
+                let mut ok = results.get().get_result()?
+                    .initn_ok(ids.len() as u32);
+                for (i, id) in ids.into_iter().enumerate() {
+                    let server: BackendServer = BackendServer::new(
+                        Arc::clone(&home2), id);
+                    let cap: keystore::backend::Client
+                        = capnp_rpc::new_client(server);
+                    ok.set(i as u32, cap.client.hook);
+                }
+
+                Ok(())
+            })
+    }
+
+    fn decrypt(&mut self,
+                params: keystore::DecryptParams,
+                mut results: keystore::DecryptResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
+    {
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let mut pkesks = Vec::new();
+        for (i, pkesk) in pry!(pry!(params.get()).get_pkesks()).iter().enumerate() {
+            pkesks.push((i, ary!(results, PKESK::from_bytes(pry!(pkesk)))));
         }
 
-        Ok(())
-    });
-
-    srpc!(fn decrypt(&mut self,
-                     params: keystore::DecryptParams,
-                     mut results: keystore::DecryptResults)
-              -> Result<()>
-    {
-        let pkesks = params
-            .get()?
-            .get_pkesks()?
-            .iter()
-            .enumerate()
-            .map(|(i, pkesk)| {
-                Ok((i, PKESK::from_bytes(pkesk?)?))
-            })
-            .collect::<Result<Vec<(usize, PKESK)>>>()?;
+        let home = Arc::clone(&self.home);
 
         log::trace!("KeystoreServer::decrypt({})",
                     pkesks.iter()
@@ -134,96 +223,110 @@ impl keystore::Server for KeystoreServer {
                     .collect::<Vec<String>>()
                     .join(", "));
 
-        let (wildcard, known): (Vec<&(usize, PKESK)>, Vec<&(usize, PKESK)>)
-            = pkesks
-            .iter()
-            .partition(|(_i, pkesk)| pkesk.recipient().is_wildcard());
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let (wildcard, known): (Vec<&(usize, PKESK)>, Vec<&(usize, PKESK)>)
+                    = pkesks
+                    .iter()
+                    .partition(|(_i, pkesk)| pkesk.recipient().is_wildcard());
 
-        // Keys that are inaccessible, but that could become available
-        // with a little help from the user (e.g., unlock a password,
-        // insert a device, etc.)
-        let mut inaccessible: Vec<InaccessibleDecryptionKey> = Vec::new();
+                // Keys that are inaccessible, but that could become available
+                // with a little help from the user (e.g., unlock a password,
+                // insert a device, etc.)
+                let mut inaccessible: Vec<InaccessibleDecryptionKey> = Vec::new();
 
-        let server = Servers::get(&self.home)?;
-        let mut server = server.lock().unwrap();
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
 
-        if ! known.is_empty() {
-            for backend in server.backends.iter_mut() {
-                for device in backend.list() {
-                    for mut key in device.list() {
-                        for (i, pkesk) in known.iter() {
-                            let keyid = key.keyid();
-                            if pkesk.recipient() != &keyid {
-                                log::trace!("PKESK for {}, key: {}, skipping",
-                                            pkesk.recipient(), keyid);
-                                continue;
-                            }
+                if ! known.is_empty() {
+                    for backend in server.backends.iter_mut() {
+                        for device in backend.list().await {
+                            for mut key in device.list().await {
+                                for (i, pkesk) in known.iter() {
+                                    let keyid = key.keyid();
+                                    if pkesk.recipient() != &keyid {
+                                        log::trace!("PKESK for {}, key: {}, skipping",
+                                                    pkesk.recipient(), keyid);
+                                        continue;
+                                    }
 
-                            if ! key.decryption_capable() {
-                                log::trace!("{} cannot be used for decryption",
-                                            key.fingerprint());
-                                continue;
-                            }
+                                    if ! key.decryption_capable().await {
+                                        log::trace!("{} cannot be used for decryption",
+                                                    key.fingerprint());
+                                        continue;
+                                    }
 
-                            let mut abort = false;
-                            if key.locked() {
-                                log::trace!("{} is locked", keyid);
-                                abort = true;
-                            }
-                            if ! key.available() {
-                                log::trace!("{} is unavailable", key.fingerprint());
-                                abort = true;
-                            }
-                            if abort {
-                                inaccessible.push(InaccessibleDecryptionKey {
-                                    key: KeyDescriptor {
-                                        server: KeyServer::new(
-                                            Arc::clone(&self.home),
-                                            backend.id(),
-                                            device.id(), key.id()),
-                                        key: key.public_key().clone(),
-                                    },
-                                    pkesk: pkesk.clone(),
-                                });
-                                continue;
-                            }
+                                    let mut abort = false;
+                                    if key.locked().await {
+                                        log::trace!("{} is locked", keyid);
+                                        abort = true;
+                                    }
+                                    if ! key.available().await {
+                                        log::trace!("{} is unavailable",
+                                                    key.fingerprint());
+                                        abort = true;
+                                    }
+                                    if abort {
+                                        inaccessible.push(InaccessibleDecryptionKey {
+                                            key: KeyDescriptor {
+                                                server: KeyServer::new(
+                                                    Arc::clone(&home),
+                                                    backend.id(),
+                                                    device.id(), key.id()),
+                                                key: key.public_key().await.clone(),
+                                            },
+                                            pkesk: pkesk.clone(),
+                                        });
+                                        continue;
+                                    }
 
-                            if let Some((sym_algo, sk)) = key.decrypt_pkesk(pkesk) {
-                                let mut ok = results.init_ok();
-
-                                ok.set_index(*i as u32);
-                                ok.set_fingerprint(
-                                    key.fingerprint().as_bytes());
-                                ok.set_algo(u8::from(sym_algo));
-                                ok.set_session_key(&sk);
-
-                                return Ok(());
-                            } else {
-                                log::trace!("PKESK for {} matches key {}, \
-                                             but failed to decrypt it!",
-                                            pkesk.recipient(), keyid);
+                                    if let Some((sym_algo, sk))
+                                        = key.decrypt_pkesk(pkesk).await
+                                    {
+                                        let fpr = key.fingerprint().as_bytes().to_vec();
+                                        return Ok((*i, fpr, sym_algo, sk));
+                                    } else {
+                                        log::trace!("PKESK for {} matches key {}, \
+                                                     but failed to decrypt it!",
+                                                    pkesk.recipient(), keyid);
+                                    }
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
 
-        if ! wildcard.is_empty() {
-            unimplemented!();
-        }
+                if ! wildcard.is_empty() {
+                    unimplemented!();
+                }
 
-        if ! inaccessible.is_empty() {
-            log::debug!("Failed to decrypt, but have {} candidate keys \
-                         that are inaccessible",
-                        inaccessible.len());
-            Err(ServerError::InaccessibleDecryptionKey(inaccessible).into())
-        } else {
-            // XXX: The right error is: no known secret key can decrypt
-            // it.
-            Err(Error::EOF.into())
-        }
-    });
+                if ! inaccessible.is_empty() {
+                    log::debug!("Failed to decrypt, but have {} candidate keys \
+                                 that are inaccessible",
+                                inaccessible.len());
+                    Err(ServerError::InaccessibleDecryptionKey(inaccessible).into())
+                } else {
+                    // XXX: The right error is: no known secret key can decrypt
+                    // it.
+                    Err(Error::EOF.into())
+                }
+            },
+            // Phase 3: Serialize the result.
+            |(i, fingerprint, sym_algo, sk)| {
+                let mut ok = results.get().get_result()?.init_ok();
+
+                ok.set_index(i as u32);
+                ok.set_fingerprint(&fingerprint);
+                ok.set_algo(u8::from(sym_algo));
+                ok.set_session_key(&sk);
+
+                Ok::<_, anyhow::Error>(())
+            })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -244,39 +347,65 @@ impl BackendServer {
 }
 
 impl keystore::backend::Server for BackendServer {
-    srpc!(fn id(&mut self,
-                _params: keystore::backend::IdParams,
-                mut _results: keystore::backend::IdResults)
-             -> Result<&str>
+    fn id(&mut self,
+          _params: keystore::backend::IdParams,
+          mut results: keystore::backend::IdResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        Ok(&self.id)
-    });
+        let mut ok = pry!(results.get().get_result());
+        pry!(ok.set_ok(&self.id));
 
-    srpc!(fn list(&mut self, _params: keystore::backend::ListParams,
-                  mut results: keystore::backend::ListResults)
-              -> Result<()>
+        Promise::ok(())
+    }
+
+    fn list(&mut self, _params: keystore::backend::ListParams,
+            mut results: keystore::backend::ListResults)
+            -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        let server = Servers::get(&self.home)?;
-        let mut server = server.lock().unwrap();
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let home = Arc::clone(&self.home);
+        let home2 = Arc::clone(&self.home);
+        let backend_id = self.id.clone();
+        let backend_id2 = self.id.clone();
 
-        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.id) {
-            let devices: Vec<_> = backend.list().collect();
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
 
-            let mut ok = results.initn_ok(devices.len() as u32);
-            for (i, device) in devices.into_iter().enumerate() {
-                let server = DeviceServer::new(
-                    Arc::clone(&self.home), &self.id, device.id());
-                let cap: keystore::device::Client
-                    = capnp_rpc::new_client(server);
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    let devices: Vec<_> = backend.list().await.collect();
+                    let ids = devices.into_iter()
+                        .map(|d| d.id())
+                        .collect::<Vec<String>>();
 
-                ok.set(i as u32, cap.client.hook);
-            }
+                    Ok(ids)
+                } else {
+                    Err(Error::EOF.into())
+                }
+            },
+            // Phase 3: Serialize the result.
+            |ids: Vec<String>| {
+                let mut ok = results.get().get_result()?
+                    .initn_ok(ids.len() as u32);
+                for (i, device_id) in ids.into_iter().enumerate() {
+                    let server = DeviceServer::new(
+                        Arc::clone(&home2), &backend_id2, device_id);
+                    let cap: keystore::device::Client
+                        = capnp_rpc::new_client(server);
+                    ok.set(i as u32, cap.client.hook);
+                }
 
-            Ok(())
-        } else {
-            Err(Error::EOF.into())
-        }
-    });
+                Ok::<(), anyhow::Error>(())
+            })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -301,50 +430,82 @@ impl DeviceServer {
 }
 
 impl keystore::device::Server for DeviceServer {
-    srpc!(fn id(&mut self,
-                _params: keystore::device::IdParams,
-                mut _results: keystore::device::IdResults)
-             -> Result<&str>
+    fn id(&mut self,
+          _params: keystore::device::IdParams,
+          mut results: keystore::device::IdResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        Ok(&self.id)
-    });
+        let mut ok = pry!(results.get().get_result());
+        pry!(ok.set_ok(&self.id));
 
-    srpc!(fn list(&mut self,
-                  _params: keystore::device::ListParams,
-                  mut results: keystore::device::ListResults)
-              -> Result<()>
+        Promise::ok(())
+    }
+
+    fn list(&mut self, _params: keystore::device::ListParams,
+            mut results: keystore::device::ListResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        let server = Servers::get(&self.home)?;
-        let mut server = server.lock().unwrap();
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let home = Arc::clone(&self.home);
+        let home2 = Arc::clone(&self.home);
+        let backend_id = self.backend.clone();
+        let backend_id2 = self.backend.clone();
+        let device_id = self.id.clone();
+        let device_id2 = self.id.clone();
 
-        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
-            if let Some(device) = backend.list().find(|d| d.id() == self.id) {
-                let keys: Vec<_> = device.list().collect();
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
 
-                let mut ok = results.initn_ok(keys.len() as u32);
-                for (i, key) in keys.into_iter().enumerate() {
-                    let server: KeyServer = KeyServer::new(
-                        Arc::clone(&self.home), &self.backend,
-                        &self.id, key.id());
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    if let Some(device) = backend.list().await
+                        .find(|d| d.id() == device_id)
+                    {
+                        let mut info = Vec::new();
+                        let keys: Vec<_> = device.list().await.collect();
+                        for key in keys.into_iter() {
+                            let key_id = key.id();
+
+                            use openpgp::serialize::MarshalInto;
+                            let key_bytes = key.public_key().await.to_vec()
+                                .expect("serializing to a vec is infallible");
+
+                            info.push((key_id, key_bytes));
+                        }
+                        Ok(info)
+                    } else {
+                        Err(Error::EOF.into())
+                    }
+                } else {
+                    Err(Error::EOF.into())
+                }
+            },
+            // Phase 3: Serialize the result.
+            |info: Vec<(String, Vec<u8>)>| {
+                let mut ok = results.get().get_result()?
+                    .initn_ok(info.len() as u32);
+                for (i, (key_id, key_bytes)) in info.into_iter().enumerate() {
+                    let server = KeyServer::new(
+                        Arc::clone(&home2), &backend_id2, &device_id2, key_id);
                     let cap: keystore::key::Client
                         = capnp_rpc::new_client(server);
 
-                    use openpgp::serialize::MarshalInto;
-                    let bytes = key.public_key().to_vec()
-                        .expect("serializing to a vec is infallible");
-
                     let mut r = ok.reborrow().get(i as u32);
-
                     r.set_handle(cap);
-                    r.set_public_key(&bytes[..]);
+                    r.set_public_key(&key_bytes[..]);
                 }
 
-                return Ok(())
-            }
-        }
-
-        Err(Error::EOF.into())
-    });
+                Ok::<(), anyhow::Error>(())
+            })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -372,212 +533,388 @@ impl KeyServer {
 }
 
 impl keystore::key::Server for KeyServer {
-    srpc!(fn id(&mut self,
-                _params: keystore::key::IdParams,
-                 mut _results: keystore::key::IdResults)
-             -> Result<&str>
+    fn id(&mut self,
+          _params: keystore::key::IdParams,
+          mut results: keystore::key::IdResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        Ok(&self.key)
-    });
+        let mut ok = pry!(results.get().get_result());
+        pry!(ok.set_ok(&self.key));
 
-    srpc!(fn unlock(&mut self,
-                    params: keystore::key::UnlockParams,
-                    mut _results: keystore::key::UnlockResults)
-                    -> Result<()>
+        Promise::ok(())
+    }
+
+    fn unlock(&mut self,
+              params: keystore::key::UnlockParams,
+              mut results: keystore::key::UnlockResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        let password = params.get()?.get_password()?;
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let p = pry!(params.get());
+        let password: Vec<u8> = pry!(p.get_password()).to_vec();
 
-        let server = Servers::get(&self.home)?;
-        let mut server = server.lock().unwrap();
+        let home = Arc::clone(&self.home);
+        let backend_id = self.backend.clone();
+        let device_id = self.device.clone();
+        let key_id = self.key.clone();
 
-        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
-            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
-                if let Some(mut key) = device.list().find(|k| k.id() == self.key) {
-                    match key.unlock(&password.into()) {
-                        Ok(()) => return Ok(()),
-                        Err(err) => return Err(err.into()),
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
+
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    if let Some(device) = backend.list().await
+                        .find(|d| d.id() == device_id)
+                    {
+                        if let Some(mut key) = device.list().await
+                            .find(|k| k.id() == key_id)
+                        {
+                            match key.unlock(&password.into()).await {
+                                Ok(()) => return Ok(()),
+                                Err(err) => return Err(err.into()),
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        return Err(Error::EOF.into());
-    });
+                Err(Error::EOF.into())
+            },
+            // Phase 3: Serialize the result in the main thread.
+            |()| {
+                let _ok = results.get().get_result()?.set_ok(());
+                Ok(())
+            })
+    }
 
-    srpc!(fn decrypt_ciphertext(
-                  &mut self,
-                  params: keystore::key::DecryptCiphertextParams,
-                  mut results: keystore::key::DecryptCiphertextResults)
-              -> Result<()>
+    fn decrypt_ciphertext(&mut self,
+                          params: keystore::key::DecryptCiphertextParams,
+                          mut results: keystore::key::DecryptCiphertextResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        let algo = PublicKeyAlgorithm::from(params.get()?.get_algo());
-        let ciphertext = params.get()?.get_ciphertext()?;
-        let ciphertext = Ciphertext::parse(algo, ciphertext)?;
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let algo = PublicKeyAlgorithm::from(pry!(params.get()).get_algo());
+        let ciphertext = pry!(pry!(params.get()).get_ciphertext());
+        let ciphertext = ary!(results, Ciphertext::parse(algo, ciphertext));
 
-        let plaintext_len = match params.get()?.get_plaintext_len() {
+        let plaintext_len = match pry!(params.get()).get_plaintext_len() {
             0 => None,
             n => Some(n as usize),
         };
 
-        let server = Servers::get(&self.home)?;
-        let mut server = server.lock().unwrap();
+        let home = Arc::clone(&self.home);
+        let backend_id = self.backend.clone();
+        let device_id = self.device.clone();
+        let key_id = self.key.clone();
 
-        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
-            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
-                if let Some(mut key) = device.list().find(|k| k.id() == self.key) {
-                    if ! key.decryption_capable() {
-                        log::trace!("{} is not for decryption",
-                                    key.fingerprint());
-                        return Err(Error::NotDecryptionCapable(
-                            key.fingerprint().to_string()).into());
-                    }
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
 
-                    match key.decrypt_ciphertext(&ciphertext, plaintext_len) {
-                        Ok(sk) => {
-                            let ok = results.initn_ok(sk.len() as u32);
-                            ok.copy_from_slice(&sk);
-                            return Ok(())
-                        }
-                        Err(err) => {
-                            return Err(err.into());
-                        }
-                    }
-                }
-            }
-        }
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    if let Some(device) = backend.list().await
+                        .find(|d| d.id() == device_id)
+                    {
+                        if let Some(mut key) = device.list().await
+                            .find(|k| k.id() == key_id)
+                        {
+                            if ! key.decryption_capable().await {
+                                log::trace!("{} is not for decryption",
+                                            key.fingerprint());
+                                return Err(Error::NotDecryptionCapable(
+                                    key.fingerprint().to_string()).into());
+                            }
 
-        return Err(Error::EOF.into());
-    });
-
-    srpc!(fn sign_message(
-                  &mut self,
-                  params: keystore::key::SignMessageParams,
-                  mut results: keystore::key::SignMessageResults)
-              -> Result<()>
-    {
-        let hash_algo = HashAlgorithm::from(params.get()?.get_hash_algo());
-        let digest = params.get()?.get_digest()?;
-
-        let server = Servers::get(&self.home)?;
-        let mut server = server.lock().unwrap();
-
-        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
-            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
-                if let Some(mut key) = device.list().find(|k| k.id() == self.key) {
-                    log::trace!("Signing digest with {} (hash: {})",
-                                key.keyid(), hash_algo);
-
-                    if ! key.signing_capable() {
-                        log::trace!("{} is not for signing",
-                                    key.fingerprint());
-                        return Err(Error::NotSigningCapable(
-                            key.fingerprint().to_string()).into());
-                    }
-                    match key.sign(hash_algo, digest) {
-                        Ok((pk_algo, sig)) => {
-                            let mut ok = results.init_ok();
-
-                            ok.set_pk_algo(u8::from(pk_algo));
-
-                            use openpgp::serialize::MarshalInto;
-                            let bytes = sig.to_vec()
-                                .expect("serializing to a vec is infallible");
-                            let mpis = ok.init_mpis(bytes.len() as u32);
-                            mpis.copy_from_slice(&bytes);
-
-                            return Ok(())
-                        }
-                        Err(err) => {
-                            log::info!("Failed to sign {} digest with {}: {}",
-                                       hash_algo, key.keyid(), err);
-                            return Err(err.into());
+                            match key.decrypt_ciphertext(
+                                &ciphertext, plaintext_len).await
+                            {
+                                Ok(sk) => return Ok(sk),
+                                Err(err) => return Err(err.into()),
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        log::debug!("Invalid key capability: {}/{}/{} not found",
-                    self.backend, self.device, self.key);
+                Err(Error::EOF.into())
+            },
+            // Phase 3: Serialize the result in the main thread.
+            |sk| {
+                let ok = results.get().get_result()?
+                    .initn_ok(sk.len() as u32);
+                ok.copy_from_slice(&sk);
 
-        return Err(Error::EOF.into());
-    });
+                Ok(())
+            })
+    }
 
-    srpc!(fn available(&mut self,
-                    _params: keystore::key::AvailableParams,
-                    mut _results: keystore::key::AvailableResults)
-             -> Result<bool>
+    fn sign_message(&mut self,
+                    params: keystore::key::SignMessageParams,
+                    mut results: keystore::key::SignMessageResults)
+            -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        let server = Servers::get(&self.home)?;
-        let mut server = server.lock().unwrap();
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let p = pry!(params.get());
+        let hash_algo = HashAlgorithm::from(p.get_hash_algo());
+        let digest: Vec<u8> = pry!(p.get_digest()).to_vec();
 
-        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
-            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
-                if let Some(key) = device.list().find(|k| k.id() == self.key) {
-                    return Ok(key.available());
+        let home = Arc::clone(&self.home);
+        let backend_id = self.backend.clone();
+        let device_id = self.device.clone();
+        let key_id = self.key.clone();
+
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
+
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    if let Some(device) = backend.list().await
+                        .find(|d| d.id() == device_id)
+                    {
+                        if let Some(mut key) = device.list().await
+                            .find(|k| k.id() == key_id)
+                        {
+                            log::trace!("Signing digest with {} (hash: {})",
+                                        key.keyid(), hash_algo);
+
+                            if ! key.signing_capable().await {
+                                log::trace!("{} is not for signing",
+                                            key.fingerprint());
+                                return Err(Error::NotSigningCapable(
+                                    key.fingerprint().to_string()).into());
+                            }
+                            match key.sign(hash_algo, &digest).await {
+                                Ok((pk_algo, sig)) => {
+
+                                    use openpgp::serialize::MarshalInto;
+                                    let bytes = sig.to_vec()
+                                        .expect("serializing to a vec is infallible");
+                                    return Ok((pk_algo, bytes));
+                                }
+                                Err(err) => {
+                                    log::info!("Failed to sign {} digest with {}: {}",
+                                               hash_algo, key.keyid(), err);
+                                    return Err(err.into());
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-        }
 
-        return Err(Error::EOF.into());
-    });
+                log::debug!("Invalid key capability: {}/{}/{} not found",
+                            backend_id, device_id, key_id);
 
-    srpc!(fn locked(&mut self,
-                    _params: keystore::key::LockedParams,
-                    mut _results: keystore::key::LockedResults)
-             -> Result<bool>
+                return Err(Error::EOF.into());
+            },
+            // Phase 3: Serialize the result in the main thread.
+            |(pk_algo, bytes)| {
+                let mut ok = results.get().get_result()?.init_ok();
+                ok.set_pk_algo(u8::from(pk_algo));
+
+                let mpis = ok.init_mpis(bytes.len() as u32);
+                mpis.copy_from_slice(&bytes);
+
+                Ok(())
+            })
+    }
+
+    fn available(&mut self,
+                 _params: keystore::key::AvailableParams,
+                 mut results: keystore::key::AvailableResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        let server = Servers::get(&self.home)?;
-        let mut server = server.lock().unwrap();
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let home = Arc::clone(&self.home);
+        let backend_id = self.backend.clone();
+        let device_id = self.device.clone();
+        let key_id = self.key.clone();
 
-        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
-            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
-                if let Some(key) = device.list().find(|k| k.id() == self.key) {
-                    return Ok(key.locked());
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
+
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    if let Some(device) = backend.list().await
+                        .find(|d| d.id() == device_id)
+                    {
+                        if let Some(key) = device.list().await
+                            .find(|k| k.id() == key_id)
+                        {
+                            return Ok(key.available().await);
+                        }
+                    }
                 }
-            }
-        }
 
-        return Err(Error::EOF.into());
-    });
+                Err(Error::EOF.into())
+            },
+            // Phase 3: Serialize the result in the main thread.
+            |available: bool| {
+                let _ok = results.get().get_result()?.set_ok(available);
+                Ok(())
+            })
+    }
 
-    srpc!(fn decryption_capable(&mut self,
-                                _params: keystore::key::DecryptionCapableParams,
-                                mut _results: keystore::key::DecryptionCapableResults)
-             -> Result<bool>
+    fn locked(&mut self,
+              _params: keystore::key::LockedParams,
+              mut results: keystore::key::LockedResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        let server = Servers::get(&self.home)?;
-        let mut server = server.lock().unwrap();
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let home = Arc::clone(&self.home);
+        let backend_id = self.backend.clone();
+        let device_id = self.device.clone();
+        let key_id = self.key.clone();
 
-        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
-            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
-                if let Some(key) = device.list().find(|k| k.id() == self.key) {
-                    return Ok(key.decryption_capable());
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
+
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    if let Some(device) = backend.list().await
+                        .find(|d| d.id() == device_id)
+                    {
+                        if let Some(key) = device.list().await
+                            .find(|k| k.id() == key_id)
+                        {
+                            return Ok(key.locked().await);
+                        }
+                    }
                 }
-            }
-        }
 
-        return Err(Error::EOF.into());
-    });
+                Err(Error::EOF.into())
+            },
+            // Phase 3: Serialize the result in the main thread.
+            |locked: bool| {
+                let _ok = results.get().get_result()?.set_ok(locked);
+                Ok(())
+            })
+    }
 
-    srpc!(fn signing_capable(&mut self,
-                                _params: keystore::key::SigningCapableParams,
-                                mut _results: keystore::key::SigningCapableResults)
-             -> Result<bool>
+    fn decryption_capable(&mut self,
+                          _params: keystore::key::DecryptionCapableParams,
+                          mut results: keystore::key::DecryptionCapableResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
-        let server = Servers::get(&self.home)?;
-        let mut server = server.lock().unwrap();
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let home = Arc::clone(&self.home);
+        let backend_id = self.backend.clone();
+        let device_id = self.device.clone();
+        let key_id = self.key.clone();
 
-        if let Some(backend) = server.backends.iter_mut().find(|b| b.id() == self.backend) {
-            if let Some(device) = backend.list().find(|d| d.id() == self.device) {
-                if let Some(key) = device.list().find(|k| k.id() == self.key) {
-                    return Ok(key.signing_capable());
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
+
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    if let Some(device) = backend.list().await
+                        .find(|d| d.id() == device_id)
+                    {
+                        if let Some(key) = device.list().await
+                            .find(|k| k.id() == key_id)
+                        {
+                            return Ok(key.decryption_capable().await);
+                        }
+                    }
                 }
-            }
-        }
 
-        return Err(Error::EOF.into());
-    });
+                Err(Error::EOF.into())
+            },
+            // Phase 3: Serialize the result in the main thread.
+            |decryption_capable: bool| {
+                let _ok = results.get().get_result()?.set_ok(decryption_capable);
+                Ok(())
+            })
+    }
+
+    fn signing_capable(&mut self,
+                       _params: keystore::key::SigningCapableParams,
+                       mut results: keystore::key::SigningCapableResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
+    {
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let home = Arc::clone(&self.home);
+        let backend_id = self.backend.clone();
+        let device_id = self.device.clone();
+        let key_id = self.key.clone();
+
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
+
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    if let Some(device) = backend.list().await
+                        .find(|d| d.id() == device_id)
+                    {
+                        if let Some(key) = device.list().await
+                            .find(|k| k.id() == key_id)
+                        {
+                            return Ok(key.signing_capable().await);
+                        }
+                    }
+                }
+
+                Err(Error::EOF.into())
+            },
+            // Phase 3: Serialize the result in the main thread.
+            |signing_capable: bool| {
+                let _ok = results.get().get_result()?.set_ok(signing_capable);
+                Ok(())
+            })
+    }
 }
 
 // Basically, a wrapper around a KeyHandle that we want to return

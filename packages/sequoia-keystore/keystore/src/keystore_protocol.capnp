@@ -162,6 +162,9 @@ interface Keystore {
 
       notSigningCapable @5: Text;
       # The key cannot be used for signing.
+
+      internalError @6: Text;
+      # An internal server error occurred.
     }
   }
 

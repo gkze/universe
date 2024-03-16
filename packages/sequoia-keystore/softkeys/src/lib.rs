@@ -122,7 +122,7 @@ impl Backend {
     /// Currently, this backend looks for certificates containing
     /// secret key material in files with an 'asc' or 'pgp' extension.
     /// Other files are silently ignored.
-    pub fn init<P: AsRef<Path>>(home: Option<P>) -> Result<Box<Self>> {
+    pub async fn init<P: AsRef<Path>>(home: Option<P>) -> Result<Box<Self>> {
         log::trace!("Backend::init");
 
         let home = if let Some(home) = home {
@@ -141,8 +141,8 @@ impl Backend {
             certs: Default::default(),
         })));
 
-        if let Err(err) = backend.scan() {
-            log::debug!("Scanning {:?} for keys: {}", home, err);
+        if let Err(err) = backend.scan().await {
+            log::error!("Scanning {:?} for keys: {}", home, err);
         }
 
         Ok(Box::new(backend))
@@ -232,12 +232,13 @@ impl BackendRef<'_> {
     }
 }
 
+#[async_trait::async_trait]
 impl backend::Backend for Backend {
     fn id(&self) -> String {
         "softkeys".into()
     }
 
-    fn scan(&mut self) -> Result<()> {
+    async fn scan(&mut self) -> Result<()> {
         log::trace!("Backend::scan");
 
         let mut backend = self.lock();
@@ -293,7 +294,7 @@ impl backend::Backend for Backend {
         Ok(())
     }
 
-    fn list<'a>(&'a self)
+    async fn list<'a>(&'a self)
         -> Box<dyn Iterator<Item=Box<dyn backend::DeviceHandle + Send + Sync + 'a>>
                + Send + Sync + 'a>
     {
@@ -311,7 +312,7 @@ impl backend::Backend for Backend {
                 .into_iter())
     }
 
-    fn find_device<'a>(&self, id: &str)
+    async fn find_device<'a>(&self, id: &str)
         -> Result<Box<dyn backend::DeviceHandle + Send + Sync + 'a>>
     {
         log::trace!("Backend::find_device");
@@ -326,7 +327,7 @@ impl backend::Backend for Backend {
             .ok_or_else(|| Error::NotFound(id.into()).into())
     }
 
-    fn find_key<'a>(&self, id: &str)
+    async fn find_key<'a>(&self, id: &str)
         -> Result<Box<dyn backend::KeyHandle + Send + Sync + 'a>>
     {
         log::trace!("Backend::find_key");
@@ -341,6 +342,7 @@ impl backend::Backend for Backend {
     }
 }
 
+#[async_trait::async_trait]
 impl backend::DeviceHandle for Device {
     fn id(&self) -> String {
         self.0.lock().unwrap().id.clone()
@@ -348,21 +350,21 @@ impl backend::DeviceHandle for Device {
 
     /// Certificates cannot be registered so if it exists, it is
     /// available.
-    fn available(&self) -> bool {
+    async fn available(&self) -> bool {
         true
     }
 
     /// Certificates cannot be unconfigured.
-    fn configured(&self) -> bool {
+    async fn configured(&self) -> bool {
         true
     }
 
     /// Certificates cannot be registered.  (They are always available.)
-    fn registered(&self) -> bool {
+    async fn registered(&self) -> bool {
         false
     }
 
-    fn lock(&mut self) -> Result<()> {
+    async fn lock(&mut self) -> Result<()> {
         log::trace!("DeviceHandle::lock");
 
         let mut dh = self.0.lock().unwrap();
@@ -370,7 +372,7 @@ impl backend::DeviceHandle for Device {
         for k in dh.keys.iter_mut() {
             if let Some(kh) = k.upgrade() {
                 let mut kh = Key(kh);
-                if let Err(err) = kh.lock() {
+                if let Err(err) = kh.lock_sync() {
                     log::debug!("Error locking key {}: {}",
                                 kh.id(), err);
                 }
@@ -380,7 +382,7 @@ impl backend::DeviceHandle for Device {
         Ok(())
     }
 
-    fn list<'a>(&'a self)
+    async fn list<'a>(&'a self)
         -> Box<dyn Iterator<Item=Box<dyn backend::KeyHandle + Send + Sync + 'a>>
                + Send + Sync + 'a>
     {
@@ -402,23 +404,45 @@ impl backend::DeviceHandle for Device {
     }
 }
 
+// The traits make all functions async, but a number of
+// implementations are sync in the sense that they don't block.  Using
+// the async variants is not possible when holding a lock (as, e.g.,
+// `MutexGuard` is not send).  Instead of doing acrobatics, we just
+// provide sync versions of some functions.
+impl Key {
+    fn lock_sync(&mut self) -> Result<()> {
+        log::trace!("KeyHandle::lock");
+
+        let mut kh = self.0.lock().unwrap();
+        kh.unlocked = None;
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
 impl backend::KeyHandle for Key {
     fn id(&self) -> String {
         self.0.lock().unwrap().id.clone()
     }
 
-    fn available(&self) -> bool {
+    fn fingerprint(&self) -> Fingerprint {
+        log::trace!("KeyHandle::fingerprint");
+
+        self.0.lock().unwrap().variants[0].fingerprint()
+    }
+
+    async fn available(&self) -> bool {
         true
     }
 
-    fn locked(&self) -> bool {
+    async fn locked(&self) -> bool {
         let kh = self.0.lock().unwrap();
         let unlocked = kh.unlocked.is_some()
             || kh.variants.iter().any(|k| k.has_unencrypted_secret());
         ! unlocked
     }
 
-    fn decryption_capable(&self) -> bool {
+    async fn decryption_capable(&self) -> bool {
         let kh = self.0.lock().unwrap();
         let key = &kh.variants[0];
 
@@ -427,7 +451,7 @@ impl backend::KeyHandle for Key {
         key.pk_algo().for_encryption()
     }
 
-    fn signing_capable(&self) -> bool {
+    async fn signing_capable(&self) -> bool {
         let kh = self.0.lock().unwrap();
         let key = &kh.variants[0];
 
@@ -436,7 +460,7 @@ impl backend::KeyHandle for Key {
         key.pk_algo().for_signing()
     }
 
-    fn unlock(&mut self, password: &Password) -> Result<()> {
+    async fn unlock(&mut self, password: &Password) -> Result<()> {
         log::trace!("KeyHandle::unlock");
 
         let mut kh = self.0.lock().unwrap();
@@ -462,21 +486,11 @@ impl backend::KeyHandle for Key {
         Err(err.expect("at least one key variant"))
     }
 
-    fn lock(&mut self) -> Result<()> {
-        log::trace!("KeyHandle::lock");
-
-        let mut kh = self.0.lock().unwrap();
-        kh.unlocked = None;
-        Ok(())
+    async fn lock(&mut self) -> Result<()> {
+        self.lock_sync()
     }
 
-    fn fingerprint(&self) -> Fingerprint {
-        log::trace!("KeyHandle::fingerprint");
-
-        self.0.lock().unwrap().variants[0].fingerprint()
-    }
-
-    fn public_key(&self)
+    async fn public_key(&self)
         -> packet::Key<packet::key::PublicParts,
                        packet::key::UnspecifiedRole>
     {
@@ -486,7 +500,7 @@ impl backend::KeyHandle for Key {
         k.take_secret().0
     }
 
-    fn decrypt_ciphertext(&mut self,
+    async fn decrypt_ciphertext(&mut self,
                           ciphertext: &mpi::Ciphertext,
                           plaintext_len: Option<usize>)
         -> Result<SessionKey>
@@ -536,7 +550,7 @@ impl backend::KeyHandle for Key {
         Err(err.expect("have key variants that failed"))
     }
 
-    fn sign(&mut self, hash_algo: HashAlgorithm, digest: &[u8])
+    async fn sign(&mut self, hash_algo: HashAlgorithm, digest: &[u8])
         -> Result<(PublicKeyAlgorithm, mpi::Signature)>
     {
         log::trace!("KeyHandle::sign");
@@ -583,8 +597,6 @@ mod tests {
 
     use std::io::Read;
 
-    use test_log::test;
-
     use openpgp::Result;
     use openpgp::packet::Packet;
     use openpgp::packet::signature::SignatureBuilder;
@@ -601,8 +613,8 @@ mod tests {
     /// Initialize the backend from some keyrings.
     ///
     /// The backend, and the certificates are returned.
-    fn init_with(keys: &[ &[u8] ]) -> Result<(Box<Backend>, Vec<Cert>)> {
-        let backend = Backend::init(Some(PathBuf::from("/dev/null")))?;
+    async fn init_with(keys: &[ &[u8] ]) -> Result<(Box<Backend>, Vec<Cert>)> {
+        let backend = Backend::init(Some(PathBuf::from("/dev/null"))).await?;
         let mut certs = Vec::new();
 
         for key in keys {
@@ -634,9 +646,9 @@ mod tests {
     ///
     /// `password` is an optional password.  If supplied, then it must
     /// be used to unlock the key.
-    fn try_decrypt(backend: &mut Backend,
-                   ciphertext: &[u8], plaintext: Option<&[u8]>,
-                   password: Option<Password>) -> Result<()> {
+    async fn try_decrypt(backend: &mut Backend,
+                         ciphertext: &[u8], plaintext: Option<&[u8]>,
+                         password: Option<Password>) -> Result<()> {
         let mut good = false;
 
         let mut session_key = None;
@@ -647,11 +659,11 @@ mod tests {
                     // Try all the keys in turn.
                     'done: for k in backend.lock().keys.values_mut() {
                         if let Some(password) = password.as_ref() {
-                            k.lock()?;
-                            k.unlock(password)?;
+                            k.lock().await?;
+                            k.unlock(password).await?;
                         }
 
-                        if let Some((algo, sk)) = k.decrypt_pkesk(&pkesk) {
+                        if let Some((algo, sk)) = k.decrypt_pkesk(&pkesk).await {
                             session_key = Some((algo, sk));
                             break 'done;
                         }
@@ -696,22 +708,22 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn decrypt() -> Result<()> {
+    #[tokio::test]
+    async fn decrypt() -> Result<()> {
         // A simple test: given a secret key and a message encrypted
         // to the key, can we use the soft key backend to decrypt it?
 
         let key: &[u8] = testdata::key("no-password.asc");
         let msg: &[u8] = testdata::message("no-password.asc");
 
-        let (mut backend, _certs) = init_with(&[ key ])?;
-        try_decrypt(&mut backend, msg, Some(b"foo\n"), None).unwrap();
+        let (mut backend, _certs) = init_with(&[ key ]).await?;
+        try_decrypt(&mut backend, msg, Some(b"foo\n"), None).await.unwrap();
 
         Ok(())
     }
 
-    #[test]
-    fn decrypt_missing_password() -> Result<()> {
+    #[tokio::test]
+    async fn decrypt_missing_password() -> Result<()> {
         // Load two variants of a certificate: one where the keys are
         // encrypted with the password "bob" and other where they are
         // encrypted with the password "smithy".  Make sure we can't
@@ -723,16 +735,16 @@ mod tests {
         ];
         let msg: &[u8] = testdata::message("bob.asc");
 
-        let (mut backend, _certs) = init_with(keys)?;
+        let (mut backend, _certs) = init_with(keys).await?;
 
         assert!(try_decrypt(&mut backend, msg, Some(b"hi bob\n"),
-                            None).is_err());
+                            None).await.is_err());
 
         Ok(())
     }
 
-    #[test]
-    fn decrypt_with_password() -> Result<()> {
+    #[tokio::test]
+    async fn decrypt_with_password() -> Result<()> {
         // Load two variants of a certificate: one where the keys are
         // encrypted with the password "bob" and other where they are
         // encrypted with the password "smithy".  Make sure we can
@@ -744,20 +756,20 @@ mod tests {
         ];
         let msg: &[u8] = testdata::message("bob.asc");
 
-        let (mut backend, _certs) = init_with(keys)?;
+        let (mut backend, _certs) = init_with(keys).await?;
 
         try_decrypt(&mut backend, msg, Some(b"hi bob\n"),
-                    Some(Password::from("bob"))).unwrap();
+                    Some(Password::from("bob"))).await.unwrap();
         try_decrypt(&mut backend, msg, Some(b"hi bob\n"),
-                    Some(Password::from("smithy"))).unwrap();
+                    Some(Password::from("smithy"))).await.unwrap();
         assert!(try_decrypt(&mut backend, msg, Some(b"hi bob\n"),
-                            Some(Password::from("sup3r s3cur3"))).is_err());
+                            Some(Password::from("sup3r s3cur3"))).await.is_err());
 
         Ok(())
     }
 
-    #[test]
-    fn decrypt_with_passwords_and_without() -> Result<()> {
+    #[tokio::test]
+    async fn decrypt_with_passwords_and_without() -> Result<()> {
         // Load two variants of a certificate: one where the keys are
         // encrypted with the password "bob" and other where they are
         // not encrypted.  Make sure we can decrypt the message using
@@ -769,14 +781,49 @@ mod tests {
         ];
         let msg: &[u8] = testdata::message("bob.asc");
 
-        let (mut backend, _certs) = init_with(keys)?;
+        let (mut backend, _certs) = init_with(keys).await?;
 
         try_decrypt(&mut backend, msg, Some(b"hi bob\n"),
-                    Some(Password::from("bob"))).unwrap();
+                    Some(Password::from("bob"))).await.unwrap();
         try_decrypt(&mut backend, msg, Some(b"hi bob\n"),
-                    None).unwrap();
+                    None).await.unwrap();
 
         Ok(())
+    }
+
+    /// Maps a panic of a worker thread to an error.
+    ///
+    /// Unfortunately, there is nothing useful to do with the error, but
+    /// returning a generic error is better than panicking.
+    fn map_panic(_: Box<dyn std::any::Any + std::marker::Send>) -> anyhow::Error
+    {
+        anyhow::anyhow!("worker thread panicked")
+    }
+
+    fn run_sync<F: std::future::Future + Send>(f: F) -> Result<F::Output>
+        where F::Output: Send
+    {
+        use tokio::runtime::{Handle, Runtime};
+
+        // See if the current thread is managed by a tokio
+        // runtime.
+        if Handle::try_current().is_err() {
+            // Doesn't seem to be the case, so it is safe
+            // to create a new runtime and block.
+            let rt = Runtime::new()?;
+            Ok(rt.block_on(f))
+        } else {
+            // It is!  We must not create a second runtime
+            // on this thread, but instead we will
+            // delegate this to a new thread.
+            let r: Result<F::Output> = std::thread::scope(|s| {
+                s.spawn(move || -> Result<F::Output> {
+                    let rt = Runtime::new()?;
+                    Ok(rt.block_on(f))
+                }).join()
+            }).map_err(map_panic)?;
+            r
+        }
     }
 
     /// Helpers to verify a message.
@@ -795,7 +842,9 @@ mod tests {
 
         impl From<Box<dyn backend::KeyHandle + Send + Sync>> for KeyHandleSigner {
             fn from(kh: Box<dyn backend::KeyHandle + Send + Sync>) -> Self {
-                let key = kh.public_key();
+                let key = run_sync(async {
+                    kh.public_key().await
+                }).expect("ok"); // XXX: don't unwrap
                 Self(kh, key)
             }
         }
@@ -810,7 +859,9 @@ mod tests {
             fn sign(&mut self, hash_algo: HashAlgorithm, digest: &[u8])
                     -> Result<mpi::Signature>
             {
-                self.0.sign(hash_algo, digest).map(|(_pk_algo, sig)| sig)
+                run_sync(async {
+                    self.0.sign(hash_algo, digest).await.map(|(_pk_algo, sig)| sig)
+                })?
             }
         }
 
@@ -921,18 +972,18 @@ mod tests {
         }
     }
 
-    #[test]
-    fn verify() -> Result<()> {
+    #[tokio::test]
+    async fn verify() -> Result<()> {
         // A simple test: sign a message using a key with no password,
         // then verify it.
 
         let key: &[u8] = testdata::key("no-password.asc");
 
-        let (backend, keyring) = init_with(&[ key ])?;
+        let (backend, keyring) = init_with(&[ key ]).await?;
 
         let signing_key = "88647F753426C4F16D1ED1E50EF5A4511075ACD7";
 
-        let k = backend.find_key(signing_key)?;
+        let k = backend.find_key(signing_key).await?;
         let signer = verify::KeyHandleSigner::from(k);
 
         verify::sign_verify(vec![ signer ],
@@ -942,8 +993,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn verify_missing_password() -> Result<()> {
+    #[tokio::test]
+    async fn verify_missing_password() -> Result<()> {
         // sign a message using a key that is password, but don't
         // provide the password.  Make sure it fails.
 
@@ -952,11 +1003,11 @@ mod tests {
             testdata::key("bob-password-smithy.asc"),
         ];
 
-        let (backend, keyring) = init_with(keys)?;
+        let (backend, keyring) = init_with(keys).await?;
 
         let signing_key = "9410E96E68643821794608269CB5006116833EE7";
 
-        let k = backend.find_key(signing_key)?;
+        let k = backend.find_key(signing_key).await?;
         let signer = verify::KeyHandleSigner::from(k);
 
         verify::sign_verify(vec![ signer ],
@@ -966,8 +1017,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn verify_with_passwords() -> Result<()> {
+    #[tokio::test]
+    async fn verify_with_passwords() -> Result<()> {
         // Sign a message using a key that is password protected.  To
         // make it trickier, use a key with multiple variants.
 
@@ -976,12 +1027,12 @@ mod tests {
             testdata::key("bob-password-smithy.asc"),
         ];
 
-        let (backend, keyring) = init_with(keys)?;
+        let (backend, keyring) = init_with(keys).await?;
 
         let signing_key = "9410E96E68643821794608269CB5006116833EE7";
 
-        let mut k = backend.find_key(signing_key)?;
-        k.unlock(&Password::from("bob"))?;
+        let mut k = backend.find_key(signing_key).await?;
+        k.unlock(&Password::from("bob")).await?;
 
         let signer = verify::KeyHandleSigner::from(k);
 
@@ -992,8 +1043,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn verify_with_passwords_and_without() -> Result<()> {
+    #[tokio::test]
+    async fn verify_with_passwords_and_without() -> Result<()> {
         // Sign a message using a key that is password protected.  Use
         // a key that has two variants: one that is password
         // protected, and one that isn't.
@@ -1003,12 +1054,12 @@ mod tests {
             testdata::key("bob-no-password.asc"),
         ];
 
-        let (backend, keyring) = init_with(keys)?;
+        let (backend, keyring) = init_with(keys).await?;
 
         let signing_key = "9410E96E68643821794608269CB5006116833EE7";
 
         // Try without a password.
-        let k = backend.find_key(signing_key)?;
+        let k = backend.find_key(signing_key).await?;
 
         let signer = verify::KeyHandleSigner::from(k);
 
@@ -1019,8 +1070,8 @@ mod tests {
 
         // Try unlocking the variant with a password and make sure it
         // still works.
-        let mut k = backend.find_key(signing_key)?;
-        k.unlock(&Password::from("bob"))?;
+        let mut k = backend.find_key(signing_key).await?;
+        k.unlock(&Password::from("bob")).await?;
 
         let signer = verify::KeyHandleSigner::from(k);
 
@@ -1031,8 +1082,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn list_keys() -> Result<()> {
+    #[tokio::test]
+    async fn list_keys() -> Result<()> {
         // We have two variants of a certificate with disjoint
         // subkeys.  When we load both certificates, make sure both
         // sets of variants appear.
@@ -1064,18 +1115,24 @@ mod tests {
                 keys.extend_from_slice(keys_b);
             }
 
-            let (backend, _certs) = init_with(&keyring[..])?;
+            let (backend, _certs) = init_with(&keyring[..]).await?;
 
             // List the devices.
-            let devices = backend.list().map(|d| d.id()).collect::<Vec<String>>();
+            let mut devices = Vec::new();
+            for d in backend.list().await {
+                devices.push(d.id());
+            }
             assert_eq!(devices, vec![ keys_a[0] ]);
 
             // Check that we can find the cert using Backend::find_device.
-            let device = backend.find_device(keys_a[0])
+            let device = backend.find_device(keys_a[0]).await
                 .expect("certificate");
 
             // List the keys.
-            let mut got = device.list().map(|k| k.id()).collect::<Vec<String>>();
+            let mut got = Vec::new();
+            for k in device.list().await {
+                got.push(k.id());
+            }
             got.sort();
 
             keys.sort();
@@ -1088,16 +1145,16 @@ mod tests {
             // Check that Backend::find_key returns all of the keys.
             for (i, k) in keys_a.iter().enumerate() {
                 if *a || i == 0 {
-                    assert!(backend.find_key(k).is_ok());
+                    assert!(backend.find_key(k).await.is_ok());
                 } else {
-                    assert!(backend.find_key(k).is_err());
+                    assert!(backend.find_key(k).await.is_err());
                 }
             }
             for (i, k) in keys_b.iter().enumerate() {
                 if *b || i == 0 {
-                    assert!(backend.find_key(k).is_ok());
+                    assert!(backend.find_key(k).await.is_ok());
                 } else {
-                    assert!(backend.find_key(k).is_err());
+                    assert!(backend.find_key(k).await.is_err());
                 }
             }
         }
@@ -1105,8 +1162,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn list_only_returns_secret_keys() -> Result<()> {
+    #[tokio::test]
+    async fn list_only_returns_secret_keys() -> Result<()> {
         // Make sure only keys with secret key material are returned.
 
         let keyring: &[u8] = testdata::key("dave-not-all-keys-have-secrets.asc");
@@ -1119,18 +1176,24 @@ mod tests {
             "AA91F4FA667D5B17E8ACCA9F6BC89BD62B55B802",
         ];
 
-        let (backend, _certs) = init_with(&[ keyring ])?;
+        let (backend, _certs) = init_with(&[ keyring ]).await?;
 
         // List the devices.
-        let devices = backend.list().map(|d| d.id()).collect::<Vec<String>>();
+        let mut devices = Vec::new();
+        for d in backend.list().await {
+            devices.push(d.id());
+        }
         assert_eq!(devices, vec![ cert ]);
 
         // Check that we can find the cert using Backend::find_device.
-        let device = backend.find_device(cert)
+        let device = backend.find_device(cert).await
             .expect("certificate");
 
         // List the keys.
-        let mut got = device.list().map(|k| k.id()).collect::<Vec<String>>();
+        let mut got = Vec::new();
+        for d in device.list().await {
+            got.push(d.id());
+        }
         got.sort();
 
         keys.sort();
@@ -1142,11 +1205,11 @@ mod tests {
 
         // Check that Backend::find_key returns all of the keys.
         for k in keys {
-            assert!(backend.find_key(k).is_ok());
+            assert!(backend.find_key(k).await.is_ok());
         }
         // And doesn't return the public keys.
         for k in public_keys {
-            assert!(backend.find_key(k).is_err());
+            assert!(backend.find_key(k).await.is_err());
         }
 
         Ok(())
