@@ -22,6 +22,7 @@ futures = { version = "0.3", features = ["executor"] }
 lazy_static = "1"
 sequoia-openpgp = { version = "1.17", default-features = false }
 thiserror = "1.0.2"
+tempfile = "3"
 
 # Enables a crypto backend for the tests:
 [target.'cfg(not(windows))'.dev-dependencies]

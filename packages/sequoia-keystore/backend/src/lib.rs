@@ -159,6 +159,8 @@ use openpgp::types::HashAlgorithm;
 use openpgp::types::PublicKeyAlgorithm;
 use openpgp::types::SymmetricAlgorithm;
 
+pub mod utils;
+
 /// Errors used in this crate.
 ///
 /// Note: This enum cannot be exhaustively matched to allow for future

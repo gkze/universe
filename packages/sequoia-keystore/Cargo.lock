@@ -1625,6 +1625,7 @@ dependencies = [
  "futures",
  "lazy_static",
  "sequoia-openpgp",
+ "tempfile",
  "thiserror",
 ]
 
