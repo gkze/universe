@@ -877,22 +877,33 @@ mod tests {
         for backend in &mut backends {
             eprintln!(" - {}", backend.id()?);
         }
-        assert_eq!(backends.len(), 1);
 
         eprintln!("Listing devices");
+        let mut saw_softkeys = false;
         for backend in &mut backends {
+            let is_softkeys = backend.id().map(|id| id == "softkeys")
+                .unwrap_or(false);
+            if is_softkeys {
+                saw_softkeys = true;
+            }
+
             eprintln!(" - {}", backend.id()?);
             let devices = backend.list()?;
-            assert_eq!(devices.len(), 3);
+            if is_softkeys {
+                assert_eq!(devices.len(), 3);
+            }
             for mut device in devices {
                 eprintln!("   - {}", device.id()?);
                 let keys = device.list()?;
-                assert_eq!(keys.len(), 4);
+                if is_softkeys {
+                    assert_eq!(keys.len(), 4);
+                }
                 for mut key in keys.into_iter() {
                     eprintln!("     - {}", key.id()?);
                 }
             }
         }
+        assert!(saw_softkeys);
 
         Ok(())
     }
@@ -935,20 +946,30 @@ mod tests {
                     // Drop ks to increase concurrency.
                     drop(ks);
 
-                    assert_eq!(backends.len(), 1);
+                    let mut saw_softkeys = false;
                     for (b, mut backend) in &mut backends.into_iter().enumerate() {
+                        let is_softkeys = backend.id().map(|id| id == "softkeys")
+                            .unwrap_or(false);
+                        if is_softkeys {
+                            saw_softkeys = true;
+                        }
+
                         // Don't just use a capability once and then throw it
                         // away.
                         for _ in 1..3 {
                             eprintln!(" {}.{}. {}", t, b, backend.id()?);
                             let devices = backend.list()?;
-                            assert_eq!(devices.len(), 3);
+                            if is_softkeys {
+                                assert_eq!(devices.len(), 3);
+                            }
                             for (d, mut device) in devices.into_iter().enumerate() {
                                 for _ in 1..3 {
                                     eprintln!("   {}.{}.{}. {}",
                                               t, b, d, device.id()?);
                                     let keys = device.list()?;
-                                    assert_eq!(keys.len(), 4);
+                                    if is_softkeys {
+                                        assert_eq!(keys.len(), 4);
+                                    }
                                     for (k, mut key) in keys.into_iter().enumerate() {
                                         eprintln!("     {}.{}.{}.{}. {}",
                                                   t, b, d, k, key.id()?);
@@ -957,6 +978,7 @@ mod tests {
                             }
                         }
                     }
+                    assert!(saw_softkeys);
                 }
 
                 Ok(())
@@ -1297,9 +1319,17 @@ mod tests {
         let mut bad = 0;
 
         let mut backends = ks.backends()?;
-        assert_eq!(backends.len(), 1);
 
+        let mut saw_softkeys = false;
         for backend in &mut backends {
+            let is_softkeys = backend.id().map(|id| id == "softkeys")
+                .unwrap_or(false);
+            if is_softkeys {
+                saw_softkeys = true;
+            } else {
+                continue;
+            }
+
             let devices = backend.list()?;
             assert_eq!(devices.len(), 3);
 
@@ -1365,6 +1395,7 @@ mod tests {
                 }
             }
         }
+        assert!(saw_softkeys);
 
         if bad > 0 {
             panic!("{} tests failed", bad);
