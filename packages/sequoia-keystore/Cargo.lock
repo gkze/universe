@@ -1622,8 +1622,10 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "env_logger",
  "futures",
  "lazy_static",
+ "log",
  "sequoia-openpgp",
  "tempfile",
  "thiserror",

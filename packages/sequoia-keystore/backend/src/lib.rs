@@ -159,6 +159,13 @@ use openpgp::types::HashAlgorithm;
 use openpgp::types::PublicKeyAlgorithm;
 use openpgp::types::SymmetricAlgorithm;
 
+/// A testing framework for backends that implement this interface.
+///
+/// Define a couple of functions and then use
+/// [`sequoia_keystore_backend::generate_tests!`] to generate a number
+/// of standard tests.
+pub mod test_framework;
+
 pub mod utils;
 
 /// Errors used in this crate.
