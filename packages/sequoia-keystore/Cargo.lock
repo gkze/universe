@@ -2277,7 +2277,6 @@ dependencies = [
  "sequoia-ipc",
  "sequoia-keystore-backend",
  "sequoia-openpgp",
- "test-log",
  "tokio",
  "tracing",
  "tracing-subscriber",
