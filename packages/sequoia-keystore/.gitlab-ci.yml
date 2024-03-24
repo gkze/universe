@@ -81,6 +81,7 @@ all_commits:
   image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/rust-stable:latest
   needs: ["rust-stable"]
   script:
+    - apt-get -y install gpg gpg-agent
     - .ci/all_commits.sh
   variables:
     CARGO_TARGET_DIR: /target
