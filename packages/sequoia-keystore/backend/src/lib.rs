@@ -604,7 +604,9 @@ pub trait KeyHandle {
                 // We know that pkesk.decrypt is running on a separate
                 // thread.  So it is safe to create a new runtime on
                 // this thread.
-                futures::executor::block_on(async {
+                let rt = tokio::runtime::Runtime::new()?;
+
+                rt.block_on(async {
                     self.slf.decrypt_ciphertext(ciphertext, plaintext_len).await
                 })
             }
