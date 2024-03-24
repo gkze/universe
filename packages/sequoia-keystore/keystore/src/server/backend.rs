@@ -11,6 +11,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use sequoia_keystore_softkeys as softkeys;
+use sequoia_keystore_gpg_agent as gpg_agent;
 use sequoia_keystore_backend::Backend;
 
 /// The keystore servers.
@@ -103,6 +104,10 @@ impl Server {
         add(softkeys::Backend::init(Some(home.clone().join("softkeys"))).await
             .map(|b| {
                 b as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
+            }));
+        add(gpg_agent::Backend::init("gpg-agent").await
+            .map(|b| {
+                Box::new(b) as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));
 
         log::info!("Server::new({}) -> {} backends",

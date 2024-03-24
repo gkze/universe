@@ -2,6 +2,7 @@
 members = [
     "backend",
     "softkeys",
+    "gpg-agent",
     "keystore",
 ]
 resolver = "2"
