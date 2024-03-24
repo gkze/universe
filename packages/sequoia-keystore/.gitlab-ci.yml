@@ -150,13 +150,13 @@ clippy:
     CARGO_TARGET_DIR: /target
     CARGO_HOME: /cargo
 
-windows-msvc-cng:
+windows-gnu-cng:
   tags:
     - win
     - win2019
   stage: build
   interruptible: true
-  image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/windows-msvc
+  image: 192.168.122.1:5000/sequoia-pgp/build-docker-image/windows-gnu
   only:
     variables:
       # Forks of this project most likely use gitlab's shared windows runners, which
@@ -165,9 +165,11 @@ windows-msvc-cng:
   before_script:
     # We don't call *before_script_start or *before_script_end as we
     # don't have bash, clang, etc.
+    - rustup default "1.70.0"
     - rustc --version --verbose
     - cargo --version
   script:
+    - pacman --noconfirm --needed -S mingw-w64-x86_64-openssl
     # https://github.com/rust-lang/cargo/issues/5015
     - cargo test --tests --no-default-features --features sequoia-openpgp/crypto-cng,sequoia-openpgp/compression
   after_script: [] # scriptlet doesn't work on Powershell
