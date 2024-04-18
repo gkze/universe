@@ -14,7 +14,7 @@ If the keystore is configured to use `~/.local/share/sequoia` as its
 data directory, then the soft key backend uses
 `~/.local/share/sequoia/keystore/softkeys`.  Specifically, it iterates
 over the files in that directory, and looks for binary encoded or
-ASCII-armor encoded OpenPGP certificates in files ending with `.pgp`
+ASCII-armor encoded OpenPGP Transferable Secret Keys in files ending with `.pgp`
 or `.asc`; other files are silently ignored.
 
 ```
