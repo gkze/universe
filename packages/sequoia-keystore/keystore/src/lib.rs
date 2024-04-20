@@ -26,6 +26,9 @@ pub use sequoia_ipc;
 use sequoia_ipc as ipc;
 pub use ipc::Context;
 
+mod protection;
+pub use protection::Protection;
+
 #[allow(dead_code)] mod keystore_protocol_capnp;
 use crate::keystore_protocol_capnp::keystore;
 
@@ -655,18 +658,18 @@ impl Key {
         });
 
     crpc!(
-        fn [keystore::key]locked/5(&mut self) -> Result<bool>
+        fn [keystore::key]locked/5(&mut self) -> Result<Protection>
         // Marshal.
         |_root: keystore::key::locked_params::Builder| -> Result<()> {
             Ok(())
         };
         // Extract.
         |relay, captable, response: keystore::key::locked_results::Reader| {
-            use keystore::bool_result::Which;
+            use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
-                Which::Ok(b) => {
-                    Ok(b)
+                Which::Ok(protection) => {
+                    Protection::try_from(protection?)
                 },
                 Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
 

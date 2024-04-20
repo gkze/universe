@@ -123,7 +123,7 @@ interface Keystore {
     #
     # If false, this usually means the device needs to be connected.
 
-    locked @5 () -> (result: BoolResult);
+    locked @5 () -> (result: Result(Protection));
     # Whether the key is locked.
 
     decryptionCapable @6 () -> (result: BoolResult);
@@ -131,6 +131,19 @@ interface Keystore {
 
     signingCapable @7 () -> (result: BoolResult);
     # Whether the key can be used for signing.
+  }
+
+  struct Protection {
+    union {
+      unlocked @0 :Void;
+      # The secret key material is unlocked.
+
+      password @1 :Text;
+      # The secret key material is protected by a password.  It can
+      # be unlocked using the unlock interface.
+      #
+      # The string is an optional hint for the user.
+    }
   }
 
   struct SignedData {

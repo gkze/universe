@@ -1,0 +1,43 @@
+pub use sequoia_keystore_backend::Protection;
+
+use crate::Result;
+use crate::keystore_protocol_capnp::keystore;
+
+impl TryFrom<keystore::protection::Reader<'_>> for Protection {
+    type Error = anyhow::Error;
+
+    fn try_from(reader: keystore::protection::Reader<'_>) -> Result<Self> {
+        use keystore::protection::Which;
+
+        let extract = |msg: capnp::text::Reader<'_>| -> Result<_> {
+            let msg = msg.to_string()?;
+            if msg.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(msg))
+            }
+        };
+
+        match reader.which()? {
+            Which::Unlocked(()) => Ok(Protection::Unlocked),
+            Which::Password(msg) => {
+                Ok(Protection::Password(extract(msg?)?))
+            }
+        }
+    }
+}
+
+impl keystore::protection::Builder<'_> {
+    /// Serialize Protection.
+    pub fn set_protection(&mut self, protection: Protection) -> Result<()> {
+        match protection {
+            Protection::Unlocked => self.set_unlocked(()),
+            Protection::Password(msg) => {
+                self.set_password(
+                    msg.as_deref().unwrap_or(""))
+            }
+        }
+
+        Ok(())
+    }
+}

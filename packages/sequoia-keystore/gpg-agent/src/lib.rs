@@ -26,6 +26,7 @@ use ipc::Keygrip;
 use sequoia_keystore_backend as backend;
 use backend::DeviceHandle;
 use backend::Error;
+use backend::Protection;
 use backend::utils::Directory;
 
 mod certd;
@@ -479,15 +480,16 @@ impl backend::KeyHandle for Key {
         }
     }
 
-    async fn locked(&self) -> bool {
+    async fn locked(&self) -> Protection {
         log::trace!("Key::locked");
 
         let key = self.inner.1.lock().await;
         let mut agent = key.agent.lock().await;
         let Ok(keyinfo) = agent.key_info(&key.keygrip).await else {
-            // If this fails, the key was deleted.  In that case,
-            // return false as we clearly can't address the key.
-            return false;
+            // If this fails, the key was deleted.  In that case, just
+            // return Unlocked: it doesn't matter; we can't address
+            // the key.
+            return Protection::Unlocked;
         };
         drop(agent);
         drop(key);
@@ -504,11 +506,15 @@ impl backend::KeyHandle for Key {
         if keyinfo.protection()
             == &gpg_agent::keyinfo::KeyProtection::NotProtected
         {
-            false
+            Protection::Unlocked
         } else {
             // It's protected (or we have no idea), but it might be
             // unlocked.
-            ! keyinfo.passphrase_cached()
+            if keyinfo.passphrase_cached() {
+                Protection::Unlocked
+            } else {
+                Protection::Password(None)
+            }
         }
     }
 

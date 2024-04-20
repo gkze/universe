@@ -22,6 +22,7 @@ use sequoia_ipc as ipc;
 use crate::keystore_protocol_capnp::keystore;
 
 use crate::Error;
+use crate::Protection;
 use crate::Result;
 use crate::error::ServerError;
 
@@ -261,9 +262,13 @@ impl keystore::Server for KeystoreServer {
                                     }
 
                                     let mut abort = false;
-                                    if key.locked().await {
-                                        log::trace!("{} is locked", keyid);
-                                        abort = true;
+                                    match key.locked().await {
+                                        Protection::Unlocked => (),
+                                        protection @ _ => {
+                                            log::trace!("{} is locked: {:?}",
+                                                        keyid, protection);
+                                            abort = true;
+                                        }
                                     }
                                     if ! key.available().await {
                                         log::trace!("{} is unavailable",
@@ -822,8 +827,9 @@ impl keystore::key::Server for KeyServer {
                 Err(Error::EOF.into())
             },
             // Phase 3: Serialize the result in the main thread.
-            |locked: bool| {
-                let _ok = results.get().get_result()?.set_ok(locked);
+            |protection: Protection| {
+                let mut result = results.get().get_result()?.init_ok();
+                result.set_protection(protection)?;
                 Ok(())
             })
     }

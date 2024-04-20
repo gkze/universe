@@ -30,6 +30,7 @@ use backend::Backend as _;
 use backend::KeyHandle as _;
 use backend::Error;
 use backend::utils::Directory;
+use backend::Protection;
 
 /// Known soft keys.
 #[derive(Clone)]
@@ -462,11 +463,15 @@ impl backend::KeyHandle for Key {
         true
     }
 
-    async fn locked(&self) -> bool {
+    async fn locked(&self) -> Protection {
         let kh = self.0.lock().unwrap();
         let unlocked = kh.unlocked.is_some()
             || kh.variants.iter().any(|k| k.has_unencrypted_secret());
-        ! unlocked
+        if unlocked {
+            Protection::Unlocked
+        } else {
+            Protection::Password(None)
+        }
     }
 
     async fn decryption_capable(&self) -> bool {

@@ -168,6 +168,9 @@ pub mod test_framework;
 
 pub mod utils;
 
+mod protection;
+pub use protection::Protection;
+
 /// Errors used in this crate.
 ///
 /// Note: This enum cannot be exhaustively matched to allow for future
@@ -533,7 +536,7 @@ pub trait KeyHandle {
     async fn available(&self) -> bool;
 
     /// Returns whether the key is locked.
-    async fn locked(&self) -> bool;
+    async fn locked(&self) -> Protection;
 
     /// Returns whether the key is decryption capable.
     async fn decryption_capable(&self) -> bool;
