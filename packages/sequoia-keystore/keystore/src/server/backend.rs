@@ -10,7 +10,9 @@ use openpgp::Result;
 use std::path::Path;
 use std::path::PathBuf;
 
+#[cfg(feature = "softkeys")]
 use sequoia_keystore_softkeys as softkeys;
+#[cfg(feature = "gpg-agent")]
 use sequoia_keystore_gpg_agent as gpg_agent;
 use sequoia_keystore_backend::Backend;
 
@@ -101,10 +103,12 @@ impl Server {
             }
         };
 
+        #[cfg(feature = "softkeys")]
         add(softkeys::Backend::init(Some(home.clone().join("softkeys"))).await
             .map(|b| {
                 b as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));
+        #[cfg(feature = "gpg-agent")]
         add(gpg_agent::Backend::init("gpg-agent").await
             .map(|b| {
                 Box::new(b) as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
