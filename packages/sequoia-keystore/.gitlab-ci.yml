@@ -69,7 +69,7 @@ trixie-crypto-openssl:
   dependencies:
     - codespell
   script:
-    - cargo test --no-default-features --features sequoia-openpgp/crypto-openssl
+    - cargo test --features sequoia-openpgp/crypto-openssl
   variables:
     CARGO_TARGET_DIR: /target
     CARGO_HOME: /cargo
@@ -147,7 +147,7 @@ clippy:
     - cargo clippy --version
     - *before_script_end
   script:
-    - cargo clippy --no-default-features --features sequoia-openpgp/crypto-nettle
+    - cargo clippy --features sequoia-openpgp/crypto-nettle
   variables:
     CARGO_TARGET_DIR: /target
     CARGO_HOME: /cargo
@@ -173,7 +173,7 @@ windows-gnu-cng:
   script:
     - pacman --noconfirm --needed -S mingw-w64-x86_64-openssl gnupg
     # https://github.com/rust-lang/cargo/issues/5015
-    - cargo test --tests --no-default-features --features sequoia-openpgp/crypto-cng,sequoia-openpgp/compression
+    - cargo test --tests --features sequoia-openpgp/crypto-cng,sequoia-openpgp/compression
   after_script: [] # scriptlet doesn't work on Powershell
   variables:
     CFLAGS: "" # Silence some C warnings when compiling under Windows
