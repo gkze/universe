@@ -22,11 +22,16 @@ use crate::server;
 pub enum Error {
     // keystore_protocol.capnp errors:
 
-    /// A requested key was not found.
-    #[error("Unspecified error")]
-    UnspecifiedError,
+    /// A generic error occurred.
+    ///
+    /// The other error variants aren't appropriate for representing
+    /// this error.  The text describes what went wrong.
+    #[error("Error: {}",
+            .0.as_deref().unwrap_or("an unspecified error occurred"))]
+    GenericError(Option<String>),
 
-    #[error("Unspecified protocol error")]
+    /// An unspecified protocol error occurred.
+    #[error("Unspecified protocol error: something went wrong")]
     ProtocolError,
 
     /// An end of file condition was reached.
@@ -91,7 +96,19 @@ impl Error {
     {
         let mut try_from = || {
             match err.which() {
-                Ok(keystore::error::Unspecified(())) => Ok(Error::UnspecifiedError.into()),
+                Ok(keystore::error::GenericError(msg)) => {
+                    let msg = msg?;
+                    if msg.is_empty() {
+                        Ok(Error::GenericError(None).into())
+                    } else if let Ok(msg) = msg.to_string() {
+                        Ok(Error::GenericError(Some(msg)).into())
+                    } else {
+                        // Yowzers: we couldn't extract the error
+                        // message.
+                        Ok(Error::GenericError(
+                            Some("Error parsing error message".into())).into())
+                    }
+                },
                 Ok(keystore::error::Protocol(())) => Ok(Error::ProtocolError.into()),
                 Ok(keystore::error::Eof(())) => Ok(Error::EOF.into()),
                 Ok(keystore::error::NotDecryptionCapable(s)) => {
@@ -175,8 +192,8 @@ impl keystore::error::Builder<'_> {
         }
 
         match err.downcast_ref::<Error>() {
-            Some(Error::UnspecifiedError) =>
-                self.set_unspecified(()),
+            Some(Error::GenericError(msg)) =>
+                self.set_generic_error(msg.as_deref().unwrap_or("")),
             Some(Error::ProtocolError) =>
                 self.set_protocol(()),
             Some(Error::EOF) =>
@@ -196,7 +213,8 @@ impl keystore::error::Builder<'_> {
                 // that's a client variant.  On the server, we use
                 // ServerError::Inaccessible.
                 log::debug!("Invalid attempt to serialize Error::InaccessibleDecryptionKey");
-                self.set_unspecified(());
+                self.set_internal_error("InaccessibleDecryptionKey shouldn't \
+                                         be returned in this context");
             }
             Some(Error::InternalError(err)) => {
                 let mut builder = self.reborrow()
@@ -207,7 +225,7 @@ impl keystore::error::Builder<'_> {
                 self.set_protocol(()),
             None => {
                 // This is the best we can do.
-                self.set_unspecified(());
+                self.set_generic_error(err.to_string());
             }
         }
     }

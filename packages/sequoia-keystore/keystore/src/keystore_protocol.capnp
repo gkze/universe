@@ -197,7 +197,11 @@ interface Keystore {
 
   struct Error {
     union {
-      unspecified @0 :Void;
+      genericError @0 :Text;
+      # A generic error occurred.
+      #
+      # Text is a description of the error.
+
       protocol @1: Void;
       eof @2: Void;
 
