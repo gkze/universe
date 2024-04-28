@@ -71,7 +71,7 @@ impl Server {
         } else if let Ok(home) = std::env::var("SQHOME") {
             PathBuf::from(home)
         } else if let Some(home) = dirs::home_dir() {
-            PathBuf::from(home).join(".sq")
+            home.join(".sq")
         } else {
             return Err(anyhow::anyhow!("Failed get the home directory"));
         };
@@ -85,14 +85,23 @@ impl Server {
     ///
     /// This may be called at most once.
     ///
-    /// `home` is the home directory to use.  If `None`, and the
-    /// environment variable `SQHOME` is set, this uses `$SQHOME`.
-    /// Otherwise, uses `$HOME/.sq`.  Each backend is initialized with
-    /// `.../.sq/keystore/$BACKEND`.
+    /// `home` is the home directory to use.  Each backend is passed
+    /// the backend-specific home directory `HOME/$BACKEND`.
     async fn new(home: PathBuf) -> Result<Self> {
         log::info!("Server::new({})", home.display());
 
         let mut backends = Vec::new();
+
+        // Whether this is the default keystore server, or an
+        // alternative keystore server.  The `default` key store uses
+        // shared resources by default.  An alternate key store
+        // should only uses local resources by default, and shared
+        // resources that the user explicitly enabled.
+        let default = dirs::home_dir().map(|p| p.join(".sq"));
+
+        // XXX: Normalize the paths (or compare fsid and inode
+        // numbers) to see if they are the default directory.
+        let default = Some(home.as_path()) == default.as_deref();
 
         let mut add = |backend: Result<Box<dyn Backend + Send + Sync>>| {
             match backend {
@@ -109,7 +118,7 @@ impl Server {
                 b as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));
         #[cfg(feature = "gpg-agent")]
-        add(gpg_agent::Backend::init("gpg-agent").await
+        add(gpg_agent::Backend::init("gpg-agent", default).await
             .map(|b| {
                 Box::new(b) as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));

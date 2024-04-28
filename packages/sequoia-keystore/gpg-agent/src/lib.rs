@@ -101,18 +101,24 @@ impl Backend {
     /// `home` is the directory where the backend will look for its
     /// configuration, e.g., `$HOME/.sq/keystore/gpg-agent`.
     ///
-    /// By default, this backend uses the default GnuPG home
-    /// directory, i.e., `$HOME/.gnupg`.
-    pub async fn init<P: AsRef<Path>>(home: P) -> Result<Self> {
+    /// If `default` is true, this backend uses the default GnuPG home
+    /// directory, i.e., `$HOME/.gnupg`, by default.
+    pub async fn init<P: AsRef<Path>>(home: P, default: bool)
+        -> Result<Self>
+    {
         log::trace!("Backend::init");
 
         let home = Directory::from(home.as_ref());
 
-        let agents: &[(&str, Option<&Path>)] = &[
-            ("default", None),
-        ][..];
-
         let certd = Arc::new(certd::CertD::new()?);
+
+        let agents: &[(&str, Option<&Path>)] = if default {
+            &[
+                ("default", None),
+            ][..]
+        } else {
+            &[][..]
+        };
 
         Ok(Self::init_internal(home, &agents[..], certd).await?)
     }
