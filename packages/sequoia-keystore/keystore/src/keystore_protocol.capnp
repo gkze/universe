@@ -138,13 +138,23 @@ interface Keystore {
       unlocked @0 :Void;
       # The secret key material is unlocked.
 
-      password @1 :Text;
+      unknownProtection @1 :Text;
+      # The backend is not able to determine if the secret key
+      # material is protected.
+      #
+      # It is, however, safe to try a secret key operation (e.g., the
+      # retry counter will not be decremented).  Trying an operation
+      # may trigger an external event, like a system pin entry dialog.
+      #
+      # The string is an optional hint for the user.
+
+      password @2 :Text;
       # The secret key material is protected by a password.  It can
       # be unlocked using the unlock interface.
       #
       # The string is an optional hint for the user.
 
-      externalPassword @2 :Text;
+      externalPassword @3 :Text;
       # The secret key material is protected, and can only be unlocked
       # using an external terminal.
       #
@@ -159,6 +169,19 @@ interface Keystore {
       # determine the current policy.  Such devices should still
       # report `Protection::ExternalPassword`, and should phrase the
       # hint appropriately.
+
+      externalTouch @4 :Text;
+      # The secret key material is protected, and can only be unlocked
+      # if the user touches the device.
+      #
+      # The string is an optional hint for the user.
+
+      externalOther @5 :Text;
+      # The secret key material is protected, and can only be unlocked
+      # externally.
+      #
+      # The string is an optional hint for the user, e.g., "Please connect
+      # to the VPN."
     }
   }
 
