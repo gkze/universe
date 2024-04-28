@@ -23,6 +23,9 @@ impl TryFrom<keystore::protection::Reader<'_>> for Protection {
             Which::Password(msg) => {
                 Ok(Protection::Password(extract(msg?)?))
             }
+            Which::ExternalPassword(msg) => {
+                Ok(Protection::ExternalPassword(extract(msg?)?))
+            }
         }
     }
 }
@@ -34,6 +37,10 @@ impl keystore::protection::Builder<'_> {
             Protection::Unlocked => self.set_unlocked(()),
             Protection::Password(msg) => {
                 self.set_password(
+                    msg.as_deref().unwrap_or(""))
+            }
+            Protection::ExternalPassword(msg) => {
+                self.set_external_password(
                     msg.as_deref().unwrap_or(""))
             }
         }

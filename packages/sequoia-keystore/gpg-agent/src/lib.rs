@@ -508,12 +508,16 @@ impl backend::KeyHandle for Key {
         {
             Protection::Unlocked
         } else {
-            // It's protected (or we have no idea), but it might be
-            // unlocked.
+            // It's protected...  probably.  It could be the key is on
+            // a smartcard, and the slot is unlocked.  Unfortunately,
+            // we have no reliably way to find out.
             if keyinfo.passphrase_cached() {
                 Protection::Unlocked
             } else {
-                Protection::Password(None)
+                Protection::ExternalPassword(Some("\
+                    This key is protected by GnuPG's agent.  To continue,
+                    you may need to provide your password to GnuPG's \
+                    pinentry".to_string()))
             }
         }
     }
