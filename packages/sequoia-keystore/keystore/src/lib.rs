@@ -67,6 +67,11 @@ pub struct Keystore {
 
 impl Keystore {
     /// Connects to the keystore.
+    ///
+    /// To set the context's home directory, you should usually
+    /// instantiate a `sequoia_dirs::Home` object, and use the value
+    /// returned by
+    /// `home.data_dir(sequoia_dirs::Component::Keystore)`.
     pub fn connect(c: &Context) -> Result<Self> {
         let descriptor = descriptor(&c);
 
@@ -847,31 +852,28 @@ mod tests {
     use openpgp::parse::Parse;
     use openpgp::types::SignatureType;
 
+    use sequoia_directories::Home;
+    use sequoia_directories::Component;
+
     use testdata::password;
     use testdata::simple;
 
     // A simple test that lists all of the keys.
     #[test]
     fn simple_ping() -> Result<()> {
-        let home = PathBuf::from(
-            concat!(env!("OUT_DIR"), "/tests/simple_ping"));
-        eprintln!("Using {:?}", home);
-
-        // Copy over the data.  If this fails, it's probably just
-        // because the directory does not exist from a previous run.
-        // That's okay.  (And, if it is something else, then something
-        // later will probably blow up.)
-        let _ = std::fs::remove_dir_all(&home);
+        let home = Home::ephemeral().unwrap();
+        eprintln!("Using {}", home);
+        let keystore_home = home.data_dir(Component::Keystore);
 
         let source = simple::dir().join("keystore");
-        dircpy::copy_dir(&source, home.join("keystore"))
+        dircpy::copy_dir(&source, &keystore_home)
             .with_context(|| format!("Copying {:?} to {:?}",
-                                     source, home.join("keystore")))?;
+                                     source, keystore_home))?;
 
         // Start and connect to the keystore.
         let c = Context::configure()
             .ephemeral()
-            .home(home)
+            .home(keystore_home)
             .build()?;
         let mut ks = Keystore::connect(&c)?;
 
@@ -916,25 +918,19 @@ mod tests {
     fn simple_bash() -> Result<()> {
         use std::thread;
 
-        let home = PathBuf::from(
-            concat!(env!("OUT_DIR"), "/tests/simple_bash"));
-        eprintln!("Using {:?}", home);
-
-        // Copy over the data.  If this fails, it's probably just
-        // because the directory does not exist from a previous run.
-        // That's okay.  (And, if it is something else, then something
-        // later will probably blow up.)
-        let _ = std::fs::remove_dir_all(&home);
+        let home = Home::ephemeral().unwrap();
+        eprintln!("Using {}", home);
+        let keystore_home = home.data_dir(Component::Keystore);
 
         let source = simple::dir().join("keystore");
-        dircpy::copy_dir(&source, home.join("keystore"))
+        dircpy::copy_dir(&source, &keystore_home)
             .with_context(|| format!("Copying {:?} to {:?}",
-                                     source, home.join("keystore")))?;
+                                     source, keystore_home))?;
 
         // Start and connect to the keystore.
         let c = Context::configure()
             .ephemeral()
-            .home(home)
+            .home(keystore_home)
             .build()?;
         let ks = Arc::new(Mutex::new(Box::new(Keystore::connect(&c)?)));
 
@@ -998,25 +994,19 @@ mod tests {
     // Test Keystore::decrypt using the simple keystore.
     #[test]
     fn simple_keystore_decrypt() -> Result<()> {
-        let home = PathBuf::from(
-            concat!(env!("OUT_DIR"), "/tests/simple_keystore_decrypt"));
-        eprintln!("Using {:?}", home);
-
-        // Copy over the data.  If this fails, it's probably just
-        // because the directory does not exist from a previous run.
-        // That's okay.  (And, if it is something else, then something
-        // later will probably blow up.)
-        let _ = std::fs::remove_dir_all(&home);
+        let home = Home::ephemeral().unwrap();
+        eprintln!("Using {}", home);
+        let keystore_home = home.data_dir(Component::Keystore);
 
         let source = simple::dir().join("keystore");
-        dircpy::copy_dir(&source, home.join("keystore"))
+        dircpy::copy_dir(&source, &keystore_home)
             .with_context(|| format!("Copying {:?} to {:?}",
-                                     source, home.join("keystore")))?;
+                                     source, keystore_home))?;
 
         // Start and connect to the keystore.
         let c = Context::configure()
             .ephemeral()
-            .home(home)
+            .home(keystore_home)
             .build()?;
         let mut ks = Keystore::connect(&c)?;
 
@@ -1133,25 +1123,19 @@ mod tests {
     // Test Key::decrypt_pkesk using the simple keystore.
     #[test]
     fn simple_key_decrypt_pkesk() -> Result<()> {
-        let home = PathBuf::from(
-            concat!(env!("OUT_DIR"), "/tests/simple_key_decrypt_pkesk"));
-        eprintln!("Using {:?}", home);
-
-        // Copy over the data.  If this fails, it's probably just
-        // because the directory does not exist from a previous run.
-        // That's okay.  (And, if it is something else, then something
-        // later will probably blow up.)
-        let _ = std::fs::remove_dir_all(&home);
+        let home = Home::ephemeral().unwrap();
+        eprintln!("Using {}", home);
+        let keystore_home = home.data_dir(Component::Keystore);
 
         let source = simple::dir().join("keystore");
-        dircpy::copy_dir(&source, home.join("keystore"))
+        dircpy::copy_dir(&source, &keystore_home)
             .with_context(|| format!("Copying {:?} to {:?}",
-                                     source, home.join("keystore")))?;
+                                     source, keystore_home))?;
 
         // Start and connect to the keystore.
         let c = Context::configure()
             .ephemeral()
-            .home(home)
+            .home(keystore_home)
             .build()?;
         let mut ks = Keystore::connect(&c)?;
 
@@ -1276,20 +1260,14 @@ mod tests {
 
     #[test]
     fn simple_key_sign() -> Result<()> {
-        let home = PathBuf::from(
-            concat!(env!("OUT_DIR"), "/tests/simple_key_sign"));
-        eprintln!("Using {:?}", home);
-
-        // Copy over the data.  If this fails, it's probably just
-        // because the directory does not exist from a previous run.
-        // That's okay.  (And, if it is something else, then something
-        // later will probably blow up.)
-        let _ = std::fs::remove_dir_all(&home);
+        let home = Home::ephemeral().unwrap();
+        eprintln!("Using {}", home);
+        let keystore_home = home.data_dir(Component::Keystore);
 
         let source = simple::dir().join("keystore");
-        dircpy::copy_dir(&source, home.join("keystore"))
+        dircpy::copy_dir(&source, &keystore_home)
             .with_context(|| format!("Copying {:?} to {:?}",
-                                     source, home.join("keystore")))?;
+                                     source, keystore_home))?;
 
         let certs = [
             testdata::file("simple/keystore/softkeys/alice.pgp"),
@@ -1313,7 +1291,7 @@ mod tests {
         // Start and connect to the keystore.
         let c = Context::configure()
             .ephemeral()
-            .home(home)
+            .home(keystore_home)
             .build()?;
         let mut ks = Keystore::connect(&c)?;
 
@@ -1412,25 +1390,19 @@ mod tests {
     fn password_key_decrypt_pkesk() -> Result<()> {
         let _ = env_logger::Builder::from_default_env().try_init();
 
-        let home = PathBuf::from(
-            concat!(env!("OUT_DIR"), "/tests/password_key_decrypt_pkesk"));
-        eprintln!("Using {:?}", home);
-
-        // Copy over the data.  If this fails, it's probably just
-        // because the directory does not exist from a previous run.
-        // That's okay.  (And, if it is something else, then something
-        // later will probably blow up.)
-        let _ = std::fs::remove_dir_all(&home);
+        let home = Home::ephemeral().unwrap();
+        eprintln!("Using {}", home);
+        let keystore_home = home.data_dir(Component::Keystore);
 
         let source = password::dir().join("keystore");
-        dircpy::copy_dir(&source, home.join("keystore"))
+        dircpy::copy_dir(&source, &keystore_home)
             .with_context(|| format!("Copying {:?} to {:?}",
-                                     source, home.join("keystore")))?;
+                                     source, keystore_home))?;
 
         // Start and connect to the keystore.
         let c = Context::configure()
             .ephemeral()
-            .home(home)
+            .home(keystore_home)
             .build()?;
         let mut ks = Keystore::connect(&c)?;
 
@@ -1532,25 +1504,19 @@ mod tests {
     // Test Key::decrypt_pkesk using the password keystore.
     #[test]
     fn password_key_decrypt_pkesk2() -> Result<()> {
-        let home = PathBuf::from(
-            concat!(env!("OUT_DIR"), "/tests/password_key_decrypt_pkesk2"));
-        eprintln!("Using {:?}", home);
+        let home = Home::ephemeral().unwrap();
+        eprintln!("Using {}", home);
+        let keystore_home = home.data_dir(Component::Keystore);
 
-        // Copy over the data.  If this fails, it's probably just
-        // because the directory does not exist from a previous run.
-        // That's okay.  (And, if it is something else, then something
-        // later will probably blow up.)
-        let _ = std::fs::remove_dir_all(&home);
-
-        let source = testdata::password::dir().join("keystore");
-        dircpy::copy_dir(&source, home.join("keystore"))
+        let source = password::dir().join("keystore");
+        dircpy::copy_dir(&source, &keystore_home)
             .with_context(|| format!("Copying {:?} to {:?}",
-                                     source, home.join("keystore")))?;
+                                     source, keystore_home))?;
 
         // Start and connect to the keystore.
         let c = Context::configure()
             .ephemeral()
-            .home(home)
+            .home(keystore_home)
             .build()?;
         let mut ks = Keystore::connect(&c)?;
 

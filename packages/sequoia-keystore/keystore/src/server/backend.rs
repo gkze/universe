@@ -32,7 +32,9 @@ impl Servers {
 
     /// Returns the server for the specified "home" directory.
     ///
-    /// To use the default, use `Server::home(None)`.
+    /// This is normally derived from an instance of
+    /// `sequoia_dirs::Home`.  Specifically, its the value returned by
+    /// `home.data_dir(sequoia_dirs::Component::Keystore)`.
     pub(crate) async fn get(home: &Path) -> Result<Arc<Mutex<Server>>> {
         let mut servers = SERVERS.lock().await;
         let home = home.to_path_buf();
@@ -67,8 +69,13 @@ impl Server {
     ///
     /// This may be called at most once.
     ///
-    /// `home` is the home directory to use.  Each backend is passed
-    /// the backend-specific home directory `HOME/$BACKEND`.
+    /// `home` is the home directory to use.  You should usually
+    /// instantiate a `sequoia_dirs::Home` object, and use the value
+    /// returned by
+    /// `home.data_dir(sequoia_dirs::Component::Keystore)`.
+    ///
+    /// Each backend is passed a backend-specific home directory of
+    /// the form `HOME/$BACKEND`.
     async fn new(home: PathBuf) -> Result<Self> {
         log::info!("Server::new({})", home.display());
 

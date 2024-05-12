@@ -584,6 +584,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "directories"
+version = "5.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a49173b84e034382284f27f1af4dcbbd231ffa358c0fe316541a7337f376a35"
+dependencies = [
+ "dirs-sys",
+]
+
+[[package]]
 name = "dirs"
 version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2161,6 +2170,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sequoia-directories"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b01dd48960c5cf8617ab77e5c9f8ebeb55a1d694e3eabf830fa70453ffa637d5"
+dependencies = [
+ "anyhow",
+ "directories",
+ "same-file",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "sequoia-gpg-agent"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2220,6 +2242,7 @@ dependencies = [
  "lazy_static",
  "log",
  "paste",
+ "sequoia-directories",
  "sequoia-ipc",
  "sequoia-keystore-backend",
  "sequoia-keystore-gpg-agent",
