@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry as BTreeEntry;
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use tokio::sync::Mutex;
@@ -7,8 +9,8 @@ use tokio::sync::Mutex;
 use sequoia_openpgp as openpgp;
 use openpgp::Result;
 
-use std::path::Path;
-use std::path::PathBuf;
+use sequoia_directories::Home;
+use sequoia_directories::Component;
 
 #[cfg(feature = "softkeys")]
 use sequoia_keystore_softkeys as softkeys;
@@ -82,15 +84,16 @@ impl Server {
         let mut backends = Vec::new();
 
         // Whether this is the default keystore server, or an
-        // alternative keystore server.  The `default` key store uses
-        // shared resources by default.  An alternate key store
-        // should only uses local resources by default, and shared
-        // resources that the user explicitly enabled.
-        let default = dirs::home_dir().map(|p| p.join(".sq"));
-
-        // XXX: Normalize the paths (or compare fsid and inode
-        // numbers) to see if they are the default directory.
-        let default = Some(home.as_path()) == default.as_deref();
+        // alternative keystore server.  The `default` keystore uses
+        // shared resources by default.  An alternate keystore should
+        // only uses local resources by default, and shared resources
+        // that the user explicitly enabled.
+        let is_default_keystore = Home::default()
+            .and_then(|default| {
+                let default_keystore = default.data_dir(Component::Keystore);
+                Home::aliases(&home, &default_keystore).ok()
+            })
+            .unwrap_or(false);
 
         let mut add = |backend: Result<Box<dyn Backend + Send + Sync>>| {
             match backend {
@@ -107,7 +110,7 @@ impl Server {
                 b as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));
         #[cfg(feature = "gpg-agent")]
-        add(gpg_agent::Backend::init("gpg-agent", default).await
+        add(gpg_agent::Backend::init("gpg-agent", is_default_keystore).await
             .map(|b| {
                 Box::new(b) as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));
