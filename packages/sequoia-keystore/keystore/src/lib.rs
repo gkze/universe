@@ -26,6 +26,9 @@ pub use sequoia_ipc;
 use sequoia_ipc as ipc;
 pub use ipc::Context;
 
+/// Re-export, since this is part of our API.
+pub use sequoia_directories;
+
 mod protection;
 pub use protection::Protection;
 
