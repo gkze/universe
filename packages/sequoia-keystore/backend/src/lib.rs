@@ -532,6 +532,9 @@ pub trait KeyHandle {
         KeyID::from(self.fingerprint())
     }
 
+    /// Returns the key's device.
+    async fn device<'a>(&self) -> Box<dyn DeviceHandle + Send + Sync + 'a>;
+
     /// Returns whether the key is available.
     async fn available(&self) -> bool;
 

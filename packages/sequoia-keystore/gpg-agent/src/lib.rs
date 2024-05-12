@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::Weak;
 
 use futures::lock::Mutex;
 
@@ -86,6 +87,8 @@ pub struct Key {
 
 /// A secret key.
 struct KeyInternal {
+    device: Weak<(String, Mutex<DeviceInternal>)>,
+
     keygrip: Keygrip,
     fingerprint: Fingerprint,
     public_key: packet::Key<packet::key::PublicParts,
@@ -260,11 +263,12 @@ impl backend::Backend for Backend {
         // scanning.  If we don't find it, then we rescan.
         for scan in [false, true] {
             for device in backend.devices.iter() {
+                let device_ref = Arc::clone(&device.inner);
                 let mut device = device.inner.1.lock().await;
 
                 if scan {
                     log::trace!("Rescanning {}", device.id);
-                    if let Err(err) = device.scan().await {
+                    if let Err(err) = device.scan(device_ref).await {
                         log::info!("Failed to connect to gpg-agent for {}: {}",
                                    device.id, err);
                     }
@@ -286,12 +290,18 @@ impl backend::Backend for Backend {
 impl Device {
     async fn scan(&mut self) -> Result<()> {
         let mut device = self.inner.1.lock().await;
-        device.scan().await
+        device.scan(Arc::clone(&self.inner)).await
     }
 }
 
 impl DeviceInternal {
-    async fn scan(&mut self) -> Result<()> {
+    /// Scans.
+    ///
+    /// This interface is a bit awkward so that it can be called while
+    /// the device lock is held.
+    async fn scan(&mut self, device_ref: Arc<(String, Mutex<DeviceInternal>)>)
+        -> Result<()>
+    {
         log::trace!("DeviceInternal::scan");
 
         let mut agent = self.agent.lock().await;
@@ -341,6 +351,7 @@ impl DeviceInternal {
                             inner: Arc::new(
                                 (fingerprint.clone(),
                                  Mutex::new(KeyInternal {
+                                     device: Arc::downgrade(&device_ref),
                                      keygrip,
                                      fingerprint,
                                      public_key,
@@ -412,8 +423,9 @@ impl backend::DeviceHandle for Device {
     {
         log::trace!("Device::list");
 
+        let device_ref = Arc::clone(&self.inner);
         let mut device = self.inner.1.lock().await;
-        if let Err(err) = device.scan().await {
+        if let Err(err) = device.scan(device_ref).await {
             log::info!("Failed to connect to gpg-agent for {}: {}",
                        device.id, err);
         }
@@ -441,6 +453,20 @@ impl backend::KeyHandle for Key {
         log::trace!("Key::fingerprint");
 
         self.inner.0.clone()
+    }
+
+    async fn device<'a>(&self)
+        -> Box<dyn backend::DeviceHandle + Send + Sync + 'a>
+    {
+        let key = self.inner.1.lock().await;
+        let device = key.device.upgrade().expect("device lives longer than key");
+        drop(key);
+
+        let device = Device {
+            inner: device,
+        };
+
+        Box::new(device)
     }
 
     /// Returns whether the key is available.

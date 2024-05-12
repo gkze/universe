@@ -99,6 +99,9 @@ struct KeyInternal {
     #[allow(dead_code)]
     backend: Weak<Mutex<BackendInternal>>,
 
+    // Backpointer to the device.
+    device: Weak<Mutex<DeviceInternal>>,
+
     // The key's id (this is just the key's fingerprint).
     id: Fingerprint,
 
@@ -195,6 +198,25 @@ impl BackendRef<'_> {
                 cert.fingerprint()));
         }
 
+        // Add an entry for the certificate.
+        let device_entry = self.0.certs.entry(cert.fingerprint());
+        let device = match device_entry {
+            Entry::Occupied(oe) => {
+                oe.get().clone()
+            }
+            Entry::Vacant(ve) => {
+                let device = Device((
+                    cert.fingerprint(),
+                    Arc::new(Mutex::new(DeviceInternal {
+                        backend: Arc::downgrade(&self.1),
+                        cert: cert.clone(),
+                        keys: Vec::new(),
+                    }))));
+                ve.insert(device.clone());
+                device
+            }
+        };
+
         // Add entries for the secret keys.
         let mut keys = Vec::with_capacity(cert.keys().secret().count());
         for ka in cert.keys().secret() {
@@ -224,6 +246,7 @@ impl BackendRef<'_> {
                         id.clone(),
                         Arc::new(Mutex::new(KeyInternal {
                             backend: Arc::downgrade(&self.1),
+                            device: Arc::downgrade(&device.0.1),
                             id: id.clone(),
                             variants: vec![ ka.key().clone() ],
                             unlocked: None,
@@ -234,39 +257,22 @@ impl BackendRef<'_> {
             }
         }
 
-        // Add an entry for the certificate.
-        match self.0.certs.entry(cert.fingerprint()) {
-            Entry::Occupied(oe) => {
-                // Merge cert.
-                let mut e = oe.get().0.1.lock().await;
+        // Merge cert.
+        let mut e = device.0.1.lock().await;
 
-                e.cert = e.cert.clone().merge_public_and_secret(cert)
-                    .expect("same certificate");
+        e.cert = e.cert.clone().merge_public_and_secret(cert)
+            .expect("same certificate");
 
-                e.keys.append(&mut keys);
+        e.keys.append(&mut keys);
 
-                e.keys.sort_by_key(|k| {
-                    let fpr: Fingerprint = k.0.clone();
-                    fpr
-                });
-                e.keys.dedup_by_key(|k| {
-                    let fpr: Fingerprint = k.0.clone();
-                    fpr
-                });
-            }
-            Entry::Vacant(ve) => {
-                let id = cert.fingerprint();
-
-                ve.insert(
-                    Device((
-                        id,
-                        Arc::new(Mutex::new(DeviceInternal {
-                            backend: Arc::downgrade(&self.1),
-                            cert: cert,
-                            keys,
-                        })))));
-            }
-        }
+        e.keys.sort_by_key(|k| {
+            let fpr: Fingerprint = k.0.clone();
+            fpr
+        });
+        e.keys.dedup_by_key(|k| {
+            let fpr: Fingerprint = k.0.clone();
+            fpr
+        });
 
         Ok(())
     }
@@ -472,6 +478,16 @@ impl backend::KeyHandle for Key {
         log::trace!("KeyHandle::fingerprint");
 
         self.0.0.clone()
+    }
+
+    async fn device<'a>(&self) -> Box<dyn backend::DeviceHandle + Send + Sync + 'a> {
+        let kh = self.0.1.lock().await;
+        let device = kh.device.upgrade().expect("device outlines keys");
+        drop(kh);
+
+        let device_id = device.lock().await.cert.fingerprint().clone();
+
+        Box::new(Device((device_id, device)))
     }
 
     async fn available(&self) -> bool {
