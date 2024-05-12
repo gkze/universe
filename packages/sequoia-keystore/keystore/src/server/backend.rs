@@ -79,7 +79,7 @@ impl Server {
     /// Each backend is passed a backend-specific home directory of
     /// the form `HOME/$BACKEND`.
     async fn new(home: PathBuf) -> Result<Self> {
-        log::info!("Server::new({})", home.display());
+        log::trace!("Server::new({})", home.display());
 
         let mut backends = Vec::new();
 
@@ -115,8 +115,8 @@ impl Server {
                 Box::new(b) as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));
 
-        log::info!("Server::new({}) -> {} backends",
-                   home.display(), backends.len());
+        log::trace!("Server::new({}) -> {} backends",
+                    home.display(), backends.len());
 
         Ok(Server {
             backends,

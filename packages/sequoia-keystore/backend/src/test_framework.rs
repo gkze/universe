@@ -486,16 +486,20 @@ macro_rules! generate_tests {
             // Import Bob's certificate.  They keys are password
             // protected.  Make sure we can use them with the right
             // password, and can't with the wrong one.
+            log::info!("Importing certificate variant #1");
             let cert = Cert::from_bytes(
                 $crate::test_framework::data::key("bob-password-bob.asc"))
                 .expect("valid cert");
             $import_cert(&mut backend, &cert).await;
 
+            log::info!("Decrypting with wrong password:");
             assert!(
                 $crate::test_framework::try_decrypt(
                     &mut backend, msg, Some(b"hi bob\n"),
                     &keyid, Some(Password::from("sup3r s3cur3")))
                     .await.is_err());
+
+            log::info!("Decrypting with right password:");
             $crate::test_framework::try_decrypt(
                 &mut backend, msg, Some(b"hi bob\n"),
                 &keyid, Some(Password::from("bob"))).await.unwrap();
@@ -503,21 +507,25 @@ macro_rules! generate_tests {
             // Import a new version of Bob's certificate in which the
             // keys are still encrypted, but with a different
             // password.
+            log::info!("Importing certificate variant #2");
             let cert2 = Cert::from_bytes(
                 $crate::test_framework::data::key("bob-password-smithy.asc"))
                 .expect("valid cert");
             assert_eq!(cert.fingerprint(), cert2.fingerprint());
             $import_cert(&mut backend, &cert2).await;
 
+            log::info!("Decrypting with wrong password:");
             assert!($crate::test_framework::try_decrypt(
                 &mut backend, msg, Some(b"hi bob\n"),
                 &keyid, Some(Password::from("sup3r s3cur3"))).await.is_err());
+            log::info!("Decrypting with right password:");
             $crate::test_framework::try_decrypt(
                 &mut backend, msg, Some(b"hi bob\n"),
                 &keyid, Some(Password::from("smithy"))).await.unwrap();
 
             // Import a third version of Bob's certificate in which
             // the keys are not encrypt.
+            log::info!("Importing certificate variant #3");
             let cert3 = Cert::from_bytes(
                 $crate::test_framework::data::key("bob-no-password.asc"))
                 .expect("valid cert");
@@ -530,6 +538,7 @@ macro_rules! generate_tests {
             // cached password on demand.  Since the key is not
             // password protected, it won't ask for a password.
 
+            log::info!("Decrypting with right password:");
             $crate::test_framework::try_decrypt(
                 &mut backend, msg, Some(b"hi bob\n"),
                 &keyid, None).await.unwrap();

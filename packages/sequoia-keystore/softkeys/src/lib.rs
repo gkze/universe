@@ -141,7 +141,7 @@ impl Backend {
             return Err(anyhow::anyhow!("Failed get the home directory"));
         };
 
-        log::info!("Home directory is: {:?}", home);
+        log::debug!("Home directory is: {:?}", home);
 
         let mut backend = Backend(Arc::new(Mutex::new(BackendInternal {
             home: home.clone().into(),
@@ -170,7 +170,7 @@ impl Backend {
 
         let home = Directory::ephemeral()?;
 
-        log::info!("Home directory is: {:?}", home.display());
+        log::debug!("Home directory is: {:?}", home.display());
 
         let mut backend = Backend(Arc::new(Mutex::new(BackendInternal {
             home: home.clone().into(),
@@ -237,14 +237,14 @@ impl BackendRef<'_> {
         let mut import_result = Vec::with_capacity(secret_keys);
         let mut keys = Vec::with_capacity(secret_keys);
         for ka in cert.keys().secret() {
-            log::info!("Adding {} ({})", ka.keyid(), cert.keyid());
+            log::debug!("Adding {} (cert: {})", ka.keyid(), cert.keyid());
 
             let id = ka.fingerprint();
 
             match self.0.keys.entry(ka.fingerprint()) {
                 Entry::Occupied(oe) => {
-                    log::info!("{} ({}) already present",
-                               ka.keyid(), cert.keyid());
+                    log::debug!("{} ({}) already present",
+                                ka.keyid(), cert.keyid());
 
                     let sk = oe.get();
 
@@ -327,7 +327,7 @@ impl backend::Backend for Backend {
 
         let mut backend = self.lock().await;
 
-        log::info!("Scanning: {:?}", backend.home.display());
+        log::debug!("Scanning: {:?}", backend.home.display());
         for entry in backend.home.read_dir()
             .with_context(|| format!("{:?}", backend.home.display()))?
         {
@@ -576,7 +576,7 @@ impl backend::DeviceHandle for Device {
 // provide sync versions of some functions.
 impl Key {
     async fn lock_sync(&mut self) -> Result<()> {
-        log::trace!("KeyHandle::lock");
+        log::trace!("KeyHandle::lock({})", self.0.0);
 
         let mut kh = self.0.1.lock().await;
         kh.unlocked = None;
@@ -640,11 +640,12 @@ impl backend::KeyHandle for Key {
     }
 
     async fn unlock(&mut self, password: &Password) -> Result<()> {
-        log::trace!("KeyHandle::unlock");
+        log::trace!("KeyHandle::unlock({})", self.0.0);
 
         let mut kh = self.0.1.lock().await;
 
         if kh.unlocked.is_some() {
+            log::trace!("KeyHandle::unlock({}): Already unlocked", self.0.0);
             return Err(Error::AlreadyUnlocked(kh.id.to_hex()).into());
         }
 
@@ -653,6 +654,7 @@ impl backend::KeyHandle for Key {
             let mut k = v.clone();
             match k.secret_mut().decrypt_in_place(v.pk_algo(), password) {
                 Ok(()) => {
+                    log::trace!("KeyHandle::unlock({}): Unlocked", self.0.0);
                     kh.unlocked = Some(k);
                     return Ok(());
                 }
@@ -662,7 +664,9 @@ impl backend::KeyHandle for Key {
             }
         }
 
-        Err(err.expect("at least one key variant"))
+        let err = err.expect("at least one key variant");
+        log::trace!("KeyHandle::unlock({}): Error: {}", self.0.0, err);
+        Err(err)
     }
 
     async fn lock(&mut self) -> Result<()> {
@@ -713,12 +717,12 @@ impl backend::KeyHandle for Key {
 
             match keypair.decrypt(ciphertext, plaintext_len) {
                 Ok(sk) => {
-                    log::info!("Decrypted ciphertext using {}", k.keyid());
+                    log::debug!("Decrypted ciphertext using {}", k.keyid());
                     return Ok(sk);
                 }
                 Err(err_) => {
-                    log::info!("Decrypting ciphertext using {}: {}",
-                               k.keyid(), err_);
+                    log::debug!("Decrypting ciphertext using {}: {}",
+                                k.keyid(), err_);
                     if err.is_none() {
                         err = Some(err_);
                     }

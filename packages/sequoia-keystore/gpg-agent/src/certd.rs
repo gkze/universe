@@ -139,9 +139,9 @@ impl CertD {
 
                 items.insert(keygrip.clone(), key.clone());
             } else {
-                log::info!("{} unusable: can't find the public key \
-                            (try running: gpg --export | sq cert import)",
-                           keygrip);
+                log::debug!("{} unusable: can't find the public key \
+                             (try running: gpg --export | sq cert import)",
+                            keygrip);
             }
         }
 
