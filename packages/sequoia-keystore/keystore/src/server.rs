@@ -47,8 +47,7 @@ impl Keystore {
         // Try to initialize it so that the user can get some output.
         let _ = env_logger::Builder::from_default_env().try_init();
 
-        let home = descriptor.context().home();
-        let home = backend::Server::home(Some(home))?.to_path_buf();
+        let home = descriptor.context().home().join("keystore");
         log::debug!("KeystoreServer::new: keystore directory: {}",
                     home.display());
         Ok(Keystore {

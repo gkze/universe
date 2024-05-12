@@ -63,24 +63,6 @@ pub struct Server {
 }
 
 impl Server {
-    /// Returns the specified path, or the default, if `None` is
-    /// provided.
-    pub(crate) fn home(home: Option<&Path>) -> Result<PathBuf> {
-        let home = if let Some(home) = home {
-            PathBuf::from(home)
-        } else if let Ok(home) = std::env::var("SQHOME") {
-            PathBuf::from(home)
-        } else if let Some(home) = dirs::home_dir() {
-            home.join(".sq")
-        } else {
-            return Err(anyhow::anyhow!("Failed get the home directory"));
-        };
-
-        let home = home.join("keystore");
-
-        Ok(home)
-    }
-
     /// Initializes the server.
     ///
     /// This may be called at most once.
