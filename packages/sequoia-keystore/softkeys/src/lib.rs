@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::MutexGuard;
 use std::sync::Weak;
 use std::ops::Deref;
 use std::ops::DerefMut;
 use std::path::Path;
+
+use futures::lock::Mutex;
+use futures::lock::MutexGuard;
 
 use anyhow::Context;
 
@@ -66,29 +67,32 @@ impl<'a> DerefMut for BackendRef<'a> {
 }
 
 impl Backend {
-    fn lock(&self) -> BackendRef {
-        BackendRef(self.0.lock().unwrap(), self.0.clone())
+    async fn lock(&self) -> BackendRef {
+        BackendRef(self.0.lock().await, self.0.clone())
     }
 }
 
 /// A Device corresponds to a certificate.
+// The certificate's fingerprint is also the id.  It's stored here to
+// avoid having to lock DeviceInternal.
 #[derive(Clone)]
-pub struct Device(Arc<Mutex<DeviceInternal>>);
+pub struct Device((Fingerprint, Arc<Mutex<DeviceInternal>>));
 
 struct DeviceInternal {
     #[allow(dead_code)]
     backend: Weak<Mutex<BackendInternal>>,
 
-    // The device's id (this is just the certificate's fingerprint).
-    id: String,
-
     cert: Cert,
 
-    keys: Vec<Weak<Mutex<KeyInternal>>>,
+    // The vector is sorted by the fingerprints.
+    keys: Vec<(Fingerprint, Weak<Mutex<KeyInternal>>)>,
 }
 
+/// A Key corresponds to an OpenPGP.
+// The key's fingerprint is also the id.  It's stored here to avoid
+// having to lock DeviceInternal.
 #[derive(Clone)]
-pub struct Key(Arc<Mutex<KeyInternal>>);
+pub struct Key((Fingerprint, Arc<Mutex<KeyInternal>>));
 
 /// A secret key.
 struct KeyInternal {
@@ -96,7 +100,7 @@ struct KeyInternal {
     backend: Weak<Mutex<BackendInternal>>,
 
     // The key's id (this is just the key's fingerprint).
-    id: String,
+    id: Fingerprint,
 
     // The Key data structure.
     //
@@ -182,7 +186,7 @@ impl BackendRef<'_> {
     /// This merges the secret key of a certificate into the backend.
     /// If the certificate does not contain any secret key material,
     /// then an error is returned.
-    pub fn ingest(&mut self, cert: Cert) -> Result<()> {
+    pub async fn ingest(&mut self, cert: Cert) -> Result<()> {
         log::trace!("BackendRef::ingest");
 
         if ! cert.is_tsk() {
@@ -196,16 +200,18 @@ impl BackendRef<'_> {
         for ka in cert.keys().secret() {
             log::info!("Adding {} ({})", ka.keyid(), cert.keyid());
 
+            let id = ka.fingerprint();
+
             match self.0.keys.entry(ka.fingerprint()) {
                 Entry::Occupied(oe) => {
                     log::info!("{} ({}) already present",
                                ka.keyid(), cert.keyid());
 
-                    keys.push(Arc::downgrade(&oe.get().0));
+                    keys.push((id, Arc::downgrade(&oe.get().0.1)));
 
                     // We collect all secret key variants, but avoid
                     // duplicates.
-                    let variants = &mut oe.get().0.lock().unwrap().variants;
+                    let variants = &mut oe.get().0.1.lock().await.variants;
                     if ! variants.contains(ka.key()) {
                         log::info!("{} ({}): new variant",
                                    ka.keyid(), cert.keyid());
@@ -214,13 +220,15 @@ impl BackendRef<'_> {
                     }
                 }
                 Entry::Vacant(ve) => {
-                    let sk = Key(Arc::new(Mutex::new(KeyInternal {
-                        backend: Arc::downgrade(&self.1),
-                        id: ka.fingerprint().to_hex(),
-                        variants: vec![ ka.key().clone() ],
-                        unlocked: None,
-                    })));
-                    keys.push(Arc::downgrade(&sk.0));
+                    let sk = Key((
+                        id.clone(),
+                        Arc::new(Mutex::new(KeyInternal {
+                            backend: Arc::downgrade(&self.1),
+                            id: id.clone(),
+                            variants: vec![ ka.key().clone() ],
+                            unlocked: None,
+                        }))));
+                    keys.push((id, Arc::downgrade(&sk.0.1)));
                     ve.insert(sk);
                 }
             }
@@ -230,7 +238,7 @@ impl BackendRef<'_> {
         match self.0.certs.entry(cert.fingerprint()) {
             Entry::Occupied(oe) => {
                 // Merge cert.
-                let mut e = oe.get().0.lock().unwrap();
+                let mut e = oe.get().0.1.lock().await;
 
                 e.cert = e.cert.clone().merge_public_and_secret(cert)
                     .expect("same certificate");
@@ -238,20 +246,25 @@ impl BackendRef<'_> {
                 e.keys.append(&mut keys);
 
                 e.keys.sort_by_key(|k| {
-                    k.upgrade().expect("valid").lock().unwrap().id.clone()
+                    let fpr: Fingerprint = k.0.clone();
+                    fpr
                 });
                 e.keys.dedup_by_key(|k| {
-                    k.upgrade().expect("valid").lock().unwrap().id.clone()
+                    let fpr: Fingerprint = k.0.clone();
+                    fpr
                 });
             }
             Entry::Vacant(ve) => {
+                let id = cert.fingerprint();
+
                 ve.insert(
-                    Device(Arc::new(Mutex::new(DeviceInternal {
-                        backend: Arc::downgrade(&self.1),
-                        id: cert.fingerprint().to_hex(),
-                        cert: cert,
-                        keys,
-                    }))));
+                    Device((
+                        id,
+                        Arc::new(Mutex::new(DeviceInternal {
+                            backend: Arc::downgrade(&self.1),
+                            cert: cert,
+                            keys,
+                        })))));
             }
         }
 
@@ -268,7 +281,7 @@ impl backend::Backend for Backend {
     async fn scan(&mut self) -> Result<()> {
         log::trace!("Backend::scan");
 
-        let mut backend = self.lock();
+        let mut backend = self.lock().await;
 
         log::info!("Scanning: {:?}", backend.home.display());
         for entry in backend.home.read_dir()
@@ -315,7 +328,7 @@ impl backend::Backend for Backend {
                 log::debug!("Found certificate {} in {:?}",
                             cert.keyid(), filename);
 
-                backend.ingest(cert)?;
+                backend.ingest(cert).await?;
             }
         }
 
@@ -328,7 +341,7 @@ impl backend::Backend for Backend {
     {
         log::trace!("Backend::list");
 
-        let backend = self.0.lock().unwrap();
+        let backend = self.0.lock().await;
 
         Box::new(
             backend.certs.values()
@@ -345,7 +358,7 @@ impl backend::Backend for Backend {
     {
         log::trace!("Backend::find_device");
 
-        let backend = self.0.lock().unwrap();
+        let backend = self.0.lock().await;
 
         backend.certs.get(&id.parse()?)
             .map(|sc| {
@@ -360,7 +373,7 @@ impl backend::Backend for Backend {
     {
         log::trace!("Backend::find_key");
 
-        let backend = self.lock();
+        let backend = self.lock().await;
 
         backend.keys.get(&id.parse()?)
             .map(|sk| {
@@ -373,7 +386,7 @@ impl backend::Backend for Backend {
 #[async_trait::async_trait]
 impl backend::DeviceHandle for Device {
     fn id(&self) -> String {
-        self.0.lock().unwrap().id.clone()
+        self.0.0.to_hex()
     }
 
     /// Certificates cannot be registered so if it exists, it is
@@ -395,12 +408,12 @@ impl backend::DeviceHandle for Device {
     async fn lock(&mut self) -> Result<()> {
         log::trace!("DeviceHandle::lock");
 
-        let mut dh = self.0.lock().unwrap();
+        let mut dh = self.0.1.lock().await;
 
         for k in dh.keys.iter_mut() {
-            if let Some(kh) = k.upgrade() {
-                let mut kh = Key(kh);
-                if let Err(err) = kh.lock_sync() {
+            if let Some(kh) = k.1.upgrade() {
+                let mut kh = Key((k.0.clone(), kh));
+                if let Err(err) = kh.lock_sync().await {
                     log::debug!("Error locking key {}: {}",
                                 kh.id(), err);
                 }
@@ -416,14 +429,16 @@ impl backend::DeviceHandle for Device {
     {
         log::trace!("DeviceHandle::list");
 
-        let cert = self.0.lock().unwrap();
+        let cert = self.0.1.lock().await;
 
         Box::new(
             cert
                 .keys
                 .iter()
                 .filter_map(|k| {
-                    Some(Box::new(Key(k.upgrade()?))
+                    let id = k.0.clone();
+
+                    Some(Box::new(Key((id, k.1.upgrade()?)))
                          as Box<dyn sequoia_keystore_backend::KeyHandle
                                 + Send + Sync>)
                 })
@@ -438,10 +453,10 @@ impl backend::DeviceHandle for Device {
 // `MutexGuard` is not send).  Instead of doing acrobatics, we just
 // provide sync versions of some functions.
 impl Key {
-    fn lock_sync(&mut self) -> Result<()> {
+    async fn lock_sync(&mut self) -> Result<()> {
         log::trace!("KeyHandle::lock");
 
-        let mut kh = self.0.lock().unwrap();
+        let mut kh = self.0.1.lock().await;
         kh.unlocked = None;
         Ok(())
     }
@@ -450,13 +465,13 @@ impl Key {
 #[async_trait::async_trait]
 impl backend::KeyHandle for Key {
     fn id(&self) -> String {
-        self.0.lock().unwrap().id.clone()
+        self.0.0.to_hex()
     }
 
     fn fingerprint(&self) -> Fingerprint {
         log::trace!("KeyHandle::fingerprint");
 
-        self.0.lock().unwrap().variants[0].fingerprint()
+        self.0.0.clone()
     }
 
     async fn available(&self) -> bool {
@@ -464,7 +479,7 @@ impl backend::KeyHandle for Key {
     }
 
     async fn locked(&self) -> Protection {
-        let kh = self.0.lock().unwrap();
+        let kh = self.0.1.lock().await;
         let unlocked = kh.unlocked.is_some()
             || kh.variants.iter().any(|k| k.has_unencrypted_secret());
         if unlocked {
@@ -475,7 +490,7 @@ impl backend::KeyHandle for Key {
     }
 
     async fn decryption_capable(&self) -> bool {
-        let kh = self.0.lock().unwrap();
+        let kh = self.0.1.lock().await;
         let key = &kh.variants[0];
 
         // XXX: Also look up the certificate in the cert store and
@@ -484,7 +499,7 @@ impl backend::KeyHandle for Key {
     }
 
     async fn signing_capable(&self) -> bool {
-        let kh = self.0.lock().unwrap();
+        let kh = self.0.1.lock().await;
         let key = &kh.variants[0];
 
         // XXX: Also look up the certificate in the cert store and
@@ -495,10 +510,10 @@ impl backend::KeyHandle for Key {
     async fn unlock(&mut self, password: &Password) -> Result<()> {
         log::trace!("KeyHandle::unlock");
 
-        let mut kh = self.0.lock().unwrap();
+        let mut kh = self.0.1.lock().await;
 
         if kh.unlocked.is_some() {
-            return Err(Error::AlreadyUnlocked(kh.id.clone()).into());
+            return Err(Error::AlreadyUnlocked(kh.id.to_hex()).into());
         }
 
         let mut err = None;
@@ -519,7 +534,7 @@ impl backend::KeyHandle for Key {
     }
 
     async fn lock(&mut self) -> Result<()> {
-        self.lock_sync()
+        self.lock_sync().await
     }
 
     async fn public_key(&self)
@@ -528,7 +543,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("KeyHandle::public_key");
 
-        let k = self.0.lock().unwrap().variants[0].clone();
+        let k = self.0.1.lock().await.variants[0].clone();
         k.take_secret().0
     }
 
@@ -539,7 +554,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("KeyHandle::decrypt_ciphertext");
 
-        let kh = self.0.lock().unwrap();
+        let kh = self.0.1.lock().await;
 
         // We may have multiple variants.  We try them in turn unless
         // a key is already unlocked in which case we only try that
@@ -587,7 +602,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("KeyHandle::sign");
 
-        let kh = self.0.lock().unwrap();
+        let kh = self.0.1.lock().await;
 
         // We may have multiple variants.  We try them in turn unless
         // a key is already unlocked in which case we only try that
@@ -637,8 +652,8 @@ mod tests {
     }
 
     async fn import_cert(backend: &mut Backend, cert: &Cert) {
-        let mut backend = backend.lock();
-        backend.ingest(cert.clone()).expect("can import");
+        let mut backend = backend.lock().await;
+        backend.ingest(cert.clone()).await.expect("can import");
     }
 
     sequoia_keystore_backend::generate_tests!(
