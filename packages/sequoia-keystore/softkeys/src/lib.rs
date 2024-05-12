@@ -535,7 +535,7 @@ impl backend::DeviceHandle for Device {
         for k in dh.keys.iter_mut() {
             if let Some(kh) = k.1.upgrade() {
                 let mut kh = Key((k.0.clone(), kh));
-                if let Err(err) = kh.lock_sync().await {
+                if let Err(err) = kh.lock().await {
                     log::debug!("Error locking key {}: {}",
                                 kh.id(), err);
                 }
@@ -566,21 +566,6 @@ impl backend::DeviceHandle for Device {
                 })
                 .collect::<Vec<_>>()
                 .into_iter())
-    }
-}
-
-// The traits make all functions async, but a number of
-// implementations are sync in the sense that they don't block.  Using
-// the async variants is not possible when holding a lock (as, e.g.,
-// `MutexGuard` is not send).  Instead of doing acrobatics, we just
-// provide sync versions of some functions.
-impl Key {
-    async fn lock_sync(&mut self) -> Result<()> {
-        log::trace!("KeyHandle::lock({})", self.0.0);
-
-        let mut kh = self.0.1.lock().await;
-        kh.unlocked = None;
-        Ok(())
     }
 }
 
@@ -670,7 +655,11 @@ impl backend::KeyHandle for Key {
     }
 
     async fn lock(&mut self) -> Result<()> {
-        self.lock_sync().await
+        log::trace!("KeyHandle::lock({})", self.0.0);
+
+        let mut kh = self.0.1.lock().await;
+        kh.unlocked = None;
+        Ok(())
     }
 
     async fn public_key(&self)
