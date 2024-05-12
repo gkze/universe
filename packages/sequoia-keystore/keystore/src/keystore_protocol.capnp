@@ -57,11 +57,45 @@ interface Keystore {
     list @1 () -> (result: Result(List(Device)));
     # List known devices.
 
+    import @2 (cert: Data) -> (result: Result(List(ImportResult)));
+    # Imports secret key material.
+    #
+    # cert is a serialized TSK.  Keys without secret key material are
+    # silently ignored.
+    #
+    # If a key already exists, it is overwritten.
+    #
+    # An ImportResult is returned for each secret key.  If the TSK
+    # doesn't include any secret keys, then an empty list is returned.
+    #
+    # Some backends require additional information to import a key.
+    # These backends should `Error::externalImportRequired`, and
+    # indicate how a user might import a key to this backend.
+
 #    scan @2 () -> (result: VoidResult);
 #    # Search for devices.
 #
 #    register @3 (description: Text) -> (result: Result(Device));
 #    # Register a device.
+  }
+
+  struct ImportResult {
+      key @0: KeyDescriptor;
+
+      status @1: ImportStatus;
+  }
+
+  struct ImportStatus {
+    union {
+      new @0 :Void;
+      # The imported object is new.
+
+      updated @1: Void;
+      # The imported object updated an existing object.
+
+      unchanged @2: Void;
+      # The object already existed, and is unchanged.
+    }
   }
 
   interface Device {
@@ -221,6 +255,19 @@ interface Keystore {
 
       internalError @6: Text;
       # An internal server error occurred.
+
+      externalImportRequired @7: Text;
+      # The backend doesn't support importing keys using this interface.
+      #
+      # This error is returned by [`Backend::import`] if the backend
+      # requires backend-specific information in order to import a
+      # key, which is not provided via this interface.  For instance,
+      # when importing a key to a smartcard, the user needs to specify
+      # the smartcard, and the slot to use on the smartcard.  Rather
+      # than try and model these parameters using this generic
+      # interface, backends should just have their own tools.  The
+      # text should be a hint that is displayed to the user describing
+      # how to find the tool.
     }
   }
 

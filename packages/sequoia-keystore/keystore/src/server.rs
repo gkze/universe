@@ -9,6 +9,7 @@ use capnp_rpc::rpc_twoparty_capnp::Side;
 use capnp_rpc::{RpcSystem, twoparty};
 
 use sequoia_openpgp as openpgp;
+use openpgp::Cert;
 use openpgp::crypto::mpi::Ciphertext;
 use openpgp::packet::Key;
 use openpgp::packet::PKESK;
@@ -22,6 +23,7 @@ use sequoia_ipc as ipc;
 use crate::keystore_protocol_capnp::keystore;
 
 use crate::Error;
+use crate::ImportStatus;
 use crate::Protection;
 use crate::Result;
 use crate::error::ServerError;
@@ -405,6 +407,73 @@ impl keystore::backend::Server for BackendServer {
                     let cap: keystore::device::Client
                         = capnp_rpc::new_client(server);
                     ok.set(i as u32, cap.client.hook);
+                }
+
+                Ok::<(), anyhow::Error>(())
+            })
+    }
+
+    fn import<'a>(&mut self, params: keystore::backend::ImportParams,
+                  mut results: keystore::backend::ImportResults)
+            -> ::capnp::capability::Promise<(), ::capnp::Error>
+    {
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let bytes = pry!(pry!(params.get()).get_cert());
+        let cert = ary!(results, Cert::from_bytes(bytes));
+
+        let home = Arc::clone(&self.home);
+        let home2 = Arc::clone(&self.home);
+        let backend_id = self.id.clone();
+        let backend_id2 = self.id.clone();
+
+        run!(
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(home.as_path()).await?;
+                let mut server = server.lock().await;
+
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    let mut results = Vec::new();
+                    for (import_status, key) in backend.import(cert).await? {
+                        use openpgp::serialize::MarshalInto;
+                        let key_bytes = key.public_key().await.to_vec()
+                            .expect("serializing to a vec is infallible");
+
+                        results.push(
+                            (import_status, key.device().await.id(), key.id(),
+                             key_bytes))
+                    }
+                    Ok(results)
+                } else {
+                    Err(Error::EOF.into())
+                }
+            },
+            // Phase 3: Serialize the result.
+            |imports: Vec<(ImportStatus, String, String, Vec<u8>)>| {
+                let mut ok = results.get().get_result()?
+                    .initn_ok(imports.len() as u32);
+                for (i, (import_status, device_id, key_id, key_bytes))
+                    in imports.into_iter().enumerate()
+                {
+                    let mut r = ok.reborrow().get(i as u32);
+
+                    r.reborrow().init_status().set_import_status(import_status)?;
+
+                    let mut key_descriptor = r.init_key();
+
+                    let server = KeyServer::new(
+                        Arc::clone(&home2), &backend_id2, device_id, key_id);
+                    let cap: keystore::key::Client
+                        = capnp_rpc::new_client(server);
+                    key_descriptor.set_handle(cap);
+
+                    key_descriptor.set_public_key(&key_bytes[..]);
                 }
 
                 Ok::<(), anyhow::Error>(())

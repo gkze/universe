@@ -62,6 +62,20 @@ pub enum Error {
     #[error("Internal server error")]
     InternalError(String),
 
+    /// The backend doesn't support importing keys using this interface.
+    ///
+    /// Some backends require backend-specific information in order to
+    /// import a key.  For instance, when importing a key to a
+    /// smartcard, the user needs to specify the smartcard, and the
+    /// slot to use on the smartcard.  Rather than try and model these
+    /// parameters using this generic interface, backends should just
+    /// have their own tools.  The text should be a hint that is
+    /// displayed to the user describing how to find the tool.
+    #[error("Can't import keys into the backend: {}",
+            .0.as_deref().unwrap_or("use another tool to import keys \
+                                     into this backend"))]
+    ExternalImportRequired(Option<String>),
+
     // Other errors:
 
     /// A `capnp::Error` occurred.
@@ -151,6 +165,18 @@ impl Error {
                     let s = s?.to_string()?;
                     Ok(Error::InternalError(s).into())
                 }
+                Ok(keystore::error::ExternalImportRequired(msg)) => {
+                    let msg = msg?;
+                    if msg.is_empty() {
+                        Ok(Error::ExternalImportRequired(None).into())
+                    } else if let Ok(msg) = msg.to_string() {
+                        Ok(Error::ExternalImportRequired(Some(msg)).into())
+                    } else {
+                        // Yowzers: we couldn't extract the error
+                        // message.
+                        Ok(Error::ExternalImportRequired(None).into())
+                    }
+                }
                 Err(err) => {
                     // The error is incorrectly formatted.  Turn that into
                     // a protocol error.
@@ -220,6 +246,9 @@ impl keystore::error::Builder<'_> {
                 let mut builder = self.reborrow()
                     .init_internal_error(err.len() as u32);
                 builder.push_str(&err);
+            }
+            Some(Error::ExternalImportRequired(msg)) => {
+                self.set_external_import_required(msg.as_deref().unwrap_or(""));
             }
             Some(Error::RpcError(_err)) =>
                 self.set_protocol(()),

@@ -9,6 +9,7 @@ use capnp::message;
 use capnp::traits::HasTypeId;
 
 use sequoia_openpgp as openpgp;
+use openpgp::Cert;
 use openpgp::Fingerprint;
 use openpgp::KeyID;
 use openpgp::KeyHandle;
@@ -29,6 +30,8 @@ pub use ipc::Context;
 /// Re-export, since this is part of our API.
 pub use sequoia_directories;
 
+mod import_status;
+pub use import_status::ImportStatus;
 mod protection;
 pub use protection::Protection;
 
@@ -322,6 +325,92 @@ impl Backend {
                 })
                 .collect();
             Ok(devices)
+        });
+
+    crpc!(
+        /// Imports secret key material.
+        ///
+        /// cert is a TSK.  Any keys without secret key material are
+        /// silent ignored.
+        ///
+        /// If a key already exists, it is overwritten.
+        ///
+        /// An [`ImportStatus`] is returned for each secret key.  If the
+        /// TSK doesn't include any secret keys, then an empty list is
+        /// returned.
+        ///
+        /// Some backends require additional information to import a
+        /// key.  These backends should
+        /// [`Error::ExternalImportRequired`], and indicate how a user
+        /// might import a key to this backend.
+        fn [keystore::backend] import/2(&mut self, cert: &Cert)
+            -> Result<Vec<(ImportStatus,
+                           Cap,
+                           packet::Key::<key::PublicParts,
+                                         key::UnspecifiedRole>)>>
+            -> Result<Vec<(ImportStatus, Key)>>
+        // Marshal.
+        |root: keystore::backend::import_params::Builder| -> Result<()> {
+            use openpgp::serialize::MarshalInto;
+
+            let bytes = cert.as_tsk().to_vec()?;
+            let cert_param = root.init_cert(bytes.len() as u32);
+            cert_param.copy_from_slice(&bytes);
+
+            Ok(())
+        };
+        // Extract.
+        |relay, captable, response: keystore::backend::import_results::Reader| {
+            use keystore::result::Which;
+            match response.get_result()?.which()? {
+                // The RPC's result:
+                Which::Ok(Ok(r)) => {
+                    let r: capnp::struct_list::Reader<keystore::import_result::Owned> = r;
+                    let r = r.iter()
+                        .map(|x| {
+                            use openpgp::parse::Parse;
+
+                            let status =
+                                ImportStatus::try_from(x.get_status()?)?;
+
+                            let key = x.get_key()?;
+
+                            let cap = key.get_handle()?;
+                            let pk = key.get_public_key()?;
+                            let pk = packet::Key::<key::UnspecifiedParts,
+                                                   key::UnspecifiedRole>
+                                ::from_bytes(pk)?;
+                            let pk = pk.parts_into_public();
+                            Ok((status, captable.insert(cap.client), pk))
+                        }).collect::<Result<Vec<(ImportStatus, Cap, packet::Key<_, _>)>>>();
+
+                    Ok(r?)
+                },
+                Which::Err(Ok(e)) => Err(Error::from_capnp(
+                    Arc::clone(&relay), captable, e)),
+
+                // Protocol violations:
+                // Protocol error:
+                Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
+                // Error reading the result from the response:
+                Which::Ok(Err(e)) => Err(anyhow::Error::from(e)),
+            }
+        };
+        |caps: Vec<(ImportStatus, Cap, packet::Key<_, _>)>| {
+            let keys: Vec<(ImportStatus, Key)> = caps
+                .into_iter()
+                .map(|(import_status, cap, key)| {
+                    (
+                        import_status,
+                        Key {
+                            relay: Arc::clone(&self.relay),
+                            cap: cap,
+                            key: key,
+                        }
+                    )
+                })
+                .collect();
+            Ok(keys)
         });
 
 //    crpc!(fn [keystore::backend]scan/2(&mut self) -> Result<()>

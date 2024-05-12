@@ -10,6 +10,7 @@ use futures::lock::Mutex;
 use anyhow::Context;
 
 use sequoia_openpgp as openpgp;
+use openpgp::Cert;
 use openpgp::Fingerprint;
 use openpgp::Result;
 use openpgp::crypto::Password;
@@ -27,6 +28,7 @@ use ipc::Keygrip;
 use sequoia_keystore_backend as backend;
 use backend::DeviceHandle;
 use backend::Error;
+use backend::ImportStatus;
 use backend::Protection;
 use backend::utils::Directory;
 
@@ -284,6 +286,17 @@ impl backend::Backend for Backend {
         }
 
         Err(Error::NotFound(id.into()).into())
+    }
+
+    async fn import<'a>(&self, _cert: Cert)
+        -> Result<Vec<(ImportStatus,
+                       Box<dyn backend::KeyHandle + Send + Sync + 'a>)>>
+    {
+        log::trace!("Backend::import");
+
+        Err(Error::ExternalImportRequired(Some(
+            "To import a key into a gpg-agent, use something like: \
+             gpg --import key.pgp".into())).into())
     }
 }
 
@@ -656,7 +669,6 @@ mod tests {
 
     use anyhow::Context;
 
-    use openpgp::cert::prelude::*;
     use openpgp::parse::Parse;
     use openpgp::policy::StandardPolicy;
     use openpgp::serialize::Serialize;

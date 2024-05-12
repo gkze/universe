@@ -151,6 +151,7 @@ use sequoia_openpgp as openpgp;
 use openpgp::Fingerprint;
 use openpgp::KeyID;
 use openpgp::Result;
+use openpgp::Cert;
 use openpgp::crypto::Password;
 use openpgp::crypto::SessionKey;
 use openpgp::crypto::mpi;
@@ -226,6 +227,37 @@ pub enum Error {
     /// unlocked.
     #[error("Device is already unlocked: {0}")]
     AlreadyUnlocked(String),
+
+    /// The backend doesn't support importing keys using this interface.
+    ///
+    /// This error is returned by [`Backend::import`] if the backend
+    /// requires backend-specific information in order to import a
+    /// key, which is not provided via this interface.  For instance,
+    /// when importing a key to a smartcard, the user needs to specify
+    /// the smartcard, and the slot to use on the smartcard.  Rather
+    /// than try and model these parameters using this generic
+    /// interface, backends should just have their own tools.  The
+    /// text should be a hint that is displayed to the user describing
+    /// how to find the tool.
+    #[error("Can't import keys into the backend: {}",
+            .0.as_deref().unwrap_or("use another tool to import keys \
+                                     into this backend"))]
+    ExternalImportRequired(Option<String>),
+}
+
+/// The result of an import operation.
+///
+/// This is returned by [`Backend::import`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportStatus {
+    /// The imported object is new.
+    New,
+
+    /// The imported object updated an existing object.
+    Updated,
+
+    /// The object already existed, and is unchanged.
+    Unchanged,
 }
 
 /// The backend interface for the sequoia key store.
@@ -299,6 +331,22 @@ pub trait Backend: Send {
     /// should return [`Error::NotFound`].
     async fn find_key<'a>(&self, id: &str)
         -> Result<Box<dyn KeyHandle + Send + Sync + 'a>>;
+
+    /// Imports the keys in the cert.
+    ///
+    /// `cert` is a TSK.  Any keys without secret key material are
+    /// silently ignored.
+    ///
+    /// Returns each key's import status, and a capability to the key.
+    ///
+    /// If the TSK doesn't include any secret keys, then an empty list
+    /// is returned.
+    ///
+    /// Some backends require additional information to import a key.
+    /// These backends should [`Error::ExternalImportRequired`], and
+    /// indicate how a user might import a key to this backend.
+    async fn import<'a>(&self, cert: Cert)
+        -> Result<Vec<(ImportStatus, Box<dyn KeyHandle + Send + Sync + 'a>)>>;
 }
 
 /// A device that contains zero or more keys.

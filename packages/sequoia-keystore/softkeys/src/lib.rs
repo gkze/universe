@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::fs::File;
 use std::sync::Arc;
 use std::sync::Weak;
 use std::ops::Deref;
@@ -23,11 +24,13 @@ use openpgp::Result;
 use openpgp::Fingerprint;
 use openpgp::packet;
 use openpgp::parse::Parse;
+use openpgp::serialize::Serialize;
 use openpgp::types::HashAlgorithm;
 use openpgp::types::PublicKeyAlgorithm;
 
 use sequoia_keystore_backend as backend;
 use backend::Backend as _;
+use backend::ImportStatus;
 use backend::KeyHandle as _;
 use backend::Error;
 use backend::utils::Directory;
@@ -188,14 +191,27 @@ impl BackendRef<'_> {
     ///
     /// This merges the secret key of a certificate into the backend.
     /// If the certificate does not contain any secret key material,
-    /// then an error is returned.
-    pub async fn ingest(&mut self, cert: Cert) -> Result<()> {
+    /// then an empty vector is returned.
+    ///
+    /// This does NOT write the secret key material to disk; it merges
+    /// the secret key material with the secret key material that is
+    /// in memory.
+    ///
+    /// If `return_import_results`, this also returns the import
+    /// status and a capability to each imported key.
+    pub async fn ingest<'a>(&mut self, cert: Cert,
+                            return_import_results: bool)
+        -> Result<Vec<(ImportStatus,
+                       Box<dyn backend::KeyHandle + Send + Sync + 'a>)>>
+    {
         log::trace!("BackendRef::ingest");
 
-        if ! cert.is_tsk() {
-            return Err(anyhow::anyhow!(
-                "{} does not contain any secret key material",
-                cert.fingerprint()));
+        let secret_keys = cert.keys().secret().count();
+        log::trace!("Certificate {} has {} secret keys.",
+                    cert.fingerprint(), secret_keys);
+
+        if secret_keys == 0 {
+            return Ok(Vec::new());
         }
 
         // Add an entry for the certificate.
@@ -218,7 +234,8 @@ impl BackendRef<'_> {
         };
 
         // Add entries for the secret keys.
-        let mut keys = Vec::with_capacity(cert.keys().secret().count());
+        let mut import_result = Vec::with_capacity(secret_keys);
+        let mut keys = Vec::with_capacity(secret_keys);
         for ka in cert.keys().secret() {
             log::info!("Adding {} ({})", ka.keyid(), cert.keyid());
 
@@ -229,16 +246,30 @@ impl BackendRef<'_> {
                     log::info!("{} ({}) already present",
                                ka.keyid(), cert.keyid());
 
-                    keys.push((id, Arc::downgrade(&oe.get().0.1)));
+                    let sk = oe.get();
+
+                    keys.push((id, Arc::downgrade(&sk.0.1)));
 
                     // We collect all secret key variants, but avoid
                     // duplicates.
-                    let variants = &mut oe.get().0.1.lock().await.variants;
-                    if ! variants.contains(ka.key()) {
-                        log::info!("{} ({}): new variant",
-                                   ka.keyid(), cert.keyid());
+                    let variants = &mut sk.0.1.lock().await.variants;
+                    let import_status = if variants.contains(ka.key()) {
+                        log::debug!("{} ({}): variant unchanged",
+                                    ka.keyid(), cert.keyid());
+                        ImportStatus::Unchanged
+                    } else {
+                        log::debug!("{} ({}): new variant",
+                                    ka.keyid(), cert.keyid());
 
                         variants.push(ka.key().clone());
+                        ImportStatus::Updated
+                    };
+
+                    if return_import_results {
+                        import_result.push((
+                            import_status,
+                            Box::new(sk.clone())
+                                as Box<dyn backend::KeyHandle + Send + Sync + 'a>));
                     }
                 }
                 Entry::Vacant(ve) => {
@@ -252,7 +283,14 @@ impl BackendRef<'_> {
                             unlocked: None,
                         }))));
                     keys.push((id, Arc::downgrade(&sk.0.1)));
-                    ve.insert(sk);
+                    ve.insert(sk.clone());
+
+                    if return_import_results {
+                        import_result.push((
+                            ImportStatus::New,
+                            Box::new(sk)
+                                as Box<dyn backend::KeyHandle + Send + Sync + 'a>));
+                    }
                 }
             }
         }
@@ -274,7 +312,7 @@ impl BackendRef<'_> {
             fpr
         });
 
-        Ok(())
+        Ok(import_result)
     }
 }
 
@@ -334,7 +372,7 @@ impl backend::Backend for Backend {
                 log::debug!("Found certificate {} in {:?}",
                             cert.keyid(), filename);
 
-                backend.ingest(cert).await?;
+                backend.ingest(cert, false).await?;
             }
         }
 
@@ -386,6 +424,84 @@ impl backend::Backend for Backend {
                 Box::new(sk.clone()) as Box<dyn backend::KeyHandle + Send + Sync + 'a>
             })
             .ok_or_else(|| Error::NotFound(id.into()).into())
+    }
+
+    async fn import<'a>(&self, mut cert: Cert)
+        -> Result<Vec<(ImportStatus,
+                       Box<dyn backend::KeyHandle + Send + Sync + 'a>)>>
+    {
+        log::trace!("Backend::import");
+
+        if ! cert.is_tsk() {
+            // There's no secret key material and thus nothing to do.
+            log::trace!("{} does not contain any secret key material.",
+                        cert.fingerprint());
+            return Ok(Vec::new());
+        }
+
+        let mut backend = self.lock().await;
+
+        std::fs::create_dir_all(&backend.home)
+            .with_context(|| format!("creating {}", backend.home.display()))?;
+
+        let fpr = cert.fingerprint();
+
+        let filename = backend.home.join(format!("{}.pgp", fpr));
+        log::trace!("Updating {}.", filename.display());
+
+        let changed = match Cert::from_file(&filename) {
+            Ok(old) => {
+                if old.fingerprint() != fpr {
+                    return Err(anyhow::anyhow!(
+                        "{} contains {}, but expected {}",
+                        filename.display(),
+                        old.fingerprint(),
+                        fpr));
+                }
+
+                // Prefer the secret key material from `cert`.
+                cert = old.clone().merge_public_and_secret(cert.clone())?;
+
+                if cert.as_tsk() == old.as_tsk() {
+                    // Nothing changed.
+                    log::trace!("Certificate is unchanged.");
+                    false
+                } else {
+                    true
+                }
+            }
+            Err(err) => {
+                // If the file doesn't exist yet, it's not an
+                // error: it just means that we don't have to
+                // merge.
+                if let Some(ioerr) = err.downcast_ref::<std::io::Error>() {
+                    if ioerr.kind() == std::io::ErrorKind::NotFound {
+                        // Not found.  No problem.
+                        true
+                    } else {
+                        return Err(err);
+                    }
+                } else {
+                    return Err(err);
+                }
+            }
+        };
+
+        if ! changed {
+            // We write to a temporary file and then move it into
+            // place.  This doesn't eliminate races, but it does
+            // prevent a partial update from destroying the existing
+            // data.
+            let mut tmp_filename = filename.clone();
+            tmp_filename.set_extension("pgp~");
+
+            let mut f = File::create(&tmp_filename)?;
+            cert.as_tsk().serialize(&mut f)?;
+
+            std::fs::rename(&tmp_filename, &filename)?;
+        }
+
+        backend.ingest(cert, true).await
     }
 }
 
@@ -668,8 +784,7 @@ mod tests {
     }
 
     async fn import_cert(backend: &mut Backend, cert: &Cert) {
-        let mut backend = backend.lock().await;
-        backend.ingest(cert.clone()).await.expect("can import");
+        backend.import(cert.clone()).await.expect("can import");
     }
 
     sequoia_keystore_backend::generate_tests!(

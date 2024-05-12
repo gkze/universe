@@ -267,6 +267,147 @@ where B: Backend
 #[macro_export]
 macro_rules! generate_tests {
     ($backend: ty, $init_backend: expr, $import_cert: expr) => {
+        // Make sure $import_cert works.
+        #[tokio::test]
+        pub async fn import_cert_helper() -> Result<()> {
+            let _ = env_logger::Builder::from_default_env().try_init();
+
+            // A simple test: import a certificate.  Make sure the
+            // keys are actually imported.
+
+            let mut backend = $init_backend().await;
+            let cert = Cert::from_bytes(
+                $crate::test_framework::data::key("no-password.asc"))
+                .expect("valid cert");
+
+            $import_cert(&mut backend, &cert).await;
+
+            let mut imported_keys = Vec::new();
+            for device in backend.list().await {
+                for key in device.list().await {
+                    imported_keys.push(key.fingerprint());
+                }
+            }
+            imported_keys.sort();
+
+            let mut expected_keys = Vec::new();
+            for key in cert.keys().secret() {
+                expected_keys.push(key.fingerprint());
+            }
+            expected_keys.sort();
+
+            if imported_keys != expected_keys {
+                eprintln!(
+                    "Imported keys:{}",
+                    imported_keys.iter()
+                        .map(|fpr| fpr.to_string())
+                        .collect::<Vec<String>>()
+                        .join("\n  "));
+                eprintln!(
+                    "Expected keys:{}",
+                    expected_keys.iter()
+                        .map(|fpr| fpr.to_string())
+                        .collect::<Vec<String>>()
+                        .join("\n  "));
+
+                panic!("Importing keys is broken");
+            }
+
+            Ok(())
+        }
+
+        // Check backend.import_cert.
+        #[tokio::test]
+        pub async fn backend_import_cert() -> Result<()> {
+            let _ = env_logger::Builder::from_default_env().try_init();
+
+            // A simple test: import a certificate.  Make sure the
+            // keys are actually imported.
+
+            let mut backend = $init_backend().await;
+
+            let cert = Cert::from_bytes(
+                $crate::test_framework::data::key("carol-subkeys-a.asc"))
+                .expect("valid cert");
+
+            let mut expected_keys = Vec::new();
+            for key in cert.keys().secret() {
+                expected_keys.push(key.fingerprint());
+            }
+            expected_keys.sort();
+
+            for expected_status in [ImportStatus::New, ImportStatus::Unchanged] {
+                eprintln!("expected_status: {:?}", expected_status);
+                match backend.import(cert.clone()).await {
+                    Err(err) => {
+                        if let Some(Error::ExternalImportRequired(_))
+                            = err.downcast_ref()
+                        {
+                            // The backend does not support import_cert.
+                            // That's okay.  Skip the test.
+                            return Ok(());
+                        } else {
+                            return Err(err);
+                        }
+                    }
+                    Ok(results) => {
+                        let mut imported_keys = results
+                            .into_iter()
+                            .map(|(import_status, key)| {
+                                assert_eq!(import_status, expected_status);
+                                key.fingerprint()
+                            })
+                            .collect::<Vec<Fingerprint>>();
+                        imported_keys.sort();
+
+                        if imported_keys != expected_keys {
+                            eprintln!(
+                                "Imported keys:{}",
+                                imported_keys.iter()
+                                    .map(|fpr| fpr.to_string())
+                                    .collect::<Vec<String>>()
+                                    .join("\n  "));
+                            eprintln!(
+                                "Expected keys:{}",
+                                expected_keys.iter()
+                                    .map(|fpr| fpr.to_string())
+                                    .collect::<Vec<String>>()
+                                    .join("\n  "));
+
+                            panic!("Importing keys is broken");
+                        }
+
+                        let mut listed_keys = Vec::new();
+                        for device in backend.list().await {
+                            for key in device.list().await {
+                                listed_keys.push(key.fingerprint());
+                            }
+                        }
+                        listed_keys.sort();
+
+                        if listed_keys != expected_keys {
+                            eprintln!(
+                                "Listed keys:{}",
+                                listed_keys.iter()
+                                    .map(|fpr| fpr.to_string())
+                                    .collect::<Vec<String>>()
+                                    .join("\n  "));
+                            eprintln!(
+                                "Expected keys:{}",
+                                expected_keys.iter()
+                                    .map(|fpr| fpr.to_string())
+                                    .collect::<Vec<String>>()
+                                    .join("\n  "));
+
+                            panic!("Listing keys is broken");
+                        }
+                    }
+                }
+            }
+
+            Ok(())
+        }
+
         #[tokio::test]
         pub async fn decrypt() -> Result<()> {
             let _ = env_logger::Builder::from_default_env().try_init();
