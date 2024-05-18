@@ -113,8 +113,9 @@ struct DeviceInternal {
 
 #[derive(Clone)]
 pub struct Key {
-    // (id, internal state).
-    inner: Arc<(Fingerprint, Mutex<KeyInternal>)>,
+    // The fingerprint is also the id.
+    fpr: Fingerprint,
+    inner: Arc<Mutex<KeyInternal>>,
 }
 
 /// A secret key.
@@ -374,7 +375,7 @@ impl DeviceInternal {
         let mut our_keys: Vec<(Keygrip, Fingerprint)>
             = Vec::with_capacity(self.keys.len());
         for key in self.keys.values() {
-            let key = key.inner.1.lock().await;
+            let key = key.inner.lock().await;
             our_keys.push((key.keygrip.clone(), key.fingerprint.clone()));
         }
         let our_keygrips: HashSet<&Keygrip>
@@ -389,16 +390,15 @@ impl DeviceInternal {
                     self.keys.insert(
                         fingerprint.clone(),
                         Key {
-                            inner: Arc::new(
-                                (fingerprint.clone(),
-                                 Mutex::new(KeyInternal {
-                                     device: device_ref.downgrade(),
-                                     keygrip,
-                                     fingerprint,
-                                     public_key,
-                                     agent: Arc::clone(&self.agent),
-                                     password: None,
-                                 })))
+                            fpr: fingerprint.clone(),
+                            inner: Arc::new(Mutex::new(KeyInternal {
+                                device: device_ref.downgrade(),
+                                keygrip,
+                                fingerprint,
+                                public_key,
+                                agent: Arc::clone(&self.agent),
+                                password: None,
+                            })),
                         });
                 }
             }
@@ -487,19 +487,19 @@ impl backend::KeyHandle for Key {
     fn id(&self) -> String {
         log::trace!("Key::id");
 
-        self.inner.0.to_string()
+        self.fpr.to_string()
     }
 
     fn fingerprint(&self) -> Fingerprint {
         log::trace!("Key::fingerprint");
 
-        self.inner.0.clone()
+        self.fpr.clone()
     }
 
     async fn device<'a>(&self)
         -> Box<dyn backend::DeviceHandle + Send + Sync + 'a>
     {
-        let key = self.inner.1.lock().await;
+        let key = self.inner.lock().await;
         let device = key.device.upgrade().expect("device lives longer than key");
         drop(key);
 
@@ -517,7 +517,7 @@ impl backend::KeyHandle for Key {
     async fn available(&self) -> bool {
         log::trace!("Key::available");
 
-        let key = self.inner.1.lock().await;
+        let key = self.inner.lock().await;
         let mut agent = key.agent.lock().await;
         let Ok(keyinfo) = agent.key_info(&key.keygrip).await else {
             // If this fails, the key was deleted.  In that case,
@@ -552,7 +552,7 @@ impl backend::KeyHandle for Key {
     async fn locked(&self) -> Protection {
         log::trace!("Key::locked");
 
-        let key = self.inner.1.lock().await;
+        let key = self.inner.lock().await;
         let mut agent = key.agent.lock().await;
         let Ok(keyinfo) = agent.key_info(&key.keygrip).await else {
             // If this fails, the key was deleted.  In that case, just
@@ -594,21 +594,21 @@ impl backend::KeyHandle for Key {
     async fn decryption_capable(&self) -> bool {
         log::trace!("Key::decryption_capable");
 
-        let key = self.inner.1.lock().await;
+        let key = self.inner.lock().await;
         key.public_key.pk_algo().for_encryption()
     }
 
     async fn signing_capable(&self) -> bool {
         log::trace!("Key::signing_capable");
 
-        let key = self.inner.1.lock().await;
+        let key = self.inner.lock().await;
         key.public_key.pk_algo().for_signing()
     }
 
     async fn unlock(&mut self, password: &Password) -> Result<()> {
         log::trace!("Key::unlock");
 
-        let mut key = self.inner.1.lock().await;
+        let mut key = self.inner.lock().await;
         key.password = Some(password.clone());
         Ok(())
     }
@@ -616,7 +616,7 @@ impl backend::KeyHandle for Key {
     async fn lock(&mut self) -> Result<()> {
         log::trace!("Key::lock");
 
-        let mut key = self.inner.1.lock().await;
+        let mut key = self.inner.lock().await;
 
         // Clear our local cache.
         key.password = None;
@@ -634,7 +634,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("Key::public_key");
 
-        let key = self.inner.1.lock().await;
+        let key = self.inner.lock().await;
         key.public_key.clone()
     }
 
@@ -645,7 +645,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("Key::decrypt_ciphertext");
 
-        let key = self.inner.1.lock().await;
+        let key = self.inner.lock().await;
         let agent = key.agent.lock().await;
         let public_key = key.public_key.clone();
         let mut keypair = agent.keypair(&public_key)?;
@@ -665,7 +665,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("Key::sign");
 
-        let key = self.inner.1.lock().await;
+        let key = self.inner.lock().await;
         let agent = key.agent.lock().await;
         let public_key = key.public_key.clone();
         let mut keypair = agent.keypair(&public_key)?;
