@@ -65,7 +65,37 @@ struct BackendInternal {
 #[derive(Clone)]
 pub struct Device {
     // (id, internal state).
-    inner: Arc<(String, Mutex<DeviceInternal>)>
+    id: String,
+    inner: Arc<Mutex<DeviceInternal>>
+}
+
+impl Device {
+    /// Creates a new `WeakDevice` from this `Device`.
+    fn downgrade(&self) -> WeakDevice {
+        WeakDevice {
+            id: self.id.clone(),
+            inner: Arc::downgrade(&self.inner),
+        }
+    }
+}
+
+/// A `Device`, but with a weak reference to the data.
+///
+/// Before you use this, you need to upgrade this to a `Device`.
+#[derive(Clone)]
+pub struct WeakDevice {
+    id: String,
+    inner: Weak<Mutex<DeviceInternal>>,
+}
+
+impl WeakDevice {
+    /// Upgrades the `WeakDevice` to a `Device`, if possible.
+    fn upgrade(&self) -> Option<Device> {
+        Some(Device {
+            id: self.id.clone(),
+            inner: self.inner.upgrade()?,
+        })
+    }
 }
 
 struct DeviceInternal {
@@ -89,7 +119,7 @@ pub struct Key {
 
 /// A secret key.
 struct KeyInternal {
-    device: Weak<(String, Mutex<DeviceInternal>)>,
+    device: WeakDevice,
 
     keygrip: Keygrip,
     fingerprint: Fingerprint,
@@ -171,15 +201,13 @@ impl Backend {
             };
 
             let mut device = Device {
-                inner: Arc::new((
-                    id.to_string(),
-                    Mutex::new(DeviceInternal {
-                        id: id.to_string(),
-                        agent: Arc::new(Mutex::new(agent)),
-                        certd: Arc::clone(&certd),
-                        keys: HashMap::new(),
-                    })
-                ))
+                id: id.to_string(),
+                inner: Arc::new(Mutex::new(DeviceInternal {
+                    id: id.to_string(),
+                    agent: Arc::new(Mutex::new(agent)),
+                    certd: Arc::clone(&certd),
+                    keys: HashMap::new(),
+                }))
             };
 
             if let Err(err) = device.scan().await {
@@ -245,7 +273,7 @@ impl backend::Backend for Backend {
         let backend = self.inner.lock().await;
 
         for device in backend.devices.iter() {
-            if device.inner.0 == id {
+            if device.id == id {
                 return Ok(Box::new(device.clone())
                           as Box<dyn backend::DeviceHandle + Send + Sync>);
             }
@@ -265,8 +293,8 @@ impl backend::Backend for Backend {
         // scanning.  If we don't find it, then we rescan.
         for scan in [false, true] {
             for device in backend.devices.iter() {
-                let device_ref = Arc::clone(&device.inner);
-                let mut device = device.inner.1.lock().await;
+                let device_ref = device;
+                let mut device = device.inner.lock().await;
 
                 if scan {
                     log::trace!("Rescanning {}", device.id);
@@ -302,8 +330,8 @@ impl backend::Backend for Backend {
 
 impl Device {
     async fn scan(&mut self) -> Result<()> {
-        let mut device = self.inner.1.lock().await;
-        device.scan(Arc::clone(&self.inner)).await
+        let mut device = self.inner.lock().await;
+        device.scan(&self).await
     }
 }
 
@@ -312,7 +340,7 @@ impl DeviceInternal {
     ///
     /// This interface is a bit awkward so that it can be called while
     /// the device lock is held.
-    async fn scan(&mut self, device_ref: Arc<(String, Mutex<DeviceInternal>)>)
+    async fn scan(&mut self, device_ref: &Device)
         -> Result<()>
     {
         log::trace!("DeviceInternal::scan");
@@ -364,7 +392,7 @@ impl DeviceInternal {
                             inner: Arc::new(
                                 (fingerprint.clone(),
                                  Mutex::new(KeyInternal {
-                                     device: Arc::downgrade(&device_ref),
+                                     device: device_ref.downgrade(),
                                      keygrip,
                                      fingerprint,
                                      public_key,
@@ -402,7 +430,7 @@ impl backend::DeviceHandle for Device {
     fn id(&self) -> String {
         log::trace!("Device::id");
 
-        self.inner.0.clone()
+        self.id.clone()
     }
 
     async fn available(&self) -> bool {
@@ -436,8 +464,8 @@ impl backend::DeviceHandle for Device {
     {
         log::trace!("Device::list");
 
-        let device_ref = Arc::clone(&self.inner);
-        let mut device = self.inner.1.lock().await;
+        let device_ref = self;
+        let mut device = self.inner.lock().await;
         if let Err(err) = device.scan(device_ref).await {
             log::info!("Failed to connect to gpg-agent for {}: {}",
                        device.id, err);
@@ -474,10 +502,6 @@ impl backend::KeyHandle for Key {
         let key = self.inner.1.lock().await;
         let device = key.device.upgrade().expect("device lives longer than key");
         drop(key);
-
-        let device = Device {
-            inner: device,
-        };
 
         Box::new(device)
     }
@@ -701,7 +725,7 @@ mod tests {
             drop(f);
 
             let device = backend.devices.get_mut(0).unwrap();
-            let device = device.inner.1.lock().await;
+            let device = device.inner.lock().await;
             let mut agent = device.agent.lock().await;
             agent.reload().await.expect("can reload");
         }
@@ -710,7 +734,7 @@ mod tests {
         {
             let mut backend = backend.inner.lock().await;
             let device = backend.devices.get_mut(0).unwrap();
-            let device = device.inner.1.lock().await;
+            let device = device.inner.lock().await;
             let mut agent = device.agent.lock().await;
             agent.set_pinentry_mode(gpg_agent::PinentryMode::Cancel);
         }
@@ -724,7 +748,7 @@ mod tests {
         // Import the keys into the agent.
         {
             let device = backend.devices.get_mut(0).unwrap();
-            let device = device.inner.1.lock().await;
+            let device = device.inner.lock().await;
             let mut agent = device.agent.lock().await;
 
             for k in cert.keys().secret() {
