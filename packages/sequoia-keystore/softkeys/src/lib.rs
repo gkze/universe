@@ -38,7 +38,9 @@ use backend::Protection;
 
 /// Known soft keys.
 #[derive(Clone)]
-pub struct Backend(Arc<Mutex<BackendInternal>>);
+pub struct Backend {
+    inner: Arc<Mutex<BackendInternal>>,
+}
 
 struct BackendInternal {
     home: Directory,
@@ -71,7 +73,7 @@ impl<'a> DerefMut for BackendLockGuard<'a> {
 
 impl Backend {
     async fn lock(&self) -> BackendLockGuard {
-        BackendLockGuard(self.0.lock().await, self.0.clone())
+        BackendLockGuard(self.inner.lock().await, self.inner.clone())
     }
 }
 
@@ -207,11 +209,13 @@ impl Backend {
 
         log::debug!("Home directory is: {:?}", home);
 
-        let mut backend = Backend(Arc::new(Mutex::new(BackendInternal {
-            home: home.clone().into(),
-            keys: Default::default(),
-            certs: Default::default(),
-        })));
+        let mut backend = Backend {
+            inner: Arc::new(Mutex::new(BackendInternal {
+                home: home.clone().into(),
+                keys: Default::default(),
+                certs: Default::default(),
+            })),
+        };
 
         if let Err(err) = backend.scan().await {
             log::debug!("Scanning {:?} for keys: {}", home, err);
@@ -236,11 +240,13 @@ impl Backend {
 
         log::debug!("Home directory is: {:?}", home.display());
 
-        let mut backend = Backend(Arc::new(Mutex::new(BackendInternal {
-            home: home.clone().into(),
-            keys: Default::default(),
-            certs: Default::default(),
-        })));
+        let mut backend = Backend {
+            inner: Arc::new(Mutex::new(BackendInternal {
+                home: home.clone().into(),
+                keys: Default::default(),
+                certs: Default::default(),
+            })),
+        };
 
         if let Err(err) = backend.scan().await {
             log::error!("Scanning {:?} for keys: {}", home, err);
@@ -445,7 +451,7 @@ impl backend::Backend for Backend {
     {
         log::trace!("Backend::list");
 
-        let backend = self.0.lock().await;
+        let backend = self.inner.lock().await;
 
         Box::new(
             backend.certs.values()
@@ -462,7 +468,7 @@ impl backend::Backend for Backend {
     {
         log::trace!("Backend::find_device");
 
-        let backend = self.0.lock().await;
+        let backend = self.inner.lock().await;
 
         backend.certs.get(&id.parse()?)
             .map(|sc| {
