@@ -53,9 +53,9 @@ struct BackendInternal {
 // If we do: backend.0.lock().unwrap().method(), then method doesn't
 // have a reference to the `Arc`, which we sometimes need.  This
 // conveniently encapsulates an `Arc` and a `MutexGuard`.
-struct BackendRef<'a>(MutexGuard<'a, BackendInternal>, Arc<Mutex<BackendInternal>>);
+struct BackendLockGuard<'a>(MutexGuard<'a, BackendInternal>, Arc<Mutex<BackendInternal>>);
 
-impl<'a> Deref for BackendRef<'a> {
+impl<'a> Deref for BackendLockGuard<'a> {
     type Target = MutexGuard<'a, BackendInternal>;
 
     fn deref(&self) -> &Self::Target {
@@ -63,15 +63,15 @@ impl<'a> Deref for BackendRef<'a> {
     }
 }
 
-impl<'a> DerefMut for BackendRef<'a> {
+impl<'a> DerefMut for BackendLockGuard<'a> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
 }
 
 impl Backend {
-    async fn lock(&self) -> BackendRef {
-        BackendRef(self.0.lock().await, self.0.clone())
+    async fn lock(&self) -> BackendLockGuard {
+        BackendLockGuard(self.0.lock().await, self.0.clone())
     }
 }
 
@@ -250,7 +250,7 @@ impl Backend {
     }
 }
 
-impl BackendRef<'_> {
+impl BackendLockGuard<'_> {
     /// Ingests a certificate.
     ///
     /// This merges the secret key of a certificate into the backend.
@@ -268,7 +268,7 @@ impl BackendRef<'_> {
         -> Result<Vec<(ImportStatus,
                        Box<dyn backend::KeyHandle + Send + Sync + 'a>)>>
     {
-        log::trace!("BackendRef::ingest");
+        log::trace!("BackendLockGuard::ingest");
 
         let secret_keys = cert.keys().secret().count();
         log::trace!("Certificate {} has {} secret keys.",
