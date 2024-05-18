@@ -79,7 +79,39 @@ impl Backend {
 // The certificate's fingerprint is also the id.  It's stored here to
 // avoid having to lock DeviceInternal.
 #[derive(Clone)]
-pub struct Device((Fingerprint, Arc<Mutex<DeviceInternal>>));
+pub struct Device {
+    fpr: Fingerprint,
+    inner: Arc<Mutex<DeviceInternal>>,
+}
+
+impl Device {
+    /// Creates a new `WeakDevice` from this `Device`.
+    fn downgrade(&self) -> WeakDevice {
+        WeakDevice {
+            fpr: self.fpr.clone(),
+            inner: Arc::downgrade(&self.inner),
+        }
+    }
+}
+
+/// A `Device`, but with a weak reference to the data.
+///
+/// Before you use this, you need to upgrade this to a `Device`.
+#[derive(Clone)]
+pub struct WeakDevice {
+    fpr: Fingerprint,
+    inner: Weak<Mutex<DeviceInternal>>,
+}
+
+impl WeakDevice {
+    /// Upgrades the `WeakDevice` to a `Device`, if possible.
+    fn upgrade(&self) -> Option<Device> {
+        Some(Device {
+            fpr: self.fpr.clone(),
+            inner: self.inner.upgrade()?,
+        })
+    }
+}
 
 struct DeviceInternal {
     #[allow(dead_code)]
@@ -134,8 +166,8 @@ struct KeyInternal {
     #[allow(dead_code)]
     backend: Weak<Mutex<BackendInternal>>,
 
-    // Backpointer to the device.
-    device: Weak<Mutex<DeviceInternal>>,
+    // Back pointer to the device.
+    device: WeakDevice,
 
     // The key's id (this is just the key's fingerprint).
     id: Fingerprint,
@@ -253,13 +285,14 @@ impl BackendRef<'_> {
                 oe.get().clone()
             }
             Entry::Vacant(ve) => {
-                let device = Device((
-                    cert.fingerprint(),
-                    Arc::new(Mutex::new(DeviceInternal {
+                let device = Device {
+                    fpr: cert.fingerprint(),
+                    inner: Arc::new(Mutex::new(DeviceInternal {
                         backend: Arc::downgrade(&self.1),
                         cert: cert.clone(),
                         keys: Vec::new(),
-                    }))));
+                    })),
+                };
                 ve.insert(device.clone());
                 device
             }
@@ -309,7 +342,7 @@ impl BackendRef<'_> {
                         fpr: id.clone(),
                         inner: Arc::new(Mutex::new(KeyInternal {
                             backend: Arc::downgrade(&self.1),
-                            device: Arc::downgrade(&device.0.1),
+                            device: device.downgrade(),
                             id: id.clone(),
                             variants: vec![ ka.key().clone() ],
                             unlocked: None,
@@ -329,7 +362,7 @@ impl BackendRef<'_> {
         }
 
         // Merge cert.
-        let mut e = device.0.1.lock().await;
+        let mut e = device.inner.lock().await;
 
         e.cert = e.cert.clone().merge_public_and_secret(cert)
             .expect("same certificate");
@@ -535,7 +568,7 @@ impl backend::Backend for Backend {
 #[async_trait::async_trait]
 impl backend::DeviceHandle for Device {
     fn id(&self) -> String {
-        self.0.0.to_hex()
+        self.fpr.to_hex()
     }
 
     /// Certificates cannot be registered so if it exists, it is
@@ -557,7 +590,7 @@ impl backend::DeviceHandle for Device {
     async fn lock(&mut self) -> Result<()> {
         log::trace!("DeviceHandle::lock");
 
-        let mut dh = self.0.1.lock().await;
+        let mut dh = self.inner.lock().await;
 
         for k in dh.keys.iter_mut() {
             if let Some(mut kh) = k.upgrade() {
@@ -577,7 +610,7 @@ impl backend::DeviceHandle for Device {
     {
         log::trace!("DeviceHandle::list");
 
-        let device = self.0.1.lock().await;
+        let device = self.inner.lock().await;
 
         Box::new(
             device
@@ -607,12 +640,7 @@ impl backend::KeyHandle for Key {
 
     async fn device<'a>(&self) -> Box<dyn backend::DeviceHandle + Send + Sync + 'a> {
         let kh = self.inner.lock().await;
-        let device = kh.device.upgrade().expect("device outlines keys");
-        drop(kh);
-
-        let device_id = device.lock().await.cert.fingerprint().clone();
-
-        Box::new(Device((device_id, device)))
+        Box::new(kh.device.upgrade().expect("device outlines keys"))
     }
 
     async fn available(&self) -> bool {
