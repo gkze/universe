@@ -929,8 +929,6 @@ mod tests {
 
     use super::*;
 
-    use std::path::PathBuf;
-
     use anyhow::Context as _;
 
     use openpgp::Cert;
