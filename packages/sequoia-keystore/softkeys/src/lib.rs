@@ -88,14 +88,46 @@ struct DeviceInternal {
     cert: Cert,
 
     // The vector is sorted by the fingerprints.
-    keys: Vec<(Fingerprint, Weak<Mutex<KeyInternal>>)>,
+    keys: Vec<WeakKey>,
 }
 
-/// A Key corresponds to an OpenPGP.
+/// A Key corresponds to an OpenPGP primary key or subkey.
 // The key's fingerprint is also the id.  It's stored here to avoid
-// having to lock DeviceInternal.
+// having to lock KeyInternal.
 #[derive(Clone)]
-pub struct Key((Fingerprint, Arc<Mutex<KeyInternal>>));
+pub struct Key {
+    fpr: Fingerprint,
+    inner: Arc<Mutex<KeyInternal>>,
+}
+
+impl Key {
+    /// Creates a new `WeakKey` from this `Key`.
+    fn downgrade(&self) -> WeakKey {
+        WeakKey {
+            fpr: self.fpr.clone(),
+            inner: Arc::downgrade(&self.inner),
+        }
+    }
+}
+
+/// A `Key`, but with a weak reference to the data.
+///
+/// Before you use this, you need to upgrade this to a `Key`.
+#[derive(Clone)]
+pub struct WeakKey {
+    fpr: Fingerprint,
+    inner: Weak<Mutex<KeyInternal>>,
+}
+
+impl WeakKey {
+    /// Upgrades the `WeakKey` to a `Key`, if possible.
+    fn upgrade(&self) -> Option<Key> {
+        Some(Key {
+            fpr: self.fpr.clone(),
+            inner: self.inner.upgrade()?,
+        })
+    }
+}
 
 /// A secret key.
 struct KeyInternal {
@@ -248,11 +280,11 @@ impl BackendRef<'_> {
 
                     let sk = oe.get();
 
-                    keys.push((id, Arc::downgrade(&sk.0.1)));
+                    keys.push(sk.downgrade());
 
                     // We collect all secret key variants, but avoid
                     // duplicates.
-                    let variants = &mut sk.0.1.lock().await.variants;
+                    let variants = &mut sk.inner.lock().await.variants;
                     let import_status = if variants.contains(ka.key()) {
                         log::debug!("{} ({}): variant unchanged",
                                     ka.keyid(), cert.keyid());
@@ -273,16 +305,17 @@ impl BackendRef<'_> {
                     }
                 }
                 Entry::Vacant(ve) => {
-                    let sk = Key((
-                        id.clone(),
-                        Arc::new(Mutex::new(KeyInternal {
+                    let sk = Key {
+                        fpr: id.clone(),
+                        inner: Arc::new(Mutex::new(KeyInternal {
                             backend: Arc::downgrade(&self.1),
                             device: Arc::downgrade(&device.0.1),
                             id: id.clone(),
                             variants: vec![ ka.key().clone() ],
                             unlocked: None,
-                        }))));
-                    keys.push((id, Arc::downgrade(&sk.0.1)));
+                        })),
+                    };
+                    keys.push(sk.downgrade());
                     ve.insert(sk.clone());
 
                     if return_import_results {
@@ -303,14 +336,8 @@ impl BackendRef<'_> {
 
         e.keys.append(&mut keys);
 
-        e.keys.sort_by_key(|k| {
-            let fpr: Fingerprint = k.0.clone();
-            fpr
-        });
-        e.keys.dedup_by_key(|k| {
-            let fpr: Fingerprint = k.0.clone();
-            fpr
-        });
+        e.keys.sort_by(|a, b| a.fpr.cmp(&b.fpr));
+        e.keys.dedup_by(|a, b| a.fpr == b.fpr);
 
         Ok(import_result)
     }
@@ -533,8 +560,7 @@ impl backend::DeviceHandle for Device {
         let mut dh = self.0.1.lock().await;
 
         for k in dh.keys.iter_mut() {
-            if let Some(kh) = k.1.upgrade() {
-                let mut kh = Key((k.0.clone(), kh));
+            if let Some(mut kh) = k.upgrade() {
                 if let Err(err) = kh.lock().await {
                     log::debug!("Error locking key {}: {}",
                                 kh.id(), err);
@@ -551,16 +577,14 @@ impl backend::DeviceHandle for Device {
     {
         log::trace!("DeviceHandle::list");
 
-        let cert = self.0.1.lock().await;
+        let device = self.0.1.lock().await;
 
         Box::new(
-            cert
+            device
                 .keys
                 .iter()
                 .filter_map(|k| {
-                    let id = k.0.clone();
-
-                    Some(Box::new(Key((id, k.1.upgrade()?)))
+                    Some(Box::new(k.upgrade()?)
                          as Box<dyn sequoia_keystore_backend::KeyHandle
                                 + Send + Sync>)
                 })
@@ -572,17 +596,17 @@ impl backend::DeviceHandle for Device {
 #[async_trait::async_trait]
 impl backend::KeyHandle for Key {
     fn id(&self) -> String {
-        self.0.0.to_hex()
+        self.fpr.to_hex()
     }
 
     fn fingerprint(&self) -> Fingerprint {
         log::trace!("KeyHandle::fingerprint");
 
-        self.0.0.clone()
+        self.fpr.clone()
     }
 
     async fn device<'a>(&self) -> Box<dyn backend::DeviceHandle + Send + Sync + 'a> {
-        let kh = self.0.1.lock().await;
+        let kh = self.inner.lock().await;
         let device = kh.device.upgrade().expect("device outlines keys");
         drop(kh);
 
@@ -596,7 +620,7 @@ impl backend::KeyHandle for Key {
     }
 
     async fn locked(&self) -> Protection {
-        let kh = self.0.1.lock().await;
+        let kh = self.inner.lock().await;
         let unlocked = kh.unlocked.is_some()
             || kh.variants.iter().any(|k| k.has_unencrypted_secret());
         if unlocked {
@@ -607,7 +631,7 @@ impl backend::KeyHandle for Key {
     }
 
     async fn decryption_capable(&self) -> bool {
-        let kh = self.0.1.lock().await;
+        let kh = self.inner.lock().await;
         let key = &kh.variants[0];
 
         // XXX: Also look up the certificate in the cert store and
@@ -616,7 +640,7 @@ impl backend::KeyHandle for Key {
     }
 
     async fn signing_capable(&self) -> bool {
-        let kh = self.0.1.lock().await;
+        let kh = self.inner.lock().await;
         let key = &kh.variants[0];
 
         // XXX: Also look up the certificate in the cert store and
@@ -625,12 +649,12 @@ impl backend::KeyHandle for Key {
     }
 
     async fn unlock(&mut self, password: &Password) -> Result<()> {
-        log::trace!("KeyHandle::unlock({})", self.0.0);
+        log::trace!("KeyHandle::unlock({})", self.fpr);
 
-        let mut kh = self.0.1.lock().await;
+        let mut kh = self.inner.lock().await;
 
         if kh.unlocked.is_some() {
-            log::trace!("KeyHandle::unlock({}): Already unlocked", self.0.0);
+            log::trace!("KeyHandle::unlock({}): Already unlocked", self.fpr);
             return Err(Error::AlreadyUnlocked(kh.id.to_hex()).into());
         }
 
@@ -639,7 +663,7 @@ impl backend::KeyHandle for Key {
             let mut k = v.clone();
             match k.secret_mut().decrypt_in_place(v.pk_algo(), password) {
                 Ok(()) => {
-                    log::trace!("KeyHandle::unlock({}): Unlocked", self.0.0);
+                    log::trace!("KeyHandle::unlock({}): Unlocked", self.fpr);
                     kh.unlocked = Some(k);
                     return Ok(());
                 }
@@ -650,14 +674,14 @@ impl backend::KeyHandle for Key {
         }
 
         let err = err.expect("at least one key variant");
-        log::trace!("KeyHandle::unlock({}): Error: {}", self.0.0, err);
+        log::trace!("KeyHandle::unlock({}): Error: {}", self.fpr, err);
         Err(err)
     }
 
     async fn lock(&mut self) -> Result<()> {
-        log::trace!("KeyHandle::lock({})", self.0.0);
+        log::trace!("KeyHandle::lock({})", self.fpr);
 
-        let mut kh = self.0.1.lock().await;
+        let mut kh = self.inner.lock().await;
         kh.unlocked = None;
         Ok(())
     }
@@ -668,7 +692,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("KeyHandle::public_key");
 
-        let k = self.0.1.lock().await.variants[0].clone();
+        let k = self.inner.lock().await.variants[0].clone();
         k.take_secret().0
     }
 
@@ -679,7 +703,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("KeyHandle::decrypt_ciphertext");
 
-        let kh = self.0.1.lock().await;
+        let kh = self.inner.lock().await;
 
         // We may have multiple variants.  We try them in turn unless
         // a key is already unlocked in which case we only try that
@@ -727,7 +751,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("KeyHandle::sign");
 
-        let kh = self.0.1.lock().await;
+        let kh = self.inner.lock().await;
 
         // We may have multiple variants.  We try them in turn unless
         // a key is already unlocked in which case we only try that
