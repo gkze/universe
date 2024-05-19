@@ -87,6 +87,7 @@ struct KeystoreServer {
 
 struct KeystoreServerInner {
     home: PathBuf,
+    rt: tokio::runtime::Runtime,
 }
 
 impl std::fmt::Debug for KeystoreServerInner {
@@ -103,6 +104,7 @@ impl KeystoreServer {
         Ok(Self {
             inner: Arc::new(KeystoreServerInner {
                 home,
+                rt: tokio::runtime::Runtime::new()?,
             }),
         })
     }
@@ -142,12 +144,13 @@ macro_rules! ary {
 // `phase3` is a closure, which is fed phase 2's return value, and
 // serializes the results.
 macro_rules! run {
-    ($results: expr, $phase2: expr, $phase3: expr) => {
+    ($ks: expr, $results: expr, $phase2: expr, $phase3: expr) => {
         Promise::from_future(async move {
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
-            let r: JoinResult<Result<_>> = tokio::task::spawn($phase2).await;
+            let ks: KeystoreServer = $ks;
+            let r: JoinResult<Result<_>> = ks.inner.rt.spawn($phase2).await;
 
             // Convert a join error to an internal server error.
             let r = match r {
@@ -183,10 +186,12 @@ impl keystore::Server for KeystoreServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
+        let ks0 = self.clone();
         let ks = self.clone();
         let ks2 = self.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -229,6 +234,7 @@ impl keystore::Server for KeystoreServer {
             pkesks.push((i, ary!(results, PKESK::from_bytes(pry!(pkesk)))));
         }
 
+        let ks0 = self.clone();
         let ks = self.clone();
 
         log::trace!("KeystoreServer::decrypt({})",
@@ -240,6 +246,7 @@ impl keystore::Server for KeystoreServer {
                     .join(", "));
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -384,12 +391,14 @@ impl keystore::backend::Server for BackendServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
+        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let ks2 = self.ks.clone();
         let backend_id = self.id.clone();
         let backend_id2 = self.id.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -436,12 +445,14 @@ impl keystore::backend::Server for BackendServer {
         let bytes = pry!(pry!(params.get()).get_cert());
         let cert = ary!(results, Cert::from_bytes(bytes));
 
+        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let ks2 = self.ks.clone();
         let backend_id = self.id.clone();
         let backend_id2 = self.id.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -534,6 +545,7 @@ impl keystore::device::Server for DeviceServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
+        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let ks2 = self.ks.clone();
         let backend_id = self.backend.clone();
@@ -542,6 +554,7 @@ impl keystore::device::Server for DeviceServer {
         let device_id2 = self.id.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -641,12 +654,14 @@ impl keystore::key::Server for KeyServer {
         let p = pry!(params.get());
         let password: Vec<u8> = pry!(p.get_password()).to_vec();
 
+        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -697,12 +712,14 @@ impl keystore::key::Server for KeyServer {
             n => Some(n as usize),
         };
 
+        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -760,12 +777,14 @@ impl keystore::key::Server for KeyServer {
         let hash_algo = HashAlgorithm::from(p.get_hash_algo());
         let digest: Vec<u8> = pry!(p.get_digest()).to_vec();
 
+        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -834,12 +853,14 @@ impl keystore::key::Server for KeyServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
+        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -878,12 +899,14 @@ impl keystore::key::Server for KeyServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
+        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -923,12 +946,14 @@ impl keystore::key::Server for KeyServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
+        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -967,12 +992,14 @@ impl keystore::key::Server for KeyServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
+        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
+            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
