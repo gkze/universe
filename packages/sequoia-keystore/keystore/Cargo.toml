@@ -34,7 +34,7 @@ paste = "1"
 sequoia-directories = "0.1"
 sequoia-ipc = "0.35"
 sequoia-keystore-backend = { path = "../backend", version = "0.4" }
-sequoia-keystore-softkeys = { path = "../softkeys", version = "0.3", optional = true }
+sequoia-keystore-softkeys = { path = "../softkeys", version = "0.4", optional = true }
 sequoia-keystore-gpg-agent = { path = "../gpg-agent", version = "0.1", optional = true }
 sequoia-openpgp = { version = "1.17", default-features = false }
 thiserror = "1.0.2"
