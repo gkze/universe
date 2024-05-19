@@ -176,8 +176,11 @@ struct KeyInternal {
 
     // The Key data structure.
     //
-    // The first one is the variant as read from the TSK.  The second
-    // is the unlocked variant (if any).
+    // We may have multiple variants for the same key (e.g., if they
+    // are encrypted with different passwords).  The variants are
+    // sorted according to when they are added or updated (oldest
+    // first).  When exporting a key, we take the most recently added
+    // or updated variant, i.e., the last one in this list.
     variants: Vec<packet::Key<packet::key::SecretParts,
                               packet::key::UnspecifiedRole>>,
 
@@ -324,9 +327,17 @@ impl BackendLockGuard<'_> {
                     // We collect all secret key variants, but avoid
                     // duplicates.
                     let variants = &mut sk.inner.lock().await.variants;
-                    let import_status = if variants.contains(ka.key()) {
+                    let import_status = if let Some(i)
+                        = variants.iter().position(|k| k == ka.key())
+                    {
                         log::debug!("{} ({}): variant unchanged",
                                     ka.keyid(), cert.keyid());
+
+                        // Move it to the end.  When exporting, we
+                        // want to export the most recently imported
+                        // variant, which we assume is the last one.
+                        let this_one = variants.swap_remove(i);
+                        variants.push(this_one);
                         ImportStatus::Unchanged
                     } else {
                         log::debug!("{} ({}): new variant",
@@ -818,6 +829,22 @@ impl backend::KeyHandle for Key {
         }
 
         Err(err.expect("At least one key variant"))
+    }
+
+    async fn export(&mut self)
+        -> Result<openpgp::packet::Key<
+            openpgp::packet::key::SecretParts,
+            openpgp::packet::key::UnspecifiedRole>>
+    {
+        log::trace!("KeyHandle::export({})", self.fingerprint());
+
+        let kh = self.inner.lock().await;
+
+        // We may have multiple variants.  We take the one that was
+        // added last, which is the last variant in the vector.
+        let key = kh.variants.iter().last().expect("have a variant");
+
+        Ok(key.clone())
     }
 }
 

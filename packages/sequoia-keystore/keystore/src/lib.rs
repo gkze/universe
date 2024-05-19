@@ -19,6 +19,7 @@ use openpgp::crypto::Password;
 use openpgp::packet;
 use openpgp::packet::PKESK;
 use openpgp::packet::key;
+use openpgp::parse::Parse;
 use openpgp::types::HashAlgorithm;
 use openpgp::types::PublicKeyAlgorithm;
 use openpgp::types::SymmetricAlgorithm;
@@ -821,6 +822,22 @@ impl Key {
             }
         });
 
+    crpc!(
+        /// Exports the secret key material.
+        fn [keystore::key]export/8(&mut self)
+            -> Result<openpgp::packet::Key<
+                   openpgp::packet::key::SecretParts,
+                   openpgp::packet::key::UnspecifiedRole>>
+        // Marshal.
+        |mut _root: keystore::key::export_params::Builder| -> Result<()> {
+            // Convert the arguments into the form expected by the RPC.
+            Ok(())
+        };
+        // Extract.
+        |_relay, _captable, response: keystore::key::export_results::Reader| {
+            let bytes = response.get_result()?;
+            Ok(openpgp::packet::Key::from_bytes(&bytes)?.try_into()?)
+        });
 }
 
 #[derive(Clone)]

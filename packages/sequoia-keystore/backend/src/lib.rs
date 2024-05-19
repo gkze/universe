@@ -709,4 +709,10 @@ pub trait KeyHandle {
     /// `text` is the message to sign.
     async fn sign(&mut self, hash_algo: HashAlgorithm, text: &[u8])
         -> Result<(PublicKeyAlgorithm, mpi::Signature)>;
+
+    /// Exports the secret key material.
+    async fn export(&mut self)
+        -> Result<openpgp::packet::Key<
+            openpgp::packet::key::SecretParts,
+            openpgp::packet::key::UnspecifiedRole>>;
 }

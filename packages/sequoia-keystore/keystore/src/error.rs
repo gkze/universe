@@ -76,6 +76,19 @@ pub enum Error {
                                      into this backend"))]
     ExternalImportRequired(Option<String>),
 
+    /// The secret key material cannot be exported.
+    ///
+    /// This error is returned by [`Key::export`] if the secret key
+    /// material cannot be exported.  Many backends do not allow
+    /// exporting secret key material.  Some may only allow exporting
+    /// secret key material in admin mode.  The text is a more
+    /// detailed description of why this is not possible, or what the
+    /// user could do to export the secret key material.
+    #[error("Can't export secret key material key: {}",
+            .0.as_deref().unwrap_or("use another tool to import keys \
+                                     into this backend"))]
+    SecretKeyMaterialSealed(Option<String>),
+
     // Other errors:
 
     /// A `capnp::Error` occurred.
@@ -177,6 +190,18 @@ impl Error {
                         Ok(Error::ExternalImportRequired(None).into())
                     }
                 }
+                Ok(keystore::error::SecretKeyMaterialSealed(msg)) => {
+                    let msg = msg?;
+                    if msg.is_empty() {
+                        Ok(Error::SecretKeyMaterialSealed(None).into())
+                    } else if let Ok(msg) = msg.to_string() {
+                        Ok(Error::SecretKeyMaterialSealed(Some(msg)).into())
+                    } else {
+                        // Yowzers: we couldn't extract the error
+                        // message.
+                        Ok(Error::SecretKeyMaterialSealed(None).into())
+                    }
+                }
                 Err(err) => {
                     // The error is incorrectly formatted.  Turn that into
                     // a protocol error.
@@ -249,6 +274,9 @@ impl keystore::error::Builder<'_> {
             }
             Some(Error::ExternalImportRequired(msg)) => {
                 self.set_external_import_required(msg.as_deref().unwrap_or(""));
+            }
+            Some(Error::SecretKeyMaterialSealed(msg)) => {
+                self.set_secret_key_material_sealed(msg.as_deref().unwrap_or(""));
             }
             Some(Error::RpcError(_err)) =>
                 self.set_protocol(()),

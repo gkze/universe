@@ -682,6 +682,17 @@ impl backend::KeyHandle for Key {
                 (public_key.pk_algo(), mpis)
             })
     }
+
+    async fn export(&mut self)
+        -> Result<openpgp::packet::Key<
+            openpgp::packet::key::SecretParts,
+            openpgp::packet::key::UnspecifiedRole>>
+    {
+        let key = self.inner.lock().await;
+        let mut agent = key.agent.lock().await;
+
+        Ok(agent.export(key.public_key.clone()).await?)
+    }
 }
 
 #[cfg(test)]

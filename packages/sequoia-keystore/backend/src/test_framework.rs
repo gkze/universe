@@ -740,5 +740,48 @@ macro_rules! generate_tests {
 
             Ok(())
         }
+
+        // Check key.export
+        #[tokio::test]
+        pub async fn key_export() -> Result<()> {
+            let _ = env_logger::Builder::from_default_env().try_init();
+
+            // A simple test: import a certificate.  Make sure the
+            // keys are actually imported.
+
+            let mut backend = $init_backend().await;
+
+            let cert = Cert::from_bytes(
+                $crate::test_framework::data::key("carol-subkeys-a.asc"))
+                .expect("valid cert");
+
+            $import_cert(&mut backend, &cert).await;
+
+            let mut count = 0;
+            for key in cert.keys().secret() {
+                count += 1;
+
+                let mut found = false;
+                'find: for mut d in backend.list().await {
+                    for mut k in d.list().await {
+                        if k.fingerprint() == key.fingerprint() {
+                            let exported_key
+                                = k.export().await.expect("can export");
+                            assert_eq!(&exported_key, key.key());
+
+                            found = true;
+                            break 'find;
+                        }
+                    }
+                }
+
+                assert!(found, "{} was not imported", key.fingerprint());
+            }
+
+            // Make sure we tested something.
+            assert!(count > 0);
+
+            Ok(())
+        }
     };
 }

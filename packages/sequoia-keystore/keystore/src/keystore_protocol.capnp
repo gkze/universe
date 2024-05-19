@@ -165,6 +165,12 @@ interface Keystore {
 
     signingCapable @7 () -> (result: BoolResult);
     # Whether the key can be used for signing.
+
+    export @8 () -> (result: Data);
+    # Exports the secret key material.
+    #
+    # The secret key material is exported as a serialized
+    # SecretKey or SecretSubkey packet without OpenPGP framing.
   }
 
   struct Protection {
@@ -268,6 +274,16 @@ interface Keystore {
       # interface, backends should just have their own tools.  The
       # text should be a hint that is displayed to the user describing
       # how to find the tool.
+
+      secretKeyMaterialSealed @8: Text;
+      # The secret key material cannot be exported.
+      #
+      # This error is returned by [`Key::export`] if the secret key
+      # material cannot be exported.  Many backends do not allow
+      # exporting secret key material.  Some may only allow exporting
+      # secret key material in admin mode.  In particular in the
+      # latter case, the text should describe what the user has to do
+      # to export the secret key material.
     }
   }
 
