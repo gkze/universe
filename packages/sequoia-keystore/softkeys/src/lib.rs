@@ -604,7 +604,7 @@ impl backend::DeviceHandle for Device {
 
     /// Certificates cannot be registered.  (They are always available.)
     async fn registered(&self) -> bool {
-        false
+        true
     }
 
     async fn lock(&mut self) -> Result<()> {
