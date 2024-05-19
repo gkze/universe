@@ -54,7 +54,7 @@ impl Keystore {
                     home.display());
         Ok(Keystore {
             descriptor,
-            ks: capnp_rpc::new_client(KeystoreServer::new(Arc::new(home))),
+            ks: capnp_rpc::new_client(KeystoreServer::new(home)?),
         })
     }
 
@@ -82,15 +82,29 @@ impl ipc::Handler for Keystore {
 
 #[derive(Clone, Debug)]
 struct KeystoreServer {
-    home: Arc<PathBuf>,
+    inner: Arc<KeystoreServerInner>,
+}
+
+struct KeystoreServerInner {
+    home: PathBuf,
+}
+
+impl std::fmt::Debug for KeystoreServerInner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeystoreServer")
+         .field("home", &self.home)
+         .finish()
+    }
 }
 
 impl KeystoreServer {
-    fn new(home: Arc<PathBuf>) -> Self
+    fn new(home: PathBuf) -> Result<Self>
     {
-        Self {
-            home,
-        }
+        Ok(Self {
+            inner: Arc::new(KeystoreServerInner {
+                home,
+            }),
+        })
     }
 }
 
@@ -169,8 +183,8 @@ impl keystore::Server for KeystoreServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let home = Arc::clone(&self.home);
-        let home2 = Arc::clone(&self.home);
+        let ks = self.clone();
+        let ks2 = self.clone();
 
         run!(
             results,
@@ -178,7 +192,7 @@ impl keystore::Server for KeystoreServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let server = server.lock().await;
 
                 let ids = server.iter()
@@ -193,7 +207,7 @@ impl keystore::Server for KeystoreServer {
                     .initn_ok(ids.len() as u32);
                 for (i, id) in ids.into_iter().enumerate() {
                     let server: BackendServer = BackendServer::new(
-                        Arc::clone(&home2), id);
+                        ks2.clone(), id);
                     let cap: keystore::backend::Client
                         = capnp_rpc::new_client(server);
                     ok.set(i as u32, cap.client.hook);
@@ -215,7 +229,7 @@ impl keystore::Server for KeystoreServer {
             pkesks.push((i, ary!(results, PKESK::from_bytes(pry!(pkesk)))));
         }
 
-        let home = Arc::clone(&self.home);
+        let ks = self.clone();
 
         log::trace!("KeystoreServer::decrypt({})",
                     pkesks.iter()
@@ -241,7 +255,7 @@ impl keystore::Server for KeystoreServer {
                 // insert a device, etc.)
                 let mut inaccessible: Vec<InaccessibleDecryptionKey> = Vec::new();
 
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if ! known.is_empty() {
@@ -280,7 +294,7 @@ impl keystore::Server for KeystoreServer {
                                         inaccessible.push(InaccessibleDecryptionKey {
                                             key: KeyDescriptor {
                                                 server: KeyServer::new(
-                                                    Arc::clone(&home),
+                                                    ks.clone(),
                                                     backend.id(),
                                                     device.id(), key.id()),
                                                 key: key.public_key().await.clone(),
@@ -337,14 +351,14 @@ impl keystore::Server for KeystoreServer {
 
 #[derive(Clone, Debug)]
 struct BackendServer {
-    home: Arc<PathBuf>,
+    ks: KeystoreServer,
     id: String,
 }
 
 impl BackendServer {
-    fn new<S: AsRef<str>>(home: Arc<PathBuf>, id: S) -> Self {
+    fn new<S: AsRef<str>>(ks: KeystoreServer, id: S) -> Self {
         let server = Self {
-            home,
+            ks,
             id: id.as_ref().into(),
         };
 
@@ -370,8 +384,8 @@ impl keystore::backend::Server for BackendServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let home = Arc::clone(&self.home);
-        let home2 = Arc::clone(&self.home);
+        let ks = self.ks.clone();
+        let ks2 = self.ks.clone();
         let backend_id = self.id.clone();
         let backend_id2 = self.id.clone();
 
@@ -381,7 +395,7 @@ impl keystore::backend::Server for BackendServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -403,7 +417,7 @@ impl keystore::backend::Server for BackendServer {
                     .initn_ok(ids.len() as u32);
                 for (i, device_id) in ids.into_iter().enumerate() {
                     let server = DeviceServer::new(
-                        Arc::clone(&home2), &backend_id2, device_id);
+                        ks2.clone(), &backend_id2, device_id);
                     let cap: keystore::device::Client
                         = capnp_rpc::new_client(server);
                     ok.set(i as u32, cap.client.hook);
@@ -422,8 +436,8 @@ impl keystore::backend::Server for BackendServer {
         let bytes = pry!(pry!(params.get()).get_cert());
         let cert = ary!(results, Cert::from_bytes(bytes));
 
-        let home = Arc::clone(&self.home);
-        let home2 = Arc::clone(&self.home);
+        let ks = self.ks.clone();
+        let ks2 = self.ks.clone();
         let backend_id = self.id.clone();
         let backend_id2 = self.id.clone();
 
@@ -433,7 +447,7 @@ impl keystore::backend::Server for BackendServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -468,7 +482,7 @@ impl keystore::backend::Server for BackendServer {
                     let mut key_descriptor = r.init_key();
 
                     let server = KeyServer::new(
-                        Arc::clone(&home2), &backend_id2, device_id, key_id);
+                        ks2.clone(), &backend_id2, device_id, key_id);
                     let cap: keystore::key::Client
                         = capnp_rpc::new_client(server);
                     key_descriptor.set_handle(cap);
@@ -483,17 +497,17 @@ impl keystore::backend::Server for BackendServer {
 
 #[derive(Clone, Debug)]
 struct DeviceServer {
-    home: Arc<PathBuf>,
+    ks: KeystoreServer,
     backend: String,
     id: String,
 }
 
 impl DeviceServer {
-    fn new<B, I>(home: Arc<PathBuf>, backend: B, id: I) -> Self
+    fn new<B, I>(ks: KeystoreServer, backend: B, id: I) -> Self
         where B: AsRef<str>, I: AsRef<str>
     {
         let device = Self {
-            home,
+            ks,
             backend: backend.as_ref().into(),
             id: id.as_ref().into(),
         };
@@ -520,8 +534,8 @@ impl keystore::device::Server for DeviceServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let home = Arc::clone(&self.home);
-        let home2 = Arc::clone(&self.home);
+        let ks = self.ks.clone();
+        let ks2 = self.ks.clone();
         let backend_id = self.backend.clone();
         let backend_id2 = self.backend.clone();
         let device_id = self.id.clone();
@@ -533,7 +547,7 @@ impl keystore::device::Server for DeviceServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -567,7 +581,7 @@ impl keystore::device::Server for DeviceServer {
                     .initn_ok(info.len() as u32);
                 for (i, (key_id, key_bytes)) in info.into_iter().enumerate() {
                     let server = KeyServer::new(
-                        Arc::clone(&home2), &backend_id2, &device_id2, key_id);
+                        ks2.clone(), &backend_id2, &device_id2, key_id);
                     let cap: keystore::key::Client
                         = capnp_rpc::new_client(server);
 
@@ -583,19 +597,19 @@ impl keystore::device::Server for DeviceServer {
 
 #[derive(Clone, Debug)]
 struct KeyServer {
-    home: Arc<PathBuf>,
+    ks: KeystoreServer,
     backend: String,
     device: String,
     key: String,
 }
 
 impl KeyServer {
-    fn new<B, D, K>(home: Arc<PathBuf>, backend: B, device: D, key: K)
+    fn new<B, D, K>(ks: KeystoreServer, backend: B, device: D, key: K)
         -> Self
         where B: AsRef<str>, D: AsRef<str>, K: AsRef<str>
     {
         let key = Self {
-            home: home,
+            ks,
             backend: backend.as_ref().into(),
             device: device.as_ref().into(),
             key: key.as_ref().into(),
@@ -627,7 +641,7 @@ impl keystore::key::Server for KeyServer {
         let p = pry!(params.get());
         let password: Vec<u8> = pry!(p.get_password()).to_vec();
 
-        let home = Arc::clone(&self.home);
+        let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
@@ -638,7 +652,7 @@ impl keystore::key::Server for KeyServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -683,7 +697,7 @@ impl keystore::key::Server for KeyServer {
             n => Some(n as usize),
         };
 
-        let home = Arc::clone(&self.home);
+        let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
@@ -694,7 +708,7 @@ impl keystore::key::Server for KeyServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -746,7 +760,7 @@ impl keystore::key::Server for KeyServer {
         let hash_algo = HashAlgorithm::from(p.get_hash_algo());
         let digest: Vec<u8> = pry!(p.get_digest()).to_vec();
 
-        let home = Arc::clone(&self.home);
+        let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
@@ -757,7 +771,7 @@ impl keystore::key::Server for KeyServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -820,7 +834,7 @@ impl keystore::key::Server for KeyServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let home = Arc::clone(&self.home);
+        let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
@@ -831,7 +845,7 @@ impl keystore::key::Server for KeyServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -864,7 +878,7 @@ impl keystore::key::Server for KeyServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let home = Arc::clone(&self.home);
+        let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
@@ -875,7 +889,7 @@ impl keystore::key::Server for KeyServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -909,7 +923,7 @@ impl keystore::key::Server for KeyServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let home = Arc::clone(&self.home);
+        let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
@@ -920,7 +934,7 @@ impl keystore::key::Server for KeyServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -953,7 +967,7 @@ impl keystore::key::Server for KeyServer {
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let home = Arc::clone(&self.home);
+        let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
@@ -964,7 +978,7 @@ impl keystore::key::Server for KeyServer {
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(home.as_path()).await?;
+                let server = Servers::get(ks.inner.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
