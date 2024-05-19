@@ -584,7 +584,7 @@ impl backend::KeyHandle for Key {
                 Protection::Unlocked
             } else {
                 Protection::ExternalPassword(Some("\
-                    This key is protected by GnuPG's agent.  To continue,
+                    This key is protected by GnuPG's agent.  To continue, \
                     you may need to provide your password to GnuPG's \
                     pinentry".to_string()))
             }
