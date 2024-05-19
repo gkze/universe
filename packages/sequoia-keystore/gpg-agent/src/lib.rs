@@ -64,7 +64,7 @@ struct BackendInternal {
 /// don't have the OpenPGP key, we ignore the key.
 #[derive(Clone)]
 pub struct Device {
-    // (id, internal state).
+    // $GNUPGHOME (escaped).
     id: String,
     inner: Arc<Mutex<DeviceInternal>>
 }
@@ -99,7 +99,7 @@ impl WeakDevice {
 }
 
 struct DeviceInternal {
-    // The gpg home directory.
+    // $GNUPGHOME (escaped).
     id: String,
 
     agent: Arc<Mutex<gpg_agent::Agent>>,

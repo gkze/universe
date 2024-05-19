@@ -43,6 +43,9 @@ pub struct Backend {
 }
 
 struct BackendInternal {
+    // This usually looks like: `$SEQUOIA_HOME/keystore/softkeys`.
+    // Each file in this directory that ends in `asc` or `pgp` is read
+    // at start up or when [`Backend::scan`] is called.
     home: Directory,
 
     // Map from certificate fingerprint to Device.
