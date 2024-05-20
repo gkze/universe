@@ -567,7 +567,7 @@ impl backend::Backend for Backend {
             }
         };
 
-        if ! changed {
+        if changed {
             // We write to a temporary file and then move it into
             // place.  This doesn't eliminate races, but it does
             // prevent a partial update from destroying the existing
