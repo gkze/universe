@@ -110,7 +110,8 @@ impl Server {
                 b as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));
         #[cfg(feature = "gpg-agent")]
-        add(gpg_agent::Backend::init("gpg-agent", is_default_keystore).await
+        add(gpg_agent::Backend::init(home.join("gpg-agent"),
+                                     is_default_keystore).await
             .map(|b| {
                 Box::new(b) as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));
