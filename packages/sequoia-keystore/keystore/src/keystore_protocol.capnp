@@ -166,7 +166,7 @@ interface Keystore {
     signingCapable @7 () -> (result: BoolResult);
     # Whether the key can be used for signing.
 
-    export @8 () -> (result: Data);
+    export @8 () -> (result: Result(Data));
     # Exports the secret key material.
     #
     # The secret key material is exported as a serialized

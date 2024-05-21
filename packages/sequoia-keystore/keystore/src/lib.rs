@@ -834,9 +834,23 @@ impl Key {
             Ok(())
         };
         // Extract.
-        |_relay, _captable, response: keystore::key::export_results::Reader| {
-            let bytes = response.get_result()?;
-            Ok(openpgp::packet::Key::from_bytes(&bytes)?.try_into()?)
+        |relay, captable, response: keystore::key::export_results::Reader| {
+            use keystore::result::Which;
+            match response.get_result()?.which()? {
+                // The RPC's result:
+                Which::Ok(Ok(bytes)) => {
+                    let key = openpgp::packet::Key::from_bytes(bytes)?;
+                    let secret_key = key.parts_into_secret()?;
+                    Ok(secret_key)
+                },
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
+
+                // Protocol violations:
+                // Protocol error:
+                Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
+                // Error reading the result from the response:
+                Which::Ok(Err(e)) => Err(anyhow::Error::from(e)),
+            }
         });
 }
 
@@ -949,6 +963,7 @@ mod tests {
     use anyhow::Context as _;
 
     use openpgp::Cert;
+    use openpgp::cert::CertBuilder;
     use openpgp::PacketPile;
     use openpgp::packet::PKESK;
     use openpgp::packet::Packet;
@@ -1694,6 +1709,61 @@ mod tests {
                     let r = pkesk.decrypt(key.key_mut(), None);
                     assert!(r.is_some());
                 }
+            }
+        }
+
+        Ok(())
+    }
+
+    // Test Key::import and Key::export.
+    #[test]
+    fn import_export() -> Result<()> {
+        let home = Home::ephemeral().unwrap();
+        eprintln!("Using {}", home);
+        let keystore_home = home.data_dir(Component::Keystore);
+
+        // Start and connect to the keystore.
+        let c = Context::configure()
+            .ephemeral()
+            .home(keystore_home)
+            .build()?;
+        let mut ks = Keystore::connect(&c)?;
+
+        let mut softkeys = None;
+        for mut backend in ks.backends()?.into_iter() {
+            if backend.id().expect("ok") == "softkeys" {
+                softkeys = Some(backend);
+                break;
+            }
+        }
+        let mut softkeys = softkeys.expect("have softkeys backend");
+
+        use openpgp::cert::CipherSuite::*;
+        for cs in [ Cv25519, RSA3k, P256, P384, P521, RSA2k, RSA4k ] {
+            if cs.is_supported().is_err() {
+                continue;
+            }
+
+            eprintln!("Testing a {:?} cert", cs);
+
+            let (cert, _rev) = CertBuilder::general_purpose(
+                cs, Some("alice"))
+                .generate()?;
+
+            softkeys.import(&cert).expect("can import");
+
+            for key in cert.keys() {
+                eprintln!("Exporting {}", key.fingerprint());
+
+                let key = key.parts_into_secret().expect("has secret");
+
+                let remote = ks.find_key(key.key_handle()).expect("have key");
+                assert_eq!(remote.len(), 1, "only one key under this name");
+                let mut remote = remote.into_iter().next().unwrap();
+                assert_eq!(remote.fingerprint(), key.fingerprint());
+
+                let export = remote.export().expect("can export");
+                assert_eq!(&export, key.key());
             }
         }
 
