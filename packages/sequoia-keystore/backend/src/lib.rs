@@ -172,6 +172,9 @@ pub mod utils;
 mod protection;
 pub use protection::Protection;
 
+mod password_source;
+pub use password_source::PasswordSource;
+
 /// Errors used in this crate.
 ///
 /// Note: This enum cannot be exhaustively matched to allow for future
@@ -588,6 +591,14 @@ pub trait KeyHandle {
 
     /// Returns whether the key is locked.
     async fn locked(&self) -> Protection;
+
+    /// Returns how the password is obtained.
+    ///
+    /// This is similar to, but not identical to
+    /// [`KeyHandle::locked`].  This function indicates how the
+    /// password must be provided independency of the current
+    /// protection.
+    async fn password_source(&self) -> PasswordSource;
 
     /// Returns whether the key is decryption capable.
     async fn decryption_capable(&self) -> bool;

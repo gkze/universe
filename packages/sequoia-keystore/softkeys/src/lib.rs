@@ -34,6 +34,7 @@ use backend::ImportStatus;
 use backend::KeyHandle as _;
 use backend::Error;
 use backend::utils::Directory;
+use backend::PasswordSource;
 use backend::Protection;
 
 /// Known soft keys.
@@ -676,6 +677,10 @@ impl backend::KeyHandle for Key {
         } else {
             Protection::Password(None)
         }
+    }
+
+    async fn password_source(&self) -> PasswordSource {
+        PasswordSource::Inline
     }
 
     async fn decryption_capable(&self) -> bool {

@@ -29,6 +29,7 @@ use sequoia_keystore_backend as backend;
 use backend::DeviceHandle;
 use backend::Error;
 use backend::ImportStatus;
+use backend::PasswordSource;
 use backend::Protection;
 use backend::utils::Directory;
 
@@ -589,6 +590,10 @@ impl backend::KeyHandle for Key {
                     pinentry".to_string()))
             }
         }
+    }
+
+    async fn password_source(&self) -> PasswordSource {
+        PasswordSource::ExternalSideEffect
     }
 
     async fn decryption_capable(&self) -> bool {

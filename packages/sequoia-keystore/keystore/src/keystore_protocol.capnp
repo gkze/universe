@@ -171,6 +171,9 @@ interface Keystore {
     #
     # The secret key material is exported as a serialized
     # SecretKey or SecretSubkey packet without OpenPGP framing.
+
+    passwordSource @9 () -> (result: Result(PasswordSource));
+    # How the password is obtained.
   }
 
   struct Protection {
@@ -222,6 +225,55 @@ interface Keystore {
       #
       # The string is an optional hint for the user, e.g., "Please connect
       # to the VPN."
+    }
+  }
+
+  struct PasswordSource {
+    union {
+      inline @0 :Void;
+      # The application must provide the password to unlock the key.
+      #
+      # This means that if a key is locked, then before executing a
+      # private key operation, the key must be unlocked using
+      # [`KeyHandle::unlock`].
+
+      inlineWithConfirmation @1 :Void;
+      # The application must provide the password to unlock the key,
+      # but operations must be confirmed externally.
+      #
+      # This means that if a key is locked, then before executing a
+      # private key operation, the key must be unlocked using
+      # [`KeyHandle::unlock`].  These operations may require the user
+      # externally confirm the operation.
+
+      externalOnDemand @2 :Void;
+      # The user must provide the password out of band.
+      #
+      # The user provides the password using an external pinpad, or
+      # via a trusted user interface so as to not reveal the password
+      # to the application or system.
+      #
+      # This means if the key is locked, the user will be prompted to
+      # unlock it as a side effect of a private key operation.
+      #
+      # The application can use [`KeyHandle::unlock`] to proactively
+      # cause the user to be prompted to unlock the key.
+
+      externalSideEffect @3 :Void;
+      # The user must provide the password out of band as a side
+      # effect of an operation.
+      #
+      # The user provides the password using an external pinpad, or
+      # via a trusted user interface so as to not reveal the password
+      # to the application or system.
+      #
+      # This means if the key is locked, the user will be prompted to
+      # unlock it as a side effect of a private key operation.
+      #
+      # The application cannot proactively cause the user to be
+      # prompted to unlock the key; the prompt is only a side effect
+      # of a private key operation.  That is, the key cannot be
+      # unlocked using [`KeyHandle::unlock`].
     }
   }
 

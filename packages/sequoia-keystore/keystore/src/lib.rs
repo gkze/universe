@@ -33,6 +33,8 @@ pub use sequoia_directories;
 
 mod import_status;
 pub use import_status::ImportStatus;
+mod password_source;
+pub use password_source::PasswordSource;
 mod protection;
 pub use protection::Protection;
 
@@ -768,6 +770,28 @@ impl Key {
                 // The RPC's result:
                 Which::Ok(protection) => {
                     Protection::try_from(protection?)
+                },
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
+
+                // Protocol violations:
+                // Protocol error:
+                Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
+            }
+        });
+
+    crpc!(
+        fn [keystore::key]password_source/9(&mut self) -> Result<PasswordSource>
+        // Marshal.
+        |_root: keystore::key::password_source_params::Builder| -> Result<()> {
+            Ok(())
+        };
+        // Extract.
+        |relay, captable, response: keystore::key::password_source_results::Reader| {
+            use keystore::result::Which;
+            match response.get_result()?.which()? {
+                // The RPC's result:
+                Which::Ok(password_source) => {
+                    PasswordSource::try_from(password_source?)
                 },
                 Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
 
@@ -1764,6 +1788,67 @@ mod tests {
 
                 let export = remote.export().expect("can export");
                 assert_eq!(&export, key.key());
+            }
+        }
+
+        Ok(())
+    }
+
+
+    // Test Key::password_source.
+    #[test]
+    fn password_source() -> Result<()> {
+        let home = Home::ephemeral().unwrap();
+        eprintln!("Using {}", home);
+        let keystore_home = home.data_dir(Component::Keystore);
+
+        // Start and connect to the keystore.
+        let c = Context::configure()
+            .ephemeral()
+            .home(keystore_home)
+            .build()?;
+        let mut ks = Keystore::connect(&c)?;
+
+        let mut softkeys = None;
+        for mut backend in ks.backends()?.into_iter() {
+            if backend.id().expect("ok") == "softkeys" {
+                softkeys = Some(backend);
+                break;
+            }
+        }
+        let mut softkeys = softkeys.expect("have softkeys backend");
+
+        // This is a pretty naive test: we just make sure the backend
+        // returns success.
+        for password in [false, true] {
+            let mut builder = CertBuilder::general_purpose(None, Some("alice"));
+            if password {
+                builder = builder.set_password(Some("foo".into()));
+            }
+            let (cert, _rev) = builder.generate()?;
+
+            let result = softkeys.import(&cert).expect("can import");
+            assert_eq!(result.len(), cert.keys().count());
+            for (_import_status, mut key) in result.into_iter() {
+                match key.locked() {
+                    Ok(Protection::Unlocked) => {
+                        if password {
+                            panic!("Key is password protected and should be locked, \
+                                    but is unlocked?");
+                        }
+                    }
+                    Ok(other) => {
+                        if ! password {
+                            panic!("Key is not password protected and shouldn't \
+                                    be locked, but got: {:?}",
+                                   other);
+                        }
+                    }
+                    Err(err) => {
+                        panic!("Getting locked status: {}", err);
+                    }
+                }
+                assert!(key.password_source().is_ok());
             }
         }
 
