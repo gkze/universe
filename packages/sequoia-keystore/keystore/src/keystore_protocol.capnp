@@ -249,7 +249,7 @@ interface Keystore {
       externalOnDemand @2 :Void;
       # The user must provide the password out of band.
       #
-      # The user provides the password using an external pinpad, or
+      # The user provides the password using an external PIN pad, or
       # via a trusted user interface so as to not reveal the password
       # to the application or system.
       #
@@ -263,7 +263,7 @@ interface Keystore {
       # The user must provide the password out of band as a side
       # effect of an operation.
       #
-      # The user provides the password using an external pinpad, or
+      # The user provides the password using an external PIN pad, or
       # via a trusted user interface so as to not reveal the password
       # to the application or system.
       #
@@ -336,6 +336,19 @@ interface Keystore {
       # secret key material in admin mode.  In particular in the
       # latter case, the text should describe what the user has to do
       # to export the secret key material.
+
+      noInlinePassword @9: Text;
+      # The key doesn't support inline passwords.
+      #
+      # Password entry is taken care of by the device managing the
+      # key.  For instance, the password may be obtained using an
+      # external PIN pad.
+
+      noExternalPassword @10: Text;
+      # The key doesn't support getting passwords.
+      #
+      # The password must be provided inline.  The password cannot be
+      # obtained using something like an external PIN pad.
     }
   }
 

@@ -680,7 +680,7 @@ impl keystore::key::Server for KeyServer {
                         if let Some(mut key) = device.list().await
                             .find(|k| k.id() == key_id)
                         {
-                            match key.unlock(&password.into()).await {
+                            match key.unlock(Some(&password.into())).await {
                                 Ok(()) => return Ok(()),
                                 Err(err) => return Err(err.into()),
                             }

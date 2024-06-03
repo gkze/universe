@@ -701,8 +701,14 @@ impl backend::KeyHandle for Key {
         key.pk_algo().for_signing()
     }
 
-    async fn unlock(&mut self, password: &Password) -> Result<()> {
+    async fn unlock(&mut self, password: Option<&Password>) -> Result<()> {
         log::trace!("KeyHandle::unlock({})", self.fpr);
+
+        let password = if let Some(password) = password {
+            password
+        } else {
+            return Err(Error::NoExternalPassword(None).into());
+        };
 
         let mut kh = self.inner.lock().await;
 
@@ -972,7 +978,7 @@ mod tests {
         let signing_key = "9410E96E68643821794608269CB5006116833EE7";
 
         let mut k = backend.find_key(signing_key).await?;
-        k.unlock(&Password::from("bob")).await?;
+        k.unlock(Some(&Password::from("bob"))).await?;
 
         let signing_fpr = Fingerprint::from_hex(signing_key)
             .expect("valid");
@@ -984,7 +990,7 @@ mod tests {
             Some(&[ signing_fpr ][..]))?;
 
         k.lock().await?;
-        k.unlock(&Password::from("smithy")).await?;
+        k.unlock(Some(&Password::from("smithy"))).await?;
 
         let signing_fpr = Fingerprint::from_hex(signing_key)
             .expect("valid");

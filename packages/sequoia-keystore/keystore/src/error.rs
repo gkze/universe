@@ -89,6 +89,25 @@ pub enum Error {
                                      into this backend"))]
     SecretKeyMaterialSealed(Option<String>),
 
+    /// The key doesn't support inline passwords.
+    ///
+    /// Password entry is taken care of by the device managing the
+    /// key.  For instance, the password may be obtained using an
+    /// external PIN pad.
+    #[error("Can't unlock using an inline password{}{}",
+            .0.as_ref().map(|_| ": ").unwrap_or(""),
+            .0.as_deref().map(|msg| msg).unwrap_or(""))]
+    NoInlinePassword(Option<String>),
+
+    /// The key doesn't support getting passwords.
+    ///
+    /// The password must be provided inline.  The password cannot be
+    /// obtained using something like an external PIN pad.
+    #[error("External password entry is not supported{}{}",
+            .0.as_ref().map(|_| ": ").unwrap_or(""),
+            .0.as_deref().map(|msg| msg).unwrap_or(""))]
+    NoExternalPassword(Option<String>),
+
     // Other errors:
 
     /// A `capnp::Error` occurred.
@@ -202,6 +221,30 @@ impl Error {
                         Ok(Error::SecretKeyMaterialSealed(None).into())
                     }
                 }
+                Ok(keystore::error::NoInlinePassword(msg)) => {
+                    let msg = msg?;
+                    if msg.is_empty() {
+                        Ok(Error::NoInlinePassword(None).into())
+                    } else if let Ok(msg) = msg.to_string() {
+                        Ok(Error::NoInlinePassword(Some(msg)).into())
+                    } else {
+                        // Yowzers: we couldn't extract the error
+                        // message.
+                        Ok(Error::NoInlinePassword(None).into())
+                    }
+                }
+                Ok(keystore::error::NoExternalPassword(msg)) => {
+                    let msg = msg?;
+                    if msg.is_empty() {
+                        Ok(Error::NoExternalPassword(None).into())
+                    } else if let Ok(msg) = msg.to_string() {
+                        Ok(Error::NoExternalPassword(Some(msg)).into())
+                    } else {
+                        // Yowzers: we couldn't extract the error
+                        // message.
+                        Ok(Error::NoExternalPassword(None).into())
+                    }
+                }
                 Err(err) => {
                     // The error is incorrectly formatted.  Turn that into
                     // a protocol error.
@@ -277,6 +320,12 @@ impl keystore::error::Builder<'_> {
             }
             Some(Error::SecretKeyMaterialSealed(msg)) => {
                 self.set_secret_key_material_sealed(msg.as_deref().unwrap_or(""));
+            }
+            Some(Error::NoInlinePassword(msg)) => {
+                self.set_no_inline_password(msg.as_deref().unwrap_or(""));
+            }
+            Some(Error::NoExternalPassword(msg)) => {
+                self.set_no_external_password(msg.as_deref().unwrap_or(""));
             }
             Some(Error::RpcError(_err)) =>
                 self.set_protocol(()),

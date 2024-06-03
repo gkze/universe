@@ -246,6 +246,25 @@ pub enum Error {
             .0.as_deref().unwrap_or("use another tool to import keys \
                                      into this backend"))]
     ExternalImportRequired(Option<String>),
+
+    /// The key doesn't support inline passwords.
+    ///
+    /// Password entry is taken care of by the device managing the
+    /// key.  For instance, the password may be obtained using an
+    /// external PIN pad.
+    #[error("Can't unlock using an inline password{}{}",
+            .0.as_ref().map(|_| ": ").unwrap_or(""),
+            .0.as_deref().map(|msg| msg).unwrap_or(""))]
+    NoInlinePassword(Option<String>),
+
+    /// The key doesn't support getting passwords.
+    ///
+    /// The password must be provided inline.  The password cannot be
+    /// obtained using something like an external PIN pad.
+    #[error("External password entry is not supported{}{}",
+            .0.as_ref().map(|_| ": ").unwrap_or(""),
+            .0.as_deref().map(|msg| msg).unwrap_or(""))]
+    NoExternalPassword(Option<String>),
 }
 
 /// The result of an import operation.
@@ -612,7 +631,18 @@ pub trait KeyHandle {
     /// Not all keys are locked.  If the key is not available, this
     /// should attempt to connect to the device.  If the device is not
     /// available or cannot be initialized, then this should fail.
-    async fn unlock(&mut self, _password: &Password) -> Result<()> {
+    ///
+    /// If `password` is `Some` and [`KeyHandle::password_source`]
+    /// indicates that the password cannot be provided inline, then
+    /// the backend must return [`Error::NoInlinePassword`].  Likewise,
+    /// if `password` is `None`, and [`KeyHandle::password_source`]
+    /// does not indicate that the user can be prompted for the
+    /// password ([`PasswordSource::ExternalOnDemand`]), then the
+    /// backend must return [`Error::NoExternalPassword`].
+    ///
+    /// If the key is already unlocked, this returns
+    /// [`Error::AlreadyUnlocked`].
+    async fn unlock(&mut self, _password: Option<&Password>) -> Result<()> {
         Err(Error::AlreadyUnlocked("KeyHandle::unlock".into()).into())
     }
 

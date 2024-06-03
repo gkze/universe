@@ -207,7 +207,7 @@ where B: Backend
                             // Relock, just in case.
                             key.lock().await?;
 
-                            if let Err(e) = key.unlock(password).await {
+                            if let Err(e) = key.unlock(Some(password)).await {
                                 eprintln!("Failed to unlock key: {}", e);
                                 // There may be another key that we
                                 // can unlock with this password.
@@ -564,7 +564,7 @@ macro_rules! generate_tests {
 
                 let mut signer = backend.find_key(&signing_key).await?;
                 if let Some(password) = password.as_ref() {
-                    if let Err(err) = signer.unlock(password).await {
+                    if let Err(err) = signer.unlock(Some(password)).await {
                         log::warn!("Failed to unlock key: {}", err);
                     }
                 }

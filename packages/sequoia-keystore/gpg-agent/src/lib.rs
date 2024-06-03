@@ -610,9 +610,18 @@ impl backend::KeyHandle for Key {
         key.public_key.pk_algo().for_signing()
     }
 
-    async fn unlock(&mut self, password: &Password) -> Result<()> {
+    async fn unlock(&mut self, password: Option<&Password>) -> Result<()> {
         log::trace!("Key::unlock");
 
+        let password = if let Some(password) = password {
+            // We can use the password, but only if loopback mode is
+            // enabled.
+            password
+        } else {
+            // We can only prompt as a side effect.
+            return Err(Error::NoExternalPassword(
+                Some("Cannot prompt user for password".into())).into());
+        };
         let mut key = self.inner.lock().await;
         key.password = Some(password.clone());
         Ok(())
