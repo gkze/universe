@@ -6,6 +6,7 @@ use std::sync::Weak;
 use std::ops::Deref;
 use std::ops::DerefMut;
 use std::path::Path;
+use std::path::PathBuf;
 
 use futures::lock::Mutex;
 use futures::lock::MutexGuard;
@@ -185,12 +186,19 @@ struct KeyInternal {
     // sorted according to when they are added or updated (oldest
     // first).  When exporting a key, we take the most recently added
     // or updated variant, i.e., the last one in this list.
-    variants: Vec<packet::Key<packet::key::SecretParts,
-                              packet::key::UnspecifiedRole>>,
+    variants: Vec<KeyVariant>,
 
     // The unlocked variant, if any.
-    unlocked: Option<packet::Key<packet::key::SecretParts,
-                                 packet::key::UnspecifiedRole>>,
+    unlocked: Option<KeyVariant>,
+}
+
+#[derive(Debug, Clone)]
+struct KeyVariant {
+    /// The secret key material.
+    key: packet::Key<packet::key::SecretParts, packet::key::UnspecifiedRole>,
+
+    /// The file that the secret key material was read from.
+    path: PathBuf,
 }
 
 impl Backend {
@@ -276,7 +284,7 @@ impl BackendLockGuard<'_> {
     ///
     /// If `return_import_results`, this also returns the import
     /// status and a capability to each imported key.
-    pub async fn ingest<'a>(&mut self, cert: Cert,
+    pub async fn ingest<'a>(&mut self, cert: Cert, file: PathBuf,
                             return_import_results: bool)
         -> Result<Vec<(ImportStatus,
                        Box<dyn backend::KeyHandle + Send + Sync + 'a>)>>
@@ -332,7 +340,7 @@ impl BackendLockGuard<'_> {
                     // duplicates.
                     let variants = &mut sk.inner.lock().await.variants;
                     let import_status = if let Some(i)
-                        = variants.iter().position(|k| k == ka.key())
+                        = variants.iter().position(|k| &k.key == ka.key())
                     {
                         log::debug!("{} ({}): variant unchanged",
                                     ka.keyid(), cert.keyid());
@@ -347,7 +355,10 @@ impl BackendLockGuard<'_> {
                         log::debug!("{} ({}): new variant",
                                     ka.keyid(), cert.keyid());
 
-                        variants.push(ka.key().clone());
+                        variants.push(KeyVariant {
+                            key: ka.key().clone(),
+                            path: file.clone(),
+                        });
                         ImportStatus::Updated
                     };
 
@@ -365,7 +376,10 @@ impl BackendLockGuard<'_> {
                             backend: Arc::downgrade(&self.1),
                             device: device.downgrade(),
                             id: id.clone(),
-                            variants: vec![ ka.key().clone() ],
+                            variants: vec![ KeyVariant {
+                                key: ka.key().clone(),
+                                path: file.clone(),
+                            }],
                             unlocked: None,
                         })),
                     };
@@ -453,7 +467,7 @@ impl backend::Backend for Backend {
                 log::debug!("Found certificate {} in {:?}",
                             cert.keyid(), filename);
 
-                backend.ingest(cert, false).await?;
+                backend.ingest(cert, filename.clone(), false).await?;
             }
         }
 
@@ -582,7 +596,7 @@ impl backend::Backend for Backend {
             std::fs::rename(&tmp_filename, &filename)?;
         }
 
-        backend.ingest(cert, true).await
+        backend.ingest(cert, filename, true).await
     }
 }
 
@@ -671,7 +685,7 @@ impl backend::KeyHandle for Key {
     async fn locked(&self) -> Protection {
         let kh = self.inner.lock().await;
         let unlocked = kh.unlocked.is_some()
-            || kh.variants.iter().any(|k| k.has_unencrypted_secret());
+            || kh.variants.iter().any(|k| k.key.has_unencrypted_secret());
         if unlocked {
             Protection::Unlocked
         } else {
@@ -685,20 +699,20 @@ impl backend::KeyHandle for Key {
 
     async fn decryption_capable(&self) -> bool {
         let kh = self.inner.lock().await;
-        let key = &kh.variants[0];
+        let variant = &kh.variants[0];
 
         // XXX: Also look up the certificate in the cert store and
         // check the key flags.
-        key.pk_algo().for_encryption()
+        variant.key.pk_algo().for_encryption()
     }
 
     async fn signing_capable(&self) -> bool {
         let kh = self.inner.lock().await;
-        let key = &kh.variants[0];
+        let variant = &kh.variants[0];
 
         // XXX: Also look up the certificate in the cert store and
         // check the key flags.
-        key.pk_algo().for_signing()
+        variant.key.pk_algo().for_signing()
     }
 
     async fn unlock(&mut self, password: Option<&Password>) -> Result<()> {
@@ -718,12 +732,17 @@ impl backend::KeyHandle for Key {
         }
 
         let mut err = None;
-        for v in kh.variants.iter() {
-            let mut k = v.clone();
-            match k.secret_mut().decrypt_in_place(v.pk_algo(), password) {
+        for variant in kh.variants.iter() {
+            let mut unlocked = variant.key.clone();
+            match unlocked.secret_mut()
+                .decrypt_in_place(variant.key.pk_algo(), password)
+            {
                 Ok(()) => {
                     log::trace!("KeyHandle::unlock({}): Unlocked", self.fpr);
-                    kh.unlocked = Some(k);
+                    kh.unlocked = Some(KeyVariant {
+                        key: unlocked,
+                        path: variant.path.clone(),
+                    });
                     return Ok(());
                 }
                 Err(err_) => {
@@ -751,7 +770,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("KeyHandle::public_key");
 
-        let k = self.inner.lock().await.variants[0].clone();
+        let k = self.inner.lock().await.variants[0].key.clone();
         k.take_secret().0
     }
 
@@ -767,7 +786,7 @@ impl backend::KeyHandle for Key {
         // We may have multiple variants.  We try them in turn unless
         // a key is already unlocked in which case we only try that
         // one.
-        let variants: Box<dyn Iterator<Item=&packet::Key<_, _>>>
+        let variants: Box<dyn Iterator<Item=&KeyVariant>>
             = if let Some(k) = kh.unlocked.as_ref() {
                 Box::new(std::iter::once(k))
             } else {
@@ -775,26 +794,27 @@ impl backend::KeyHandle for Key {
             };
 
         let mut err = None;
-        for k in variants {
-            if k.secret().is_encrypted() {
+        for variant in variants {
+            let key = &variant.key;
+            if key.secret().is_encrypted() {
                 if err.is_none() {
-                    err = Some(Error::Locked(k.fingerprint().to_hex()).into());
+                    err = Some(Error::Locked(key.fingerprint().to_hex()).into());
                 }
                 continue;
             }
 
             // `into_keypair` fails if the key is encrypted, but we
             // already checked that it isn't.
-            let mut keypair = k.clone().into_keypair().expect("decrypted");
+            let mut keypair = key.clone().into_keypair().expect("decrypted");
 
             match keypair.decrypt(ciphertext, plaintext_len) {
                 Ok(sk) => {
-                    log::debug!("Decrypted ciphertext using {}", k.keyid());
+                    log::debug!("Decrypted ciphertext using {}", key.keyid());
                     return Ok(sk);
                 }
                 Err(err_) => {
                     log::debug!("Decrypting ciphertext using {}: {}",
-                                k.keyid(), err_);
+                                key.keyid(), err_);
                     if err.is_none() {
                         err = Some(err_);
                     }
@@ -815,7 +835,7 @@ impl backend::KeyHandle for Key {
         // We may have multiple variants.  We try them in turn unless
         // a key is already unlocked in which case we only try that
         // one.
-        let variants: Box<dyn Iterator<Item=&packet::Key<_, _>>>
+        let variants: Box<dyn Iterator<Item=&KeyVariant>>
             = if let Some(k) = kh.unlocked.as_ref() {
                 Box::new(std::iter::once(k))
             } else {
@@ -824,20 +844,22 @@ impl backend::KeyHandle for Key {
 
         // Remember the first error.
         let mut err = None;
-        for k in variants {
-            if k.secret().is_encrypted() {
+        for variant in variants {
+            let key = &variant.key;
+
+            if key.secret().is_encrypted() {
                 if err.is_none() {
-                    err = Some(Error::Locked(k.fingerprint().to_hex()).into());
+                    err = Some(Error::Locked(key.fingerprint().to_hex()).into());
                 }
                 continue;
             }
 
             // `into_keypair` fails if the key is encrypted, but we
             // already checked that it isn't.
-            let mut keypair = k.clone().into_keypair().expect("decrypted");
+            let mut keypair = key.clone().into_keypair().expect("decrypted");
 
             match keypair.sign(hash_algo, digest) {
-                Ok(sig) => return Ok((k.pk_algo(), sig)),
+                Ok(sig) => return Ok((key.pk_algo(), sig)),
                 Err(err_) => err = Some(err_),
             }
         }
@@ -856,9 +878,9 @@ impl backend::KeyHandle for Key {
 
         // We may have multiple variants.  We take the one that was
         // added last, which is the last variant in the vector.
-        let key = kh.variants.iter().last().expect("have a variant");
+        let variant = &kh.variants.iter().last().expect("have a variant");
 
-        Ok(key.clone())
+        Ok(variant.key.clone())
     }
 }
 
