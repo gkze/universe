@@ -190,6 +190,10 @@ struct KeyInternal {
 
     // The unlocked variant, if any.
     unlocked: Option<KeyVariant>,
+
+    // The public key.
+    public_key: packet::Key<packet::key::PublicParts,
+                            packet::key::UnspecifiedRole>,
 }
 
 #[derive(Debug, Clone)]
@@ -381,6 +385,7 @@ impl BackendLockGuard<'_> {
                                 path: file.clone(),
                             }],
                             unlocked: None,
+                            public_key: ka.key().clone().take_secret().0,
                         })),
                     };
                     keys.push(sk.downgrade());
@@ -770,8 +775,7 @@ impl backend::KeyHandle for Key {
     {
         log::trace!("KeyHandle::public_key");
 
-        let k = self.inner.lock().await.variants[0].key.clone();
-        k.take_secret().0
+        self.inner.lock().await.public_key.clone()
     }
 
     async fn decrypt_ciphertext(&mut self,
