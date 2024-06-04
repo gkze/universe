@@ -1004,6 +1004,133 @@ mod tests {
     use testdata::password;
     use testdata::simple;
 
+    /// Tries to decrypt the message using the key store.
+    ///
+    /// Iterates over each of the PKESKs and tries to decrypt them
+    /// using a key on the keystore.  If the key is in recipients and
+    /// has a password, the key is also unlocked, if needed.
+    ///
+    /// If assert_exact is true, asserts that exactly the recipients
+    /// in `recipients` decrypt the message.  That is, if there are
+    /// two recipients, then both must decrypt the message, and no
+    /// others.
+    ///
+    /// Returns the keys that decrypted the message and whether they
+    /// were in `recipients`.
+    fn try_decrypt(ks: &mut Keystore, msg: &[u8],
+                   recipients: &[(Fingerprint, Option<&str>)],
+                   assert_exact: bool)
+        -> Result<Vec<(Fingerprint, bool)>>
+    {
+        let mut results: Vec<(Fingerprint, bool)> = Vec::new();
+
+        let mut saw_pkesk = false;
+        let mut ppr = PacketParserBuilder::from_bytes(msg)
+            .expect("PacketParserBuilder")
+            .buffer_unread_content()
+            .build()
+            .context("Parsing message")?;
+
+        while let PacketParserResult::Some(pp) = ppr {
+            // Get the packet out of the parser and start parsing
+            // the next packet, recursing.
+            let (packet, next_ppr) = pp.recurse()?;
+            ppr = next_ppr;
+
+            if let Packet::PKESK(pkesk) = packet {
+                saw_pkesk = true;
+
+                let recipient = KeyHandle::from(pkesk.recipient());
+
+                let should_decrypt = recipients.iter()
+                    .find(|(r, _password)| {
+                        recipient.aliases(KeyHandle::from(r))
+                    });
+
+                let kh = match ks.find_key(recipient.clone()) {
+                    Ok(kh) => kh,
+                    Err(err) => {
+                        if should_decrypt.is_some() {
+                            eprintln!("{} should decrypt message, \
+                                       but isn't on the key store: {}",
+                                      recipient, err);
+                        }
+                        continue;
+                    }
+                };
+                let mut kh = if let Some(kh) = kh.into_iter().next() {
+                    kh
+                } else {
+                    continue;
+                };
+                let fpr = kh.fingerprint();
+                assert!(recipient.aliases(KeyHandle::from(&fpr)));
+                let recipient: Fingerprint = fpr;
+
+                let decrypted = pkesk.decrypt(&mut kh, None);
+
+                match (decrypted, should_decrypt) {
+                    (Some(_), Some((_, _))) => {
+                        eprintln!("PKESK ({}) decrypted as expected.",
+                                  recipient);
+                        results.push((recipient.clone(), true));
+                    }
+                    (Some(_), None) => {
+                        eprintln!("PKESK ({}) unexpectedly decrypted!",
+                                  recipient);
+                        results.push((recipient.clone(), false));
+                    }
+                    (None, Some((_, password))) => {
+                        if let Some(password) = password {
+                            if let Err(err) = kh.unlock(Password::from(*password)) {
+                                eprintln!("Failed to unlock {}: {}",
+                                          recipient, err);
+                            } else {
+                                if pkesk.decrypt(&mut kh, None).is_some() {
+                                    results.push((recipient.clone(), true));
+                                } else {
+                                    eprintln!("Failed to decrypt PKESK for {} \
+                                               after unlocking it",
+                                              recipient);
+                                }
+                            }
+                        } else {
+                            eprintln!("Failed to unlock PKESK for {}",
+                                      recipient);
+                        }
+                    }
+                    (None, None) => {
+                        eprintln!("Failed to decrypt PKESK ({}), \
+                                   and shouldn't have.",
+                                  recipient);
+                    }
+                }
+            }
+        }
+
+        // All messages have at least one PKESK.
+        assert!(saw_pkesk);
+
+        if assert_exact {
+            let mut decryptors = results.iter()
+                .map(|(decryptor, expected)| {
+                    assert!(expected, "Unexpected decrypted PKESK for {}",
+                            decryptor);
+                    decryptor
+                })
+                .collect::<Vec<&Fingerprint>>();
+            decryptors.sort();
+
+            let mut recipients: Vec<&Fingerprint>
+                = recipients.iter().map(|(r, _)| r).collect();
+            recipients.sort();
+
+            assert_eq!(decryptors, recipients);
+        }
+
+        Ok(results)
+    }
+
     // A simple test that lists all of the keys.
     #[test]
     fn simple_ping() -> Result<()> {
@@ -1553,95 +1680,16 @@ mod tests {
         let mut ks = Keystore::connect(&c)?;
 
         // Run the tests.
-        let mut bad = 0;
         for (msg, pw) in password::MSGS.iter() {
             eprintln!("Decrypting {}", msg.filename);
 
-            let mut saw_pkesk = false;
-            let mut ppr = PacketParserBuilder::from_bytes(
-                    testdata::file(msg.filename))?
-                .buffer_unread_content()
-                .build()?;
-            while let PacketParserResult::Some(pp) = ppr {
-                // Get the packet out of the parser and start parsing
-                // the next packet, recursing.
-                let (packet, next_ppr) = pp.recurse()?;
-                ppr = next_ppr;
+            let content = testdata::file(msg.filename);
 
-                if let Packet::PKESK(pkesk) = packet {
-                    saw_pkesk = true;
-
-                    let recip = KeyHandle::from(pkesk.recipient());
-
-                    let should_decrypt = msg.recipients
-                        .iter()
-                        .any(|&r| {
-                            KeyHandle::from(r).aliases(recip.clone())
-                        });
-
-                    let kh = ks.find_key(recip.clone())?;
-                    let mut kh = if let Some(kh) = kh.into_iter().next() {
-                        kh
-                    } else {
-                        // No key corresponding to recip in the key
-                        // store.
-                        if should_decrypt {
-                            eprintln!("Should decrypt PKESK ({}), \
-                                       but there is no key for it on the \
-                                       key store.",
-                                      recip);
-                            bad += 1;
-                        }
-                        continue;
-                    };
-
-                    let decrypted = pkesk.decrypt(&mut kh, None);
-
-                    match (decrypted, should_decrypt) {
-                        (Some(_), true) => {
-                            eprintln!("PKESK ({}) decrypted as expected.",
-                                      recip);
-                        }
-                        (Some(_), false) => {
-                            eprintln!("PKESK ({}) unexpectedly decrypted!",
-                                      recip);
-                            bad += 1;
-                        }
-                        (None, true) => {
-                            if let Some(pw) = pw {
-                                if let Err(err) = kh.unlock(Password::from(*pw)) {
-                                    eprintln!("Failed to unlock key: {}", err);
-                                    bad += 1;
-                                } else {
-                                    if pkesk.decrypt(&mut kh, None).is_none() {
-                                        eprintln!("Failed to decrypt PKESK ({}) \
-                                                   after unlocking it",
-                                                  recip);
-                                        bad += 1;
-                                    }
-                                }
-                            } else {
-                                eprintln!("Failed to decrypt PKESK ({}), \
-                                           but should have!",
-                                          recip);
-                                bad += 1;
-                            }
-                        }
-                        (None, false) => {
-                            eprintln!("Failed to decrypt PKESK ({}), \
-                                       and shouldn't have.",
-                                      recip);
-                        }
-                    }
-                }
-            }
-
-            // All messages have at least one PKESK.
-            assert!(saw_pkesk);
-        }
-
-        if bad > 0 {
-            panic!("{} tests failed", bad);
+            let recipients = msg.recipients.iter().map(|&r| (r.clone(), *pw))
+                .collect::<Vec<(Fingerprint, Option<&str>)>>();
+            try_decrypt(
+                &mut ks, content, &recipients[..], true)
+                .unwrap();
         }
 
         Ok(())
