@@ -707,6 +707,33 @@ impl backend::KeyHandle for Key {
 
         Ok(agent.export(key.public_key.clone()).await?)
     }
+
+    async fn change_password(&mut self, password: Option<&Password>)
+        -> Result<()>
+    {
+        log::trace!("KeyHandle::change_password({}, {})",
+                    self.fingerprint(),
+                    if let Some(password) = password {
+                        if password.map(|p| p.is_empty()) {
+                            "clear password"
+                        } else {
+                            "set password"
+                        }
+                    } else {
+                        "ask for password"
+                    });
+
+        if password.is_some() {
+            return Err(Error::NoInlinePassword(None).into());
+        };
+
+        let key = self.inner.lock().await;
+
+        let agent = key.agent.lock().await;
+        let mut keypair = agent.keypair(&key.public_key)?;
+
+        Ok(keypair.password(true).await?)
+    }
 }
 
 #[cfg(test)]

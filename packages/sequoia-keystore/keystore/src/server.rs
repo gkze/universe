@@ -11,6 +11,7 @@ use capnp_rpc::{RpcSystem, twoparty};
 use sequoia_openpgp as openpgp;
 use openpgp::Cert;
 use openpgp::crypto::mpi::Ciphertext;
+use openpgp::crypto::Password;
 use openpgp::packet::Key;
 use openpgp::packet::PKESK;
 use openpgp::packet::key;
@@ -1127,6 +1128,63 @@ impl keystore::key::Server for KeyServer {
                     .initn_ok(sk.len() as u32);
                 ok.copy_from_slice(&sk);
 
+                Ok(())
+            })
+    }
+
+    fn change_password(&mut self,
+                       params: keystore::key::ChangePasswordParams,
+                       mut results: keystore::key::ChangePasswordResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
+    {
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let p = pry!(params.get());
+
+        use keystore::change_password_action::Which;
+        let new_password = match pry!(pry!(p.get_password()).which()) {
+            Which::Ask(()) => None,
+            Which::Password(password) => {
+                Some(Password::from(pry!(password)))
+            }
+        };
+
+        let ks0 = self.ks.clone();
+        let ks = self.ks.clone();
+        let backend_id = self.backend.clone();
+        let device_id = self.device.clone();
+        let key_id = self.key.clone();
+
+        run!(
+            ks0,
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let mut server = server.lock().await;
+
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    if let Some(device) = backend.list().await
+                        .find(|d| d.id() == device_id)
+                    {
+                        if let Some(mut key) = device.list().await
+                            .find(|k| k.id() == key_id)
+                        {
+                            key.change_password(new_password.as_ref()).await?;
+                            return Ok(());
+                        }
+                    }
+                }
+
+                Err(Error::EOF.into())
+            },
+            // Phase 3: Serialize the result in the main thread.
+            |()| {
+                let _ok = results.get().get_result()?.set_ok(());
                 Ok(())
             })
     }

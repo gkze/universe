@@ -1593,9 +1593,9 @@ dependencies = [
 
 [[package]]
 name = "sequoia-gpg-agent"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5c929d572dee98c48d286cef43e2ade4201962f3454c015f52bf43b5a8e40d42"
+checksum = "9b1df6f0a2de8dfdef7a4ea49d096237eb1a3081b3e235eb61255d654257a6de"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1707,6 +1707,7 @@ version = "0.4.1"
 dependencies = [
  "anyhow",
  "async-trait",
+ "dircpy",
  "dirs",
  "env_logger",
  "futures",
@@ -1714,6 +1715,7 @@ dependencies = [
  "log",
  "sequoia-keystore-backend",
  "sequoia-openpgp",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

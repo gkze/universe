@@ -229,8 +229,13 @@ where B: Backend
                 }
             }
             Packet::SEIP(_) => {
-                let (algo, sk) = session_key.take().expect("No session key.");
-                pp.decrypt(algo, &sk)?;
+                if let Some(session_key) = session_key.take() {
+                    let (algo, sk) = session_key;
+                    pp.decrypt(algo, &sk)?;
+                } else {
+                    return Err(anyhow::anyhow!(
+                        "Could not decrypt a PKESK".to_string()));
+                }
             }
             Packet::Literal(_) => {
                 pp.buffer_unread_content()?;
@@ -780,6 +785,81 @@ macro_rules! generate_tests {
 
             // Make sure we tested something.
             assert!(count > 0);
+
+            Ok(())
+        }
+
+        #[tokio::test]
+        pub async fn change_password() -> Result<()> {
+            let _ = env_logger::Builder::from_default_env().try_init();
+
+            // Load a certificate where the keys are encrypted with
+            // the password "bob".  Make sure we can use it to decrypt
+            // a message.  Change the key's password, and relock it.
+            // Make sure we can't decrypt the message with the old
+            // password, but can decrypt it with the new password.
+
+            let mut backend = $init_backend().await;
+
+            let msg: &[u8] = $crate::test_framework::data::message("bob.asc");
+            let fpr_str = "86353DE523CB334DC0B1F0F00A4BA2249168D779";
+            let fpr: sequoia_openpgp::Fingerprint
+                = fpr_str.parse().expect("valid");
+            let keyid = sequoia_openpgp::KeyID::from(fpr);
+
+            // Import Bob's certificate.  They keys are password
+            // protected.  Make sure we can use them with the right
+            // password, and can't with the wrong one.
+            log::info!("Importing certificate variant #1");
+            let cert = Cert::from_bytes(
+                $crate::test_framework::data::key("bob-password-bob.asc"))
+                .expect("valid cert");
+            $import_cert(&mut backend, &cert).await;
+
+            log::info!("Decrypting with wrong password:");
+            assert!(
+                $crate::test_framework::try_decrypt(
+                    &mut backend, msg, Some(b"hi bob\n"),
+                    &keyid, Some(Password::from("sup3r s3cur3")))
+                    .await.is_err());
+
+            log::info!("Decrypting with right password:");
+            $crate::test_framework::try_decrypt(
+                &mut backend, msg, Some(b"hi bob\n"),
+                &keyid, Some(Password::from("bob"))).await.unwrap();
+
+            // Change the password.
+            let mut key = backend.find_key(fpr_str)
+                .await.expect("key is present");
+
+            if let Err(err) = key.change_password(Some(&"new password".into())).await {
+                if let Some($crate::Error::NoInlinePassword(msg))
+                    = err.downcast_ref()
+                {
+                    eprintln!("Changing passwords not supported by \
+                               backend: {:?}",
+                              msg);
+                    return Ok(());
+                } else {
+                    panic!("Failed to change password");
+                }
+            }
+
+            // Relock the key.
+            key.lock().await.expect("can lock key");
+
+            log::info!("Decrypting with wrong password:");
+            assert!($crate::test_framework::try_decrypt(
+                &mut backend, msg, Some(b"hi bob\n"),
+                &keyid, Some(Password::from("sup3r s3cur3"))).await.is_err());
+            log::info!("Decrypting with old password:");
+            assert!($crate::test_framework::try_decrypt(
+                &mut backend, msg, Some(b"hi bob\n"),
+                &keyid, Some(Password::from("smithy"))).await.is_err());
+            log::info!("Decrypting with new password:");
+            $crate::test_framework::try_decrypt(
+                &mut backend, msg, Some(b"hi bob\n"),
+                &keyid, Some(Password::from("new password"))).await.unwrap();
 
             Ok(())
         }

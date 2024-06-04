@@ -756,4 +756,21 @@ pub trait KeyHandle {
         -> Result<openpgp::packet::Key<
             openpgp::packet::key::SecretParts,
             openpgp::packet::key::UnspecifiedRole>>;
+
+    /// Changes the key's password.
+    ///
+    /// Changes the password.  Before calling this function, you
+    /// should call [`KeyHandle::password_source`] to determine if you
+    /// need to unlock the key, and whether you need to provide the
+    /// new password directly, or if that is obtained externally.
+    ///
+    /// If `new_password` is `Some` and [`KeyHandle::password_source`]
+    /// indicates that the password cannot be provided inline, then
+    /// the backend must return [`Error::NoInlinePassword`].  Likewise,
+    /// if `new_password` is `None`, and
+    /// [`KeyHandle::password_source`] does not indicate that the user
+    /// can be prompted for the password, then the backend must return
+    /// [`Error::NoExternalPassword`].
+    async fn change_password(&mut self, new_password: Option<&Password>)
+         -> Result<()>;
 }

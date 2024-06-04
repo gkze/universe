@@ -882,6 +882,136 @@ impl backend::KeyHandle for Key {
 
         Ok(variant.key.clone())
     }
+
+    async fn change_password(&mut self, password: Option<&Password>)
+        -> Result<()>
+    {
+        log::trace!("KeyHandle::change_password({}, {})",
+                    self.fingerprint(),
+                    if let Some(password) = password {
+                        if password.map(|p| p.is_empty()) {
+                            "clear password"
+                        } else {
+                            "set password"
+                        }
+                    } else {
+                        "ask for password"
+                    });
+
+        let password = if let Some(password) = password {
+            password
+        } else {
+            return Err(Error::NoExternalPassword(None).into());
+        };
+
+        let mut kh = self.inner.lock().await;
+
+        // We may have multiple variants.  We try them in turn unless
+        // a key is already unlocked in which case we only try that
+        // one.
+        let variants: Box<dyn Iterator<Item=&KeyVariant>>
+            = if let Some(k) = kh.unlocked.as_ref() {
+                Box::new(std::iter::once(k))
+            } else {
+                Box::new(kh.variants.iter())
+            };
+
+        // Extract the variant.  We need to exit the loop, because we
+        // want to move the variant to the end of `variants`, but we
+        // can't change `variants` while in the loop.
+        let mut result = Ok(None);
+        for variant in variants {
+            let key = &variant.key;
+            if key.secret().is_encrypted() {
+                if let Ok(None) = result {
+                    result = Err(Error::Locked(key.fingerprint().to_hex()).into());
+                }
+            } else {
+                result = Ok(Some(variant.clone()));
+                break;
+            }
+        }
+
+        let variant = match result {
+            Ok(Some(variant)) => variant,
+            Ok(None) => {
+                panic!("Have at least one key variant");
+            }
+            Err(err) => return Err(err),
+        };
+
+        let mut new_key = variant.key.clone();
+        // If the password is "", we remove the password protection.
+        if ! password.map(|p| p.is_empty()) {
+            new_key = new_key.encrypt_secret(&password)?;
+        }
+
+        // Find the original variant.
+        let i = kh.variants.iter().position(|v| v.path == variant.path)
+            .expect("have variant");
+
+        // Update the on-disk copy.
+        let cert = Cert::from_file(&variant.path)
+            .with_context(|| {
+                format!("Reading {}", variant.path.display())
+            })?;
+        let orig_key = cert.keys().find(|k| {
+            k.fingerprint() == new_key.fingerprint()
+        });
+
+        let orig_key = if let Some(orig_key) = orig_key {
+            orig_key
+        } else {
+            log::info!("Certificate in {} changed: {} disappeared",
+                       variant.path.display(), new_key.fingerprint());
+            return Err(Error::InvalidArgument(format!(
+                "On-disk data structures changed. \
+                 {} disappeared.",
+                new_key.fingerprint())).into());
+        };
+
+        let cert = if orig_key.primary() {
+            cert.insert_packets(new_key.clone().role_into_primary())
+                .with_context(|| {
+                    format!("Updating {}", variant.path.display())
+                })?
+        } else {
+            cert.insert_packets(new_key.clone().role_into_subordinate())
+                .with_context(|| {
+                    format!("Updating {}", variant.path.display())
+                })?
+        };
+
+        let mut tmp_filename = variant.path.clone();
+        tmp_filename.set_extension("pgp~");
+        log::debug!("Writing updated certificate to {}",
+                    tmp_filename.display());
+
+        let mut f = File::create(&tmp_filename)
+            .with_context(|| {
+                format!("Creating {}", tmp_filename.display())
+            })?;
+        cert.as_tsk().serialize(&mut f)
+            .with_context(|| {
+                format!("Updating {}", tmp_filename.display())
+            })?;
+
+        log::debug!("Moving {} to {}",
+                    tmp_filename.display(), variant.path.display());
+        std::fs::rename(&tmp_filename, &variant.path)
+            .with_context(|| {
+                format!("Updating {}", variant.path.display())
+            })?;
+
+        // Move it to the end.  When exporting, we
+        // want to export the most recently imported
+        // variant, which we assume is the last one.
+        let mut orig = kh.variants.swap_remove(i);
+        orig.key = new_key;
+        kh.variants.push(orig);
+
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1022,6 +1152,93 @@ mod tests {
             vec![ signer.into(), ],
             vec![ cert.clone() ],
             Some(&[ signing_fpr ][..]))?;
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    pub async fn changed_password_saved() -> Result<()> {
+        let _ = env_logger::Builder::from_default_env().try_init();
+
+        // Change a certificate's password.  Make sure it is written
+        // to disk.
+
+        let mut backend = init_backend().await;
+
+        let cert = Cert::from_bytes(
+            test_framework::data::key("bob-password-bob.asc"))
+            .expect("valid cert");
+        import_cert(&mut backend, &cert).await;
+
+        let msg: &[u8] = test_framework::data::message("bob.asc");
+        let fpr_str = "86353DE523CB334DC0B1F0F00A4BA2249168D779";
+        let fpr: sequoia_openpgp::Fingerprint
+            = fpr_str.parse().expect("valid");
+        let keyid = sequoia_openpgp::KeyID::from(fpr);
+
+        // Wrong password.
+        assert!(test_framework::try_decrypt(
+            &mut backend, msg, Some(b"hi bob\n"),
+            &keyid, Some(Password::from("sup3r s3cur3"))).await.is_err());
+
+        // Right password.
+        test_framework::try_decrypt(
+            &mut backend, msg, Some(b"hi bob\n"),
+            &keyid, Some(Password::from("bob"))).await.unwrap();
+
+        // Change the password.
+        let mut key = backend.find_key(fpr_str)
+            .await.expect("key is present");
+
+        key.change_password(Some(&"new password".into()))
+            .await.expect("can change password");
+
+        // Relock the key.
+        key.lock().await.expect("can lock key");
+
+        log::info!("Decrypting with wrong password:");
+        assert!(test_framework::try_decrypt(
+            &mut backend, msg, Some(b"hi bob\n"),
+            &keyid, Some(Password::from("sup3r s3cur3"))).await.is_err());
+        log::info!("Decrypting with old password:");
+        assert!(test_framework::try_decrypt(
+            &mut backend, msg, Some(b"hi bob\n"),
+            &keyid, Some(Password::from("smithy"))).await.is_err());
+        log::info!("Decrypting with new password:");
+        test_framework::try_decrypt(
+            &mut backend, msg, Some(b"hi bob\n"),
+            &keyid, Some(Password::from("new password"))).await.unwrap();
+
+        // Copy the backend's directory.
+        let home = {
+            let backend = backend.lock().await;
+            backend.home.clone()
+        };
+
+        let new_home
+            = tempfile::Builder::new().prefix("sq-keystore").tempdir()?;
+
+        dircpy::copy_dir(&home, new_home.path())
+            .with_context(|| format!("Copying {:?} to {:?}",
+                                     home, new_home))?;
+
+        let mut new_backend = *Backend::init(Some(new_home.path())).await
+            .expect(&format!("opening backend {}", new_home.path().display()));
+
+        // Wrong password.
+        assert!(test_framework::try_decrypt(
+            &mut new_backend, msg, Some(b"hi bob\n"),
+            &keyid, Some(Password::from("sup3r s3cur3"))).await.is_err());
+
+        // Old password.
+        assert!(test_framework::try_decrypt(
+            &mut new_backend, msg, Some(b"hi bob\n"),
+            &keyid, Some(Password::from("bob"))).await.is_err());
+
+        // New password.
+        test_framework::try_decrypt(
+            &mut new_backend, msg, Some(b"hi bob\n"),
+            &keyid, Some(Password::from("new password"))).await.unwrap();
 
         Ok(())
     }

@@ -876,6 +876,38 @@ impl Key {
                 Which::Ok(Err(e)) => Err(anyhow::Error::from(e)),
             }
         });
+
+    crpc!(
+        /// Change the password.
+        fn [keystore::key]change_password/10(&mut self, password: Option<&Password>)
+            -> Result<()>
+        // Marshal.
+        |root: keystore::key::change_password_params::Builder| -> Result<()> {
+            // Convert the arguments into the form expected by the RPC.
+            let mut change_password_action = root.init_password();
+            if let Some(password) = password {
+                password.map(|password| {
+                    change_password_action.set_password(&password[..]);
+                });
+            } else {
+                change_password_action.set_ask(());
+            }
+
+            Ok(())
+        };
+        // Extract.
+        |relay, captable, response: keystore::key::change_password_results::Reader| {
+            use keystore::void_result::Which;
+            match response.get_result()?.which()? {
+                // The RPC's result:
+                Which::Ok(()) => Ok(()),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
+
+                // Protocol violations:
+                // Protocol error:
+                Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
+            }
+        });
 }
 
 #[derive(Clone)]
@@ -1899,6 +1931,77 @@ mod tests {
                 assert!(key.password_source().is_ok());
             }
         }
+
+        Ok(())
+    }
+
+    // Test Key::change_password
+    #[test]
+    fn change_password() -> Result<()> {
+        let _ = env_logger::Builder::from_default_env().try_init();
+
+        let home = Home::ephemeral().unwrap();
+        eprintln!("Using {}", home);
+        let keystore_home = home.data_dir(Component::Keystore);
+
+        let source = password::dir().join("keystore");
+        dircpy::copy_dir(&source, &keystore_home)
+            .with_context(|| format!("Copying {:?} to {:?}",
+                                     source, keystore_home))?;
+
+        // Start and connect to the keystore.
+        let c = Context::configure()
+            .ephemeral()
+            .home(keystore_home)
+            .build()?;
+        let mut ks = Keystore::connect(&c)?;
+
+        // Run the tests.
+        for (msg, pw) in password::MSGS.iter() {
+            eprintln!("Decrypting {}", msg.filename);
+
+            let content = testdata::file(msg.filename);
+
+            let new_password = "a NEW pa$$word";
+
+            let recipients = msg.recipients.iter().map(|&r| (r.clone(), *pw))
+                .collect::<Vec<(Fingerprint, Option<&str>)>>();
+
+            try_decrypt(
+                &mut ks, content, &recipients[..], true)
+                .unwrap();
+
+            // Change the passwords.
+            let recipients = msg.recipients.iter()
+                .map(|&r| {
+                    let kh = ks.find_key(KeyHandle::from(r))
+                        .expect(&format!("Have key {}", r));
+                    let mut kh = if let Some(kh) = kh.into_iter().next() {
+                        kh
+                    } else {
+                        panic!("Should have a key for {}", r);
+                    };
+
+                    if let Some(pw) = *pw {
+                        if let Protection::Password(_hint)
+                            = kh.locked().expect("locked")
+                        {
+                            kh.unlock(Password::from(pw))
+                                .expect("Can unlock locked key");
+                        }
+                    }
+                    kh.change_password(Some(&Password::from(new_password)))
+                        .expect("can change password");
+
+                    (r.clone(), Some(new_password))
+                })
+                .collect::<Vec<(Fingerprint, Option<&str>)>>();
+
+            try_decrypt(
+                &mut ks, content, &recipients[..], true)
+                .unwrap();
+        }
+
 
         Ok(())
     }

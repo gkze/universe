@@ -174,6 +174,10 @@ interface Keystore {
 
     passwordSource @9 () -> (result: Result(PasswordSource));
     # How the password is obtained.
+
+    changePassword @10 (password: ChangePasswordAction)
+        -> (result: VoidResult);
+    # Changes the key's password.
   }
 
   struct Protection {
@@ -274,6 +278,23 @@ interface Keystore {
       # prompted to unlock the key; the prompt is only a side effect
       # of a private key operation.  That is, the key cannot be
       # unlocked using [`KeyHandle::unlock`].
+    }
+  }
+
+  struct ChangePasswordAction {
+    union {
+      password @0 :Data;
+      # Change the password to the specified password.
+      #
+      # If the empty string is provided, this removes any password
+      # protection.
+
+      ask @1 :Void;
+      # Ask the user for a password, and change the password
+      # accordingly.
+      #
+      # This method only works for keys that have an external password
+      # source.
     }
   }
 
