@@ -863,5 +863,90 @@ macro_rules! generate_tests {
 
             Ok(())
         }
+
+
+        #[tokio::test]
+        pub async fn delete_secret_key_material() -> Result<()> {
+            let _ = env_logger::Builder::from_default_env().try_init();
+
+            // Load a certificate where the keys are encrypted with
+            // the password "bob".  Make sure we can use it to decrypt
+            // a message.  Delete the primary key.  Make sure we can
+            // still decrypt the message.  Delete the decryption key.
+            // Make sure we can't decrypt the message anymore.
+
+            let mut backend = $init_backend().await;
+
+            let msg: &[u8] = $crate::test_framework::data::message("bob.asc");
+
+            let fpr_str = "86353DE523CB334DC0B1F0F00A4BA2249168D779";
+            let fpr: sequoia_openpgp::Fingerprint
+                = fpr_str.parse().expect("valid");
+            let keyid = sequoia_openpgp::KeyID::from(fpr);
+
+            // Import Bob's certificate.  They keys are password
+            // protected.  Make sure we can use them with the right
+            // password, and can't with the wrong one.
+            log::info!("Importing certificate variant #1");
+            let cert = Cert::from_bytes(
+                $crate::test_framework::data::key("bob-password-bob.asc"))
+                .expect("valid cert");
+            $import_cert(&mut backend, &cert).await;
+
+            log::info!("Decrypting with wrong password:");
+            assert!(
+                $crate::test_framework::try_decrypt(
+                    &mut backend, msg, Some(b"hi bob\n"),
+                    &keyid, Some(Password::from("sup3r s3cur3")))
+                    .await.is_err());
+
+            log::info!("Decrypting with right password:");
+            $crate::test_framework::try_decrypt(
+                &mut backend, msg, Some(b"hi bob\n"),
+                &keyid, Some(Password::from("bob"))).await.unwrap();
+
+            // Delete the primary key.
+            log::info!("Deleting primary key:");
+            let primary = cert.fingerprint().to_string();
+            let mut key = backend.find_key(&primary)
+                .await.expect("key is present");
+
+            if key.password_source().await.is_external_source() {
+                eprintln!("Skipping test: backend requires that the user \
+                           confirm key deletion");
+                return Ok(());
+            }
+
+            if let Err(err) = key.delete_secret_key_material().await {
+                panic!("Failed to delete {}", primary);
+            }
+
+            // Make sure we can't find the primary key any more.
+            assert!(backend.find_key(&primary).await.is_err());
+
+            log::info!("Decrypting with right password:");
+            $crate::test_framework::try_decrypt(
+                &mut backend, msg, Some(b"hi bob\n"),
+                &keyid, Some(Password::from("bob"))).await.unwrap();
+
+            log::info!("Deleting decryption key:");
+            let mut key = backend.find_key(&fpr_str)
+                .await.expect("key is present");
+
+            if let Err(err) = key.delete_secret_key_material().await {
+                panic!("Failed to delete {}", primary);
+            }
+
+            assert!(
+                $crate::test_framework::try_decrypt(
+                    &mut backend, msg, Some(b"hi bob\n"),
+                    &keyid, Some(Password::from("bob")))
+                    .await.is_err());
+
+            // Make sure we can't find the decryption key any more.
+            assert!(backend.find_key(&fpr_str).await.is_err());
+
+            Ok(())
+        }
     };
 }

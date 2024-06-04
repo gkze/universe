@@ -734,6 +734,19 @@ impl backend::KeyHandle for Key {
 
         Ok(keypair.password(true).await?)
     }
+
+    async fn delete_secret_key_material(&mut self)
+        -> Result<()>
+    {
+        log::trace!("KeyHandle::delete_secret_key_material");
+
+        let key = self.inner.lock().await;
+
+        let agent = key.agent.lock().await;
+        let mut keypair = agent.keypair(&key.public_key)?;
+
+        Ok(keypair.delete_key(false).await?)
+    }
 }
 
 #[cfg(test)]

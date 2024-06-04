@@ -178,6 +178,9 @@ interface Keystore {
     changePassword @10 (password: ChangePasswordAction)
         -> (result: VoidResult);
     # Changes the key's password.
+
+    deleteSecretKeyMaterial @11 () -> (result: VoidResult);
+    # Deletes the key's secret key material.
   }
 
   struct Protection {

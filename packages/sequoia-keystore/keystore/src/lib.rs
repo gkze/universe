@@ -908,6 +908,33 @@ impl Key {
                 Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
             }
         });
+
+    crpc!(
+        /// Deletes the specified key's secret key material.
+        ///
+        /// On success, the key is no registered with the device, and
+        /// future operations on the current key handle will fail.
+        fn [keystore::key]delete_secret_key_material/11(&mut self)
+            -> Result<()>
+        // Marshal.
+        |_root: keystore::key::delete_secret_key_material_params::Builder| -> Result<()> {
+            // Convert the arguments into the form expected by the RPC.
+
+            Ok(())
+        };
+        // Extract.
+        |relay, captable, response: keystore::key::delete_secret_key_material_results::Reader| {
+            use keystore::void_result::Which;
+            match response.get_result()?.which()? {
+                // The RPC's result:
+                Which::Ok(()) => Ok(()),
+                Which::Err(Ok(e)) => Err(Error::from_capnp(relay, captable, e)),
+
+                // Protocol violations:
+                // Protocol error:
+                Which::Err(Err(e)) => Err(anyhow::Error::from(e)),
+            }
+        });
 }
 
 #[derive(Clone)]

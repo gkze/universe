@@ -704,6 +704,12 @@ impl backend::KeyHandle for Key {
 
     async fn decryption_capable(&self) -> bool {
         let kh = self.inner.lock().await;
+
+        if kh.variants.is_empty() {
+            // Key was deleted.
+            return false;
+        }
+
         let variant = &kh.variants[0];
 
         // XXX: Also look up the certificate in the cert store and
@@ -713,6 +719,12 @@ impl backend::KeyHandle for Key {
 
     async fn signing_capable(&self) -> bool {
         let kh = self.inner.lock().await;
+
+        if kh.variants.is_empty() {
+            // Key was deleted.
+            return false;
+        }
+
         let variant = &kh.variants[0];
 
         // XXX: Also look up the certificate in the cert store and
@@ -723,13 +735,18 @@ impl backend::KeyHandle for Key {
     async fn unlock(&mut self, password: Option<&Password>) -> Result<()> {
         log::trace!("KeyHandle::unlock({})", self.fpr);
 
+        let mut kh = self.inner.lock().await;
+
+        if kh.variants.is_empty() {
+            // Key was deleted.
+            return Err(Error::NotFound("key was deleted".into()).into());
+        }
+
         let password = if let Some(password) = password {
             password
         } else {
             return Err(Error::NoExternalPassword(None).into());
         };
-
-        let mut kh = self.inner.lock().await;
 
         if kh.unlocked.is_some() {
             log::trace!("KeyHandle::unlock({}): Already unlocked", self.fpr);
@@ -787,6 +804,11 @@ impl backend::KeyHandle for Key {
 
         let kh = self.inner.lock().await;
 
+        if kh.variants.is_empty() {
+            // Key was deleted.
+            return Err(Error::NotFound("key was deleted".into()).into());
+        }
+
         // We may have multiple variants.  We try them in turn unless
         // a key is already unlocked in which case we only try that
         // one.
@@ -836,6 +858,11 @@ impl backend::KeyHandle for Key {
 
         let kh = self.inner.lock().await;
 
+        if kh.variants.is_empty() {
+            // Key was deleted.
+            return Err(Error::NotFound("key was deleted".into()).into());
+        }
+
         // We may have multiple variants.  We try them in turn unless
         // a key is already unlocked in which case we only try that
         // one.
@@ -880,6 +907,11 @@ impl backend::KeyHandle for Key {
 
         let kh = self.inner.lock().await;
 
+        if kh.variants.is_empty() {
+            // Key was deleted.
+            return Err(Error::NotFound("key was deleted".into()).into());
+        }
+
         // We may have multiple variants.  We take the one that was
         // added last, which is the last variant in the vector.
         let variant = &kh.variants.iter().last().expect("have a variant");
@@ -909,6 +941,11 @@ impl backend::KeyHandle for Key {
         };
 
         let mut kh = self.inner.lock().await;
+
+        if kh.variants.is_empty() {
+            // Key was deleted.
+            return Err(Error::NotFound("key was deleted".into()).into());
+        }
 
         // We may have multiple variants.  We try them in turn unless
         // a key is already unlocked in which case we only try that
@@ -1013,6 +1050,129 @@ impl backend::KeyHandle for Key {
         let mut orig = kh.variants.swap_remove(i);
         orig.key = new_key;
         kh.variants.push(orig);
+
+        Ok(())
+    }
+
+    async fn delete_secret_key_material(&mut self)
+        -> Result<()>
+    {
+        log::trace!("KeyHandle::delete_secret_key_material");
+
+        let mut kh = self.inner.lock().await;
+
+        if kh.variants.is_empty() {
+            // Key was deleted.
+            return Err(Error::NotFound("key was deleted".into()).into());
+        }
+
+        let fpr = self.fpr.clone();
+
+        while let Some(variant) = kh.variants.pop() {
+            // Update the on-disk copy.
+            assert_eq!(variant.key.fingerprint(), fpr);
+
+            let cert = Cert::from_file(&variant.path)
+                .with_context(|| {
+                    format!("Reading {}", variant.path.display())
+                })?;
+
+            let orig_key = cert.keys().find(|k| {
+                k.fingerprint() == fpr
+            });
+            let orig_key = if let Some(orig_key) = orig_key {
+                orig_key
+            } else {
+                log::info!("Certificate in {} changed: {} disappeared",
+                           variant.path.display(), fpr);
+                return Err(Error::InvalidArgument(format!(
+                    "On-disk data structures changed. {} disappeared.",
+                    fpr)).into());
+            };
+
+            let cert = if orig_key.primary() {
+                cert.insert_packets(kh.public_key.clone().role_into_primary())
+                    .with_context(|| {
+                        format!("Updating {}", variant.path.display())
+                    })?
+            } else {
+                cert.insert_packets(kh.public_key.clone().role_into_subordinate())
+                    .with_context(|| {
+                        format!("Updating {}", variant.path.display())
+                    })?
+            };
+
+            if ! cert.is_tsk() {
+                log::debug!("{} has no secret key material left, removing {}.",
+                            cert.fingerprint(),
+                            variant.path.display());
+                std::fs::remove_file(&variant.path)
+                    .with_context(|| {
+                        format!("Removing {}", variant.path.display())
+                    })?;
+            } else {
+                log::debug!("Removing {} from {}.",
+                            fpr, variant.path.display());
+
+                let mut tmp_filename = variant.path.clone();
+                tmp_filename.set_extension("pgp~");
+                log::debug!("Writing updated certificate to {}",
+                            tmp_filename.display());
+
+                let mut f = File::create(&tmp_filename)
+                    .with_context(|| {
+                        format!("Creating {}", tmp_filename.display())
+                    })?;
+                cert.as_tsk().serialize(&mut f)
+                    .with_context(|| {
+                        format!("Updating {}", tmp_filename.display())
+                    })?;
+
+                log::debug!("Moving {} to {}",
+                            tmp_filename.display(), variant.path.display());
+                std::fs::rename(&tmp_filename, &variant.path)
+                    .with_context(|| {
+                        format!("Updating {}", variant.path.display())
+                    })?;
+            }
+        }
+
+        kh.unlocked = None;
+
+        if let Some(device) = kh.device.upgrade() {
+            // Remove the key from the device.
+            drop(kh);
+
+            let mut dh = device.inner.lock().await;
+
+            let mut index = None;
+            for (i, key) in dh.keys.iter().enumerate() {
+                if key.fpr == fpr {
+                    index = Some(i);
+                    break;
+                }
+            }
+
+            if let Some(i) = index {
+                dh.keys.swap_remove(i);
+            }
+
+            // And remove it from the backend.
+            if let Some(backend) = dh.backend.upgrade() {
+                let device_fpr = device.fpr.clone();
+                let remove_device = dh.keys.is_empty();
+                drop(dh);
+
+                let mut bh = backend.lock().await;
+
+                bh.keys.remove(&fpr);
+
+                if remove_device {
+                    // Remove the device from the backend, too.
+                    bh.certs.remove(&device_fpr);
+                }
+            }
+        }
 
         Ok(())
     }

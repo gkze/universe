@@ -1188,6 +1188,53 @@ impl keystore::key::Server for KeyServer {
                 Ok(())
             })
     }
+
+    fn delete_secret_key_material(&mut self,
+                                  _params: keystore::key::DeleteSecretKeyMaterialParams,
+                                  mut results: keystore::key::DeleteSecretKeyMaterialResults)
+        -> ::capnp::capability::Promise<(), ::capnp::Error>
+    {
+        // Phase 1: Extract the parameters, and copy any required data
+        // from self.
+        let ks0 = self.ks.clone();
+        let ks = self.ks.clone();
+        let backend_id = self.backend.clone();
+        let device_id = self.device.clone();
+        let key_id = self.key.clone();
+
+        run!(
+            ks0,
+            results,
+            // Phase 2: Execute the method's body in a separate task
+            // so that tasks that are bound to this thread are not
+            // blocked.
+            async move {
+                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let mut server = server.lock().await;
+
+                if let Some(backend) = server.backends.iter_mut()
+                    .find(|b| b.id() == backend_id)
+                {
+                    if let Some(device) = backend.list().await
+                        .find(|d| d.id() == device_id)
+                    {
+                        if let Some(mut key) = device.list().await
+                            .find(|k| k.id() == key_id)
+                        {
+                            key.delete_secret_key_material().await?;
+                            return Ok(());
+                        }
+                    }
+                }
+
+                Err(Error::EOF.into())
+            },
+            // Phase 3: Serialize the result in the main thread.
+            |()| {
+                let _ok = results.get().get_result()?.set_ok(());
+                Ok(())
+            })
+    }
 }
 
 // Basically, a wrapper around a KeyHandle that we want to return

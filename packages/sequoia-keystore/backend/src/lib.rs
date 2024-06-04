@@ -773,4 +773,15 @@ pub trait KeyHandle {
     /// [`Error::NoExternalPassword`].
     async fn change_password(&mut self, new_password: Option<&Password>)
          -> Result<()>;
+
+    /// Deletes the key.
+    ///
+    /// This destroys the key's secret key material.
+    ///
+    /// If the key has to be unlocked, and the key is locked, the
+    /// backend should return an error.
+    ///
+    /// If the device managing the key does not support deleting keys,
+    /// then it should return [`Error::OperationNotSupported`].
+    async fn delete_secret_key_material(&mut self) -> Result<()>;
 }
