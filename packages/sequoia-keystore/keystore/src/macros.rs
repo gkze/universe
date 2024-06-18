@@ -91,6 +91,7 @@ macro_rules! crpc {
      $extract2:expr  // A closure called as f($irt) -> Result<$rt>
     ) => {
         $(#[$outer])*
+        #[async_generic::async_generic]
         pub fn $f(&mut $self $(, $v: $t)*) -> Result<$rt> {
             log::trace!("{}::{}", stringify!($mod), stringify!($f));
 

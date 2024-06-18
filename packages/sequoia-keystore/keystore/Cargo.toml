@@ -23,6 +23,7 @@ gpg-agent = ["dep:sequoia-keystore-gpg-agent"]
 
 [dependencies]
 anyhow = "1.0.18"
+async-generic = "1.1.0"
 capnp = "0.19"
 dirs = "5"
 # Our MSRV is only compatible with 0.10, but we're compatible with
