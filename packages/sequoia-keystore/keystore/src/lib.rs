@@ -1,6 +1,5 @@
 use std::any::Any;
 use std::sync::Arc;
-use std::sync::Mutex;
 
 use capnp::any_pointer;
 use capnp::capability;
@@ -70,7 +69,7 @@ pub fn descriptor(c: &Context) -> ipc::Descriptor {
 }
 
 pub struct Keystore {
-    relay: Arc<Mutex<CapnProtoRelay>>,
+    relay: Arc<CapnProtoRelay>,
     cap: Cap,
 }
 
@@ -85,7 +84,7 @@ impl Keystore {
         let descriptor = descriptor(&c);
 
         let relay = CapnProtoRelay::new(descriptor)?;
-        let root = relay.lock().unwrap().root();
+        let root = relay.root();
         Ok(Self {
             relay: relay,
             cap: root,
@@ -251,7 +250,7 @@ impl Keystore {
 }
 
 pub struct Backend {
-    relay: Arc<Mutex<CapnProtoRelay>>,
+    relay: Arc<CapnProtoRelay>,
     cap: Cap,
 }
 
@@ -429,7 +428,7 @@ impl Backend {
 }
 
 pub struct Device {
-    relay: Arc<Mutex<CapnProtoRelay>>,
+    relay: Arc<CapnProtoRelay>,
     cap: Cap,
 }
 
@@ -560,7 +559,7 @@ impl Device {
 
 #[derive(Clone)]
 pub struct Key {
-    relay: Arc<Mutex<CapnProtoRelay>>,
+    relay: Arc<CapnProtoRelay>,
     cap: Cap,
     key: packet::Key<key::PublicParts, key::UnspecifiedRole>,
 }
@@ -1249,6 +1248,7 @@ mod tests {
     #[test]
     fn simple_bash() -> Result<()> {
         use std::thread;
+        use std::sync::Mutex;
 
         let home = Home::ephemeral().unwrap();
         eprintln!("Using {}", home);

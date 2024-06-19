@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::Mutex;
 
 use sequoia_openpgp as openpgp;
 use openpgp::Result;
@@ -135,7 +134,7 @@ pub(crate) enum ServerError {
 impl Error {
     /// Converts an error stored in a capnp buffer to our local error
     /// type.
-    pub(crate) fn from_capnp(relay: Arc<Mutex<CapnProtoRelay>>,
+    pub(crate) fn from_capnp(relay: Arc<CapnProtoRelay>,
                              captable: &mut capnp_relay::CapTable,
                              err: keystore::error::Reader<'_>)
         -> anyhow::Error

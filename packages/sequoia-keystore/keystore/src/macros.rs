@@ -112,12 +112,12 @@ macro_rules! crpc {
             let message = message::TypedReader::from(message);
 
             let extract1: Box<dyn FnOnce(
-                std::sync::Arc<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+                std::sync::Arc<crate::capnp_relay::CapnProtoRelay>,
                 &mut crate::CapTable, results::Reader)
                 -> Result<$irt> + Send + Sync>
                 = Box::new($extract1);
 
-            let f = |relay: std::sync::Arc<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+            let f = |relay: std::sync::Arc<crate::capnp_relay::CapnProtoRelay>,
                      cap_table: &mut crate::CapTable,
                      response: capability::Response<any_pointer::Owned>|
                     -> Result<Box<dyn Any + Send + Sync>>
@@ -130,17 +130,12 @@ macro_rules! crpc {
                 })?)
             };
 
-            let relay = $self.relay.lock().unwrap();
-            let handle = relay
+            let handle = $self.relay
                 .send_rpc($self.cap.clone(),
                           <m::Client as HasTypeId>::TYPE_ID,
                           $method_id,
                           message.into_inner(),
                           f)?;
-
-            // Drop the lock before we wait for the reply to increase
-            // concurrency.
-            drop(relay);
 
             let response = CapnProtoRelay::await_reply(handle)?;
 

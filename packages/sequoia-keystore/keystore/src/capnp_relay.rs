@@ -1,7 +1,6 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::thread;
 
 use tokio::sync::mpsc;
@@ -26,14 +25,14 @@ use crate::Result;
 #[derive(Clone, Debug)]
 struct CapRef {
     index: u64,
-    dead_caps: Option<Arc<Mutex<mpsc::UnboundedSender<u64>>>>,
+    dead_caps: Option<Arc<mpsc::UnboundedSender<u64>>>,
 }
 
 impl Drop for CapRef {
     fn drop(&mut self) {
         log::trace!("Dropping cap {}", self.index);
         if let Some(dead_caps) = self.dead_caps.take() {
-            let _ = dead_caps.lock().unwrap().send(self.index);
+            let _ = dead_caps.send(self.index);
         }
     }
 }
@@ -55,7 +54,7 @@ pub struct Cap {
 pub struct CapTable {
     next_index: u64,
     caps: HashMap<u64, capability::Client>,
-    dead_caps: Arc<Mutex<mpsc::UnboundedSender<u64>>>,
+    dead_caps: Arc<mpsc::UnboundedSender<u64>>,
 }
 
 impl CapTable {
@@ -69,7 +68,7 @@ impl CapTable {
             CapTable {
                 next_index: 1,
                 caps: HashMap::new(),
-                dead_caps: Arc::new(Mutex::new(sender)),
+                dead_caps: Arc::new(sender),
             },
             receiver
         )
@@ -128,7 +127,7 @@ type CapnProtoRelayRequest = (
     // Response from the server.
     mpsc::Sender<CapnProtoRelayResponse>,
     // Function to extract the result.
-    Box<dyn FnOnce(Arc<Mutex<CapnProtoRelay>>,
+    Box<dyn FnOnce(Arc<CapnProtoRelay>,
                    &mut CapTable,
                    capability::Response<any_pointer::Owned>)
                    -> Result<Box<dyn Any + Send + Sync>>
@@ -148,7 +147,7 @@ pub struct CapnProtoRelay {
 
 impl CapnProtoRelay {
     /// Instantiates a new relay.
-    pub fn new(descriptor: Descriptor) -> Result<Arc<Mutex<Self>>> {
+    pub fn new(descriptor: Descriptor) -> Result<Arc<Self>> {
         log::trace!("CapnProtoRelay::new");
 
         // To get any errors regarding the initialization of the
@@ -166,9 +165,9 @@ impl CapnProtoRelay {
                                          mpsc::Receiver<CapnProtoRelayRequest>)
             = mpsc::channel(8);
 
-        let relay = Arc::new(Mutex::new(CapnProtoRelay {
+        let relay = Arc::new(CapnProtoRelay {
             sender: rpc_sender,
-        }));
+        });
 
         let relay_ref = Arc::downgrade(&relay);
         thread::spawn(move || {
@@ -188,7 +187,7 @@ impl CapnProtoRelay {
         CapTable::root()
     }
 
-    fn worker(relay: std::sync::Weak<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+    fn worker(relay: std::sync::Weak<crate::capnp_relay::CapnProtoRelay>,
               init_sender: std::sync::mpsc::Sender<Result<()>>,
               descriptor: ipc::Descriptor,
               mut rpc_receiver: mpsc::Receiver<CapnProtoRelayRequest>) {
@@ -310,14 +309,14 @@ impl CapnProtoRelay {
     }
 
     async fn relay<F>(
-        relay: std::sync::Arc<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+        relay: std::sync::Arc<crate::capnp_relay::CapnProtoRelay>,
         caps: &mut CapTable,
         cap: Cap,
         interface_id: u64, method_id: u16,
         params: message::Reader<message::Builder<message::HeapAllocator>>,
         f: F)
         -> Result<Box<dyn Any + Send + Sync>>
-        where F: FnOnce(std::sync::Arc<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+        where F: FnOnce(std::sync::Arc<crate::capnp_relay::CapnProtoRelay>,
                         &mut CapTable,
                         capability::Response<any_pointer::Owned>)
                      -> Result<Box<dyn Any + Send + Sync>>
@@ -354,7 +353,7 @@ impl CapnProtoRelay {
                    f: F)
         -> Result<mpsc::Receiver<CapnProtoRelayResponse>>
         where F: 'static
-            + FnOnce(std::sync::Arc<std::sync::Mutex<crate::capnp_relay::CapnProtoRelay>>,
+            + FnOnce(std::sync::Arc<crate::capnp_relay::CapnProtoRelay>,
                      &mut CapTable,
                      capability::Response<any_pointer::Owned>)
                      -> Result<Box<dyn Any + Send + Sync + 'static>> + Send + Sync
