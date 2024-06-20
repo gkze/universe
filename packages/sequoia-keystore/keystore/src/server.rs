@@ -286,9 +286,19 @@ impl keystore::Server for KeystoreServer {
                                     }
 
                                     let mut abort = false;
-                                    match key.locked().await {
+                                    let protection = key.locked().await;
+                                    log::trace!("{}'s protection: {:?}",
+                                                keyid, protection);
+                                    match protection {
+                                        // An unlocked key should work.
                                         Protection::Unlocked => (),
-                                        protection @ _ => {
+                                        // External protection may
+                                        // succeed, but it may block.
+                                        Protection::UnknownProtection(_) => (),
+                                        Protection::ExternalPassword(_) => (),
+                                        Protection::ExternalTouch(_) => (),
+                                        Protection::ExternalOther(_) => (),
+                                        protection @ Protection::Password(_) => {
                                             log::trace!("{} is locked: {:?}",
                                                         keyid, protection);
                                             abort = true;
@@ -300,6 +310,8 @@ impl keystore::Server for KeystoreServer {
                                         abort = true;
                                     }
                                     if abort {
+                                        log::trace!("{} is inaccessible",
+                                                    keyid);
                                         inaccessible.push(InaccessibleDecryptionKey {
                                             key: KeyDescriptor {
                                                 server: KeyServer::new(
