@@ -158,7 +158,7 @@ interface Keystore {
     # If false, this usually means the device needs to be connected.
 
     locked @5 () -> (result: Result(Protection));
-    # Whether the key is locked.
+    # Whether the key is locked, and the type of protection.
 
     decryptionCapable @6 () -> (result: BoolResult);
     # Whether the key can be used for decryption.

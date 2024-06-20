@@ -1,3 +1,24 @@
+//! Sequoia's key store.
+//!
+//! Sequoia's key store is a service, which manages and multiplexes
+//! access to secret key material.  Conceptually, keys live on
+//! devices, and devices are managed by backends.  A device may be as
+//! simple as an on-disk file (a soft key), it may be a smartcard, or
+//! it could be another key store server that is accessed over the
+//! network.  The key store manages all of these devices, and provides
+//! a common, higher-level interface.
+//!
+//! The key store is a server.  It normally lives in a separate
+//! process, but it may be co-located with the application.  Using a
+//! separate process improves security, because secret key material
+//! isn't exposed to the application, which can help prevent
+//! [Heartbleed-style bugs].  It also means that the state can be
+//! shared, which improves usability.  For instance, the server can
+//! cache passwords.  Sometimes, a separate process is not desirable,
+//! or awkward, e.g., when using the key store from an initrd.  In
+//! these cases, the co-located key store is better.
+//!
+//!   [Heartbleed-style bugs]: https://heartbleed.com/
 use std::any::Any;
 use std::sync::Arc;
 
@@ -68,6 +89,7 @@ pub fn descriptor(c: &Context) -> ipc::Descriptor {
     )
 }
 
+/// A handle to the key store.
 pub struct Keystore {
     relay: Arc<CapnProtoRelay>,
     cap: Cap,
@@ -249,6 +271,13 @@ impl Keystore {
         });
 }
 
+/// A handle to a backend.
+///
+/// The key store may have multiple backends.  These include a backend
+/// for soft keys (keys stored on disk), and a `gpg-agent` backend.
+///
+/// Use [`Keystore::backends`] to get a list of the backends that are
+/// enabled.
 pub struct Backend {
     relay: Arc<CapnProtoRelay>,
     cap: Cap,
@@ -427,6 +456,15 @@ impl Backend {
 //          });
 }
 
+/// A handle to a Device.
+///
+/// A device contains zero or more keys.
+///
+/// Some backends manage multiple physical devices.  For instance, the
+/// smartcard backend exposes each smartcard as a separate device.
+/// Other backends use the device abstraction to logically group
+/// related keys together.  For instance, the soft keys backend
+/// exposes each certificate as a separate device.
 pub struct Device {
     relay: Arc<CapnProtoRelay>,
     cap: Cap,
@@ -557,6 +595,14 @@ impl Device {
     // }
 }
 
+/// A handle to a key.
+///
+/// A key encapsulates secret key material, and exposes some secret
+/// key operations like decrypting a message, signing a message,
+/// changing the key's password, and deleting the secret key material.
+/// Not all keys implement all operations.  In particular, a key will
+/// typically either implement [`Key::decrypt_ciphertext`] or
+/// [`Key::sign_message`].
 #[derive(Clone)]
 pub struct Key {
     relay: Arc<CapnProtoRelay>,
@@ -583,7 +629,10 @@ impl Key {
     }
 
     crpc!(
-        /// Returns the key's ID.
+        /// Returns a unique key identifier.
+        ///
+        /// It should be a well-formed UTF-8 string, which should give a
+        /// curious user a pretty good idea of what key this is.
         fn [keystore::key]id/0(&mut self) -> Result<String>
         // Marshal.
         |_root: keystore::key::id_params::Builder| -> Result<()> {
@@ -700,7 +749,7 @@ impl Key {
     crpc!(
         /// Signs a message.
         ///
-        /// `text` is the message to sign.
+        /// `digest` is the message to sign.
         fn [keystore::key]sign_message/2(&mut self, hash_algo: HashAlgorithm,
                                          digest: &[u8])
             -> Result<mpi::Signature>
@@ -735,6 +784,10 @@ impl Key {
         });
 
     crpc!(
+        /// Whether the key is available.
+        ///
+        /// If false, this usually means the device needs to be
+        /// connected, e.g., a smartcard needs to be plugged in.
         fn [keystore::key]available/4(&mut self) -> Result<bool>
         // Marshal.
         |_root: keystore::key::available_params::Builder| -> Result<()> {
@@ -757,6 +810,7 @@ impl Key {
         });
 
     crpc!(
+        /// Whether the key is locked, and the type of protection.
         fn [keystore::key]locked/5(&mut self) -> Result<Protection>
         // Marshal.
         |_root: keystore::key::locked_params::Builder| -> Result<()> {
@@ -779,6 +833,10 @@ impl Key {
         });
 
     crpc!(
+        /// How the password is obtained to unlock the key.
+        ///
+        /// This is independent of whether the key is currently
+        /// protected.
         fn [keystore::key]password_source/9(&mut self) -> Result<PasswordSource>
         // Marshal.
         |_root: keystore::key::password_source_params::Builder| -> Result<()> {
@@ -801,6 +859,7 @@ impl Key {
         });
 
     crpc!(
+        /// Whether the key can be used for decryption.
         fn [keystore::key]decryption_capable/6(&mut self) -> Result<bool>
         // Marshal.
         |_root: keystore::key::decryption_capable_params::Builder| -> Result<()> {
@@ -877,7 +936,7 @@ impl Key {
         });
 
     crpc!(
-        /// Change the password.
+        /// Changes the key's password.
         fn [keystore::key]change_password/10(&mut self, password: Option<&Password>)
             -> Result<()>
         // Marshal.
@@ -936,6 +995,11 @@ impl Key {
         });
 }
 
+/// Information about key that could not be used for decryption.
+///
+/// This is returned by [`Keystore::decrypt`] when a key appears to be
+/// able to decrypt a message, but the key isn't accessible, e.g.,
+/// because it is locked.
 #[derive(Clone)]
 pub struct InaccessibleDecryptionKey {
     key: Key,
