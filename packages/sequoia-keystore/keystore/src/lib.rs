@@ -166,32 +166,49 @@ impl Keystore {
     ///
     /// The second return value is the list of keys that were not
     /// found on the keystore.
+    #[async_generic::async_generic]
     pub fn find_keys(&mut self, ids: &[KeyHandle])
         -> Result<(Vec<Key>, Vec<KeyHandle>)>
     {
-        let mut keys: Vec<Key> = self.backends()?
-           .into_iter()
-           .map(|mut b| {
-               b.list().unwrap_or_else(|_| Vec::new())
-                   .into_iter()
-                   .map(|mut d| {
-                       d.list().unwrap_or_else(|_| Vec::new())
-                           .into_iter()
-                           .filter_map(|mut k| {
-                               let fpr: Fingerprint = k.id().ok()?.parse().ok()?;
-                               if ids.iter().any(|id| id.aliases(KeyHandle::from(&fpr))) {
-                                   Some(k)
-                               } else {
-                                   None
-                               }
-                           })
-                   })
-                   .flatten()
-           })
-           .flatten()
-           .collect();
+        let mut found: Vec<Key> = Vec::new();
 
-        let have: Vec<KeyHandle> = keys.iter_mut().map(|k| {
+        let backends = if _sync {
+            self.backends()
+        } else {
+            self.backends_async().await
+        };
+
+        for mut b in backends.unwrap_or_else(|_| Vec::new()).into_iter() {
+            let devices = if _sync {
+                b.list()
+            } else {
+                b.list_async().await
+            };
+
+            for mut d in devices.unwrap_or_else(|_| Vec::new()).into_iter() {
+                let keys = if _sync {
+                    d.list()
+                } else {
+                    d.list_async().await
+                };
+
+                for mut k in keys.unwrap_or_else(|_| Vec::new()).into_iter() {
+                    let id = if _sync {
+                        k.id()
+                    } else {
+                        k.id_async().await
+                    };
+
+                    if let Ok(fpr) = id.and_then(|f| f.parse::<Fingerprint>()) {
+                        if ids.iter().any(|id| id.aliases(KeyHandle::from(&fpr))) {
+                            found.push(k);
+                        }
+                    }
+                }
+            }
+        }
+
+        let have: Vec<KeyHandle> = found.iter().map(|k| {
             KeyHandle::from(k.fingerprint())
         }).collect();
 
@@ -201,15 +218,22 @@ impl Keystore {
             .cloned()
             .collect();
 
-        Ok((keys, missing))
+        Ok((found, missing))
     }
 
     /// Finds the specified key.
     ///
     /// As a key may reside on multiple devices, this may return
     /// multiple keys for a given id.
+    #[async_generic::async_generic]
     pub fn find_key(&mut self, id: KeyHandle) -> Result<Vec<Key>> {
-        self.find_keys(&[id]).map(|r| r.0)
+        let result = if _sync {
+            self.find_keys(&[id])
+        } else {
+            self.find_keys_async(&[id]).await
+        };
+
+        result.map(|r| r.0)
     }
 
     crpc!(
