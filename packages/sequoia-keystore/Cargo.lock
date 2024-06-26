@@ -1055,7 +1055,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c2a198fb6b0eada2a8df47933734e6d35d350665a33a3593d7164fa52c75c19"
 dependencies = [
  "cfg-if",
- "windows-targets 0.52.5",
+ "windows-targets 0.48.5",
 ]
 
 [[package]]
@@ -1110,12 +1110,6 @@ name = "memchr"
 version = "2.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "78ca9ab1a0babb1e7d5695e3530886289c18cf2f87ec19a575a0abdce112e3a3"
-
-[[package]]
-name = "memsec"
-version = "0.6.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fa0916b001582d253822171bd23f4a0229d32b9507fae236f5da8cad515ba7c"
 
 [[package]]
 name = "memsec"
@@ -1637,7 +1631,7 @@ dependencies = [
  "lalrpop-util",
  "lazy_static",
  "libc",
- "memsec 0.7.0",
+ "memsec",
  "rand",
  "sequoia-openpgp",
  "socket2",
@@ -1734,9 +1728,9 @@ dependencies = [
 
 [[package]]
 name = "sequoia-openpgp"
-version = "1.20.0"
+version = "1.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06f82708c8568218b8544b4abbba1f6483067dca0a946a54991c1d3f424dcade"
+checksum = "c81335e4cf7506578920b35c011cd76a4b06a876cdef1f02802d53607ff84f49"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -1756,7 +1750,7 @@ dependencies = [
  "lalrpop-util",
  "lazy_static",
  "libc",
- "memsec 0.6.3",
+ "memsec",
  "nettle",
  "num-bigint-dig",
  "once_cell",
