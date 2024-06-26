@@ -344,6 +344,7 @@ impl CapnProtoRelay {
     /// Sends an RPC and returns a handle that can be waited on.
     ///
     /// Use `await_reply` to wait on the returned handle.
+    #[async_generic::async_generic]
     pub fn send_rpc<F>(&self,
                    cap: Cap,
                    interface_id: u64,
@@ -364,11 +365,19 @@ impl CapnProtoRelay {
 
         log::trace!("CapnProtoRelay::send_rpc: forwarding to relay thread");
 
-        if let Err(_) = self.sender.blocking_send((cap,
-                                                   interface_id, method_id,
-                                                   message, sender,
-                                                   Box::new(f)))
-        {
+        let result = if _sync {
+            self.sender.blocking_send((cap,
+                                       interface_id, method_id,
+                                       message, sender,
+                                       Box::new(f)))
+        } else {
+            self.sender.send((cap,
+                              interface_id, method_id,
+                              message, sender,
+                              Box::new(f))).await
+        };
+
+        if let Err(_) = result {
             // sending can only fail if the receiver disconnected.  We
             // can't get here if the relay thread is not running.
             panic!("capnproto worker threader died");
@@ -380,12 +389,17 @@ impl CapnProtoRelay {
     /// Returns the response to an RPC.
     ///
     /// The handle is as returned by `send_rpc`.
+    #[async_generic::async_generic]
     pub fn await_reply(mut handle: mpsc::Receiver<CapnProtoRelayResponse>)
         -> Result<Box<dyn Any + Send + Sync>>
     {
         log::trace!("CapnProtoRelay::await_reply: waiting for relay thread");
 
-        let response = handle.blocking_recv().expect("worker is alive")?;
+        let response = if _sync {
+            handle.blocking_recv().expect("worker is alive")?
+        } else {
+            handle.recv().await.expect("worker is alive")?
+        };
 
         log::trace!("CapnProtoRelay::await_reply: relay thread responded");
 

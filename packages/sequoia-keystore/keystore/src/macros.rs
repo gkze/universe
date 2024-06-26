@@ -131,14 +131,25 @@ macro_rules! crpc {
                 })?)
             };
 
-            let handle = $self.relay
-                .send_rpc($self.cap.clone(),
-                          <m::Client as HasTypeId>::TYPE_ID,
-                          $method_id,
-                          message.into_inner(),
-                          f)?;
+            let handle = if _sync {
+                $self.relay.send_rpc($self.cap.clone(),
+                                     <m::Client as HasTypeId>::TYPE_ID,
+                                     $method_id,
+                                     message.into_inner(),
+                                     f)?
+            } else {
+                $self.relay.send_rpc_async($self.cap.clone(),
+                                           <m::Client as HasTypeId>::TYPE_ID,
+                                           $method_id,
+                                           message.into_inner(),
+                                           f).await?
+            };
 
-            let response = CapnProtoRelay::await_reply(handle)?;
+            let response = if _sync {
+                CapnProtoRelay::await_reply(handle)?
+            } else {
+                CapnProtoRelay::await_reply_async(handle).await?
+            };
 
             let r: $irt = *response.downcast().unwrap();
 
