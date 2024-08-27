@@ -32,7 +32,8 @@ the usual way:
 $ sq cert import cert.pgp
 ```
 
-The backend doesn't need to be restart, it will pick it up on its own.
+The backend doesn't need to be restarted, it will pick it up on its
+own.
 
   [certificate store]: https://gitlab.com/sequoia-pgp/pgp-cert-d
 

@@ -768,6 +768,11 @@ mod tests {
 
     use backend::Backend as _;
 
+    fn preinit() -> bool {
+        // XXX: Return false if gpg-agent is not installed.
+        true
+    }
+
     async fn init_backend() -> Backend {
         gpg_agent::trace(true);
         let backend = Backend::init_ephemeral().await
@@ -848,5 +853,14 @@ mod tests {
     }
 
     sequoia_keystore_backend::generate_tests!(
-        Backend, init_backend, import_cert);
+        preinit, false, // Tests don't need to be serialized.
+        Backend, init_backend,
+        import_cert,
+        true, // Can import encrypted secret key material.
+        None, // unlimited key sets
+        None, // No default password
+        true, // Can export.
+        true, // Can change password.
+        true // Can delete secret key material.
+    );
 }

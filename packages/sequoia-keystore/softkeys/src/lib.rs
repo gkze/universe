@@ -1184,6 +1184,10 @@ mod tests {
 
     use backend::test_framework;
 
+    fn preinit() -> bool {
+        true
+    }
+
     async fn init_backend() -> Backend {
         let backend = Backend::init_ephemeral().await
             .expect("creating an ephemeral backend");
@@ -1196,7 +1200,16 @@ mod tests {
     }
 
     sequoia_keystore_backend::generate_tests!(
-        Backend, init_backend, import_cert);
+        preinit, false, // Tests don't need to be serialized.
+        Backend, init_backend,
+        import_cert,
+        true, // Can import encrypted secret key material.
+        None, // unlimited key sets
+        None, // No default password
+        true, // Can export.
+        true, // Can change password.
+        true // Can delete secret key material.
+    );
 
     #[tokio::test]
     pub async fn decrypt_multiple_variants() -> Result<()> {
