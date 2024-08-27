@@ -1955,6 +1955,7 @@ dependencies = [
  "sequoia-ipc",
  "sequoia-keystore-backend",
  "sequoia-keystore-gpg-agent",
+ "sequoia-keystore-openpgp-card",
  "sequoia-keystore-softkeys",
  "sequoia-openpgp",
  "test-log",

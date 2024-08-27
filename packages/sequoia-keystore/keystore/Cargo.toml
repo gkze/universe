@@ -19,6 +19,9 @@ maintenance = { status = "actively-developed" }
 [features]
 default = ["softkeys", "gpg-agent"]
 softkeys = ["dep:sequoia-keystore-softkeys"]
+# Note: openpgp-card is currently opt-in.  It will become the default
+# when it has seen more testing.
+openpgp-card = ["dep:sequoia-keystore-openpgp-card"]
 gpg-agent = ["dep:sequoia-keystore-gpg-agent"]
 
 [dependencies]
@@ -37,6 +40,7 @@ sequoia-ipc = "0.35"
 sequoia-keystore-backend = { path = "../backend", version = "0.5" }
 sequoia-keystore-softkeys = { path = "../softkeys", version = "0.5", optional = true }
 sequoia-keystore-gpg-agent = { path = "../gpg-agent", version = "0.3", optional = true }
+sequoia-keystore-openpgp-card = { path = "../openpgp-card", version = "0.1", optional = true }
 sequoia-openpgp = { version = "1.17", default-features = false }
 thiserror = "1.0.2"
 tokio = { version = "1.21", features = ["rt", "net", "io-std", "macros"] }
