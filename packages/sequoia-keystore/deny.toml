@@ -1,5 +1,11 @@
 [advisories]
 ignore = [
+  # These are due to sequoia-tpm's dependency on structopt.
+  # sequoia-keystore crate actually use those.  So we're fine.  Remove
+  # these once sequoia-tpm no longer users structopt.
+  "RUSTSEC-2021-0139",
+  "RUSTSEC-2021-0145",
+
   #  Unfixable (as of rsa 0.9.6) marvin attack.
   "RUSTSEC-2023-0071",
 
@@ -33,6 +39,7 @@ deny = [
 [licenses]
 allow = [
   "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
   "BSD-3-Clause",
   "BSD-2-Clause",
   "BSL-1.0",

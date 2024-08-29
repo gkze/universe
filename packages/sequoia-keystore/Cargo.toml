@@ -4,6 +4,7 @@ members = [
     "softkeys",
     "gpg-agent",
     "openpgp-card",
+    "tpm",
     "keystore",
 ]
 resolver = "2"
