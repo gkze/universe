@@ -16,6 +16,8 @@ use sequoia_directories::Component;
 use sequoia_keystore_softkeys as softkeys;
 #[cfg(feature = "openpgp-card")]
 use sequoia_keystore_openpgp_card as openpgp_card;
+#[cfg(feature = "tpm")]
+use sequoia_keystore_tpm as tpm;
 #[cfg(feature = "gpg-agent")]
 use sequoia_keystore_gpg_agent as gpg_agent;
 use sequoia_keystore_backend::Backend;
@@ -114,6 +116,12 @@ impl Server {
         #[cfg(feature = "openpgp-card")]
         add(openpgp_card::Backend::init(home.clone().join("openpgp-card"),
                                         is_default_keystore).await
+            .map(|b| {
+                Box::new(b) as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
+            }));
+        #[cfg(feature = "tpm")]
+        add(tpm::Backend::init(home.clone().join("tpm"),
+                               is_default_keystore).await
             .map(|b| {
                 Box::new(b) as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));

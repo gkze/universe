@@ -22,6 +22,9 @@ softkeys = ["dep:sequoia-keystore-softkeys"]
 # Note: openpgp-card is currently opt-in.  It will become the default
 # when it has seen more testing.
 openpgp-card = ["dep:sequoia-keystore-openpgp-card"]
+# Note: tpm is currently opt-in.  It will become the default when it
+# has seen more testing.
+tpm = ["dep:sequoia-keystore-tpm"]
 gpg-agent = ["dep:sequoia-keystore-gpg-agent"]
 
 [dependencies]
@@ -41,6 +44,7 @@ sequoia-keystore-backend = { path = "../backend", version = "0.6" }
 sequoia-keystore-softkeys = { path = "../softkeys", version = "0.6", optional = true }
 sequoia-keystore-gpg-agent = { path = "../gpg-agent", version = "0.4", optional = true }
 sequoia-keystore-openpgp-card = { path = "../openpgp-card", version = "0.1", optional = true }
+sequoia-keystore-tpm = { path = "../tpm", version = "0.1", optional = true }
 sequoia-openpgp = { version = "1.17", default-features = false }
 thiserror = "1.0.2"
 tokio = { version = "1.21", features = ["rt", "net", "io-std", "macros"] }

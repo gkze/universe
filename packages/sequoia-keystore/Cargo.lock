@@ -2241,6 +2241,7 @@ dependencies = [
  "sequoia-keystore-gpg-agent",
  "sequoia-keystore-openpgp-card",
  "sequoia-keystore-softkeys",
+ "sequoia-keystore-tpm",
  "sequoia-openpgp",
  "test-log",
  "thiserror",
