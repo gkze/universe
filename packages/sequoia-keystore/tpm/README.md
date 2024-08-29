@@ -16,7 +16,7 @@ keys, use `tpm2_getcap` (from the `tpm2-tools` package in Debian) do
 the follow as root or add yourself to the appropriate group (`tss` on
 Debian, or examine `/dev/tpmrm0`):
 
-```
+```text
 $ tpm2_getcap handles-persistent
 - 0x81000001
 - 0x81000002
@@ -24,17 +24,17 @@ $ tpm2_getcap handles-persistent
 ```
 
 To create a key on the TPM, you can use `create-key` from
-[`sequoia-tpm`], as well [`rsa2k-dec.yml`] and [`rsa2k-sign.yml`] from
-this project:
+[`sequoia-tpm`], as well the templates [`rsa2k-dec.yml`] and
+[`rsa2k-sign.yml`] from this project.
 
-  [`sequoia-tpm`](https://gitlab.com/sequoia-pgp/sequoia-tpm)
+  [`sequoia-tpm`]: https://gitlab.com/sequoia-pgp/sequoia-tpm
   [`rsa2k-dec.yml`]: https://gitlab.com/sequoia-pgp/sequoia-keystore/-/blob/main/tpm/examples/rsa2k-dec.yml
   [`rsa2k-sign.yml`]: https://gitlab.com/sequoia-pgp/sequoia-keystore/-/blob/main/tpm/examples/rsa2k-sign.yml
 
-```
-$ ./target/debug/create-key --file .../sequoia-keystore/tpm/examples/rsa2k-dec.yml
+```text
+$ /tmp/sequoia-tpm/target/debug/create-key --file .../sequoia-keystore/tpm/examples/rsa2k-dec.yml
 Generated key handle = 0x40418488
-$ ./target/debug/create-key --file .../sequoia-keystore/tpm/examples/rsa2k-sign.yml
+$ /tmp/sequoia-tpm/target/debug/create-key --file .../sequoia-keystore/tpm/examples/rsa2k-sign.yml
 Generated key handle = 0x40418488
 ```
 
@@ -43,7 +43,7 @@ handles are set in the `yaml` files.
 
 In my case, we can see that two persistent handles have been added:
 
-```
+```text
 $ tpm2_getcap handles-persistent
 - 0x81000001
 - 0x81000002
@@ -62,8 +62,8 @@ action: evicted
 
 To get the public key, we use `get-key` from `sequoia-tpm`.  For example:
 
-```
-$ ./target/debug/get-key --file .../sequoia-keystore/tpm/examples/rsa2k-sign.yml
+```text
+$ /tmp/sequoia-tpm/target/debug/get-key --file .../sequoia-keystore/tpm/examples/rsa2k-sign.yml
 ---
 spec:
   provider:
@@ -87,20 +87,26 @@ spec:
   auth: "123"
 ```
 
-To add the key to the key store, copy the descriptions to the
-directory for the keystore's tpm:
+To add the key to the keystore, copy the descriptions to the
+home directory for the keystore's tpm:
 
-```
+```text
 $ mkdir -p ~/.local/share/sequoia/keystore/tpm
 $ cp .../sequoia-keystore/tpm/examples/rsa2k-{dec,sign}.yml ~/.local/share/sequoia/keystore/tpm
 ```
 
-`sq` is not yet able to use the keys.  For that we to add the keys to
-an OpenPGP certificate.  First we create a null OpenPGP certificate
-using the `get-openpgp-key` utility from `sequoia-tpm`:
+`sq` is not yet able to use the keys.  For that we have to add OpenPGP
+metadata to the keys, and then add the keys to an OpenPGP certificate.
+For the first part, we create a "null" OpenPGP certificate using the
+`get-openpgp-key` utility from `sequoia-tpm`.  A null OpenPGP
+certificate is just a certificate with a single packet: a primary key,
+whose creation time is set to the unix epoch.  It doesn't have any
+signatures, so it is not a valid certificate, but `sq` can work with
+it.
 
-```
-$ /tmp/sequoia-tpm/debug/get-openpgp-key --file ~/.local/share/sequoia/keystore/tpm/rsa2k-sign.yml >/tmp/sign.pgp
+
+```text
+$ /tmp/sequoia-tpm/target/debug/get-openpgp-key --file ~/.local/share/sequoia/keystore/tpm/rsa2k-sign.yml >/tmp/sign.pgp
 $ sq inspect /tmp/sign.pgp
 /tmp/sign.pgp: Revocation Certificate.
 
@@ -121,14 +127,13 @@ Public-key size: 2048 bits
   Creation time: 1970-01-01 00:00:00 UTC
 ```
 
-This is just the public key in openpgp format, but without any
-signatures, etc.  nevertheless, we can import it:
+We import the null certificates into `sq`, and the keys now appear:
 
-```
+```text
 $ sq cert import /tmp/sign.pgp /tmp/dec.pgp
 Imported E5637B7762959BB59ACB8E9426F9CAC1FA7C375F, <unknown>
 Imported B321BA8F650CB16443E06826DBFA98A78CF6562F, <unknown>
-Imported 1 new certificates, updated 0 certificates, 1 certificates unchanged, 0 errors.
+Imported 2 new certificates, updated 0 certificates, 0 certificates unchanged, 0 errors.
 $ sq key list
  - softkeys
  - tpm
@@ -138,11 +143,12 @@ $ sq key list
 ...
 ```
 
-Now we can add them to a new certificate.  We start with a
-certification-only certificate since we want to use the decryption and
-signing keys on the TPM:
+For the keys to be useful, we need to add them to a certificate.  In
+the following example, we create a new certification-only certificate.
+We don't add any subkeys, since we want to use the decryption and
+signing keys on the TPM.  You could use an existing certificate.
 
-```
+```text
 $ sq key generate --email test@example.org --cannot-encrypt --cannot-sign --cannot-authenticate
 Please enter the password to protect key (press enter to not use a password): 
                                                   Please repeat the password: 
@@ -169,7 +175,7 @@ Hint: Imported updated cert into the cert store.  To make the update effective, 
       published so that others can find it, for example using:
 
   sq network keyserver publish --cert FE61C03A3EB58C7B
-us@alice:/tmp/tpm2-openpgp-tools/debug$ sq inspect --cert 5D4FE5AC4549548192AD2AFBFE61C03A3EB58C7BOpenPGP Certificate.
+$ sq inspect --cert 5D4FE5AC4549548192AD2AFBFE61C03A3EB58C7BOpenPGP Certificate.
 
     Fingerprint: 5D4FE5AC4549548192AD2AFBFE61C03A3EB58C7B
 Public-key algo: EdDSA
@@ -196,9 +202,10 @@ Expiration time: 2030-01-01 00:00:00 UTC (creation time + 60years)
 
 ```
 
-And now we can make signatures and decrypt messages:
+Finally, we can create signatures and decrypt messages using our
+OpenPGP certificate:
 
-```
+```text
 $ echo a message | sq sign --signer-key 5D4FE5AC4549548192AD2AFBFE61C03A3EB58C7B | sq verify
 Authenticating 5D4FE5AC4549548192AD2AFBFE61C03A3EB58C7B ("<test@example.org>") using the web of
 trust:
