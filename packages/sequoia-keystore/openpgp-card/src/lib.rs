@@ -37,9 +37,10 @@ use backend::Protection;
 use backend::utils::Directory;
 
 mod certd;
+
 // XXX: openpgp-card-sequoia is deprecated.  We've copied what we
 // need, but we should fork it.
-#[allow(unused)]
+#[cfg(test)]
 mod privkey;
 
 #[derive(Clone)]

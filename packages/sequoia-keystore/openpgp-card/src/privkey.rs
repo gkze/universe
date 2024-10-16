@@ -6,10 +6,12 @@
 
 use std::convert::TryFrom;
 use std::convert::TryInto;
+use std::path::PathBuf;
 
 use openpgp_card::ocard::crypto::{CardUploadableKey, EccKey, EccType, PrivateKeyMaterial, RSAKey};
 use openpgp_card::ocard::data::{Fingerprint, KeyGenerationTime};
 use openpgp_card::Error;
+use sequoia_openpgp as openpgp;
 use sequoia_openpgp::cert::amalgamation::key::ValidErasedKeyAmalgamation;
 use sequoia_openpgp::crypto::{mpi, mpi::ProtectedMPI, mpi::MPI};
 use sequoia_openpgp::packet::{
@@ -18,8 +20,6 @@ use sequoia_openpgp::packet::{
     Key,
 };
 use sequoia_openpgp::types::{Curve, Timestamp};
-
-use rsa::traits::PrivateKeyParts;
 
 /// A SequoiaKey represents the private cryptographic key material of an
 /// OpenPGP (sub)key to be uploaded to an OpenPGP card.
@@ -73,7 +73,7 @@ impl CardUploadableKey for SequoiaKey {
 
         match (self.public.clone(), secret_key_material) {
             (mpi::PublicKey::RSA { e, n }, mpi::SecretKeyMaterial::RSA { d, p, q, u: _ }) => {
-                let sq_rsa = SqRSA::new(e, d, n, p, q)?;
+                let sq_rsa = SqRSA::new(self.key.fingerprint(), e, d, n, p, q)?;
 
                 Ok(PrivateKeyMaterial::R(Box::new(sq_rsa)))
             }
@@ -114,73 +114,144 @@ impl CardUploadableKey for SequoiaKey {
     }
 }
 
-fn mpi_to_biguint(mpi: &MPI) -> rsa::BigUint {
-    slice_to_biguint(mpi.value())
-}
-
-fn slice_to_biguint(bytes: &[u8]) -> rsa::BigUint {
-    rsa::BigUint::from_bytes_be(bytes)
-}
-
 /// RSA-specific data-structure to hold private (sub)key material for upload
 /// with the `openpgp-card` crate.
+#[derive(serde::Serialize, serde::Deserialize)]
 struct SqRSA {
+    #[serde(with = "serde_mpi")]
     e: MPI,
+    #[serde(with = "serde_mpi")]
     n: MPI,
+    #[serde(with = "serde_protected_mpi")]
     p: ProtectedMPI,
+    #[serde(with = "serde_protected_mpi")]
     q: ProtectedMPI,
+    #[serde(with = "serde_protected_mpi")]
     pq: ProtectedMPI,
+    #[serde(with = "serde_protected_mpi")]
     dp1: ProtectedMPI,
+    #[serde(with = "serde_protected_mpi")]
     dq1: ProtectedMPI,
 }
 
 impl SqRSA {
     #[allow(clippy::many_single_char_names)]
     fn new(
+        fipr: openpgp::Fingerprint,
         e: MPI,
         d: ProtectedMPI,
         n: MPI,
         p: ProtectedMPI,
         q: ProtectedMPI,
     ) -> Result<Self, Error> {
-        let key = rsa::RsaPrivateKey::from_components(
-            mpi_to_biguint(&n),
-            mpi_to_biguint(&e),
-            slice_to_biguint(d.value()),
-            vec![slice_to_biguint(p.value()), slice_to_biguint(q.value())],
-        )
-        .map_err(|e| Error::InternalError(format!("rsa error {e:?}")))?;
-
-        let pq = key
-            .qinv()
-            .ok_or_else(|| Error::InternalError("pq value missing".into()))?
-            .to_biguint()
-            .ok_or_else(|| Error::InternalError("conversion to bigunit failed".into()))?
-            .to_bytes_be()
-            .into();
-
-        let dp1 = key
-            .dp()
-            .ok_or_else(|| Error::InternalError("dp1 value missing".into()))?
-            .to_bytes_be()
-            .into();
-
-        let dq1 = key
-            .dq()
-            .ok_or_else(|| Error::InternalError("dq1 value missing".into()))?
-            .to_bytes_be()
-            .into();
-
-        Ok(Self {
-            e,
-            n,
-            p,
-            q,
-            pq,
-            dp1,
-            dq1,
-        })
+        Self::load(fipr, e, d, n, p, q)
+        //Self::generate(fipr, e, d, n, p, q)
     }
+
+    /// Loads RSA parameters from the test data set.
+    ///
+    /// If this ever gets outdated, for example because new test
+    /// certificates are added, the files in
+    /// `backend/tests/data/keys/rsa-parameters` need to be
+    /// regenerated.
+    ///
+    /// To do that, do the following:
+    ///
+    /// - enable the `rsa` dev dependency of this crate
+    /// - uncomment `SqRSA::generate`
+    /// - change `SqRSA::new` to use `generate` instead of `load`
+    /// - run the tests
+    /// - commit any changes and new files in
+    ///   `backend/tests/data/keys/rsa-parameters`
+    #[allow(clippy::many_single_char_names)]
+    fn load(
+        fipr: openpgp::Fingerprint,
+        _e: MPI,
+        _d: ProtectedMPI,
+        _n: MPI,
+        _p: ProtectedMPI,
+        _q: ProtectedMPI,
+    ) -> Result<Self, Error> {
+        let data =
+            sequoia_keystore_backend::test_framework::data::try_key(
+                &Self::path(fipr).display().to_string())
+            .expect("test data needs to be updated, see \
+                     openpgp-card/src/privkey.rs");
+        Ok(serde_json::from_slice(data).unwrap())
+    }
+
+    fn path(fipr: openpgp::Fingerprint) -> PathBuf {
+        PathBuf::from("rsa-parameters")
+            .join(fipr.to_string())
+            .with_extension("json")
+    }
+
+    //#[allow(clippy::many_single_char_names)]
+    //fn generate(
+    //    fipr: openpgp::Fingerprint,
+    //    e: MPI,
+    //    d: ProtectedMPI,
+    //    n: MPI,
+    //    p: ProtectedMPI,
+    //    q: ProtectedMPI,
+    //) -> Result<Self, Error> {
+    //    use rsa::traits::PrivateKeyParts;
+    //
+    //    fn mpi_to_biguint(mpi: &MPI) -> rsa::BigUint {
+    //        slice_to_biguint(mpi.value())
+    //    }
+    //
+    //    fn slice_to_biguint(bytes: &[u8]) -> rsa::BigUint {
+    //        rsa::BigUint::from_bytes_be(bytes)
+    //    }
+    //
+    //    let key = rsa::RsaPrivateKey::from_components(
+    //        mpi_to_biguint(&n),
+    //        mpi_to_biguint(&e),
+    //        slice_to_biguint(d.value()),
+    //        vec![slice_to_biguint(p.value()), slice_to_biguint(q.value())],
+    //    )
+    //    .map_err(|e| Error::InternalError(format!("rsa error {e:?}")))?;
+    //
+    //    let pq = key
+    //        .qinv()
+    //        .ok_or_else(|| Error::InternalError("pq value missing".into()))?
+    //        .to_biguint()
+    //        .ok_or_else(|| Error::InternalError("conversion to bigunit failed".into()))?
+    //        .to_bytes_be()
+    //        .into();
+    //
+    //    let dp1 = key
+    //        .dp()
+    //        .ok_or_else(|| Error::InternalError("dp1 value missing".into()))?
+    //        .to_bytes_be()
+    //        .into();
+    //
+    //    let dq1 = key
+    //        .dq()
+    //        .ok_or_else(|| Error::InternalError("dq1 value missing".into()))?
+    //        .to_bytes_be()
+    //        .into();
+    //
+    //    let rsa = Self {
+    //        e,
+    //        n,
+    //        p,
+    //        q,
+    //        pq,
+    //        dp1,
+    //        dq1,
+    //    };
+    //
+    //    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    //        .parent().unwrap()
+    //        .join("backend").join("tests").join("data").join("keys")
+    //        .join(Self::path(fipr));
+    //    let mut sink = std::fs::File::create(path).unwrap();
+    //    serde_json::to_writer_pretty(&mut sink, &rsa).unwrap();
+    //
+    //    Ok(rsa)
+    //}
 }
 
 impl RSAKey for SqRSA {
@@ -255,6 +326,51 @@ impl EccKey for SqEccKey {
 
     fn ecc_type(&self) -> EccType {
         self.ecc_type
+    }
+}
+
+mod serde_mpi {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use sequoia_openpgp::fmt::hex;
+    use super::*;
+
+    pub fn deserialize<'de, D>(de: D) -> Result<MPI, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        use serde::de::Error;
+
+        String::deserialize(de)
+            .and_then(|s| hex::decode(&s)
+                      .map_err(|e| Error::custom(e.to_string())))
+            .map(Into::into)
+    }
+
+    pub fn serialize<S>(v: &MPI, ser: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        ser.serialize_str(&hex::encode(v.value()))
+    }
+}
+
+mod serde_protected_mpi {
+    use serde::{Deserializer, Serializer};
+    use sequoia_openpgp::fmt::hex;
+    use super::*;
+
+    pub fn deserialize<'de, D>(de: D) -> Result<ProtectedMPI, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        serde_mpi::deserialize(de).map(Into::into)
+    }
+
+    pub fn serialize<S>(v: &ProtectedMPI, ser: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        ser.serialize_str(&hex::encode(v.value()))
     }
 }
 

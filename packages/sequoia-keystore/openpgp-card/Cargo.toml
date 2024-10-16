@@ -28,12 +28,14 @@ openpgp-card = "0.5"
 openpgp-cert-d = "0.3.1"
 sequoia-keystore-backend = { path = "../backend", version = "0.6" }
 sequoia-openpgp = { version = "1.17", default-features = false }
-rsa = "0.9"
 tokio = { version = "1.19", features = [ "rt-multi-thread", "io-util", "net" ] }
 
 [dev-dependencies]
 env_logger = ">=0.10, <0.12"
+# rsa = "0.9"
 sequoia-openpgp = { version = "1", default-features = false, features = ["compression"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tracing = {version = "0.1", default-features = false}
 tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}
 
