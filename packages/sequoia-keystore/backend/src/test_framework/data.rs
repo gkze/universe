@@ -5,6 +5,12 @@ use std::collections::BTreeMap;
 
 /// Returns the content of the given file below `tests/data`.
 pub fn file(name: &str) -> &'static [u8] {
+    try_file(name).unwrap_or_else(|| panic!("No such file {:?}", name))
+}
+
+/// Returns the content of the given file below `tests/data`, fallible
+/// version.
+pub fn try_file(name: &str) -> Option<&'static [u8]> {
     lazy_static::lazy_static! {
         static ref FILES: BTreeMap<&'static str, &'static [u8]> = {
             let mut m: BTreeMap<&'static str, &'static [u8]> =
@@ -24,15 +30,27 @@ pub fn file(name: &str) -> &'static [u8] {
         };
     }
 
-    FILES.get(name).unwrap_or_else(|| panic!("No such file {:?}", name))
+    FILES.get(name).cloned()
 }
 
 /// Returns the content of the given file below `tests/data/keys`.
 pub fn key(name: &str) -> &'static [u8] {
-    file(&format!("keys/{}", name))
+    try_key(name).unwrap_or_else(|| panic!("No such key {:?}", name))
+}
+
+/// Returns the content of the given file below `tests/data/keys`,
+/// fallible version.
+pub fn try_key(name: &str) -> Option<&'static [u8]> {
+    try_file(&format!("keys/{}", name))
 }
 
 /// Returns the content of the given file below `tests/data/messages`.
 pub fn message(name: &str) -> &'static [u8] {
-    file(&format!("messages/{}", name))
+    try_message(name).unwrap_or_else(|| panic!("No such message {:?}", name))
+}
+
+/// Returns the content of the given file below `tests/data/messages`,
+/// fallible version.
+pub fn try_message(name: &str) -> Option<&'static [u8]> {
+    try_file(&format!("messages/{}", name))
 }
