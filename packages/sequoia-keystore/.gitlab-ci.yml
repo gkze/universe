@@ -76,6 +76,28 @@ trixie-crypto-openssl:
     CARGO_TARGET_DIR: /target
     CARGO_HOME: /cargo
 
+# Test the openpgp-card backend using the opcard-rs virtual smart
+# card.
+opcard:
+  tags:
+    - linux
+  stage: test
+  interruptible: true
+  image: jampot.sequoia-pgp.org/sequoia-pgp/build-docker-image/trixie:latest
+  script:
+    - apt-get -y install libpcsclite-dev libtss2-dev pcscd vsmartcard-vpcd
+    - git clone --depth=1 https://github.com/Nitrokey/opcard-rs/
+    - cd opcard-rs
+    - cargo build --example vpicc --features vpicc,rsa2048,rsa4096-gen
+    - /sbin/pcscd --disable-polkit --info --foreground &
+    - sleep 5
+    - target/debug/examples/vpicc &
+    - cd ..
+    - mkdir -p $HOME/.local/share/pgp.cert.d
+    - cargo test -p sequoia-keystore-openpgp-card -- --nocapture
+  variables:
+    CARGO_HOME: /cargo
+
 all_commits:
   # Test each commit up to main, to facilitate bisecting.
   stage: test

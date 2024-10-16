@@ -1151,7 +1151,8 @@ mod tests {
 
     use backend::Backend as _;
 
-    const TEST_CARD_ID: &str = "0005:0000AB6D";
+    /// This is the ID and PINs for the opcard-rs virtual smart card.
+    const TEST_CARD_ID: &str = "0000:00000000";
     const TEST_CARD_ADMIN_PIN: &str = "12345678";
     const TEST_CARD_USER_PIN: &str = "123456";
 
