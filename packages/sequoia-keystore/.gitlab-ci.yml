@@ -135,10 +135,12 @@ deny:
 
   before_script:
     - *before_script_start
+    - curl -o /tmp/deny.toml "https://gitlab.com/sequoia-pgp/common-ci/-/raw/main/deny.toml"
     - cargo install --locked cargo-deny
+    - cargo deny --version
     - *before_script_end
   script:
-    - cargo deny check
+    - cargo deny --color always check --config /tmp/deny.toml
 
 rust-stable:
   tags:
