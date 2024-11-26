@@ -22,7 +22,7 @@ futures = "0.3"
 lazy_static = "1.4.0"
 log = "0.4.17"
 openpgp-cert-d = "0.3.1"
-sequoia-gpg-agent = "0.4.1"
+sequoia-gpg-agent = "0.5.0"
 sequoia-keystore-backend = { path = "../backend", version = "0.6" }
 sequoia-openpgp = { version = "1.17", default-features = false }
 sequoia-ipc = "0.35"

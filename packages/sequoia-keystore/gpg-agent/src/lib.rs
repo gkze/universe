@@ -20,6 +20,7 @@ use openpgp::packet;
 use openpgp::types::HashAlgorithm;
 use openpgp::types::PublicKeyAlgorithm;
 
+pub use sequoia_gpg_agent;
 use sequoia_gpg_agent as gpg_agent;
 
 use gpg_agent::sequoia_ipc as ipc;
