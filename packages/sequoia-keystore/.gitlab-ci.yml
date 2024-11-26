@@ -97,6 +97,8 @@ opcard:
     - cargo test -p sequoia-keystore-openpgp-card -- --nocapture
   variables:
     CARGO_HOME: /cargo
+    # Work around https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=1088298
+    CARGO_NET_GIT_FETCH_WITH_CLI: true
 
 all_commits:
   # Test each commit up to main, to facilitate bisecting.
