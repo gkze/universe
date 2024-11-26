@@ -42,7 +42,7 @@ sequoia-directories = "0.1"
 sequoia-ipc = "0.35.1"
 sequoia-keystore-backend = { path = "../backend", version = "0.6" }
 sequoia-keystore-softkeys = { path = "../softkeys", version = "0.6", optional = true }
-sequoia-keystore-gpg-agent = { path = "../gpg-agent", version = "0.4", optional = true }
+sequoia-keystore-gpg-agent = { path = "../gpg-agent", version = "0.4.1", optional = true }
 sequoia-keystore-openpgp-card = { path = "../openpgp-card", version = "0.1", optional = true }
 sequoia-keystore-tpm = { path = "../tpm", version = "0.1", optional = true }
 sequoia-openpgp = { version = "1.17", default-features = false }
