@@ -1295,8 +1295,9 @@ mod tests {
         Ok(results)
     }
 
-    // A simple test that lists all of the keys.
+    // A simple test that lists all the keys.
     #[test]
+    #[cfg(feature = "softkeys")]
     fn simple_ping() -> Result<()> {
         let home = Home::ephemeral().unwrap();
         eprintln!("Using {}", home);
@@ -1352,6 +1353,7 @@ mod tests {
 
     // Bash on the relay from multiple threads.
     #[test]
+    #[cfg(feature = "softkeys")]
     fn simple_bash() -> Result<()> {
         use std::thread;
         use std::sync::Mutex;
@@ -1431,6 +1433,7 @@ mod tests {
 
     // Test Keystore::decrypt using the simple keystore.
     #[test]
+    #[cfg(feature = "softkeys")]
     fn simple_keystore_decrypt() -> Result<()> {
         let home = Home::ephemeral().unwrap();
         eprintln!("Using {}", home);
@@ -1562,6 +1565,7 @@ mod tests {
 
     // Test Key::decrypt_pkesk using the simple keystore.
     #[test]
+    #[cfg(feature = "softkeys")]
     fn simple_key_decrypt_pkesk() -> Result<()> {
         let home = Home::ephemeral().unwrap();
         eprintln!("Using {}", home);
@@ -1707,6 +1711,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "softkeys")]
     fn simple_key_sign() -> Result<()> {
         let home = Home::ephemeral().unwrap();
         eprintln!("Using {}", home);
@@ -1835,6 +1840,7 @@ mod tests {
 
     // Test Key::decrypt_pkesk using the password keystore.
     #[test]
+    #[cfg(feature = "softkeys")]
     fn password_key_decrypt_pkesk() -> Result<()> {
         let _ = env_logger::Builder::from_default_env().try_init();
 
@@ -1872,6 +1878,7 @@ mod tests {
 
     // Test Key::decrypt_pkesk using the password keystore.
     #[test]
+    #[cfg(feature = "softkeys")]
     fn password_key_decrypt_pkesk2() -> Result<()> {
         let home = Home::ephemeral().unwrap();
         eprintln!("Using {}", home);
@@ -1964,6 +1971,7 @@ mod tests {
 
     // Test Key::import and Key::export.
     #[test]
+    #[cfg(feature = "softkeys")]
     fn import_export() -> Result<()> {
         let home = Home::ephemeral().unwrap();
         eprintln!("Using {}", home);
@@ -2021,6 +2029,7 @@ mod tests {
 
     // Test Key::password_source.
     #[test]
+    #[cfg(feature = "softkeys")]
     fn password_source() -> Result<()> {
         let home = Home::ephemeral().unwrap();
         eprintln!("Using {}", home);
@@ -2081,6 +2090,7 @@ mod tests {
 
     // Test Key::change_password
     #[test]
+    #[cfg(feature = "softkeys")]
     fn change_password() -> Result<()> {
         let _ = env_logger::Builder::from_default_env().try_init();
 
