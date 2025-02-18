@@ -25,8 +25,8 @@ clap = { version = "4", features = ["derive", "env", "string", "wrap_help"] }
 dirs = "5"
 sequoia-directories = "0.1"
 sequoia-keystore = { path = "../keystore", version = "0.6" }
-sequoia-ipc = "0.35.1"
-sequoia-openpgp = { version = "1.21.1", default-features = false }
+sequoia-ipc = { version = "0.36", default-features = false }
+sequoia-openpgp = { version = "2", default-features = false }
 
 [[bin]]
 name = "sequoia-keystore"

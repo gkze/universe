@@ -744,6 +744,7 @@ impl backend::KeyHandle for Key {
 mod tests {
     use super::*;
 
+    use openpgp::KeyHandle;
     use openpgp::parse::Parse;
     use openpgp::policy::StandardPolicy;
 

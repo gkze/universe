@@ -25,27 +25,27 @@ openpgp-card = "0.5"
 # XXX: openpgp-card-sequoia is deprecated.  We've copied what we
 # need, but we should fork it.
 # openpgp-card-sequoia = "0.2"
-openpgp-cert-d = "0.3.1"
+openpgp-cert-d = { version = "0.3.4", default-features = false }
 sequoia-keystore-backend = { path = "../backend", version = "0.6" }
-sequoia-openpgp = { version = "1.17", default-features = false }
+sequoia-openpgp = { version = "2", default-features = false }
 tokio = { version = "1.19", features = [ "rt-multi-thread", "io-util", "net" ] }
 
 [dev-dependencies]
 env_logger = ">=0.10, <0.12"
 # rsa = "0.9"
-sequoia-openpgp = { version = "1", default-features = false, features = ["compression"] }
+sequoia-openpgp = { version = "2", default-features = false, features = ["compression"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = {version = "0.1", default-features = false}
 tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}
 
-# Enables a crypto backend for the tests:
 [target.'cfg(not(windows))'.dev-dependencies]
-sequoia-openpgp = { version = "1", default-features = false, features = ["crypto-nettle", "__implicit-crypto-backend-for-tests"] }
-
 # Enables a crypto backend for the tests:
+sequoia-openpgp = { version = "2", default-features = false, features = ["crypto-nettle", "__implicit-crypto-backend-for-tests"]  }
+
 [target.'cfg(windows)'.dev-dependencies]
-sequoia-openpgp = { version = "1", default-features = false, features = ["crypto-cng", "__implicit-crypto-backend-for-tests"] }
+# Enables a crypto backend for the tests:
+sequoia-openpgp = { version = "2", default-features = false, features = ["crypto-cng", "__implicit-crypto-backend-for-tests"] }
 
 # Enables a crypto backend for the docs.rs generation:
 [package.metadata.docs.rs]

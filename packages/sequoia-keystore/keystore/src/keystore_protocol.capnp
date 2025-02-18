@@ -36,6 +36,10 @@ interface Keystore {
     fingerprint @1: Data;
     # The fingerprint of the key used to decrypt the data.
 
+    fingerprintVersion @4: UInt8;
+    # The version of the fingerprint of the key used to decrypt the
+    # data.
+
     algo @2: UInt8;
     # The decrypted symmetric algorithm identifier.
     #

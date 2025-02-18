@@ -18,6 +18,7 @@ use openpgp::packet::key;
 use openpgp::parse::Parse;
 use openpgp::types::HashAlgorithm;
 use openpgp::types::PublicKeyAlgorithm;
+use openpgp::Fingerprint;
 
 use sequoia_ipc as ipc;
 
@@ -242,7 +243,10 @@ impl keystore::Server for KeystoreServer {
         log::trace!("KeystoreServer::decrypt({})",
                     pkesks.iter()
                     .map(|(_i, pkesk)| {
-                        pkesk.recipient().to_string()
+                        pkesk.recipient()
+                            .map(|r| r.to_string())
+                            .unwrap_or_else(
+                                || "anonymous".into())
                     })
                     .collect::<Vec<String>>()
                     .join(", "));
@@ -257,7 +261,7 @@ impl keystore::Server for KeystoreServer {
                 let (wildcard, known): (Vec<&(usize, PKESK)>, Vec<&(usize, PKESK)>)
                     = pkesks
                     .iter()
-                    .partition(|(_i, pkesk)| pkesk.recipient().is_wildcard());
+                    .partition(|(_i, pkesk)| pkesk.recipient().is_none());
 
                 // Keys that are inaccessible, but that could become available
                 // with a little help from the user (e.g., unlock a password,
@@ -272,9 +276,12 @@ impl keystore::Server for KeystoreServer {
                         for device in backend.list().await {
                             for mut key in device.list().await {
                                 for (i, pkesk) in known.iter() {
-                                    let keyid = key.keyid();
-                                    if pkesk.recipient() != &keyid {
-                                        log::trace!("PKESK for {}, key: {}, skipping",
+                                    let keyid = key.key_handle();
+                                    if ! pkesk.recipient()
+                                        .map(|h| h.aliases(&keyid))
+                                        .unwrap_or(false)
+                                    {
+                                        log::trace!("PKESK for {:?}, key: {}, skipping",
                                                     pkesk.recipient(), keyid);
                                         continue;
                                     }
@@ -328,10 +335,10 @@ impl keystore::Server for KeystoreServer {
                                     if let Some((sym_algo, sk))
                                         = key.decrypt_pkesk(pkesk).await
                                     {
-                                        let fpr = key.fingerprint().as_bytes().to_vec();
+                                        let fpr = key.fingerprint();
                                         return Ok((*i, fpr, sym_algo, sk));
                                     } else {
-                                        log::trace!("PKESK for {} matches key {}, \
+                                        log::trace!("PKESK for {:?} matches key {}, \
                                                      but failed to decrypt it!",
                                                     pkesk.recipient(), keyid);
                                     }
@@ -361,8 +368,15 @@ impl keystore::Server for KeystoreServer {
                 let mut ok = results.get().get_result()?.init_ok();
 
                 ok.set_index(i as u32);
-                ok.set_fingerprint(&fingerprint);
-                ok.set_algo(u8::from(sym_algo));
+                ok.set_fingerprint(fingerprint.as_bytes());
+                ok.set_fingerprint_version(match fingerprint {
+                    Fingerprint::V4(_) => 4,
+                    Fingerprint::V6(_) => 6,
+                    Fingerprint::Unknown { version, .. } =>
+                        version.unwrap_or(0),
+                    _ => 0,
+                });
+                ok.set_algo(sym_algo.map(u8::from).unwrap_or(0));
                 ok.set_session_key(&sk);
 
                 Ok::<_, anyhow::Error>(())

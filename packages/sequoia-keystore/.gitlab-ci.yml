@@ -64,7 +64,7 @@ windows-gnu-cng:
   before_script:
     # We don't call *before_script_start or *before_script_end as we
     # don't have bash, clang, etc.
-    - rustup default "1.77.0"
+    - rustup default "1.79.0"
     - rustc --version --verbose
     - cargo --version
   script:

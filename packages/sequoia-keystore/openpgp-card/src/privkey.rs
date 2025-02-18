@@ -37,7 +37,7 @@ impl SequoiaKey {
         vka: ValidErasedKeyAmalgamation<SecretParts>,
         password: Option<String>,
     ) -> Self {
-        let public = vka.parts_as_public().mpis().clone();
+        let public = vka.key().mpis().clone();
 
         Self {
             key: vka.key().clone(),
@@ -355,7 +355,7 @@ mod serde_mpi {
 }
 
 mod serde_protected_mpi {
-    use serde::{Deserializer, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use sequoia_openpgp::fmt::hex;
     use super::*;
 
@@ -363,7 +363,12 @@ mod serde_protected_mpi {
     where
         D: Deserializer<'de>,
     {
-        serde_mpi::deserialize(de).map(Into::into)
+        use serde::de::Error;
+
+        String::deserialize(de)
+            .and_then(|s| hex::decode(&s)
+                      .map_err(|e| Error::custom(e.to_string())))
+            .map(Into::into)
     }
 
     pub fn serialize<S>(v: &ProtectedMPI, ser: S) -> Result<S::Ok, S::Error>

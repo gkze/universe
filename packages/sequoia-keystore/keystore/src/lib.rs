@@ -251,7 +251,7 @@ impl Keystore {
         /// decrypted the PKESK, and the plaintext (the symmetric
         /// algorithm and the session key).
         fn [keystore]decrypt/1(&mut self, pkesks: &[PKESK])
-            -> Result<(usize, Fingerprint, SymmetricAlgorithm, SessionKey)>
+            -> Result<(usize, Fingerprint, Option<SymmetricAlgorithm>, SessionKey)>
         // Marshal.
         |root: keystore::decrypt_params::Builder| -> Result<()> {
             // Convert the arguments into the form expected by the RPC.
@@ -276,11 +276,16 @@ impl Keystore {
                 // The RPC's result:
                 Which::Ok(Ok(r)) => {
                     let i = r.get_index() as usize;
-                    let fpr = Fingerprint::from_bytes(r.get_fingerprint()?);
-                    let algo = SymmetricAlgorithm::from(r.get_algo() as u8);
+                    let fp_version = r.get_fingerprint_version();
+                    let fpr = Fingerprint::from_bytes(
+                        fp_version, r.get_fingerprint()?)?;
+                    let algo = match r.get_algo() as u8 {
+                        0 => None,
+                        n => Some(n.into()),
+                    };
                     let session_key = SessionKey::from(r.get_session_key()?);
 
-                    let r: (usize, Fingerprint, SymmetricAlgorithm, SessionKey)
+                    let r: (usize, Fingerprint, Option<SymmetricAlgorithm>, SessionKey)
                         = (i, fpr, algo, session_key);
                     Ok(r)
                 },
@@ -635,6 +640,11 @@ pub struct Key {
 }
 
 impl Key {
+    /// Returns the key's key handle.
+    pub fn key_handle(&self) -> KeyHandle {
+        self.key.fingerprint().into()
+    }
+
     /// Returns the key's fingerprint.
     pub fn fingerprint(&self) -> Fingerprint {
         self.key.fingerprint()
@@ -1186,12 +1196,20 @@ mod tests {
             if let Packet::PKESK(pkesk) = packet {
                 saw_pkesk = true;
 
-                let recipient = KeyHandle::from(pkesk.recipient());
+                let recipient = pkesk.recipient();
 
                 let should_decrypt = recipients.iter()
-                    .find(|(r, _password)| {
-                        recipient.aliases(KeyHandle::from(r))
+                    .find(|(rcpv, _password)| {
+                        recipient.as_ref()
+                            .map(|r| r.aliases(KeyHandle::from(rcpv)))
+                            .unwrap_or(false)
                     });
+
+                let recipient = if let Some(r) = recipient {
+                    r
+                } else {
+                    continue;
+                };
 
                 let kh = match ks.find_key(recipient.clone()) {
                     Ok(kh) => kh,
@@ -1459,12 +1477,12 @@ mod tests {
                                 KeyHandle::from(r).aliases(&fpr)
                             })
                             {
-                                eprintln!("fpr ({}) is not an expected \
+                                eprintln!("fpr ({:?}) is not an expected \
                                            recipient ({})",
                                           fpr,
                                           msg.recipients
                                               .iter()
-                                              .map(|r| r.to_string())
+                                              .map(|r| format!("{:?}", r))
                                               .collect::<Vec<String>>()
                                               .join(", "));
                                 bad += 1;
@@ -1472,12 +1490,13 @@ mod tests {
                             }
 
                             // Make sure the fpr and the pkesk match.
-                            if ! fpr.aliases(
-                                KeyHandle::from(pkesks[i].recipient()))
+                            if ! pkesks[i].recipient()
+                                .map(|r| fpr.aliases(r))
+                                .unwrap_or(false)
                             {
                                 eprintln!("fpr ({}) and pkesk ({}) \
                                            don't match",
-                                          fpr, pkesks[i].recipient());
+                                          fpr, pkesks[i].recipient().unwrap());
                                 bad += 1;
                                 break;
                             }
@@ -1512,6 +1531,7 @@ mod tests {
                 let (packet, next_ppr) = pp.recurse()?;
                 ppr = next_ppr;
 
+                #[allow(deprecated)]
                 match packet {
                     Packet::PKESK(pkesk) if ! decrypted => pkesks.push(pkesk),
                     Packet::SEIP(_) if decrypted => (),
@@ -1601,13 +1621,21 @@ mod tests {
                 if let Packet::PKESK(pkesk) = packet {
                     saw_pkesk = true;
 
-                    let recip = KeyHandle::from(pkesk.recipient());
+                    let recip = pkesk.recipient();
 
                     let should_decrypt = msg.recipients
                         .iter()
                         .any(|&r| {
-                            KeyHandle::from(r).aliases(recip.clone())
+                            recip.as_ref()
+                                .map(|recip| recip.aliases(&KeyHandle::from(r)))
+                                .unwrap_or(false)
                         });
+
+                    let recip = if let Some(r) = recip {
+                        r
+                    } else {
+                        continue;
+                    };
 
                     let kh = ks.find_key(recip.clone())?;
                     // In the simple keystore, keys are not repeated.
@@ -1704,7 +1732,7 @@ mod tests {
                 .iter()
                 .flat_map(|cert| cert.keys())
                 .find(|k| {
-                    k.fingerprint() == fpr
+                    k.key().fingerprint() == fpr
                 })
         };
 
@@ -1743,24 +1771,24 @@ mod tests {
                         .expect("have corresponding certificate");
 
                     eprintln!("  - {} ({}, {})",
-                              ka.fingerprint(),
+                              ka.key().fingerprint(),
                               ka
                                   .cert()
                                   .userids()
                                   .next()
                                   .map(|ua| {
-                                      String::from_utf8_lossy(ua.value())
+                                      String::from_utf8_lossy(ua.userid().value())
                                           .into_owned()
                                   })
                                   .unwrap_or_else(|| {
                                       String::from("<no user ids>")
                                   }),
-                              ka.pk_algo());
+                              ka.key().pk_algo());
 
                     // Note: we don't consider keyflags, because the
                     // key store can't either (even if a backend has
                     // the whole cert, it may not be up to date).
-                    let bad_key = ! ka.pk_algo().for_signing();
+                    let bad_key = ! ka.key().pk_algo().for_signing();
 
                     let sig = SignatureBuilder::new(SignatureType::Binary);
 
@@ -1966,20 +1994,21 @@ mod tests {
             eprintln!("Testing a {:?} cert", cs);
 
             let (cert, _rev) = CertBuilder::general_purpose(
-                cs, Some("alice"))
+                Some("alice"))
+                .set_cipher_suite(cs)
                 .generate()?;
 
             softkeys.import(&cert).expect("can import");
 
             for key in cert.keys() {
-                eprintln!("Exporting {}", key.fingerprint());
+                eprintln!("Exporting {}", key.key().fingerprint());
 
                 let key = key.parts_into_secret().expect("has secret");
 
-                let remote = ks.find_key(key.key_handle()).expect("have key");
+                let remote = ks.find_key(key.key().key_handle()).expect("have key");
                 assert_eq!(remote.len(), 1, "only one key under this name");
                 let mut remote = remote.into_iter().next().unwrap();
-                assert_eq!(remote.fingerprint(), key.fingerprint());
+                assert_eq!(remote.fingerprint(), key.key().fingerprint());
 
                 let export = remote.export().expect("can export");
                 assert_eq!(&export, key.key());
@@ -2016,7 +2045,7 @@ mod tests {
         // This is a pretty naive test: we just make sure the backend
         // returns success.
         for password in [false, true] {
-            let mut builder = CertBuilder::general_purpose(None, Some("alice"));
+            let mut builder = CertBuilder::general_purpose(Some("alice"));
             if password {
                 builder = builder.set_password(Some("foo".into()));
             }
