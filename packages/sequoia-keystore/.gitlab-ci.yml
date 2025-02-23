@@ -9,3 +9,60 @@ include:
 
 variables:
   RUN_WINDOWS: false
+
+
+# Test the openpgp-card backend using the opcard-rs virtual smart
+# card.
+opcard:
+  tags:
+    - linux
+  stage: build
+  # Start this job once the check job is successful; don't wait for everything
+  # in pre-check.
+  needs: ["check"]
+  interruptible: true
+  image: jampot.sequoia-pgp.org/sequoia-pgp/build-docker-image/trixie:latest
+  script:
+    - apt-get -y install libpcsclite-dev libtss2-dev pcscd vsmartcard-vpcd
+    - git clone --depth=1 https://github.com/Nitrokey/opcard-rs/
+    - cd opcard-rs
+    - cargo build --example vpicc --features vpicc,rsa2048,rsa4096-gen
+    - /sbin/pcscd --disable-polkit --info --foreground &
+    - sleep 5
+    - target/debug/examples/vpicc &
+    - cd ..
+    - mkdir -p $HOME/.local/share/pgp.cert.d
+    - cargo test -p sequoia-keystore-openpgp-card -- --nocapture
+  variables:
+    CARGO_HOME: /cargo
+    # Work around https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=1088298
+    CARGO_NET_GIT_FETCH_WITH_CLI: true
+
+windows-gnu-cng:
+  tags:
+    - win
+    - win2019
+  stage: build
+  # Start this job once the check job is successful; don't wait for everything
+  # in pre-check.
+  needs: ["check"]
+  interruptible: true
+  image: jampot.sequoia-pgp.org/sequoia-pgp/build-docker-image/windows-gnu
+  only:
+    variables:
+      # Forks of this project most likely use gitlab's shared windows runners, which
+      # do not use the docker executor, so disable the windows jobs for forks.
+      - $CI_PROJECT_NAMESPACE == "sequoia-pgp"
+  before_script:
+    # We don't call *before_script_start or *before_script_end as we
+    # don't have bash, clang, etc.
+    - rustup default "1.77.0"
+    - rustc --version --verbose
+    - cargo --version
+  script:
+    - pacman --noconfirm --needed -S mingw-w64-x86_64-openssl gnupg
+    # https://github.com/rust-lang/cargo/issues/5015
+    - cargo test --tests --features sequoia-openpgp/crypto-cng,sequoia-openpgp/compression --workspace --exclude sequoia-keystore-tpm
+  after_script: [] # scriptlet doesn't work on Powershell
+  variables:
+    CFLAGS: "" # Silence some C warnings when compiling under Windows
