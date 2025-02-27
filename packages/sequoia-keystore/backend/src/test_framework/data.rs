@@ -11,26 +11,26 @@ pub fn file(name: &str) -> &'static [u8] {
 /// Returns the content of the given file below `tests/data`, fallible
 /// version.
 pub fn try_file(name: &str) -> Option<&'static [u8]> {
-    lazy_static::lazy_static! {
-        static ref FILES: BTreeMap<&'static str, &'static [u8]> = {
-            let mut m: BTreeMap<&'static str, &'static [u8]> =
-                Default::default();
+    use std::sync::OnceLock;
 
-            macro_rules! add {
-                ( $key: expr, $path: expr ) => {
-                    m.insert($key, include_bytes!($path))
-                }
+    static FILES: OnceLock<BTreeMap<&'static str, &'static [u8]>>
+        = OnceLock::new();
+    FILES.get_or_init(|| {
+        let mut m: BTreeMap<&'static str, &'static [u8]> =
+            Default::default();
+
+        macro_rules! add {
+            ( $key: expr, $path: expr ) => {
+                m.insert($key, include_bytes!($path))
             }
-            include!(concat!(env!("OUT_DIR"), "/tests.index.rs.inc"));
+        }
+        include!(concat!(env!("OUT_DIR"), "/tests.index.rs.inc"));
 
-            // Sanity checks.
-            assert!(m.contains_key("keys/no-password.asc"));
-            assert!(m.contains_key("messages/no-password.asc"));
-            m
-        };
-    }
-
-    FILES.get(name).cloned()
+        // Sanity checks.
+        assert!(m.contains_key("keys/no-password.asc"));
+        assert!(m.contains_key("messages/no-password.asc"));
+        m
+    }).get(name).cloned()
 }
 
 /// Returns the content of the given file below `tests/data/keys`.

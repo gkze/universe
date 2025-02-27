@@ -19,7 +19,6 @@ maintenance = { status = "actively-developed" }
 anyhow = "1.0.18"
 async-trait = "0.1"
 futures = "0.3"
-lazy_static = "1.4.0"
 log = "0.4.17"
 openpgp-cert-d = "0.3.1"
 sequoia-gpg-agent = "0.5.0"

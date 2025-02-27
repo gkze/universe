@@ -21,7 +21,6 @@ anyhow = "1.0.18"
 async-trait = "0.1"
 env_logger = ">=0.10, <0.12"
 futures = { version = "0.3", features = ["executor"] }
-lazy_static = "1"
 log = "0.4.17"
 sequoia-openpgp = { version = "1.17", default-features = false }
 thiserror = "1.0.2"

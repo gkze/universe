@@ -1432,7 +1432,7 @@ mod tests {
 
         // Run the tests.
         let mut bad = 0;
-        for msg in simple::MSGS.iter() {
+        for msg in simple::msgs() {
             eprintln!("Decrypting {}", msg.filename);
 
             let mut pkesks = Vec::new();
@@ -1561,7 +1561,7 @@ mod tests {
 
         // We also try to decrypt with Alice's and Carol's primary
         // keys to make sure that that fails.
-        let alice_pri = ks.find_key(KeyHandle::from(&*simple::alice_pri))
+        let alice_pri = ks.find_key(KeyHandle::from(&simple::fp().alice_pri))
             .expect("keystore is up");
         // In the simple keystore, keys are not repeated.
         assert!(alice_pri.len() <= 1);
@@ -1571,7 +1571,7 @@ mod tests {
             panic!("Alice's primary key is not present on the key store.");
         };
 
-        let carol_pri = ks.find_key(KeyHandle::from(&*simple::carol_pri))
+        let carol_pri = ks.find_key(KeyHandle::from(&simple::fp().carol_pri))
             .expect("keystore is up");
         // In the simple keystore, keys are not repeated.
         assert!(carol_pri.len() <= 1);
@@ -1584,7 +1584,7 @@ mod tests {
 
         // Run the tests.
         let mut bad = 0;
-        for msg in simple::MSGS.iter() {
+        for msg in simple::msgs() {
             eprintln!("Decrypting {}", msg.filename);
 
             let mut saw_pkesk = false;
@@ -1827,12 +1827,12 @@ mod tests {
         let mut ks = Keystore::connect(&c)?;
 
         // Run the tests.
-        for (msg, pw) in password::MSGS.iter() {
+        for (msg, pw) in password::msgs() {
             eprintln!("Decrypting {}", msg.filename);
 
             let content = testdata::file(msg.filename);
 
-            let recipients = msg.recipients.iter().map(|&r| (r.clone(), *pw))
+            let recipients = msg.recipients.iter().map(|&r| (r.clone(), pw))
                 .collect::<Vec<(Fingerprint, Option<&str>)>>();
             try_decrypt(
                 &mut ks, content, &recipients[..], true)
@@ -1861,7 +1861,7 @@ mod tests {
             .build()?;
         let mut ks = Keystore::connect(&c)?;
 
-        for (msg, password) in testdata::password::MSGS.iter() {
+        for (msg, password) in testdata::password::msgs() {
             eprintln!("{}", msg.filename);
 
             let pp = PacketPile::from_bytes(testdata::file(msg.filename))
@@ -1922,7 +1922,7 @@ mod tests {
                     assert!(r.is_none());
 
                     // Unlock it and try again.
-                    key.key_mut().unlock(Password::from(*password))
+                    key.key_mut().unlock(Password::from(password))
                         .expect("correct password");
 
                     let r = pkesk.decrypt(key.key_mut(), None);
@@ -2072,14 +2072,14 @@ mod tests {
         let mut ks = Keystore::connect(&c)?;
 
         // Run the tests.
-        for (msg, pw) in password::MSGS.iter() {
+        for (msg, pw) in password::msgs() {
             eprintln!("Decrypting {}", msg.filename);
 
             let content = testdata::file(msg.filename);
 
             let new_password = "a NEW pa$$word";
 
-            let recipients = msg.recipients.iter().map(|&r| (r.clone(), *pw))
+            let recipients = msg.recipients.iter().map(|&r| (r.clone(), pw))
                 .collect::<Vec<(Fingerprint, Option<&str>)>>();
 
             try_decrypt(
@@ -2097,7 +2097,7 @@ mod tests {
                         panic!("Should have a key for {}", r);
                     };
 
-                    if let Some(pw) = *pw {
+                    if let Some(pw) = pw {
                         if let Protection::Password(_hint)
                             = kh.locked().expect("locked")
                         {

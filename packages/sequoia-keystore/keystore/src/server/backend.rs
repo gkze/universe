@@ -42,7 +42,7 @@ impl Servers {
     /// `sequoia_dirs::Home`.  Specifically, its the value returned by
     /// `home.data_dir(sequoia_dirs::Component::Keystore)`.
     pub(crate) async fn get(home: &Path) -> Result<Arc<Mutex<Server>>> {
-        let mut servers = SERVERS.lock().await;
+        let mut servers = servers().lock().await;
         let home = home.to_path_buf();
 
         match servers.servers.entry(home.clone()) {
@@ -58,11 +58,12 @@ impl Servers {
     }
 }
 
-lazy_static::lazy_static! {
-    /// A thread-safe reference to the SERVERS singleton.
-    static ref SERVERS: Mutex<Servers> = {
-        Mutex::new(Servers::new())
-    };
+/// A thread-safe reference to the SERVERS singleton.
+pub fn servers() -> &'static Mutex<Servers> {
+    use std::sync::OnceLock;
+
+    static SERVERS: OnceLock<Mutex<Servers>> = OnceLock::new();
+    SERVERS.get_or_init(|| Mutex::new(Servers::new()))
 }
 
 /// A Server.
