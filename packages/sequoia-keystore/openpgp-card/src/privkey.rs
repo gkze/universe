@@ -93,7 +93,8 @@ impl CardUploadableKey for SequoiaKey {
                 Ok(PrivateKeyMaterial::E(Box::new(sq_ecc)))
             }
             (p, s) => {
-                unimplemented!("Unexpected algorithms: public {:?}, secret {:?}", p, s);
+                Err(Error::InternalError(format!(
+                    "Unexpected algorithms: public {:?}, secret {:?}", p, s)))
             }
         }
     }
