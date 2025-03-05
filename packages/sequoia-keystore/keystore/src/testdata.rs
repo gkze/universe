@@ -104,6 +104,7 @@ pub mod simple {
         let f = fp();
         [
             em!("simple", "for-alice", &f.alice),
+            em!("simple", "for-alice-hidden", &f.alice),
             em!("simple", "for-bob", &f.bob),
             em!("simple", "for-carol", &f.carol),
             em!("simple", "for-dave"),

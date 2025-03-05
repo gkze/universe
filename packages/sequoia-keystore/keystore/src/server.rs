@@ -272,6 +272,7 @@ impl keystore::Server for KeystoreServer {
                 let mut server = server.lock().await;
 
                 if ! known.is_empty() {
+                    log::trace!("Considering PKESKs with known recipients");
                     for backend in server.backends.iter_mut() {
                         for device in backend.list().await {
                             for mut key in device.list().await {
@@ -349,7 +350,78 @@ impl keystore::Server for KeystoreServer {
                 }
 
                 if ! wildcard.is_empty() {
-                    unimplemented!();
+                    log::trace!("Considering PKESKs with anonymous recipients");
+                    for backend in server.backends.iter_mut() {
+                        for device in backend.list().await {
+                            for mut key in device.list().await {
+                                for (i, pkesk) in wildcard.iter() {
+                                    let keyid = key.key_handle();
+                                    let public_key = key.public_key().await;
+                                    if pkesk.pk_algo() != public_key.pk_algo() {
+                                        log::trace!("skipping PKESK: \
+                                                     algorithm mismatch");
+                                        continue;
+                                    }
+
+                                    if ! key.decryption_capable().await {
+                                        log::trace!("{} cannot be used for decryption",
+                                                    key.fingerprint());
+                                        continue;
+                                    }
+
+                                    let mut abort = false;
+                                    let protection = key.locked().await;
+                                    log::trace!("{}'s protection: {:?}",
+                                                keyid, protection);
+                                    match protection {
+                                        // An unlocked key should work.
+                                        Protection::Unlocked => (),
+                                        // External protection may
+                                        // succeed, but it may block.
+                                        Protection::UnknownProtection(_) => (),
+                                        Protection::ExternalPassword(_) => (),
+                                        Protection::ExternalTouch(_) => (),
+                                        Protection::ExternalOther(_) => (),
+                                        protection @ Protection::Password(_) => {
+                                            log::trace!("{} is locked: {:?}",
+                                                        keyid, protection);
+                                            abort = true;
+                                        }
+                                    }
+                                    if ! key.available().await {
+                                        log::trace!("{} is unavailable",
+                                                    key.fingerprint());
+                                        abort = true;
+                                    }
+                                    if abort {
+                                        log::trace!("{} is inaccessible",
+                                                    keyid);
+                                        inaccessible.push(InaccessibleDecryptionKey {
+                                            key: KeyDescriptor {
+                                                server: KeyServer::new(
+                                                    ks.clone(),
+                                                    backend.id(),
+                                                    device.id(), key.id()),
+                                                key: key.public_key().await.clone(),
+                                            },
+                                            pkesk: pkesk.clone(),
+                                        });
+                                        continue;
+                                    }
+
+                                    if let Some((sym_algo, sk))
+                                        = key.decrypt_pkesk(pkesk).await
+                                    {
+                                        let fpr = key.fingerprint();
+                                        return Ok((*i, fpr, sym_algo, sk));
+                                    } else {
+                                        log::trace!("PKESK failed to decrypt \
+                                                     with {}", keyid);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 if ! inaccessible.is_empty() {

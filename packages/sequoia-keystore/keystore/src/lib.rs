@@ -1495,7 +1495,7 @@ mod tests {
                             // Make sure the fpr and the pkesk match.
                             if ! pkesks[i].recipient()
                                 .map(|r| fpr.aliases(r))
-                                .unwrap_or(false)
+                                .unwrap_or(true)
                             {
                                 eprintln!("fpr ({}) and pkesk ({}) \
                                            don't match",
