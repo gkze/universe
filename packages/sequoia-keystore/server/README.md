@@ -2,10 +2,13 @@ Sequoia's keystore server.
 
 This program is a simple wrapper around the [`sequoia-keystore`]
 library, which runs as a server.  Normally programs like `sq` will
-automatically start servers on demand (by [default] they look for the
-executables in `/usr/local/lib/sequoia`).  This crate's binary,
-`sequoia-keystore`, should be installed in `/usr/local/lib/sequoia` so
-that `sq` and other programs can find it.
+automatically start servers on demand.  This crate's binary,
+`sequoia-keystore`, should be installed in `/usr/lib/sequoia` so that
+`sq` and other programs can find it.
+
+Note: by [default] programs such as `sq` look for the executables in
+`/usr/local/lib/sequoia`, but this can be tweaked by setting the
+`PREFIX` environment variable while building `sq`.
 
   [default]: https://gitlab.com/sequoia-pgp/sequoia/-/blob/main/ipc/src/core.rs?ref_type=heads#L85
 
