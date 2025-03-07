@@ -639,8 +639,8 @@ impl keystore::device::Server for DeviceServer {
         Promise::ok(())
     }
 
-    fn list(&mut self, _params: keystore::device::ListParams,
-            mut results: keystore::device::ListResults)
+    fn keys(&mut self, _params: keystore::device::KeysParams,
+            mut results: keystore::device::KeysResults)
         -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
         // Phase 1: Extract the parameters, and copy any required data

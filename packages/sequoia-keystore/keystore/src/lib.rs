@@ -187,9 +187,9 @@ impl Keystore {
 
             for mut d in devices.unwrap_or_else(|_| Vec::new()).into_iter() {
                 let keys = if _sync {
-                    d.list()
+                    d.keys()
                 } else {
-                    d.list_async().await
+                    d.keys_async().await
                 };
 
                 for mut k in keys.unwrap_or_else(|_| Vec::new()).into_iter() {
@@ -533,17 +533,17 @@ impl Device {
         /// Some of the returned keys may be known, but not currently
         /// available.  For instance, if a smartcard is not plugged
         /// in, or an ssh connection is not established.
-        fn [keystore::device] list/1(&mut self)
+        fn [keystore::device] keys/1(&mut self)
             -> Result<Vec<(Cap,
                            packet::Key::<key::PublicParts,
                                          key::UnspecifiedRole>)>>
             -> Result<Vec<Key>>
         // Marshal.
-        |_root: keystore::device::list_params::Builder| -> Result<()> {
+        |_root: keystore::device::keys_params::Builder| -> Result<()> {
             Ok(())
         };
         // Extract.
-        |relay, captable, response: keystore::device::list_results::Reader| {
+        |relay, captable, response: keystore::device::keys_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -1337,7 +1337,7 @@ mod tests {
             }
             for mut device in devices {
                 eprintln!("   - {}", device.id()?);
-                let keys = device.list()?;
+                let keys = device.keys()?;
                 if is_softkeys {
                     assert_eq!(keys.len(), 4);
                 }
@@ -1405,7 +1405,7 @@ mod tests {
                                 for _ in 1..3 {
                                     eprintln!("   {}.{}.{}. {}",
                                               t, b, d, device.id()?);
-                                    let keys = device.list()?;
+                                    let keys = device.keys()?;
                                     if is_softkeys {
                                         assert_eq!(keys.len(), 4);
                                     }
@@ -1768,7 +1768,7 @@ mod tests {
             assert_eq!(devices.len(), 3);
 
             for mut device in devices {
-                let keys = device.list()?;
+                let keys = device.keys()?;
                 assert_eq!(keys.len(), 4);
 
                 for mut key in keys.into_iter() {

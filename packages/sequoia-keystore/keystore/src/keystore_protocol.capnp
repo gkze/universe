@@ -109,7 +109,7 @@ interface Keystore {
     # It should be a well-formed UTF-8 string, which should give a
     # curious user a pretty good idea of what device this is.
 
-    list @1 () -> (result: Result(List(KeyDescriptor)));
+    keys @1 () -> (result: Result(List(KeyDescriptor)));
     # List known keys associated with this device.
   }
 
