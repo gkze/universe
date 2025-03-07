@@ -180,9 +180,9 @@ impl Keystore {
 
         for mut b in backends.unwrap_or_else(|_| Vec::new()).into_iter() {
             let devices = if _sync {
-                b.list()
+                b.devices()
             } else {
-                b.list_async().await
+                b.devices_async().await
             };
 
             for mut d in devices.unwrap_or_else(|_| Vec::new()).into_iter() {
@@ -342,15 +342,15 @@ impl Backend {
         /// Lists all devices.
         ///
         /// Lists the devices managed by a backend.
-        fn [keystore::backend] list/1(&mut self)
+        fn [keystore::backend] devices/1(&mut self)
             -> Result<Vec<Cap>>
             -> Result<Vec<Device>>
         // Marshal.
-        |_root: keystore::backend::list_params::Builder| -> Result<()> {
+        |_root: keystore::backend::devices_params::Builder| -> Result<()> {
             Ok(())
         };
         // Extract.
-        |relay, captable, response: keystore::backend::list_results::Reader| {
+        |relay, captable, response: keystore::backend::devices_results::Reader| {
             use keystore::result::Which;
             match response.get_result()?.which()? {
                 // The RPC's result:
@@ -1331,7 +1331,7 @@ mod tests {
             }
 
             eprintln!(" - {}", backend.id()?);
-            let devices = backend.list()?;
+            let devices = backend.devices()?;
             if is_softkeys {
                 assert_eq!(devices.len(), 3);
             }
@@ -1397,7 +1397,7 @@ mod tests {
                         // away.
                         for _ in 1..3 {
                             eprintln!(" {}.{}. {}", t, b, backend.id()?);
-                            let devices = backend.list()?;
+                            let devices = backend.devices()?;
                             if is_softkeys {
                                 assert_eq!(devices.len(), 3);
                             }
@@ -1764,7 +1764,7 @@ mod tests {
                 continue;
             }
 
-            let devices = backend.list()?;
+            let devices = backend.devices()?;
             assert_eq!(devices.len(), 3);
 
             for mut device in devices {

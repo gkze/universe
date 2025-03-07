@@ -485,8 +485,8 @@ impl keystore::backend::Server for BackendServer {
         Promise::ok(())
     }
 
-    fn list(&mut self, _params: keystore::backend::ListParams,
-            mut results: keystore::backend::ListResults)
+    fn devices(&mut self, _params: keystore::backend::DevicesParams,
+            mut results: keystore::backend::DevicesResults)
             -> ::capnp::capability::Promise<(), ::capnp::Error>
     {
         // Phase 1: Extract the parameters, and copy any required data

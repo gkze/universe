@@ -58,7 +58,7 @@ interface Keystore {
     # It should be a well-formed UTF-8 string, which should give a
     # curious user a pretty good idea of what backend this is.
 
-    list @1 () -> (result: Result(List(Device)));
+    devices @1 () -> (result: Result(List(Device)));
     # List known devices.
 
     import @2 (cert: Data) -> (result: Result(List(ImportResult)));
