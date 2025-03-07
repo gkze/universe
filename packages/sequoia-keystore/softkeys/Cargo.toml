@@ -16,7 +16,7 @@ rust-version = "1.79"
 maintenance = { status = "actively-developed" }
 
 [dependencies]
-sequoia-keystore-backend = { path = "../backend", version = "0.6" }
+sequoia-keystore-backend = { path = "../backend", version = "0.7" }
 anyhow = "1.0.18"
 async-trait = "0.1"
 dirs = "5"

@@ -22,7 +22,7 @@ futures = "0.3"
 log = "0.4.17"
 openpgp-cert-d = { version = "0.3.4", default-features = false }
 sequoia-gpg-agent = { version = "0.6", default-features = false }
-sequoia-keystore-backend = { path = "../backend", version = "0.6" }
+sequoia-keystore-backend = { path = "../backend", version = "0.7" }
 sequoia-openpgp = { version = "2", default-features = false }
 sequoia-ipc = { version = "0.36", default-features = false }
 tokio = { version = "1.19", features = [ "rt-multi-thread", "io-util", "net" ] }

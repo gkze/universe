@@ -26,7 +26,7 @@ openpgp-card = "0.5"
 # need, but we should fork it.
 # openpgp-card-sequoia = "0.2"
 openpgp-cert-d = { version = "0.3.4", default-features = false }
-sequoia-keystore-backend = { path = "../backend", version = "0.6" }
+sequoia-keystore-backend = { path = "../backend", version = "0.7" }
 sequoia-openpgp = { version = "2", default-features = false }
 tokio = { version = "1.19", features = [ "rt-multi-thread", "io-util", "net" ] }
 
