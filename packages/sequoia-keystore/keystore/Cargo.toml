@@ -11,7 +11,7 @@ categories = ["cryptography"]
 license = "LGPL-2.0-or-later"
 edition = "2021"
 build = "build.rs"
-rust-version = "1.70"
+rust-version = "1.79"
 
 [badges]
 maintenance = { status = "actively-developed" }
