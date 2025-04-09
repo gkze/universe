@@ -1,12 +1,14 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::fs::File;
+use std::fs::OpenOptions;
 use std::sync::Arc;
 use std::sync::Weak;
 use std::ops::Deref;
 use std::ops::DerefMut;
 use std::path::Path;
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 
 use futures::lock::Mutex;
 use futures::lock::MutexGuard;
@@ -42,6 +44,17 @@ use backend::Protection;
 #[derive(Clone)]
 pub struct Backend {
     inner: Arc<Mutex<BackendInternal>>,
+}
+
+// Creates a file with permissions set to mode, but only for unix
+// targets.
+fn open_with_permissions(file: &PathBuf, mode: u32)
+                         -> std::io::Result<std::fs::File>
+{
+    #[cfg(unix)]
+    { OpenOptions::new().create(true).write(true).mode(mode).open(file) }
+    #[cfg(not(unix))]
+    { OpenOptions::new().create(true).write(true).open(file) }
 }
 
 struct BackendInternal {
@@ -595,7 +608,7 @@ impl backend::Backend for Backend {
             let mut tmp_filename = filename.clone();
             tmp_filename.set_extension("pgp~");
 
-            let mut f = File::create(&tmp_filename)?;
+            let mut f = open_with_permissions(&tmp_filename, 0o600)?;
             cert.as_tsk().serialize(&mut f)?;
 
             std::fs::rename(&tmp_filename, &filename)?;
@@ -1028,7 +1041,7 @@ impl backend::KeyHandle for Key {
         log::debug!("Writing updated certificate to {}",
                     tmp_filename.display());
 
-        let mut f = File::create(&tmp_filename)
+        let mut f = open_with_permissions(&tmp_filename, 0o600)
             .with_context(|| {
                 format!("Creating {}", tmp_filename.display())
             })?;
@@ -1119,7 +1132,7 @@ impl backend::KeyHandle for Key {
                 log::debug!("Writing updated certificate to {}",
                             tmp_filename.display());
 
-                let mut f = File::create(&tmp_filename)
+                let mut f = open_with_permissions(&tmp_filename, 0o600)
                     .with_context(|| {
                         format!("Creating {}", tmp_filename.display())
                     })?;
