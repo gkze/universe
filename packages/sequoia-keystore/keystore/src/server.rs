@@ -90,7 +90,6 @@ struct KeystoreServer {
 
 struct KeystoreServerInner {
     home: PathBuf,
-    rt: tokio::runtime::Runtime,
 }
 
 impl std::fmt::Debug for KeystoreServerInner {
@@ -107,7 +106,6 @@ impl KeystoreServer {
         Ok(Self {
             inner: Arc::new(KeystoreServerInner {
                 home,
-                rt: tokio::runtime::Runtime::new()?,
             }),
         })
     }
@@ -152,8 +150,8 @@ macro_rules! run {
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
-            let ks: KeystoreServer = $ks;
-            let r: JoinResult<Result<_>> = ks.inner.rt.spawn($phase2).await;
+            let _ks: KeystoreServer = $ks;
+            let r: JoinResult<Result<_>> = tokio::task::spawn($phase2).await;
 
             // Convert a join error to an internal server error.
             let r = match r {
