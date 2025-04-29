@@ -256,15 +256,7 @@ impl Backend {
         Ok(Box::new(backend))
     }
 
-    /// Initializes a SoftKeys backend.
-    ///
-    /// `home` is the directory where the backend will look for its
-    /// configuration.  If this is `None`, then it will look in
-    /// `$HOME/.sq/keystore/softkeys`.
-    ///
-    /// Currently, this backend looks for certificates containing
-    /// secret key material in files with an 'asc' or 'pgp' extension.
-    /// Other files are silently ignored.
+    /// Initializes an ephemeral SoftKeys backend.
     pub async fn init_ephemeral() -> Result<Self> {
         log::trace!("Backend::init_ephemeral");
 
