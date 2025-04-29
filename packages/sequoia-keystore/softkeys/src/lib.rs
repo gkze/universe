@@ -46,17 +46,6 @@ pub struct Backend {
     inner: Arc<Mutex<BackendInternal>>,
 }
 
-// Creates a file with permissions set to mode, but only for unix
-// targets.
-fn open_with_permissions(file: &PathBuf, mode: u32)
-                         -> std::io::Result<std::fs::File>
-{
-    #[cfg(unix)]
-    { OpenOptions::new().create(true).write(true).mode(mode).open(file) }
-    #[cfg(not(unix))]
-    { OpenOptions::new().create(true).write(true).open(file) }
-}
-
 struct BackendInternal {
     // This usually looks like: `$SEQUOIA_HOME/keystore/softkeys`.
     // Each file in this directory that ends in `asc` or `pgp` is read
@@ -647,13 +636,10 @@ impl backend::Backend for Backend {
             // place.  This doesn't eliminate races, but it does
             // prevent a partial update from destroying the existing
             // data.
-            let mut tmp_filename = filename.clone();
-            tmp_filename.set_extension("pgp~");
-
-            let mut f = open_with_permissions(&tmp_filename, 0o600)?;
-            cert.as_tsk().serialize(&mut f)?;
-
-            std::fs::rename(&tmp_filename, &filename)?;
+            let mut f = RestrictedNamedTempFile::new_in(
+                filename.parent().expect("file in softkeys"))?;
+            cert.as_tsk().serialize(f.file())?;
+            f.persist(&filename)?;
         }
 
         backend.ingest(cert, filename, true).await
@@ -1078,23 +1064,24 @@ impl backend::KeyHandle for Key {
                 })?.0
         };
 
-        let mut tmp_filename = variant.path.clone();
-        tmp_filename.set_extension("pgp~");
-        log::debug!("Writing updated certificate to {}",
-                    tmp_filename.display());
-
-        let mut f = open_with_permissions(&tmp_filename, 0o600)
+        let mut f = RestrictedNamedTempFile::new_in(
+            variant.path.parent().expect("file in softkeys"))
             .with_context(|| {
-                format!("Creating {}", tmp_filename.display())
+                format!("Creating temporary file in {}",
+                        variant.path.parent().expect("file in softkeys")
+                        .display())
             })?;
-        cert.as_tsk().serialize(&mut f)
+
+        log::debug!("Writing updated certificate to {}",
+                    f.path().display());
+        cert.as_tsk().serialize(f.file())
             .with_context(|| {
-                format!("Updating {}", tmp_filename.display())
+                format!("Updating {}", f.path().display())
             })?;
 
         log::debug!("Moving {} to {}",
-                    tmp_filename.display(), variant.path.display());
-        std::fs::rename(&tmp_filename, &variant.path)
+                    f.path().display(), variant.path.display());
+        f.persist(&variant.path)
             .with_context(|| {
                 format!("Updating {}", variant.path.display())
             })?;
@@ -1169,23 +1156,23 @@ impl backend::KeyHandle for Key {
                 log::debug!("Removing {} from {}.",
                             fpr, variant.path.display());
 
-                let mut tmp_filename = variant.path.clone();
-                tmp_filename.set_extension("pgp~");
-                log::debug!("Writing updated certificate to {}",
-                            tmp_filename.display());
-
-                let mut f = open_with_permissions(&tmp_filename, 0o600)
+                let mut f = RestrictedNamedTempFile::new_in(
+                    variant.path.parent().expect("file in softkeys"))
                     .with_context(|| {
-                        format!("Creating {}", tmp_filename.display())
+                        format!("Creating temporary file in {}",
+                                variant.path.parent().expect("file in softkeys")
+                                .display())
                     })?;
-                cert.as_tsk().serialize(&mut f)
+                log::debug!("Writing updated certificate to {}",
+                            f.path().display());
+                cert.as_tsk().serialize(f.file())
                     .with_context(|| {
-                        format!("Updating {}", tmp_filename.display())
+                        format!("Updating {}", f.path().display())
                     })?;
 
                 log::debug!("Moving {} to {}",
-                            tmp_filename.display(), variant.path.display());
-                std::fs::rename(&tmp_filename, &variant.path)
+                            f.path().display(), variant.path.display());
+                f.persist(&variant.path)
                     .with_context(|| {
                         format!("Updating {}", variant.path.display())
                     })?;
@@ -1230,6 +1217,66 @@ impl backend::KeyHandle for Key {
         }
 
         Ok(())
+    }
+}
+
+/// Similar to `tempfile::NamedTempFile`, but restricts access to the
+/// created files to the current user on UNIX.
+struct RestrictedNamedTempFile {
+    path: PathBuf,
+    file: std::fs::File,
+}
+
+impl RestrictedNamedTempFile {
+    /// Creates a new temporary file in the given directory.
+    fn new_in(dir: &Path) -> Result<Self> {
+        loop {
+            let mut r = [0; 4];
+            openpgp::crypto::random(&mut r)?;
+            let name =
+                format!("{}.tmp", openpgp::fmt::hex::encode(&r));
+            let path = dir.join(name);
+
+            let mut o = OpenOptions::new();
+            o.create_new(true)
+                .write(true);
+            #[cfg(unix)]
+            o.mode(0o600);
+
+            match o.open(&path) {
+                Ok(file) => return Ok(RestrictedNamedTempFile {
+                    path,
+                    file,
+                }),
+
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists =>
+                    continue, // Retry.
+
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// Returns the temporary path.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Returns a mutable reference to the open file.
+    fn file(&mut self) -> &mut std::fs::File {
+        &mut self.file
+    }
+
+    /// Persists the temporary file under the given name.
+    fn persist(self, path: &Path) -> Result<()> {
+        std::fs::rename(&self.path, path)?;
+        Ok(())
+    }
+}
+
+impl Drop for RestrictedNamedTempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
     }
 }
 
