@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::fs::OpenOptions;
+use std::fs::{DirBuilder, OpenOptions};
 use std::sync::Arc;
 use std::sync::Weak;
 use std::ops::Deref;
@@ -249,6 +249,9 @@ impl Backend {
             })),
         };
 
+        // Restrict access to the home directory to the current user.
+        backend.restrict_access().await;
+
         if let Err(err) = backend.scan().await {
             log::debug!("Scanning {:?} for keys: {}", home, err);
         }
@@ -272,11 +275,37 @@ impl Backend {
             })),
         };
 
+        // Restrict access to the home directory to the current user.
+        backend.restrict_access().await;
+
         if let Err(err) = backend.scan().await {
             log::error!("Scanning {:?} for keys: {}", home, err);
         }
 
         Ok(backend)
+    }
+
+
+    /// Restricts access to the home directory to the current user.
+    ///
+    /// This is a best-effort mechanism.  And, the home directory
+    /// might not even exist at this point.
+    async fn restrict_access(&self) {
+        fn restrict(home: &Path) -> Result<()> {
+            #[cfg(unix)]
+            {
+                use std::fs;
+                use std::os::unix::fs::PermissionsExt;
+
+                let mut perms = fs::metadata(home)?.permissions();
+                perms.set_mode(0o700);
+                fs::set_permissions(home, perms)?;
+            }
+
+            Ok(())
+        }
+
+        let _ = restrict(&self.lock().await.home);
     }
 }
 
@@ -546,8 +575,29 @@ impl backend::Backend for Backend {
 
         let mut backend = self.lock().await;
 
-        std::fs::create_dir_all(&backend.home)
-            .with_context(|| format!("creating {}", backend.home.display()))?;
+        // Create all directories up to but excluding the last
+        // component.
+        if let Some(path) = backend.home.parent() {
+            DirBuilder::new()
+                .recursive(true)
+                .create(path)
+                .with_context(
+                    || format!("creating {}", path.display()))?;
+        }
+
+        // And now create the last component.
+        if ! backend.home.exists() {
+            let mut builder = DirBuilder::new();
+            #[cfg(unix)]
+            {
+                // Restrict access to the current user.
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&backend.home)
+                .with_context(
+                    || format!("creating {}", backend.home.display()))?;
+        }
 
         let fpr = cert.fingerprint();
 
