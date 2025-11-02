@@ -657,9 +657,19 @@ impl backend::KeyHandle for Key {
             Ok(uif) => {
                 if let Some(uif) = uif {
                     if uif.touch_policy().touch_required() {
-                        return Protection::ExternalTouch(Some(
-                            format!("Touch the OpenPGP card to unlock the {} key",
-                                    slot_str())));
+                        // If user interaction is required, the user
+                        // needs to enter the password *first*, and
+                        // *then* interact with the device.  There
+                        // *are* cases where just a touch is required,
+                        // but according to "We pessimistically
+                        // consider a slot to be locked if we haven't
+                        // cached a password for the slot", this is
+                        // not the case here: we need a password and
+                        // *then* an interaction, so we return
+                        // Password with a hint.
+                        return Protection::Password(Some(
+                            format!("Enter PIN and touch the OpenPGP card \
+                                     to unlock the {} key", slot_str())))
                     }
                 }
             }
