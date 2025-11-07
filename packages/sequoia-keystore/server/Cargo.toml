@@ -22,7 +22,7 @@ maintenance = { status = "actively-developed" }
 [dependencies]
 anyhow = "1.0.18"
 clap = { version = "4", features = ["derive", "env", "string", "wrap_help"] }
-dirs = "5"
+dirs = ">=5, <7"
 sequoia-directories = "0.1"
 sequoia-keystore = { path = "../keystore", version = "0.7" }
 sequoia-ipc = { version = "0.36", default-features = false }
