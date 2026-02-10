@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use capnp::capability::Promise;
@@ -145,12 +146,11 @@ macro_rules! ary {
 // `phase3` is a closure, which is fed phase 2's return value, and
 // serializes the results.
 macro_rules! run {
-    ($ks: expr, $results: expr, $phase2: expr, $phase3: expr) => {
+    ($results: expr, $phase2: expr, $phase3: expr) => {
         Promise::from_future(async move {
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
-            let _ks: KeystoreServer = $ks;
             let r: JoinResult<Result<_>> = tokio::task::spawn($phase2).await;
 
             // Convert a join error to an internal server error.
@@ -180,25 +180,23 @@ macro_rules! run {
 }
 
 impl keystore::Server for KeystoreServer {
-    fn backends(&mut self,
+    fn backends(self: Rc<Self>,
                 _params: keystore::BackendsParams,
                 mut results: keystore::BackendsResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let ks0 = self.clone();
-        let ks = self.clone();
-        let ks2 = self.clone();
+        let ks2 = self.inner.clone();
+        let home = self.inner.home.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(&home).await?;
                 let server = server.lock().await;
 
                 let ids = server.iter()
@@ -223,10 +221,10 @@ impl keystore::Server for KeystoreServer {
             })
     }
 
-    fn decrypt(&mut self,
-                params: keystore::DecryptParams,
-                mut results: keystore::DecryptResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+    fn decrypt(self: Rc<Self>,
+               params: keystore::DecryptParams,
+               mut results: keystore::DecryptResults)
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
@@ -234,9 +232,6 @@ impl keystore::Server for KeystoreServer {
         for (i, pkesk) in pry!(pry!(params.get()).get_pkesks()).iter().enumerate() {
             pkesks.push((i, ary!(results, PKESK::from_bytes(pry!(pkesk)))));
         }
-
-        let ks0 = self.clone();
-        let ks = self.clone();
 
         log::trace!("KeystoreServer::decrypt({})",
                     pkesks.iter()
@@ -249,8 +244,9 @@ impl keystore::Server for KeystoreServer {
                     .collect::<Vec<String>>()
                     .join(", "));
 
+        let ks = self.inner.clone();
+
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
@@ -266,7 +262,7 @@ impl keystore::Server for KeystoreServer {
                 // insert a device, etc.)
                 let mut inaccessible: Vec<InaccessibleDecryptionKey> = Vec::new();
 
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(&ks.home).await?;
                 let mut server = server.lock().await;
 
                 if ! known.is_empty() {
@@ -456,12 +452,12 @@ impl keystore::Server for KeystoreServer {
 
 #[derive(Clone, Debug)]
 struct BackendServer {
-    ks: KeystoreServer,
+    ks: Arc<KeystoreServerInner>,
     id: String,
 }
 
 impl BackendServer {
-    fn new<S: AsRef<str>>(ks: KeystoreServer, id: S) -> Self {
+    fn new<S: AsRef<str>>(ks: Arc<KeystoreServerInner>, id: S) -> Self {
         let server = Self {
             ks,
             id: id.as_ref().into(),
@@ -472,10 +468,10 @@ impl BackendServer {
 }
 
 impl keystore::backend::Server for BackendServer {
-    fn id(&mut self,
+    fn id(self: Rc<Self>,
           _params: keystore::backend::IdParams,
           mut results: keystore::backend::IdResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         let mut ok = pry!(results.get().get_result());
         pry!(ok.set_ok(&self.id));
@@ -483,26 +479,24 @@ impl keystore::backend::Server for BackendServer {
         Promise::ok(())
     }
 
-    fn devices(&mut self, _params: keystore::backend::DevicesParams,
+    fn devices(self: Rc<Self>, _params: keystore::backend::DevicesParams,
             mut results: keystore::backend::DevicesResults)
-            -> ::capnp::capability::Promise<(), ::capnp::Error>
+            -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let ks2 = self.ks.clone();
         let backend_id = self.id.clone();
         let backend_id2 = self.id.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -534,29 +528,27 @@ impl keystore::backend::Server for BackendServer {
             })
     }
 
-    fn import<'a>(&mut self, params: keystore::backend::ImportParams,
-                  mut results: keystore::backend::ImportResults)
-            -> ::capnp::capability::Promise<(), ::capnp::Error>
+    fn import(self: Rc<Self>, params: keystore::backend::ImportParams,
+              mut results: keystore::backend::ImportResults)
+            -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
         let bytes = pry!(pry!(params.get()).get_cert());
         let cert = ary!(results, Cert::from_bytes(bytes));
 
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let ks2 = self.ks.clone();
         let backend_id = self.id.clone();
         let backend_id2 = self.id.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -606,13 +598,13 @@ impl keystore::backend::Server for BackendServer {
 
 #[derive(Clone, Debug)]
 struct DeviceServer {
-    ks: KeystoreServer,
+    ks: Arc<KeystoreServerInner>,
     backend: String,
     id: String,
 }
 
 impl DeviceServer {
-    fn new<B, I>(ks: KeystoreServer, backend: B, id: I) -> Self
+    fn new<B, I>(ks: Arc<KeystoreServerInner>, backend: B, id: I) -> Self
         where B: AsRef<str>, I: AsRef<str>
     {
         let device = Self {
@@ -626,10 +618,10 @@ impl DeviceServer {
 }
 
 impl keystore::device::Server for DeviceServer {
-    fn id(&mut self,
+    fn id(self: Rc<Self>,
           _params: keystore::device::IdParams,
           mut results: keystore::device::IdResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         let mut ok = pry!(results.get().get_result());
         pry!(ok.set_ok(&self.id));
@@ -637,13 +629,12 @@ impl keystore::device::Server for DeviceServer {
         Promise::ok(())
     }
 
-    fn keys(&mut self, _params: keystore::device::KeysParams,
+    fn keys(self: Rc<Self>, _params: keystore::device::KeysParams,
             mut results: keystore::device::KeysResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let ks2 = self.ks.clone();
         let backend_id = self.backend.clone();
@@ -652,13 +643,12 @@ impl keystore::device::Server for DeviceServer {
         let device_id2 = self.id.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -708,14 +698,14 @@ impl keystore::device::Server for DeviceServer {
 
 #[derive(Clone, Debug)]
 struct KeyServer {
-    ks: KeystoreServer,
+    ks: Arc<KeystoreServerInner>,
     backend: String,
     device: String,
     key: String,
 }
 
 impl KeyServer {
-    fn new<B, D, K>(ks: KeystoreServer, backend: B, device: D, key: K)
+    fn new<B, D, K>(ks: Arc<KeystoreServerInner>, backend: B, device: D, key: K)
         -> Self
         where B: AsRef<str>, D: AsRef<str>, K: AsRef<str>
     {
@@ -731,10 +721,10 @@ impl KeyServer {
 }
 
 impl keystore::key::Server for KeyServer {
-    fn id(&mut self,
+    fn id(self: Rc<Self>,
           _params: keystore::key::IdParams,
           mut results: keystore::key::IdResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         let mut ok = pry!(results.get().get_result());
         pry!(ok.set_ok(&self.key));
@@ -742,30 +732,28 @@ impl keystore::key::Server for KeyServer {
         Promise::ok(())
     }
 
-    fn unlock(&mut self,
+    fn unlock(self: Rc<Self>,
               params: keystore::key::UnlockParams,
               mut results: keystore::key::UnlockResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
         let p = pry!(params.get());
         let password: Vec<u8> = pry!(p.get_password()).to_vec();
 
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -794,10 +782,10 @@ impl keystore::key::Server for KeyServer {
             })
     }
 
-    fn decrypt_ciphertext(&mut self,
+    fn decrypt_ciphertext(self: Rc<Self>,
                           params: keystore::key::DecryptCiphertextParams,
                           mut results: keystore::key::DecryptCiphertextResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
@@ -810,20 +798,18 @@ impl keystore::key::Server for KeyServer {
             n => Some(n as usize),
         };
 
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -864,10 +850,10 @@ impl keystore::key::Server for KeyServer {
             })
     }
 
-    fn sign_message(&mut self,
+    fn sign_message(self: Rc<Self>,
                     params: keystore::key::SignMessageParams,
                     mut results: keystore::key::SignMessageResults)
-            -> ::capnp::capability::Promise<(), ::capnp::Error>
+            -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
@@ -875,20 +861,18 @@ impl keystore::key::Server for KeyServer {
         let hash_algo = HashAlgorithm::from(p.get_hash_algo());
         let digest: Vec<u8> = pry!(p.get_digest()).to_vec();
 
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -944,27 +928,25 @@ impl keystore::key::Server for KeyServer {
             })
     }
 
-    fn available(&mut self,
+    fn available(self: Rc<Self>,
                  _params: keystore::key::AvailableParams,
                  mut results: keystore::key::AvailableResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -990,27 +972,25 @@ impl keystore::key::Server for KeyServer {
             })
     }
 
-    fn locked(&mut self,
+    fn locked(self: Rc<Self>,
               _params: keystore::key::LockedParams,
               mut results: keystore::key::LockedResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -1037,27 +1017,25 @@ impl keystore::key::Server for KeyServer {
             })
     }
 
-    fn password_source(&mut self,
+    fn password_source(self: Rc<Self>,
                        _params: keystore::key::PasswordSourceParams,
                        mut results: keystore::key::PasswordSourceResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -1084,27 +1062,25 @@ impl keystore::key::Server for KeyServer {
             })
     }
 
-    fn decryption_capable(&mut self,
+    fn decryption_capable(self: Rc<Self>,
                           _params: keystore::key::DecryptionCapableParams,
                           mut results: keystore::key::DecryptionCapableResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -1130,27 +1106,25 @@ impl keystore::key::Server for KeyServer {
             })
     }
 
-    fn signing_capable(&mut self,
+    fn signing_capable(self: Rc<Self>,
                        _params: keystore::key::SigningCapableParams,
                        mut results: keystore::key::SigningCapableResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -1176,27 +1150,25 @@ impl keystore::key::Server for KeyServer {
             })
     }
 
-    fn export(&mut self,
+    fn export(self: Rc<Self>,
               _params: keystore::key::ExportParams,
               mut results: keystore::key::ExportResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -1228,10 +1200,10 @@ impl keystore::key::Server for KeyServer {
             })
     }
 
-    fn change_password(&mut self,
+    fn change_password(self: Rc<Self>,
                        params: keystore::key::ChangePasswordParams,
                        mut results: keystore::key::ChangePasswordResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
@@ -1245,20 +1217,18 @@ impl keystore::key::Server for KeyServer {
             }
         };
 
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
@@ -1285,27 +1255,25 @@ impl keystore::key::Server for KeyServer {
             })
     }
 
-    fn delete_secret_key_material(&mut self,
+    fn delete_secret_key_material(self: Rc<Self>,
                                   _params: keystore::key::DeleteSecretKeyMaterialParams,
                                   mut results: keystore::key::DeleteSecretKeyMaterialResults)
-        -> ::capnp::capability::Promise<(), ::capnp::Error>
+        -> impl std::future::Future<Output=Result<(), ::capnp::Error>> + 'static
     {
         // Phase 1: Extract the parameters, and copy any required data
         // from self.
-        let ks0 = self.ks.clone();
         let ks = self.ks.clone();
         let backend_id = self.backend.clone();
         let device_id = self.device.clone();
         let key_id = self.key.clone();
 
         run!(
-            ks0,
             results,
             // Phase 2: Execute the method's body in a separate task
             // so that tasks that are bound to this thread are not
             // blocked.
             async move {
-                let server = Servers::get(ks.inner.home.as_path()).await?;
+                let server = Servers::get(ks.home.as_path()).await?;
                 let mut server = server.lock().await;
 
                 if let Some(backend) = server.backends.iter_mut()
