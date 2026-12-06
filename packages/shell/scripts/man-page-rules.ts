@@ -2,7 +2,7 @@
  * Which files under a mise tool's install directory are its man pages, and
  * where `man` looks for each: the rules man-pages.ts applies, without I/O.
  */
-import { Array, Option } from "effect";
+import { Array, Filter, HashMap, HashSet, Option } from "effect";
 
 /**
  * A page: where `man` looks for it (`man1/rg.1`), the file it links to, and
@@ -46,31 +46,46 @@ const treePage = /(?:^|\/)man\/man(?<dir>[1-9n])[^/]*\/(?<file>[^/]+)$/u;
 /** A command shorter than this claims only pages that follow its name with a separator. */
 const shortCommand = 3;
 
-/** What a roff page's first byte is: a request (`.TH`) or a comment (`'\"`). */
-const roffStarts = new Set([".".codePointAt(0), "'".codePointAt(0)]);
-/** The gzip magic number's two bytes, as the characters of their code points. */
-const gzipMagic = "\u001F\u008B";
+/** Leading byte sequences of a man page: roff request (`.`), roff comment (`'`), or gzip magic. */
+const roffRequestByte = 46;
+const roffCommentByte = 39;
+const gzipMagicFirst = 31;
+const gzipMagicSecond = 139;
+const pagePrefixes: readonly (readonly number[])[] = [
+  [roffRequestByte],
+  [roffCommentByte],
+  [gzipMagicFirst, gzipMagicSecond],
+];
 
 /**
  * Where `man` looks for a file under a tool's install directory, if it's a page.
  * @param file - The file, relative to the install directory.
  * @returns The page's place in a man tree (`man1/rg.1`), name, and whether it was loose.
  */
-export const placeOf = (file: string): Option.Option<Place> => {
-  const tree = treePage.exec(file)?.groups;
-  if (tree !== undefined) {
-    const { dir = "", file: base = "" } = tree;
-    const { name, section } = pageFile.exec(base)?.groups ?? {};
-    return name !== undefined && section?.startsWith(dir) === true
-      ? Option.some({ key: `man${dir}/${base}`, name, loose: false })
-      : Option.none();
-  }
-  const base = file.slice(file.lastIndexOf("/") + 1);
-  const { name, section } = pageFile.exec(base)?.groups ?? {};
-  return name !== undefined && section !== undefined && loosePage.test(base)
-    ? Option.some({ key: `man${section.charAt(0)}/${base}`, name, loose: true })
-    : Option.none();
-};
+export const placeOf = (file: string): Option.Option<Place> =>
+  Option.match(Option.fromNullishOr(treePage.exec(file)?.groups), {
+    onSome: ({ dir = "", file: base = "" }) =>
+      Option.fromNullishOr(pageFile.exec(base)?.groups).pipe(
+        Option.filter(
+          ({ name, section }) => name !== undefined && section?.startsWith(dir) === true,
+        ),
+        Option.map(({ name = "" }) => ({ key: `man${dir}/${base}`, name, loose: false })),
+      ),
+    onNone: () => {
+      const base = file.slice(file.lastIndexOf("/") + 1);
+      return Option.fromNullishOr(pageFile.exec(base)?.groups).pipe(
+        Option.filter(
+          ({ name, section }) =>
+            name !== undefined && section !== undefined && loosePage.test(base),
+        ),
+        Option.map(({ name = "", section = "" }) => ({
+          key: `man${section.charAt(0)}/${base}`,
+          name,
+          loose: true,
+        })),
+      );
+    },
+  });
 
 /**
  * Whether what follows a command's name in a page's starts with a separator.
@@ -105,10 +120,10 @@ export const owns =
  * @returns Tests a page's name.
  */
 export const supplies =
-  (commands: ReadonlySet<string>) =>
+  (commands: HashSet.HashSet<string>) =>
   (name: string): boolean =>
-    commands.has(name) ||
-    [...name.matchAll(/[-_.]/gu)].some(({ index }) => commands.has(name.slice(0, index)));
+    HashSet.has(commands, name) ||
+    [...name.matchAll(/[-_.]/gu)].some(({ index }) => HashSet.has(commands, name.slice(0, index)));
 
 /**
  * Whether a file's first bytes are a man page's: roff source, or gzip
@@ -118,8 +133,10 @@ export const supplies =
  * @returns Whether it can be a page.
  */
 export const looksLikePage = (bytes: Uint8Array): boolean =>
-  roffStarts.has(bytes[0]) ||
-  (bytes[0] === gzipMagic.codePointAt(0) && bytes[1] === gzipMagic.codePointAt(1));
+  pagePrefixes.some(
+    (prefix) =>
+      bytes.length >= prefix.length && prefix.every((byte, index) => bytes[index] === byte),
+  );
 
 /**
  * Whether `dir` is `root` or inside it.
@@ -156,10 +173,17 @@ export const assign = (
     ),
   }));
 
-/** The pages kept, by key, with the tool each came from; and why others were dropped. */
+/** A conflict when two tools provide the same page with the same ownership level. */
+export type Conflict = {
+  readonly key: string;
+  readonly keptTool: string;
+  readonly droppedTool: string;
+};
+
+/** The pages kept, by key, with the tool each came from; and structured conflict records. */
 export type Merged = {
-  readonly pages: ReadonlyMap<string, { readonly tool: string; readonly target: string }>;
-  readonly dropped: readonly string[];
+  readonly pages: HashMap.HashMap<string, { readonly tool: string; readonly target: string }>;
+  readonly dropped: readonly Conflict[];
 };
 
 /** A page in priority order: its key, file and providing tool. */
@@ -168,9 +192,9 @@ type Ranked = Page & { readonly tool: string };
 /**
  * Combine the tools' pages. A tool's own page wins over one another tool
  * supplies for it; between two of a kind, the first tool's wins, and the
- * other is reported.
+ * other is reported as a {@link Conflict}.
  * @param perTool - Each tool's name and pages, in priority order.
- * @returns The pages, and a message for each own page dropped.
+ * @returns The pages, and a conflict record for each same-priority duplicate dropped.
  */
 export const merge = (
   perTool: readonly { readonly tool: string; readonly pages: readonly Page[] }[],
@@ -178,20 +202,26 @@ export const merge = (
   const ranked = perTool.flatMap(({ tool, pages }) =>
     pages.map((page): Ranked => ({ ...page, tool })),
   );
+  const [ownPages, suppliedPages] = Array.partition(
+    ranked,
+    Filter.fromPredicate(({ own }) => own),
+  );
   return Array.reduce(
-    [...ranked.filter(({ own }) => own), ...ranked.filter(({ own }) => !own)],
-    { pages: new Map<string, Ranked>(), dropped: Array.empty<string>() },
-    ({ pages, dropped }, page) => {
-      const kept = pages.get(page.key);
-      if (kept === undefined) {
-        return { pages: new Map([...pages, [page.key, page]]), dropped };
-      }
-      return kept.own === page.own
-        ? {
-            pages,
-            dropped: [...dropped, `${page.key}: ${page.tool} also has it; ${kept.tool}'s is kept`],
-          }
-        : { pages, dropped };
-    },
+    [...ownPages, ...suppliedPages],
+    { pages: HashMap.empty<string, Ranked>(), dropped: Array.empty<Conflict>() },
+    ({ pages, dropped }, page) =>
+      Option.match(HashMap.get(pages, page.key), {
+        onNone: () => ({ pages: HashMap.set(pages, page.key, page), dropped }),
+        onSome: (kept) =>
+          kept.own === page.own
+            ? {
+                pages,
+                dropped: [
+                  ...dropped,
+                  { key: page.key, keptTool: kept.tool, droppedTool: page.tool },
+                ],
+              }
+            : { pages, dropped },
+      }),
   );
 };

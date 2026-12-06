@@ -9,7 +9,7 @@
 import * as Script from "@universe/effect-bun/Script";
 import * as Subprocess from "@universe/effect-bun/Subprocess";
 import { Argument, Command } from "effect/cli";
-import { Config, Effect, FileSystem, Path, Struct } from "effect";
+import { Config, Effect, FileSystem, Match, Path, Struct } from "effect";
 
 const ownerExecute = 0o100;
 const binary = 2;
@@ -37,27 +37,53 @@ const hasJetBrainsPlugin = Effect.fn("hasJetBrainsPlugin")(function* (
   );
 });
 
+/**
+ * Whether `--list-extensions` output includes `extensionId` (case-insensitive).
+ * @param output - Raw stdout from `--list-extensions`.
+ * @param extensionId - Extension identifier to search for.
+ * @returns True if `extensionId` appears on any line.
+ */
+export const hasVsCodeExtensionLine = (output: string, extensionId: string): boolean => {
+  const wanted = extensionId.toLowerCase();
+  return output.split(/\r?\n/u).some((line) => line.trim().toLowerCase() === wanted);
+};
+
 const hasVsCodeExtension = Effect.fn("hasVsCodeExtension")(function* (
   cli: string,
   extensionId: string,
 ) {
   const output = yield* Subprocess.output([cli, "--list-extensions"]);
-  const wanted = extensionId.toLowerCase();
-  return output.split(/\r?\n/u).some((line) => line.trim().toLowerCase() === wanted);
+  return hasVsCodeExtensionLine(output, extensionId);
 });
+
+type InstalledCheck =
+  | { readonly _tag: "JetBrainsPlugin"; readonly pattern: string }
+  | { readonly _tag: "VsCodeExtension"; readonly extensionId: string };
+
+type EditorConfig = {
+  readonly cliPath: readonly string[];
+  readonly check: InstalledCheck;
+  readonly installArgs: readonly string[];
+};
 
 const editors = {
   datagrip: {
     cliPath: ["Applications", "DataGrip.app", "Contents", "MacOS", "datagrip"],
-    installed: (home: string) => hasJetBrainsPlugin(home, "DataGrip*/plugins/Catppuccin Theme"),
+    check: { _tag: "JetBrainsPlugin", pattern: "DataGrip*/plugins/Catppuccin Theme" },
     installArgs: ["installPlugins", "com.github.catppuccin.jetbrains"],
   },
   devin: {
     cliPath: ["Applications", "Devin.app", "Contents", "Resources", "app", "bin", "devin-desktop"],
-    installed: (_home: string, cli: string) => hasVsCodeExtension(cli, "catppuccin.catppuccin-vsc"),
+    check: { _tag: "VsCodeExtension", extensionId: "catppuccin.catppuccin-vsc" },
     installArgs: ["--install-extension", "catppuccin.catppuccin-vsc"],
   },
-} as const;
+} as const satisfies Record<string, EditorConfig>;
+
+const isInstalled = (check: InstalledCheck, home: string, cli: string) =>
+  Match.valueTags(check, {
+    JetBrainsPlugin: ({ pattern }) => hasJetBrainsPlugin(home, pattern),
+    VsCodeExtension: ({ extensionId }) => hasVsCodeExtension(cli, extensionId),
+  });
 
 /** Supported editor targets. */
 export type Target = keyof typeof editors;
@@ -76,7 +102,7 @@ export const ensureEditorTheme = Effect.fn("ensureEditorTheme")(function* (
   if (!(yield* isExecutable(cli))) {
     return;
   }
-  if (yield* editor.installed(home, cli)) {
+  if (yield* isInstalled(editor.check, home, cli)) {
     return;
   }
   yield* Subprocess.run([cli, ...editor.installArgs]);

@@ -1,6 +1,6 @@
+import { HashMap, HashSet, Option } from "effect";
 import { assign, isCommand, looksLikePage, merge, owns, placeOf, supplies } from "#man-page-rules";
 import { describe, expect, test } from "bun:test";
-import { Option } from "effect";
 
 describe("placeOf", () => {
   test.each([
@@ -42,7 +42,7 @@ describe("owns", () => {
 });
 
 describe("supplies", () => {
-  const others = supplies(new Set(["eza", "id"]));
+  const others = supplies(HashSet.make("eza", "id"));
   test.each(["eza", "eza_colors", "eza_colors-explanation", "id-tool"])("supplies %s", (name) => {
     expect(others(name)).toBe(true);
   });
@@ -121,11 +121,15 @@ describe("merge", () => {
         ],
       },
     ]);
-    expect([...pages].map(([key, { tool }]) => [key, tool])).toEqual([
+    expect(
+      HashMap.toEntries(pages)
+        .map(([key, { tool }]) => [key, tool] as const)
+        .toSorted(([first], [second]) => first.localeCompare(second)),
+    ).toEqual([
       ["man1/x.1", "a"],
       ["man1/y.1", "b"],
       ["man1/z.1", "b"],
     ]);
-    expect(dropped).toEqual(["man1/x.1: b also has it; a's is kept"]);
+    expect(dropped).toEqual([{ key: "man1/x.1", keptTool: "a", droppedTool: "b" }]);
   });
 });

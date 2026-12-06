@@ -29,7 +29,7 @@ const later = "themes apply on the next bootstrap";
  * Select `theme` on `clientId`, importing it from `dir` first if Rex rejects
  * the palette name with `invalid_value`.
  */
-export const selectTheme = Effect.fnUntraced(function* (
+export const selectTheme = Effect.fn("selectTheme")(function* (
   clientId: ClientId,
   dir: string,
   theme: Theme,
@@ -56,16 +56,11 @@ export const selectTheme = Effect.fnUntraced(function* (
 });
 
 /** Select both Catppuccin themes on every connected Rex.app client. */
-export const applyAll = Effect.fnUntraced(function* (dir: string) {
+export const applyAll = Effect.fn("applyAll")(function* (dir: string) {
   const rex = yield* RexSdk;
   const { clients } = yield* rex.clients.list({ kinds: ["app"] });
   // A missing connection state means connected; "lost" may still reconnect.
-  const apps = clients.filter((client) =>
-    Option.match(client.connectionState, {
-      onNone: () => true,
-      onSome: (state) => state !== "lost",
-    }),
-  );
+  const apps = clients.filter((client) => !Option.contains(client.connectionState, "lost"));
   yield* Array.match(apps, {
     onEmpty: () => Console.log(`rex-themes: Rex.app isn't running; ${later}`),
     onNonEmpty: () =>

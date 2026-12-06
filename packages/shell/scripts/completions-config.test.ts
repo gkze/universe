@@ -1,7 +1,7 @@
 import * as Testing from "@universe/effect-bun/Testing";
 import { Effect, FileSystem, Path, Result } from "effect";
 import { collect, discover, parse } from "#completions-config";
-import { describe, expect } from "bun:test";
+import { describe, expect, test } from "bun:test";
 
 describe("parse", () => {
   Testing.effect("reads file and run commands, and resolves includes beside the file", () =>
@@ -28,29 +28,39 @@ sourced = true
       expect(entries).toEqual([
         {
           command: "fd",
-          source: { tool: "fd", file: "*/autocomplete/_fd" },
+          source: { _tag: "Shipped", tool: "fd", file: "*/autocomplete/_fd", format: "autoload" },
           declaredIn: "/pkg/completions.toml",
         },
         {
           command: "gcloud",
-          source: { tool: "gcloud", file: "completion.zsh.inc", bashcompinit: true },
+          source: {
+            _tag: "Shipped",
+            tool: "gcloud",
+            file: "completion.zsh.inc",
+            format: "bashcompinit",
+          },
           declaredIn: "/pkg/completions.toml",
         },
         {
           command: "ykman",
-          source: { run: ["ykman"], env: { _YKMAN_COMPLETE: "zsh_source" } },
+          source: {
+            _tag: "Printed",
+            run: ["ykman"],
+            env: { _YKMAN_COMPLETE: "zsh_source" },
+            format: "autoload",
+          },
           declaredIn: "/pkg/completions.toml",
         },
         {
           command: "fx",
-          source: { run: ["fx", "completion", "zsh"], sourced: true },
+          source: { _tag: "Printed", run: ["fx", "completion", "zsh"], format: "sourced" },
           declaredIn: "/pkg/completions.toml",
         },
       ]);
     }),
   );
 
-  for (const [name, text] of [
+  const invalidCases: readonly (readonly [string, string])[] = [
     ["a file without a tool", `[commands.fd]\nfile = "_fd"`],
     ["both file and run", `[commands.fd]\ntool = "fd"\nfile = "_fd"\nrun = ["fd"]`],
     ["an empty run", `[commands.fd]\nrun = []`],
@@ -73,16 +83,21 @@ sourced = true
     ["an unknown top-level key", `commandz = {}`],
     ["a command name with a slash", `[commands."a/b"]\nrun = ["x"]`],
     ["invalid TOML", `[commands`],
-  ] as const) {
-    Testing.effect(`rejects ${name}`, () =>
-      Effect.gen(function* () {
-        const result = yield* Effect.result(parse("/pkg/completions.toml", text));
-        expect(Result.isFailure(result) && result.failure.message).toStartWith(
-          "/pkg/completions.toml: ",
-        );
-      }),
-    );
-  }
+  ];
+
+  test.each(invalidCases)(
+    "rejects %s",
+    // oxlint-disable-next-line typescript/promise-function-async -- bun:test awaits the Promise Effect.runPromise returns; Effect code avoids async/await.
+    (_name, text) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const result = yield* Effect.result(parse("/pkg/completions.toml", text));
+          expect(Result.isFailure(result) && result.failure.message).toStartWith(
+            "/pkg/completions.toml: ",
+          );
+        }).pipe(Effect.provide(Path.layer)),
+      ),
+  );
 });
 
 describe("discover and collect", () => {
@@ -137,5 +152,18 @@ describe("discover and collect", () => {
         `gh is declared twice: in ${first} and ${path.join(dir, "b.toml")}`,
       );
     }),
+  );
+
+  Testing.effect(
+    "fails when conf.d is not a directory instead of silently treating it as empty",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* Testing.temporaryDirectory;
+        const config = path.join(dir, "mise");
+        yield* Testing.writeFile(path.join(config, "conf.d"), "not a directory");
+        const result = yield* Effect.result(discover(config));
+        expect(Result.isFailure(result)).toBe(true);
+      }),
   );
 });

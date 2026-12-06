@@ -1,79 +1,93 @@
 import * as Testing from "@universe/effect-bun/Testing";
-import { Effect, FileSystem, Layer, Path, Result } from "effect";
+import { Effect, FileSystem, HashMap, Layer, Option, Path, Ref, Result } from "effect";
 import { Mise, MiseError, inputsFile } from "#mise";
 import { describe, expect, test } from "bun:test";
 import { generate, normalize, stale, stampsFile } from "#zsh-completions";
+import type { Format } from "#zsh-completions";
+
+const unimplemented = (method: string) =>
+  Effect.fail(new MiseError({ message: `unexpected ${method}`, reason: "Exit" }));
+
+type NormalizeCase = {
+  readonly name: string;
+  readonly text: string;
+  readonly command: string;
+  readonly format?: Format;
+  readonly expected: string;
+};
 
 describe("normalize", () => {
-  test("drops leading blank and comment lines and ends with a newline", () => {
-    expect(normalize("\n# pip zsh completion start\n#compdef -P pip[0-9.]#\n__pip", "pip")).toEqual(
-      Result.succeed("#compdef -P pip[0-9.]#\n__pip\n"),
-    );
-  });
-
-  test("adds the header and calls a sourced script's function", () => {
-    expect(
-      normalize("# zsh completion for fx\n_fx() {}\ncompdef _fx fx\n", "fx", "sourced"),
-    ).toEqual(Result.succeed('#compdef fx\n_fx() {}\ncompdef _fx fx\n_fx "$@"\n'));
-  });
-
-  test("keeps a #compdef the script prints instead of adding a header", () => {
-    expect(normalize("#compdef fx\n_fx() {}\n", "fx", "sourced")).toEqual(
-      Result.succeed("#compdef fx\n_fx() {}\n"),
-    );
-  });
-
-  test("rejects a sourced script that doesn't define the command's function", () => {
-    const result = normalize("# zsh completion for fx\nother() {}\n", "fx", "sourced");
-    expect(Result.isFailure(result) && result.failure.message).toBe(
-      "not an autoloadable completion: a sourced script must define _fx",
-    );
-  });
-
-  test("adds the header and dispatches a bashcompinit script's registered completion", () => {
-    expect(
-      normalize(
-        'autoload -U +X bashcompinit && bashcompinit\ncomplete -F _py "gcloud"\n',
-        "gcloud",
-        "bashcompinit",
-      ),
-    ).toEqual(
-      Result.succeed(
+  test.each<NormalizeCase>([
+    {
+      name: "drops leading blank and comment lines and ends with a newline",
+      text: "\n# pip zsh completion start\n#compdef -P pip[0-9.]#\n__pip",
+      command: "pip",
+      expected: "#compdef -P pip[0-9.]#\n__pip\n",
+    },
+    {
+      name: "adds the header and calls a sourced script's function",
+      text: "# zsh completion for fx\n_fx() {}\ncompdef _fx fx\n",
+      command: "fx",
+      format: "sourced",
+      expected: '#compdef fx\n_fx() {}\ncompdef _fx fx\n_fx "$@"\n',
+    },
+    {
+      name: "keeps a #compdef the script prints instead of adding a header",
+      text: "#compdef fx\n_fx() {}\n",
+      command: "fx",
+      format: "sourced",
+      expected: "#compdef fx\n_fx() {}\n",
+    },
+    {
+      name: "adds the header and dispatches a bashcompinit script's registered completion",
+      text: 'autoload -U +X bashcompinit && bashcompinit\ncomplete -F _py "gcloud"\n',
+      command: "gcloud",
+      format: "bashcompinit",
+      expected:
         '#compdef gcloud\nautoload -U +X bashcompinit && bashcompinit\ncomplete -F _py "gcloud"\n[[ $_comps[gcloud] != _gcloud ]] && eval "$_comps[gcloud]"\n',
-      ),
-    );
+    },
+  ])("$name", ({ text, command, format, expected }) => {
+    expect(normalize(text, command, format)).toEqual(Result.succeed(expected));
   });
 
-  test("rejects a bashcompinit script that doesn't register the command", () => {
-    const result = normalize(
-      "autoload -U +X bashcompinit && bashcompinit\ncomplete -F _py gsutil\n",
-      "gcloud",
-      "bashcompinit",
-    );
-    expect(Result.isFailure(result) && result.failure.message).toBe(
-      "not an autoloadable completion: a bashcompinit script must call complete for gcloud",
-    );
-  });
-
-  test("rejects a bashcompinit script with a shebang", () => {
-    const result = normalize(
-      "#!/usr/bin/env zsh\ncomplete -F _py gcloud\n",
-      "gcloud",
-      "bashcompinit",
-    );
-    expect(Result.isFailure(result) && result.failure.message).toBe(
-      "not an autoloadable completion: script starts with a shebang",
-    );
-  });
-
-  test.each([
-    ["a comment-only header without #compdef", "# zsh completion for fx\n_fx() {}\n"],
-    ["a script meant to be sourced", "#!/usr/bin/env zsh\ncompinit\n"],
-  ])("rejects %s", (_name, text) => {
-    const result = normalize(text, "fx");
-    expect(Result.isFailure(result) && result.failure.message).toStartWith(
-      "not an autoloadable completion",
-    );
+  test.each<NormalizeCase>([
+    {
+      name: "a sourced script without the command's function",
+      text: "# zsh completion for fx\nother() {}\n",
+      command: "fx",
+      format: "sourced",
+      expected: "not an autoloadable completion: a sourced script must define _fx",
+    },
+    {
+      name: "a bashcompinit script that doesn't register the command",
+      text: "autoload -U +X bashcompinit && bashcompinit\ncomplete -F _py gsutil\n",
+      command: "gcloud",
+      format: "bashcompinit",
+      expected:
+        "not an autoloadable completion: a bashcompinit script must call complete for gcloud",
+    },
+    {
+      name: "a bashcompinit script with a shebang",
+      text: "#!/usr/bin/env zsh\ncomplete -F _py gcloud\n",
+      command: "gcloud",
+      format: "bashcompinit",
+      expected: "not an autoloadable completion: script starts with a shebang",
+    },
+    {
+      name: "a comment-only header without #compdef",
+      text: "# zsh completion for fx\n_fx() {}\n",
+      command: "fx",
+      expected: 'not an autoloadable completion: it starts "_fx() {}", not #compdef',
+    },
+    {
+      name: "a script meant to be sourced",
+      text: "#!/usr/bin/env zsh\ncompinit\n",
+      command: "fx",
+      expected: 'not an autoloadable completion: it starts "#!/usr/bin/env zsh", not #compdef',
+    },
+  ])("rejects $name", ({ text, command, format, expected }) => {
+    const result = normalize(text, command, format);
+    expect(Result.isFailure(result) && result.failure.message).toBe(expected);
   });
 });
 
@@ -83,12 +97,104 @@ describe("stale", () => {
   });
 });
 
-/** What each command prints through the fake `mise exec`; any other fails. */
 const printed: Readonly<Record<string, string>> = {
   "gh completion zsh": "#compdef gh\n",
   "fx completion zsh": "# zsh completion for fx\n_fx() {}\ncompdef _fx fx\n",
   ykman: "#compdef ykman\n",
 };
+
+type RecordedCall = {
+  readonly dir: string;
+  readonly method: "where" | "exec";
+  readonly argv: readonly string[];
+  readonly env: unknown;
+};
+
+const makeFakeMise = (
+  dir: string,
+  tool: string,
+  state: {
+    readonly bins: Ref.Ref<HashMap.HashMap<string, string>>;
+    readonly calls: Ref.Ref<readonly RecordedCall[]>;
+  },
+) => {
+  const record = (call: RecordedCall) => Ref.update(state.calls, (prev) => [...prev, call]);
+  return Layer.succeed(
+    Mise,
+    Mise.of({
+      list: () => unimplemented("list"),
+      binPaths: () => unimplemented("binPaths"),
+      usage: () => unimplemented("usage"),
+      which: (_dir, command) =>
+        Effect.yieldNow.pipe(
+          Effect.andThen(Ref.get(state.bins)),
+          Effect.flatMap((map) =>
+            Option.match(HashMap.get(map, command), {
+              onNone: () =>
+                Effect.fail(new MiseError({ message: "not a mise bin", reason: "Exit" })),
+              onSome: (bin) => Effect.succeed(`${dir}/bin/${bin}`),
+            }),
+          ),
+        ),
+      where: (whereDir, toolName) =>
+        Effect.yieldNow.pipe(
+          Effect.andThen(
+            record({ dir: whereDir, method: "where", argv: [toolName], env: undefined }),
+          ),
+          Effect.as(tool),
+        ),
+      exec: (execDir, argv, env) =>
+        Effect.yieldNow.pipe(
+          Effect.andThen(record({ dir: execDir, method: "exec", argv, env })),
+          Effect.andThen(() => {
+            const text = printed[argv.join(" ")];
+            return text === undefined
+              ? Effect.fail(new MiseError({ message: "exited with 1", reason: "Exit" }))
+              : Effect.succeed(text);
+          }),
+        ),
+    }),
+  );
+};
+
+const makeEntries = (declaredIn: string) =>
+  [
+    {
+      command: "fd",
+      source: { _tag: "Shipped", tool: "fd", file: "*/autocomplete/_fd", format: "autoload" },
+      declaredIn,
+    },
+    {
+      command: "gcloud",
+      source: { _tag: "Shipped", tool: "fd", file: "completion.zsh.inc", format: "bashcompinit" },
+      declaredIn,
+    },
+    {
+      command: "gh",
+      source: { _tag: "Printed", run: ["gh", "completion", "zsh"], format: "autoload" },
+      declaredIn,
+    },
+    {
+      command: "fx",
+      source: { _tag: "Printed", run: ["fx", "completion", "zsh"], format: "sourced" },
+      declaredIn,
+    },
+    {
+      command: "ykman",
+      source: {
+        _tag: "Printed",
+        run: ["ykman"],
+        env: { _YKMAN_COMPLETE: "zsh_source" },
+        format: "autoload",
+      },
+      declaredIn,
+    },
+    {
+      command: "broken",
+      source: { _tag: "Printed", run: ["broken"], format: "autoload" },
+      declaredIn,
+    },
+  ] as const;
 
 describe("generate", () => {
   Testing.effect(
@@ -116,70 +222,20 @@ describe("generate", () => {
         yield* Testing.writeFile(path.join(out, "_gone"), "#compdef gone\n");
         yield* Testing.writeFile(path.join(out, inputsFile), "/stale/mise.lock\n");
 
-        // Where `mise which` resolves each command; `broken` isn't a mise tool's.
-        const bins = new Map([
-          ["gh", "gh"],
-          ["fx", "fx"],
-          ["ykman", "ykman-5.9"],
-        ]);
-        const calls: {
-          readonly where: string;
-          readonly subcommand: string | undefined;
-          readonly argv: readonly string[];
-          readonly env: unknown;
-        }[] = [];
-        const mise = Layer.succeed(
-          Mise,
-          Mise.of({
-            run: (where, [subcommand, operand, ...rest], env) =>
-              // Yield like a real subprocess would, so the entries interleave.
-              Effect.yieldNow.pipe(
-                Effect.andThen(() => {
-                  const bin = bins.get(operand ?? "");
-                  if (subcommand === "which") {
-                    return bin === undefined
-                      ? Effect.fail(new MiseError({ message: "not a mise bin" }))
-                      : Effect.succeed(`${path.join(dir, "bin", bin)}\n`);
-                  }
-                  calls.push({ where, subcommand, argv: rest, env });
-                  const text = subcommand === "where" ? `${tool}\n` : printed[rest.join(" ")];
-                  return text === undefined
-                    ? Effect.fail(new MiseError({ message: "exited with 1" }))
-                    : Effect.succeed(text);
-                }),
-              ),
-          }),
+        const bins = yield* Ref.make(
+          HashMap.make(["gh", "gh"], ["fx", "fx"], ["ykman", "ykman-5.9"]),
         );
-
+        const calls = yield* Ref.make<readonly RecordedCall[]>([]);
+        const mise = makeFakeMise(dir, tool, { bins, calls });
         const run = generate({
-          entries: [
-            { command: "fd", source: { tool: "fd", file: "*/autocomplete/_fd" }, declaredIn },
-            {
-              command: "gcloud",
-              source: { tool: "fd", file: "completion.zsh.inc", bashcompinit: true },
-              declaredIn,
-            },
-            { command: "gh", source: { run: ["gh", "completion", "zsh"] }, declaredIn },
-            {
-              command: "fx",
-              source: { run: ["fx", "completion", "zsh"], sourced: true },
-              declaredIn,
-            },
-            {
-              command: "ykman",
-              source: { run: ["ykman"], env: { _YKMAN_COMPLETE: "zsh_source" } },
-              declaredIn,
-            },
-            { command: "broken", source: { run: ["broken"] }, declaredIn },
-          ],
+          entries: makeEntries(declaredIn),
           inputs: ["/some/mise.lock"],
           outDir: out,
         }).pipe(Effect.provide(mise));
         const failures = yield* run;
 
         expect(failures.map((failure) => failure.message)).toEqual(["broken: exited with 1"]);
-        const names = yield* fs.readDirectory(out);
-        expect(names.toSorted()).toEqual([
+        expect((yield* fs.readDirectory(out)).toSorted()).toEqual([
           stampsFile,
           "_broken",
           "_fd",
@@ -198,38 +254,40 @@ describe("generate", () => {
         expect(yield* fs.readFileString(path.join(out, "_ykman"))).toBe("#compdef ykman\n");
         expect(yield* fs.readFileString(path.join(out, "_broken"))).toBe("#compdef broken\nold\n");
         expect(yield* fs.exists(path.join(out, inputsFile))).toBe(false);
-        expect(calls).toContainEqual({
-          where: dir,
-          subcommand: "exec",
+        const firstCalls = yield* Ref.get(calls);
+        expect(firstCalls).toContainEqual({
+          dir,
+          method: "exec",
           argv: ["ykman"],
           env: { _YKMAN_COMPLETE: "zsh_source" },
         });
-        expect(calls).toContainEqual({ where: dir, subcommand: "where", argv: [], env: undefined });
+        expect(firstCalls).toContainEqual({ dir, method: "where", argv: ["fd"], env: undefined });
 
         // Nothing changed: only what has no stamp (the failure) runs again.
-        calls.length = 0;
+        yield* Ref.set(calls, []);
         yield* run;
-        expect(calls.filter((call) => call.subcommand === "exec")).toEqual([
-          { where: dir, subcommand: "exec", argv: ["broken"], env: undefined },
+        expect((yield* Ref.get(calls)).filter((call) => call.method === "exec")).toEqual([
+          { dir, method: "exec", argv: ["broken"], env: undefined },
         ]);
 
         // A new ykman resolves to a new file, so it runs again.
-        bins.set("ykman", "ykman-5.10");
-        calls.length = 0;
+        yield* Ref.update(bins, (map) => HashMap.set(map, "ykman", "ykman-5.10"));
+        yield* Ref.set(calls, []);
         yield* run;
-        expect(calls).toContainEqual({
-          where: dir,
-          subcommand: "exec",
+        const thirdCalls = yield* Ref.get(calls);
+        expect(thirdCalls).toContainEqual({
+          dir,
+          method: "exec",
           argv: ["ykman"],
           env: { _YKMAN_COMPLETE: "zsh_source" },
         });
-        expect(calls).not.toContainEqual(
+        expect(thirdCalls).not.toContainEqual(
           expect.objectContaining({ argv: ["gh", "completion", "zsh"] }),
         );
 
         // When all entries succeed, .inputs is written.
         const cleanFailures = yield* generate({
-          entries: [{ command: "gh", source: { run: ["gh", "completion", "zsh"] }, declaredIn }],
+          entries: [makeEntries(declaredIn)[2]],
           inputs: ["/some/mise.lock"],
           outDir: out,
         }).pipe(Effect.provide(mise));

@@ -1,5 +1,4 @@
 import * as Testing from "@universe/effect-bun/Testing";
-import type { Cause, Schema } from "effect";
 import {
   ClientId,
   RexConnectionError,
@@ -10,15 +9,18 @@ import {
   rexNamespaceServicesLayerWithoutDependencies,
   rexSdkLayerWithoutDependencies,
 } from "rex-sdk";
-import { Effect, Layer, Option, Queue, Result } from "effect";
+import { Effect, Layer, Option, Queue, Ref, Result, Schema } from "effect";
 import type { IRexControl, RexControlEvent, RexEventsLost, RexRequestError } from "rex-sdk";
 import { applyAll, run, selectTheme } from "#rex-themes";
 import { describe, expect } from "bun:test";
+import type { Cause } from "effect";
 
 type RequestCall = {
   readonly method: string;
   readonly payload: Schema.Json | undefined;
 };
+
+const isImportAction = Schema.is(Schema.Struct({ action: Schema.Literal("client.theme.import") }));
 
 const wireClient = (clientId: string, connectionState?: string) => ({
   client_id: clientId,
@@ -67,18 +69,19 @@ const fakeSdk = (
 describe("selectTheme", () => {
   Testing.effect("selects an already-present theme without importing", () =>
     Effect.gen(function* () {
-      const calls: RequestCall[] = [];
-      const sdk = fakeSdk((method, payload) => {
-        calls.push({ method, payload });
-        return Effect.succeed({ performed_by: "client:app-1" });
-      });
+      const calls = yield* Ref.make<readonly RequestCall[]>([]);
+      const sdk = fakeSdk((method, payload) =>
+        Ref.update(calls, (prev) => [...prev, { method, payload }]).pipe(
+          Effect.as({ performed_by: "client:app-1" }),
+        ),
+      );
 
       yield* selectTheme(ClientId.make("client:app-1"), "/themes", {
         name: "Catppuccin Latte",
         appearance: "light",
       }).pipe(Effect.provide(sdk));
 
-      expect(calls).toEqual([
+      expect(yield* Ref.get(calls)).toEqual([
         {
           method: "client.perform",
           payload: {
@@ -93,23 +96,18 @@ describe("selectTheme", () => {
 
   Testing.effect("imports and re-selects when Rex returns invalid_value", () =>
     Effect.gen(function* () {
-      const calls: RequestCall[] = [];
-      let imported = false;
+      const calls = yield* Ref.make<readonly RequestCall[]>([]);
+      const imported = yield* Ref.make(false);
       const sdk = fakeSdk((method, payload) =>
-        Effect.suspend(() => {
-          calls.push({ method, payload });
-          if (
-            typeof payload === "object" &&
-            payload !== null &&
-            "action" in payload &&
-            payload["action"] === "client.theme.import"
-          ) {
-            imported = true;
-            return Effect.succeed({ performed_by: "client:app-1" });
+        Effect.gen(function* () {
+          yield* Ref.update(calls, (prev) => [...prev, { method, payload }]);
+          if (isImportAction(payload)) {
+            yield* Ref.set(imported, true);
+            return { performed_by: "client:app-1" };
           }
-          return imported
-            ? Effect.succeed({ performed_by: "client:app-1" })
-            : Effect.fail(serverError("invalid_value"));
+          return (yield* Ref.get(imported))
+            ? { performed_by: "client:app-1" }
+            : yield* Effect.fail(serverError("invalid_value"));
         }),
       );
 
@@ -118,7 +116,7 @@ describe("selectTheme", () => {
         appearance: "dark",
       }).pipe(Effect.provide(sdk));
 
-      expect(calls).toEqual([
+      expect(yield* Ref.get(calls)).toEqual([
         {
           method: "client.perform",
           payload: {
@@ -159,8 +157,11 @@ describe("selectTheme", () => {
       );
 
       expect(Result.isFailure(outcome)).toBe(true);
-      if (Result.isFailure(outcome) && outcome.failure._tag === "RexServerError") {
-        expect(outcome.failure.code).toBe("permission_denied");
+      if (Result.isFailure(outcome)) {
+        expect(outcome.failure._tag).toBe("RexServerError");
+        if (outcome.failure._tag === "RexServerError") {
+          expect(outcome.failure.code).toBe("permission_denied");
+        }
       }
     }),
   );
@@ -169,7 +170,7 @@ describe("selectTheme", () => {
 describe("applyAll", () => {
   Testing.effect("applies themes to connected clients and skips lost clients", () =>
     Effect.gen(function* () {
-      const calls: RequestCall[] = [];
+      const calls = yield* Ref.make<readonly RequestCall[]>([]);
       const sdk = fakeSdk((method, payload) => {
         if (method === "client.list") {
           return Effect.succeed({
@@ -180,13 +181,14 @@ describe("applyAll", () => {
             ],
           });
         }
-        calls.push({ method, payload });
-        return Effect.succeed({ performed_by: "client:connected-1" });
+        return Ref.update(calls, (prev) => [...prev, { method, payload }]).pipe(
+          Effect.as({ performed_by: "client:connected-1" }),
+        );
       });
 
       yield* applyAll("/themes").pipe(Effect.provide(sdk));
 
-      expect(calls).toEqual([
+      expect(yield* Ref.get(calls)).toEqual([
         {
           method: "client.perform",
           payload: {
@@ -225,18 +227,19 @@ describe("applyAll", () => {
 
   Testing.effect("succeeds without calling perform when no connected clients exist", () =>
     Effect.gen(function* () {
-      const calls: RequestCall[] = [];
+      const calls = yield* Ref.make<readonly RequestCall[]>([]);
       const sdk = fakeSdk((method, payload) => {
         if (method === "client.list") {
           return Effect.succeed({ clients: [wireClient("client:lost-1", "lost")] });
         }
-        calls.push({ method, payload });
-        return Effect.succeed({ performed_by: "client:lost-1" });
+        return Ref.update(calls, (prev) => [...prev, { method, payload }]).pipe(
+          Effect.as({ performed_by: "client:lost-1" }),
+        );
       });
 
       yield* applyAll("/themes").pipe(Effect.provide(sdk));
 
-      expect(calls).toEqual([]);
+      expect(yield* Ref.get(calls)).toEqual([]);
     }),
   );
 });

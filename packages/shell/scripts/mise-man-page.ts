@@ -8,9 +8,14 @@
  * as the release tarball lays it out.
  */
 import * as Atomic from "@universe/effect-bun/Atomic";
-import { Array, Config, Effect, FileSystem, Option, Path } from "effect";
-import { Mise, MiseError } from "#mise";
+import { Array, Config, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { Mise } from "#mise";
 import { isExecutable } from "#man-page-sources";
+
+/** Rendering or placing mise's own man page failed. */
+export class MiseManPageError extends Schema.TaggedError<MiseManPageError>()("MiseManPageError", {
+  message: Schema.String,
+}) {}
 
 /** A program in a `bin` directory: its prefix and name. */
 const inBin = /^(?<prefix>.*)\/bin\/(?<name>[^/]+)$/u;
@@ -30,11 +35,13 @@ export const pageBeside = (program: string): Option.Option<string> =>
 const miseOnPath = Effect.fn("miseOnPath")(function* () {
   const path = yield* Path.Path;
   const dirs = (yield* Config.String("PATH")).split(":").filter((dir) => dir !== "");
-  const found = yield* Effect.findFirst(dirs, (dir) => isExecutable(path.join(dir, "mise")));
-  return yield* Option.match(found, {
-    onNone: () => Effect.fail(new MiseError({ message: "mise isn't on PATH" })),
-    onSome: (dir) => Effect.succeed(path.join(dir, "mise")),
-  });
+  const dir = yield* Effect.findFirst(dirs, (entry) => isExecutable(path.join(entry, "mise"))).pipe(
+    Effect.flatMap(Effect.fromOption),
+    Effect.catchTag("NoSuchElementError", () =>
+      Effect.fail(new MiseManPageError({ message: "mise isn't on PATH" })),
+    ),
+  );
+  return path.join(dir, "mise");
 });
 
 /**
@@ -47,21 +54,19 @@ export const writeMisePage = Effect.fn("writeMisePage")(function* (home: string)
   const path = yield* Path.Path;
   const mise = yield* Mise;
   const binary = yield* miseOnPath();
-  const page = yield* Option.match(pageBeside(binary), {
-    onNone: () =>
-      Effect.fail(new MiseError({ message: `${binary} isn't in a bin directory man searches` })),
-    onSome: Effect.succeed,
-  });
+  const page = yield* Effect.fromOption(pageBeside(binary)).pipe(
+    Effect.mapError(
+      () => new MiseManPageError({ message: `${binary} isn't in a bin directory man searches` }),
+    ),
+  );
   const spec = yield* fs.makeTempFileScoped({ suffix: ".usage.kdl" });
-  yield* fs.writeFileString(spec, yield* mise.run(home, ["usage"]));
+  yield* fs.writeFileString(spec, yield* mise.usage(home));
   yield* fs.makeDirectory(path.dirname(page), { recursive: true });
   // NO_COLOR, as mise's own render task sets, keeps escapes out of the page.
   yield* Atomic.replace(page, (temporary) =>
-    mise.run(
-      home,
-      ["exec", "--", "usage", "generate", "manpage", "--file", spec, "--out-file", temporary],
-      { NO_COLOR: "1" },
-    ),
+    mise.exec(home, ["usage", "generate", "manpage", "--file", spec, "--out-file", temporary], {
+      NO_COLOR: "1",
+    }),
   );
   // `mise self-update` and the installer replace the binary, which leaves
   // the page stale.

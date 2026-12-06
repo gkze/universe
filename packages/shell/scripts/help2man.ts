@@ -5,9 +5,25 @@
  * is run once per version; the cache keeps only the commands asked for.
  */
 import * as Atomic from "@universe/effect-bun/Atomic";
-import { Array, Console, Effect, FileSystem, Path } from "effect";
-import { Mise, MiseError } from "#mise";
+import {
+  Array,
+  Console,
+  Effect,
+  FileSystem,
+  Filter,
+  HashMap,
+  HashSet,
+  Option,
+  Path,
+  Schema,
+} from "effect";
 import type { Executable } from "#man-page-rules";
+import { Mise } from "#mise";
+
+/** Generating a man page with help2man failed, or a cached failure was found. */
+export class Help2ManError extends Schema.TaggedError<Help2ManError>()("Help2ManError", {
+  message: Schema.String,
+}) {}
 
 /**
  * Where help2man's page for an executable is cached: named after the file it
@@ -32,23 +48,34 @@ const concurrency = 8;
 /** A command to write a page for: what it is, and the version its tool reports to mise. */
 export type Request = Executable & { readonly version: string };
 
+const cacheFailure = (failed: string, message: string) =>
+  FileSystem.FileSystem.use((fs) =>
+    Atomic.replace(failed, (temporary) => fs.writeFileString(temporary, message)),
+  ).pipe(
+    Effect.catch((cacheError) =>
+      Console.error(`help2man: failed to cache failure in ${failed}: ${cacheError.message}`),
+    ),
+  );
+
 /**
  * Run help2man on one command for its page, unless `failed` holds its
- * cached failure; a new failure that didn't time out is cached there. `--version-string` gives help2man the version mise
- * knows, so it never runs `--version`; `--no-discard-stderr` keeps help
- * printed to standard error.
+ * cached failure; a new failure that didn't time out is cached there.
+ * `--version-string` gives help2man the version mise knows, so it never runs
+ * `--version`; `--no-discard-stderr` keeps help printed to standard error.
  */
 const run = Effect.fn("run")(function* (home: string, request: Request, failed: string) {
   const fs = yield* FileSystem.FileSystem;
-  if (yield* fs.exists(failed)) {
-    return yield* new MiseError({
-      message: `${yield* fs.readFileString(failed)} (cached in ${failed})`,
+  const cachedFailure = yield* fs.readFileString(failed).pipe(
+    Effect.map(Option.some),
+    Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(Option.none<string>())),
+  );
+  if (Option.isSome(cachedFailure)) {
+    return yield* new Help2ManError({
+      message: `${cachedFailure.value} (cached in ${failed})`,
     });
   }
   return yield* Mise.use((mise) =>
-    mise.run(home, [
-      "exec",
-      "--",
+    mise.exec(home, [
       "help2man",
       "--no-info",
       "--no-discard-stderr",
@@ -56,16 +83,8 @@ const run = Effect.fn("run")(function* (home: string, request: Request, failed: 
       request.path,
     ]),
   ).pipe(
-    Effect.tapError(({ message, timedOut }) =>
-      timedOut === true
-        ? Effect.void
-        : Atomic.replace(failed, (temporary) => fs.writeFileString(temporary, message)).pipe(
-            Effect.catch((cacheError) =>
-              Console.error(
-                `help2man: failed to cache failure in ${failed}: ${cacheError.message}`,
-              ),
-            ),
-          ),
+    Effect.tapError((error) =>
+      error.reason === "Timeout" ? Effect.void : cacheFailure(failed, error.message),
     ),
   );
 });
@@ -96,11 +115,13 @@ const fanOut = <Value, Out>(
   entries: readonly (readonly [string, Value])[],
   project: (name: string, value: Value) => Out,
 ): Out[] => {
-  const byReal = new Map(entries);
-  return requests.flatMap(({ name, real }) => {
-    const value = byReal.get(real);
-    return value === undefined ? [] : [project(name, value)];
-  });
+  const byReal = HashMap.fromIterable(entries);
+  return Array.filterMap(
+    requests,
+    Filter.fromPredicateOption(({ name, real }) =>
+      Option.map(HashMap.get(byReal, real), (value) => project(name, value)),
+    ),
+  );
 };
 
 /**
@@ -126,16 +147,16 @@ export const generated = Effect.fn("generated")(function* (job: {
       ),
     { concurrency },
   );
-  const wanted = new Set(
+  const wanted = HashSet.fromIterable(
     job.requests.flatMap(({ real }) => [generatedName(real), failedName(real)]),
   );
   yield* Effect.forEach(
-    (yield* fs.readDirectory(job.cacheDir)).filter((name) => !wanted.has(name)),
+    (yield* fs.readDirectory(job.cacheDir)).filter((name) => !HashSet.has(wanted, name)),
     (name) => fs.remove(path.join(job.cacheDir, name), { force: true }),
-    { discard: true },
+    { concurrency: "unbounded", discard: true },
   );
   return {
-    pages: new Map(fanOut(job.requests, files, (name, file) => [name, file] as const)),
+    pages: HashMap.fromIterable(fanOut(job.requests, files, (name, file) => [name, file] as const)),
     failures: fanOut(job.requests, failedByRun, (name, message) => ({ name, message })),
   };
 });

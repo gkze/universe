@@ -1,7 +1,17 @@
 import * as Testing from "@universe/effect-bun/Testing";
-import { Effect, FileSystem, Option, Path } from "effect";
+import { Effect, FileSystem, Option, Path, Schema } from "effect";
 import { describe, expect, test } from "bun:test";
-import { pointAt, setClaudeTheme, setCodexTuiTheme, syncAgentConfigs } from "#catppuccin-flavor";
+import {
+  loadCodexConfigSchema,
+  pointAt,
+  setClaudeTheme,
+  setCodexTuiTheme,
+  syncAgentConfigs,
+} from "#catppuccin-flavor";
+
+const parseJsonObject = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
 
 /**
  * A fresh directory holding both flavors' directories, each with a file
@@ -82,15 +92,37 @@ describe("setCodexTuiTheme", () => {
     const input = 'note = """\n[tui]\nfoo = "bar"\n"""\n';
     expect(Option.isNone(setCodexTuiTheme(input, "catppuccin-frappe"))).toBe(true);
   });
+
+  Testing.effect("validates against the official Codex config.schema.json", () =>
+    Effect.gen(function* () {
+      const schema = yield* loadCodexConfigSchema;
+      expect(
+        setCodexTuiTheme(
+          '[tui]\nscreen_reader_detection_done = true\n\n[desktop]\nfoo = "bar"\n',
+          "catppuccin-frappe",
+          schema,
+        ),
+      ).toEqual(
+        Option.some(
+          '[tui]\ntheme = "catppuccin-frappe"\nscreen_reader_detection_done = true\n\n[desktop]\nfoo = "bar"\n',
+        ),
+      );
+      expect(
+        Option.isNone(setCodexTuiTheme("[tui]\ntheme = 123\n", "catppuccin-frappe", schema)),
+      ).toBe(true);
+      expect(
+        Option.isNone(setCodexTuiTheme('tui = "not-a-table"\n', "catppuccin-frappe", schema)),
+      ).toBe(true);
+    }),
+  );
 });
 
 describe("setClaudeTheme", () => {
   test("sets theme while preserving other keys", () => {
     const out = setClaudeTheme('{"numStartups": 5, "theme": "dark"}\n', "light-ansi");
-    expect(Option.isSome(out)).toBe(true);
-    if (Option.isSome(out)) {
-      expect(JSON.parse(out.value)).toEqual({ numStartups: 5, theme: "light-ansi" });
-    }
+    expect(Option.flatMap(out, parseJsonObject)).toEqual(
+      Option.some({ numStartups: 5, theme: "light-ansi" }),
+    );
   });
 
   test("returns none for malformed JSON", () => {
@@ -113,18 +145,22 @@ describe("syncAgentConfigs", () => {
 
       yield* syncAgentConfigs(home, "dark");
       expect(yield* fs.readFileString(codexFile)).toContain('theme = "catppuccin-frappe"');
-      expect(JSON.parse(yield* fs.readFileString(claudeFile))).toEqual({
-        numStartups: 1,
-        theme: "dark-ansi",
-      });
+      expect(parseJsonObject(yield* fs.readFileString(claudeFile))).toEqual(
+        Option.some({
+          numStartups: 1,
+          theme: "dark-ansi",
+        }),
+      );
       expect((yield* fs.lstat(claudeFile)).mode % 0o1_0000).toBe(0o600);
 
       yield* syncAgentConfigs(home, "light");
       expect(yield* fs.readFileString(codexFile)).toContain('theme = "catppuccin-latte"');
-      expect(JSON.parse(yield* fs.readFileString(claudeFile))).toEqual({
-        numStartups: 1,
-        theme: "light-ansi",
-      });
+      expect(parseJsonObject(yield* fs.readFileString(claudeFile))).toEqual(
+        Option.some({
+          numStartups: 1,
+          theme: "light-ansi",
+        }),
+      );
       expect((yield* fs.lstat(claudeFile)).mode % 0o1_0000).toBe(0o600);
     }),
   );

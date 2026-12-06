@@ -1,8 +1,11 @@
 import * as Testing from "@universe/effect-bun/Testing";
-import { Effect, FileSystem, Layer, Path } from "effect";
+import { Effect, FileSystem, HashSet, Layer, Path, Ref } from "effect";
+import { Mise, MiseError } from "#mise";
 import { commandsOf, pagesOf, tools } from "#man-page-sources";
 import { describe, expect } from "bun:test";
-import { Mise } from "#mise";
+
+const unimplemented = (method: string) =>
+  Effect.fail(new MiseError({ message: `unexpected ${method}`, reason: "Exit" }));
 
 describe("pagesOf", () => {
   Testing.effect(
@@ -27,7 +30,7 @@ describe("pagesOf", () => {
         const pages = yield* pagesOf({
           tool: { name: "rg", version: "1", installPath: root, binDirs: [path.join(root, "bin")] },
           own: ["rg", "rg-1.2"],
-          all: new Set(["rg", "rg-1.2", "eza"]),
+          all: HashSet.make("rg", "rg-1.2", "eza"),
         });
         expect(pages.toSorted((first, second) => first.key.localeCompare(second.key))).toEqual([
           { key: "man1/rg.1", target: path.join(root, "share/man/man1/rg.1"), own: true },
@@ -41,24 +44,30 @@ describe("pagesOf", () => {
 describe("tools", () => {
   Testing.effect("reads mise's selected installs and their bin directories", () =>
     Effect.gen(function* () {
-      const calls: unknown[] = [];
+      const calls = yield* Ref.make<readonly { readonly method: string; readonly dir: string }[]>(
+        [],
+      );
+      const record = (method: string, dir: string) =>
+        Ref.update(calls, (prev) => [...prev, { method, dir }]);
       const mise = Layer.succeed(
         Mise,
         Mise.of({
-          run: (dir, args) => {
-            calls.push({ dir, args });
-            return Effect.succeed(
-              args[0] === "ls"
-                ? JSON.stringify({
-                    zed: [{ version: "1", install_path: "/i/zed/1", installed: true }],
-                    gone: [{ version: "1", install_path: "/i/gone/1", installed: false }],
-                    "conda:git": [
-                      { version: "2", install_path: "/i/conda-git/2", installed: true },
-                    ],
-                  })
-                : "/i/conda-git/2/.mise-bins\n/i/zed/1/bin\n",
-            );
-          },
+          list: (dir) =>
+            record("list", dir).pipe(
+              Effect.as(
+                JSON.stringify({
+                  zed: [{ version: "1", install_path: "/i/zed/1", installed: true }],
+                  gone: [{ version: "1", install_path: "/i/gone/1", installed: false }],
+                  "conda:git": [{ version: "2", install_path: "/i/conda-git/2", installed: true }],
+                }),
+              ),
+            ),
+          binPaths: (dir) =>
+            record("binPaths", dir).pipe(Effect.as(["/i/conda-git/2/.mise-bins", "/i/zed/1/bin"])),
+          where: () => unimplemented("where"),
+          which: () => unimplemented("which"),
+          exec: () => unimplemented("exec"),
+          usage: () => unimplemented("usage"),
         }),
       );
       expect(yield* tools("/home").pipe(Effect.provide(mise))).toEqual([
@@ -70,9 +79,9 @@ describe("tools", () => {
         },
         { name: "zed", version: "1", installPath: "/i/zed/1", binDirs: ["/i/zed/1/bin"] },
       ]);
-      expect(calls).toEqual([
-        { dir: "/home", args: ["ls", "--current", "--json"] },
-        { dir: "/home", args: ["bin-paths"] },
+      expect(yield* Ref.get(calls)).toEqual([
+        { method: "list", dir: "/home" },
+        { method: "binPaths", dir: "/home" },
       ]);
     }),
   );

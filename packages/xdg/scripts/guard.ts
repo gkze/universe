@@ -39,10 +39,10 @@ type Guard = {
 };
 
 /** The guarded directories. */
-export const guards: readonly Guard[] = [
+export const guards = [
   { label: "$HOME", dir: "", prefix: "home_allow_", hiddenOnly: true },
   { label: "~/.local/bin", dir: ".local/bin", prefix: "bin_allow_", hiddenOnly: false },
-];
+] as const satisfies readonly Guard[];
 
 /**
  * The names a directory's allow vars list.
@@ -124,6 +124,7 @@ export const check = Effect.fn("check")(function* (job: {
       const declared = new Set([...listed(job.vars, guard.prefix), ...deployed(targets, dir)]);
       return { label: guard.label, strays: strays(guard, entries, declared) };
     }),
+    { concurrency: "unbounded" },
   );
 });
 
@@ -158,27 +159,38 @@ const mise = Effect.fn("mise")(function* <Type, Encoded>(
 const expand = (target: string, home: string): string =>
   normalizePath(target.replace(/^~(?=\/|$)/u, normalizePath(home)));
 
+/** Query mise for vars and dotfiles in parallel, check guarded directories, and report results. */
+export const run = Effect.fn("run")(function* (rawHome: string) {
+  const path = yield* Path.Path;
+  const home = path.resolve(rawHome);
+  const [vars, { files }] = yield* Effect.all(
+    [
+      mise(Vars, ["vars", "--json"], home),
+      mise(Dotfiles, ["dotfiles", "status", "--json", "--verbose"], home),
+    ],
+    { concurrency: "unbounded" },
+  );
+  const results = yield* check({
+    home,
+    vars,
+    targets: files.map(({ target }) => expand(target, home)),
+  });
+  yield* Effect.forEach(
+    results,
+    ({ label, strays: found }) =>
+      Array.isReadonlyArrayNonEmpty(found)
+        ? Console.error(`xdg: unexpected entries in ${label}: ${found.join(" ")}`)
+        : Console.log(`xdg: ${label} is clean`),
+    { discard: true },
+  );
+  return results;
+});
+
 const command = Command.make(
   "guard",
   {},
   Effect.fn(function* () {
-    const path = yield* Path.Path;
-    const home = path.resolve(yield* Config.String("HOME"));
-    const vars = yield* mise(Vars, ["vars", "--json"], home);
-    const { files } = yield* mise(Dotfiles, ["dotfiles", "status", "--json", "--verbose"], home);
-    const results = yield* check({
-      home,
-      vars,
-      targets: files.map(({ target }) => expand(target, home)),
-    });
-    yield* Effect.forEach(
-      results,
-      ({ label, strays: found }) =>
-        Array.isReadonlyArrayNonEmpty(found)
-          ? Console.error(`xdg: unexpected entries in ${label}: ${found.join(" ")}`)
-          : Console.log(`xdg: ${label} is clean`),
-      { discard: true },
-    );
+    yield* run(yield* Config.String("HOME"));
   }),
 ).pipe(Command.withDescription("Warn about undeclared entries in $HOME and ~/.local/bin"));
 

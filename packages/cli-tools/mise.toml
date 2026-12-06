@@ -7,6 +7,10 @@ ripgrep = "latest"
 fd = "latest"
 bat = "latest"  # aqua: GitHub release, checksums in the lock
 dust = "latest"  # disk usage analyzer (aqua: GitHub release, checksums in the lock); used by audit-system
+"conda:tokei" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # code statistics (LOC counter); upstream v15+ ships no GitHub release binaries, conda-forge does
 sd = "latest"  # aqua: GitHub release, checksums in the lock
 ast-grep = "latest"  # structural search and rewrite (aqua: GitHub release, checksums in the lock); its `sg` alias is deprecated
 "conda:eza" = { version = "latest", os = [

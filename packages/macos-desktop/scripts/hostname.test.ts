@@ -1,7 +1,9 @@
-import { Name, plan } from "#hostname";
-import { Option, Schema } from "effect";
+import * as Testing from "@universe/effect-bun/Testing";
+import { Effect, Option, Result, Schema } from "effect";
+import { Name, plan, readNames } from "#hostname";
 import { describe, expect, test } from "bun:test";
 import type { Names } from "#hostname";
+import { sudo } from "#lib/macos";
 
 const smb = "/Library/Preferences/SystemConfiguration/com.apple.smb.server";
 
@@ -63,5 +65,64 @@ describe("Name", () => {
     (name) => {
       expect(isName(name)).toBe(false);
     },
+  );
+});
+
+describe("readNames", () => {
+  Testing.effect("trims stdout from set stores and returns none on ExitError", () =>
+    Effect.gen(function* () {
+      const spawner = yield* Testing.fakeSpawner(({ argv }) => {
+        if (argv[0] === "scutil" && argv[2] === "ComputerName") {
+          return { stdout: "zeus\n" };
+        }
+        if (argv[0] === "scutil" && argv[2] === "LocalHostName") {
+          return { stdout: "  zeus  \n" };
+        }
+        if (argv[0] === "scutil" && argv[2] === "HostName") {
+          return { exitCode: 1, stderr: "HostName: not set" };
+        }
+        return { stdout: "ZEUS\n" };
+      });
+
+      const current = yield* readNames.pipe(Effect.provide(spawner.layer));
+
+      expect(current).toEqual({
+        ComputerName: Option.some("zeus"),
+        LocalHostName: Option.some("zeus"),
+        HostName: Option.none(),
+        NetBIOSName: Option.some("ZEUS"),
+      });
+    }),
+  );
+});
+
+describe("sudo", () => {
+  Testing.effect("prepends sudo to argv and runs the command", () =>
+    Effect.gen(function* () {
+      const spawner = yield* Testing.fakeSpawner(() => ({}));
+
+      yield* sudo("power", ["pmset", "-b", "powernap", "0"]).pipe(Effect.provide(spawner.layer));
+
+      expect((yield* spawner.calls).map((call) => call.argv)).toEqual([
+        ["sudo", "pmset", "-b", "powernap", "0"],
+      ]);
+    }),
+  );
+
+  Testing.effect("propagates ExitError when sudo exits non-zero", () =>
+    Effect.gen(function* () {
+      const spawner = yield* Testing.fakeSpawner(() => ({ exitCode: 1 }));
+
+      const outcome = yield* Effect.result(
+        sudo("hostname", ["scutil", "--set", "HostName", "zeus"]).pipe(
+          Effect.provide(spawner.layer),
+        ),
+      );
+
+      expect(Result.isFailure(outcome)).toBe(true);
+      if (Result.isFailure(outcome)) {
+        expect(outcome.failure._tag).toBe("ExitError");
+      }
+    }),
   );
 });

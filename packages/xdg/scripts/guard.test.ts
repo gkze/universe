@@ -1,6 +1,6 @@
 import * as Testing from "@universe/effect-bun/Testing";
 import { Effect, FileSystem, Path, Result } from "effect";
-import { check, deployed, guards, listed, strays } from "#guard";
+import { check, deployed, guards, listed, run, strays } from "#guard";
 import { describe, expect, test } from "bun:test";
 
 describe("listed", () => {
@@ -41,16 +41,11 @@ describe("strays", () => {
   const [home, bin] = guards;
 
   test("counts only hidden entries in $HOME", () => {
-    expect(home && strays(home, ["Documents", ".npm", ".ssh"], new Set([".ssh"]))).toEqual([
-      ".npm",
-    ]);
+    expect(strays(home, ["Documents", ".npm", ".ssh"], new Set([".ssh"]))).toEqual([".npm"]);
   });
 
   test("counts every entry in ~/.local/bin, sorted", () => {
-    expect(bin && strays(bin, ["up", "mise", "browse"], new Set(["mise"]))).toEqual([
-      "browse",
-      "up",
-    ]);
+    expect(strays(bin, ["up", "mise", "browse"], new Set(["mise"]))).toEqual(["browse", "up"]);
   });
 });
 
@@ -117,6 +112,42 @@ describe("check", () => {
       const outcome = yield* Effect.result(check({ home, vars: {}, targets: [] }));
 
       expect(Result.isFailure(outcome)).toBe(true);
+    }),
+  );
+});
+
+describe("run", () => {
+  Testing.effect("decodes mise vars and dotfiles JSON in home cwd and checks strays", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const home = yield* Testing.temporaryDirectory;
+      yield* Effect.forEach(
+        [".zshenv", ".npmrc", ".local/bin/mise", ".local/bin/rex", ".local/bin/stray"],
+        (file) => Testing.writeFile(path.join(home, file), ""),
+      );
+
+      const spawner = yield* Testing.fakeSpawner(({ argv }) => {
+        if (argv[1] === "vars") {
+          return { stdout: JSON.stringify({ home_allow_xdg: ".local", bin_allow_shell: "mise" }) };
+        }
+        return {
+          stdout: JSON.stringify({
+            files: [{ target: "~/.zshenv" }, { target: "~/.local/bin/rex" }],
+          }),
+        };
+      });
+
+      const results = yield* run(home).pipe(Effect.provide(spawner.layer));
+      const calls = yield* spawner.calls;
+
+      expect(results).toEqual([
+        { label: "$HOME", strays: [".npmrc"] },
+        { label: "~/.local/bin", strays: ["stray"] },
+      ]);
+      expect(calls.map((call) => ({ argv: call.argv, cwd: call.options.cwd }))).toEqual([
+        { argv: ["mise", "vars", "--json"], cwd: home },
+        { argv: ["mise", "dotfiles", "status", "--json", "--verbose"], cwd: home },
+      ]);
     }),
   );
 });

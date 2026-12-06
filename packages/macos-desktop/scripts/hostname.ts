@@ -10,7 +10,7 @@
 import * as Script from "@universe/effect-bun/Script";
 import * as Subprocess from "@universe/effect-bun/Subprocess";
 import { Argument, Command } from "effect/cli";
-import { Array, Effect, Option, Record, Schema, String, identity } from "effect";
+import { Array, Effect, Option, Record, Result, Schema, String, identity } from "effect";
 import { sudo } from "#lib/macos";
 
 /** One place macOS keeps a name. */
@@ -70,15 +70,16 @@ export const Name = Schema.String.pipe(
  */
 export const plan = (current: Names, name: string): readonly Subprocess.Argv[] =>
   Array.match(
-    Record.toEntries(stores)
-      .filter(
-        ([key, { stored }]) => !Option.exists(current[key], (now) => stored(now) === stored(name)),
-      )
-      .map(([, { stored, write }]) => write(stored(name))),
+    Array.filterMap(Record.toEntries(stores), ([key, { stored, write }]) =>
+      Option.exists(current[key], (now) => stored(now) === stored(name))
+        ? Result.failVoid
+        : Result.succeed(write(stored(name))),
+    ),
     { onEmpty: Array.empty<Subprocess.Argv>, onNonEmpty: (writes) => [...writes, ...refresh] },
   );
 
-const readNames = Effect.all(
+/** Read every macOS name store in parallel, returning none for unset stores. */
+export const readNames = Effect.all(
   Record.map(stores, ({ read }) =>
     Subprocess.output(read).pipe(
       Effect.map((value) => Option.some(String.trim(value))),
@@ -99,7 +100,7 @@ const command = Command.make(
   ({ name }) =>
     readNames.pipe(
       Effect.flatMap((current) =>
-        Effect.forEach(plan(current, name), (argv) => sudo("hostname", argv)),
+        Effect.forEach(plan(current, name), (argv) => sudo("hostname", argv), { discard: true }),
       ),
     ),
 ).pipe(Command.withDescription("Name this Mac everywhere macOS keeps a name"));

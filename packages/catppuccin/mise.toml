@@ -8,6 +8,9 @@
 # Reports the light/dark appearance as apps see it; the catppuccin-flavor
 # agent below runs it. Prebuilt universal binary, ad hoc signed (no Team ID).
 "github:cormacrelf/dark-notify" = { version = "latest", os = ["macos"] }
+# OpenAI Codex's official config.schema.json (pinned by commit SHA and checksum),
+# loaded by scripts/catppuccin-flavor.ts to validate ~/.codex/config.toml.
+"http:codex-config-schema" = { version = "645597510c0bb1b8190dcc04c8b1913ee3a3544d", url = "https://raw.githubusercontent.com/openai/codex/{{ version }}/codex-rs/core/config.schema.json", checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3" }
 
 # dark-notify stays running, and at login and on every light/dark switch it
 # runs scripts/catppuccin-flavor.ts, which points ~/.config/catppuccin/current

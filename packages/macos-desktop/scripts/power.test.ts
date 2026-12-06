@@ -1,5 +1,7 @@
+import * as Testing from "@universe/effect-bun/Testing";
+import { apply, desired, parseCustom, plan } from "#power";
 import { describe, expect, test } from "bun:test";
-import { desired, parseCustom, plan } from "#power";
+import { Effect } from "effect";
 
 const sample = [
   "Battery Power:",
@@ -81,4 +83,33 @@ describe("plan", () => {
       ["pmset", "-c", "powernap", "0"],
     ]);
   });
+});
+
+describe("apply", () => {
+  Testing.effect("reads pmset -g custom and applies differing settings under sudo", () =>
+    Effect.gen(function* () {
+      const spawner = yield* Testing.fakeSpawner(({ argv }) =>
+        argv[0] === "pmset" ? { stdout: sample } : {},
+      );
+
+      yield* apply().pipe(Effect.provide(spawner.layer));
+
+      expect((yield* spawner.calls).map((call) => call.argv)).toEqual([
+        ["pmset", "-g", "custom"],
+        ["sudo", "pmset", "-b", "powermode", "1", "powernap", "0"],
+      ]);
+    }),
+  );
+
+  Testing.effect("skips sudo when all desired settings already match", () =>
+    Effect.gen(function* () {
+      const spawner = yield* Testing.fakeSpawner(() => ({
+        stdout: "Battery Power:\n powermode 1\n powernap 0\n",
+      }));
+
+      yield* apply().pipe(Effect.provide(spawner.layer));
+
+      expect((yield* spawner.calls).map((call) => call.argv)).toEqual([["pmset", "-g", "custom"]]);
+    }),
+  );
 });

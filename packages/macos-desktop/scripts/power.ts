@@ -8,7 +8,7 @@
  */
 import * as Script from "@universe/effect-bun/Script";
 import * as Subprocess from "@universe/effect-bun/Subprocess";
-import { Array, Effect, Record } from "effect";
+import { Array, Effect, Filter, Option, Record } from "effect";
 import { Command } from "effect/cli";
 import { sudo } from "#lib/macos";
 
@@ -47,38 +47,42 @@ export const desired: CustomPower = {
 };
 
 type ParseAcc = {
-  readonly section: PowerSource | undefined;
+  readonly section: Option.Option<PowerSource>;
   readonly result: CustomPower;
 };
 
-const addEntry = (acc: ParseAcc, section: PowerSource, line: string): ParseAcc => {
-  const groups = settingLine.exec(line)?.groups;
-  const key = groups?.["key"];
-  const value = groups?.["value"];
-  if (key === undefined || value === undefined) {
-    return acc;
-  }
-  return {
-    section,
-    result: { ...acc.result, [section]: { ...acc.result[section], [key]: value } },
-  };
-};
+const addEntry = (acc: ParseAcc, section: PowerSource, line: string): ParseAcc =>
+  Option.gen(function* () {
+    const groups = yield* Option.fromUndefinedOr(settingLine.exec(line)?.groups);
+    const key = yield* Option.fromUndefinedOr(groups["key"]);
+    const value = yield* Option.fromUndefinedOr(groups["value"]);
+    return {
+      section: Option.some(section),
+      result: { ...acc.result, [section]: { ...acc.result[section], [key]: value } },
+    };
+  }).pipe(Option.getOrElse(() => acc));
 
 const parseLine = (acc: ParseAcc, rawLine: string): ParseAcc => {
   const trimmed = rawLine.trim();
   if (trimmed.endsWith(":")) {
-    const nextSection = sectionHeader[trimmed];
-    return nextSection === undefined
-      ? { section: undefined, result: acc.result }
-      : {
-          section: nextSection,
-          result: { ...acc.result, [nextSection]: acc.result[nextSection] ?? {} },
-        };
+    return Option.match(Record.get(sectionHeader, trimmed), {
+      onNone: () => ({ section: Option.none(), result: acc.result }),
+      onSome: (section) => ({
+        section: Option.some(section),
+        result: { ...acc.result, [section]: acc.result[section] ?? {} },
+      }),
+    });
   }
-  return acc.section === undefined || trimmed.length === 0
-    ? acc
-    : addEntry(acc, acc.section, trimmed);
+  if (trimmed.length === 0) {
+    return acc;
+  }
+  return Option.match(acc.section, {
+    onNone: () => acc,
+    onSome: (section) => addEntry(acc, section, trimmed),
+  });
 };
+
+const emptyAcc: ParseAcc = { section: Option.none(), result: {} };
 
 /**
  * Parse `pmset -g custom` stdout into per-source setting maps.
@@ -86,8 +90,7 @@ const parseLine = (acc: ParseAcc, rawLine: string): ParseAcc => {
  * @returns Settings grouped by `battery` and/or `ac` section.
  */
 export const parseCustom = (stdout: string): CustomPower =>
-  Array.reduce(stdout.split(/\r?\n/u), { section: undefined, result: {} } as ParseAcc, parseLine)
-    .result;
+  Array.reduce(stdout.split(/\r?\n/u), emptyAcc, parseLine).result;
 
 /**
  * Compute the `pmset` commands needed to make `current` match `target`.
@@ -101,23 +104,30 @@ export const plan = (
   current: CustomPower,
   target: CustomPower = desired,
 ): readonly Subprocess.Argv[] =>
-  Record.toEntries(pmsetFlag).flatMap(([source, flag]): readonly Subprocess.Argv[] => {
-    const wanted = target[source];
-    const now = current[source];
-    if (wanted === undefined || now === undefined) {
-      return [];
-    }
-    const diff = Record.toEntries(wanted).flatMap(([key, value]) =>
-      now[key] === value ? [] : [key, value],
-    );
-    return diff.length === 0 ? [] : [["pmset", flag, ...diff]];
-  });
+  Array.filterMap(
+    Record.toEntries(pmsetFlag),
+    Filter.fromPredicateOption(([source, flag]) =>
+      Option.gen(function* () {
+        const wanted = yield* Option.fromUndefinedOr(target[source]);
+        const now = yield* Option.fromUndefinedOr(current[source]);
+        const diff = Record.toEntries(wanted).flatMap(([key, value]) =>
+          now[key] === value ? [] : [key, value],
+        );
+        return yield* Option.some<Subprocess.Argv>(["pmset", flag, ...diff]).pipe(
+          Option.filter(() => diff.length > 0),
+        );
+      }),
+    ),
+  );
 
-const command = Command.make("power", {}, () =>
-  Subprocess.output(["pmset", "-g", "custom"]).pipe(
-    Effect.map(parseCustom),
-    Effect.flatMap((current) => Effect.forEach(plan(current), (argv) => sudo("power", argv))),
-  ),
-).pipe(Command.withDescription("Apply macOS power management settings via pmset"));
+/** Read `pmset -g custom` and apply any differing settings under `sudo`. */
+export const apply = Effect.fn("apply")(function* (target: CustomPower = desired) {
+  const current = parseCustom(yield* Subprocess.output(["pmset", "-g", "custom"]));
+  yield* Effect.forEach(plan(current, target), (argv) => sudo("power", argv), { discard: true });
+});
+
+const command = Command.make("power", {}, () => apply()).pipe(
+  Command.withDescription("Apply macOS power management settings via pmset"),
+);
 
 Script.main(import.meta, command);

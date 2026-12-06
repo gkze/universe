@@ -1,53 +1,59 @@
 #!/usr/bin/env bun
 /**
- * Give every command the tools mise installs for this device a man page, in
- * one directory, which packages/shell's environment puts first on MANPATH.
- *
- * macOS's `man` finds a tool's pages only beside a PATH directory named
- * `bin`, so most mise tools' pages go unseen (conda's `.mise-bins`, archives
- * unpacked as they ship) and `man git` shows the system's older page. Nothing
- * is declared. Each command gets the first of:
- *
- * 1. a page its tool ships, in a `man/man<N>/` tree or loose (`doc/rg.1`);
- * 2. a page another mise tool supplies for it (eza's, from its release's
- *    separate man archive);
- * 3. the page of a command it's another name for (`awk`, `gawk`);
- * 4. a page help2man writes from its `--help`;
- * 5. the page of the command it's a part of (`git-credential` for
- *    `git-credential-osxkeychain`, which prints no help).
- *
- * Pages count only when named after a command (see man-page-rules.ts), which
- * drops those of the dependencies a conda environment carries (krb5's
- * `kinit.1` beside openssh) that would otherwise shadow the system's.
- *
- * mise itself isn't one of its tools: its page is rendered from its usage spec
- * into `share/man` beside the `bin` directory it's in (mise-man-page.ts).
- *
- * Each run builds the directory afresh and swaps it in; help2man's pages are
- * cached beside it. It also writes `.inputs`, the files whose change makes the
- * output stale (mise's binary among them), which .zshrc checks to rerun this
- * script in the background.
+ * Give every command of mise's tools a man page in one directory (first on
+ * MANPATH): shipped, supplied, alias, help2man (cached), or parent fallback.
+ * mise itself is rendered beside its binary (mise-man-page.ts).
  *
  * Usage: man-pages.ts [output-dir]
  */
 import * as Atomic from "@universe/effect-bun/Atomic";
 import * as Script from "@universe/effect-bun/Script";
 import { Argument, Command } from "effect/cli";
-import { Array, Config, Console, Effect, FileSystem, Option, Path } from "effect";
-import { Mise, MiseError, configDir, inputsFile, inputsOf, xdg } from "#mise";
+import {
+  Array,
+  Config,
+  Console,
+  Effect,
+  FileSystem,
+  HashMap,
+  HashSet,
+  Option,
+  Path,
+  Random,
+  Schema,
+} from "effect";
+import { Mise, configDir, inputsFile, inputsOf, xdg } from "#mise";
 import { aliases, missing, parents } from "#man-page-coverage";
 import { commandsOf, pagesOf, tools } from "#man-page-sources";
+import type { Conflict } from "#man-page-rules";
 import { generated } from "#help2man";
 import { merge } from "#man-page-rules";
 import { writeMisePage } from "#mise-man-page";
 
-/** How many tools are searched at once. */
+/** Writing, swapping, or verifying the man-page tree failed. */
+export class ManPagesError extends Schema.TaggedError<ManPagesError>()("ManPagesError", {
+  message: Schema.String,
+}) {}
+
 const concurrency = 8;
+const hexRadix = 16;
+
+const uniqueNonce = Effect.all([Random.nextInt, Random.nextInt]).pipe(
+  Effect.map(([first, second]) => `${first.toString(hexRadix)}.${second.toString(hexRadix)}`),
+);
 
 /** A page's place (`man1/rg.1`) and the file it links to. */
-type Links = ReadonlyMap<string, { readonly target: string }>;
+type Links = HashMap.HashMap<string, { readonly target: string }>;
 
-/** Make the directory `dir` holding links to `pages` and optional `inputs` listed in `.inputs`. */
+const formatConflict = ({ key, keptTool, droppedTool }: Conflict): string =>
+  `${key}: ${droppedTool} also has it; ${keptTool}'s is kept`;
+
+const sectionDirs = (dir: string, pages: Links, path: Path.Path) => {
+  const keys = Array.fromIterable(HashMap.keys(pages));
+  return Array.dedupe([dir, ...keys.map((key) => path.join(dir, path.dirname(key)))]);
+};
+
+/** Make `dir` holding symlinks to `pages` and optional `inputs` listed in `.inputs`. */
 const build = Effect.fn("build")(function* (
   dir: string,
   pages: Links,
@@ -57,14 +63,15 @@ const build = Effect.fn("build")(function* (
   const path = yield* Path.Path;
   yield* fs.remove(dir, { recursive: true, force: true });
   yield* Effect.forEach(
-    Array.dedupe([dir, ...[...pages.keys()].map((key) => path.join(dir, path.dirname(key)))]),
+    sectionDirs(dir, pages, path),
     (section) => fs.makeDirectory(section, { recursive: true }),
     { discard: true },
   );
-  yield* Effect.forEach(pages, ([key, { target }]) => fs.symlink(target, path.join(dir, key)), {
-    concurrency: "unbounded",
-    discard: true,
-  });
+  yield* Effect.forEach(
+    HashMap.toEntries(pages),
+    ([key, { target }]) => fs.symlink(target, path.join(dir, key)),
+    { concurrency: "unbounded", discard: true },
+  );
   yield* Option.match(inputs, {
     onNone: () => Effect.void,
     onSome: (files) =>
@@ -76,7 +83,7 @@ const rollbackOld = (old: string, outDir: string, cause: { readonly message: str
   FileSystem.FileSystem.use((fs) => fs.rename(old, outDir)).pipe(
     Effect.catch((error) =>
       Effect.fail(
-        new MiseError({
+        new ManPagesError({
           message: `swap failed (${cause.message}) and rollback failed (${error.message}); previous directory kept at ${old}`,
         }),
       ),
@@ -145,22 +152,16 @@ const swapInto = Effect.fn("swapInto")(function* (fresh: string, outDir: string)
   });
 });
 
-/**
- * Build the man directory into a versioned sibling of `outDir` from `pages`,
- * optionally listing `inputs` in `.inputs`, and atomically point `outDir` at it.
- */
+/** Build a versioned sibling of `outDir` from `pages` and atomically point `outDir` at it. */
 export const write = Effect.fn("write")(function* (job: {
   readonly pages: Links;
-  readonly inputs?: readonly string[];
+  readonly inputs: Option.Option<readonly string[]>;
   readonly outDir: string;
 }) {
   const path = yield* Path.Path;
   const outDir = path.resolve(job.outDir);
-  const nonce = yield* Effect.sync(() => crypto.randomUUID());
-  const fresh = `${outDir}.${String(process.pid)}.${nonce}`;
-  yield* build(fresh, job.pages, Option.fromUndefinedOr(job.inputs)).pipe(
-    Effect.onError(() => removeStaging(fresh)),
-  );
+  const fresh = `${outDir}.${yield* uniqueNonce}`;
+  yield* build(fresh, job.pages, job.inputs).pipe(Effect.onError(() => removeStaging(fresh)));
   yield* swapInto(fresh, outDir);
 });
 
@@ -168,7 +169,7 @@ export const write = Effect.fn("write")(function* (job: {
 const shipped = Effect.fn("shipped")(function* (home: string) {
   const found = yield* tools(home);
   const commands = yield* Effect.forEach(found, commandsOf, { concurrency });
-  const all = new Set(commands.flat().map(({ name }) => name));
+  const all = HashSet.fromIterable(commands.flat().map(({ name }) => name));
   const [perTool, failures] = yield* Effect.partition(
     Array.zip(found, commands),
     ([tool, own]) =>
@@ -186,50 +187,50 @@ const shipped = Effect.fn("shipped")(function* (home: string) {
     pages,
     executables,
     failures,
-    messages: [...dropped, ...failures],
+    messages: [...dropped.map((conflict) => formatConflict(conflict)), ...failures],
     tools: found.length,
   };
 });
 
-/**
- * Fill in the pages `found` lacks, in order: aliases, help2man (cached in
- * `cacheDir`), then the page of the command each is a part of.
- */
+const toGeneratedLinks = (written: HashMap.HashMap<string, string>): Links =>
+  HashMap.fromIterable(
+    HashMap.toEntries(written).map(([name, target]) => [`man1/${name}.1`, { target }] as const),
+  );
+
+const withParentPages = (documented: Links, names: readonly string[]): Links => {
+  const undocumented = missing(names, HashMap.keys(documented));
+  return HashMap.union(documented, parents(documented, undocumented));
+};
+
+/** Fill in pages `found` lacks: aliases, help2man (cached in `cacheDir`), then parent commands. */
 const complete = Effect.fn("complete")(function* (
   found: Effect.Success<ReturnType<typeof shipped>>,
   home: string,
   cacheDir: string,
 ) {
   const names = found.executables.map(({ name }) => name);
-  const linked = new Map([...found.pages, ...aliases(found.pages, found.executables)]);
-  const lacking = new Set(missing(names, linked.keys()));
+  const linked = HashMap.union(found.pages, aliases(found.pages, found.executables));
+  const lacking = HashSet.fromIterable(missing(names, HashMap.keys(linked)));
   const written = yield* generated({
     home,
     cacheDir,
-    requests: found.executables.filter(({ name }) => lacking.has(name)),
+    requests: found.executables.filter(({ name }) => HashSet.has(lacking, name)),
   });
-  const documented = new Map([
-    ...linked,
-    ...[...written.pages].map(([name, target]) => [`man1/${name}.1`, { target }] as const),
-  ]);
-  const undocumented = missing(names, documented.keys());
-  const pages = new Map([...documented, ...parents(documented, undocumented)]);
-  const without = missing(names, pages.keys());
+  const documented: Links = HashMap.union(linked, toGeneratedLinks(written.pages));
+  const pages = withParentPages(documented, names);
+  const without = missing(names, HashMap.keys(pages));
+  const withoutSet = HashSet.fromIterable(without);
   return {
     pages,
     without,
-    generated: written.pages.size,
+    generated: HashMap.size(written.pages),
     failures: written.failures
-      .filter(({ name }) => without.includes(name))
+      .filter(({ name }) => HashSet.has(withoutSet, name))
       .map(({ name, message }) => `${name}: ${message}`),
   };
 });
 
-/**
- * Give every command of the tools mise selects in `home` a page in `outDir`,
- * with help2man's cached in `cacheDir`, listing `configDir`'s files as the
- * inputs. A tool or command that fails is reported and skipped.
- */
+/** Give every command of the tools mise selects in `home` a page in `outDir`. */
 export const generate = Effect.fn("generate")(function* (job: {
   readonly home: string;
   readonly configDir: string;
@@ -244,9 +245,9 @@ export const generate = Effect.fn("generate")(function* (job: {
     failures,
   } = yield* complete(found, job.home, job.cacheDir);
   const own = yield* writeMisePage(job.home).pipe(
-    Effect.map(({ inputs }) => ({ inputs, messages: [] })),
+    Effect.map(({ inputs }) => ({ inputs, messages: Array.empty<string>() })),
     Effect.catch(({ message }) =>
-      Effect.succeed({ inputs: [], messages: [`mise's own page: ${message}`] }),
+      Effect.succeed({ inputs: Array.empty<string>(), messages: [`mise's own page: ${message}`] }),
     ),
   );
   const hasFailures =
@@ -254,20 +255,17 @@ export const generate = Effect.fn("generate")(function* (job: {
     Array.isReadonlyArrayNonEmpty(failures) ||
     Array.isReadonlyArrayNonEmpty(own.messages) ||
     Array.isReadonlyArrayNonEmpty(without);
-  const inputs = hasFailures ? undefined : [...(yield* inputsOf(job.configDir, [])), ...own.inputs];
-  yield* write({
-    pages,
-    ...(inputs === undefined ? {} : { inputs }),
-    outDir: job.outDir,
-  });
+  const inputs = hasFailures
+    ? Option.none<readonly string[]>()
+    : Option.some([...(yield* inputsOf(job.configDir, [])), ...own.inputs]);
+  yield* write({ pages, inputs, outDir: job.outDir });
   return {
     messages: [...found.messages, ...failures, ...own.messages],
     missing: without,
-    summary: `${String(pages.size)} pages for ${String(found.tools)} tools in ${job.outDir} (${String(fromHelp)} from help2man)`,
+    summary: `${String(HashMap.size(pages))} pages for ${String(found.tools)} tools in ${job.outDir} (${String(fromHelp)} from help2man)`,
   };
 });
 
-/** Where pages go unless the command line says: `$XDG_CACHE_HOME/man`. */
 const defaultOutDir = xdg("XDG_CACHE_HOME", ".cache").pipe(Config.map((dir) => `${dir}/man`));
 
 const command = Command.make(
@@ -285,10 +283,12 @@ const command = Command.make(
       outDir,
       cacheDir: `${outDir}-generated`,
     });
-    yield* Effect.forEach(result.messages, (message) => Console.error(`man-pages: ${message}`));
+    yield* Effect.forEach(result.messages, (message) => Console.error(`man-pages: ${message}`), {
+      discard: true,
+    });
     yield* Console.error(`man-pages: ${result.summary}`);
     yield* Array.isArrayNonEmpty(result.missing)
-      ? new MiseError({ message: `no page for: ${result.missing.join(" ")}` })
+      ? new ManPagesError({ message: `no page for: ${result.missing.join(" ")}` })
       : Effect.void;
   }),
 ).pipe(

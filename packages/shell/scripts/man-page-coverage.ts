@@ -3,35 +3,56 @@
  * another command's: an alias's (`awk` for `gawk`) or a parent's
  * (`git-credential` for `git-credential-osxkeychain`). Without I/O.
  */
-import { Array, Option } from "effect";
+import { Array, Filter, HashMap, Option, Order, Record } from "effect";
 import type { Executable } from "#man-page-rules";
 import { placeOf } from "#man-page-rules";
 
 /**
  * The name a page's place (`man1/rg.1`) is for, read as a man tree's file.
  * @param key - The page's place.
- * @returns The page's name and place, if it's a page.
+ * @returns The page's command name, if it's a valid page place.
  */
-const nameOf = (key: string): { readonly key: string; readonly name: string }[] =>
-  Option.match(placeOf(key.replace(/^man(?<dir>[^/]+)\//u, "man/man$<dir>/")), {
-    onNone: () => [],
-    onSome: ({ name }) => [{ key, name }],
-  });
+const nameOf = (key: string): Option.Option<string> =>
+  Option.map(placeOf(key.replace(/^man(?<dir>[^/]+)\//u, "man/man$<dir>/")), ({ name }) => name);
 
 /**
  * Which pages `keys` hold, by the command each is named after.
  * @param keys - The pages' places (`man1/rg.1`).
  * @returns Each name's places.
  */
-const byName = (keys: Iterable<string>): ReadonlyMap<string, readonly string[]> => {
-  const groups = Map.groupBy(
-    [...keys].flatMap((key) => nameOf(key)),
-    ({ name }) => name,
+const byName = (keys: Iterable<string>): HashMap.HashMap<string, readonly string[]> => {
+  const entries = Array.filterMap(
+    Array.fromIterable(keys),
+    Filter.fromPredicateOption((key) => Option.map(nameOf(key), (name) => ({ key, name }))),
   );
-  return new Map(
-    Array.fromIterable(groups).map(([name, entries]) => [name, entries.map(({ key }) => key)]),
+  return HashMap.fromIterable(
+    Record.toEntries(Array.groupBy(entries, ({ name }) => name)).map(
+      ([name, group]) => [name, group.map(({ key }) => key)] as const,
+    ),
   );
 };
+
+/**
+ * Remap every page belonging to `names.source` so it is filed under `names.target`.
+ * @param pages - Existing pages by key.
+ * @param named - Existing page keys grouped by command name.
+ * @param names - Target and source command names.
+ * @returns Entries `[newKey, target]` to add.
+ */
+const remapPages = <Target>(
+  pages: HashMap.HashMap<string, Target>,
+  named: HashMap.HashMap<string, readonly string[]>,
+  names: { readonly target: string; readonly source: string },
+): readonly (readonly [string, Target])[] =>
+  Array.filterMap(
+    Option.getOrElse(HashMap.get(named, names.source), Array.empty<string>),
+    Filter.fromPredicateOption((key) =>
+      Option.map(HashMap.get(pages, key), (target) => {
+        const [section = "", base = ""] = key.split("/");
+        return [`${section}/${names.target}${base.slice(names.source.length)}`, target] as const;
+      }),
+    ),
+  );
 
 /**
  * The commands no page is named after, in any section.
@@ -41,7 +62,10 @@ const byName = (keys: Iterable<string>): ReadonlyMap<string, readonly string[]> 
  */
 export const missing = (commands: Iterable<string>, keys: Iterable<string>): string[] => {
   const named = byName(keys);
-  return [...new Set(commands)].filter((command) => !named.has(command)).toSorted();
+  return Array.sort(
+    Array.dedupe(Array.fromIterable(commands)).filter((command) => !HashMap.has(named, command)),
+    Order.String,
+  );
 };
 
 /**
@@ -52,26 +76,27 @@ export const missing = (commands: Iterable<string>, keys: Iterable<string>): str
  * @returns The alias pages to add, by key.
  */
 export const aliases = <Target>(
-  pages: ReadonlyMap<string, Target>,
+  pages: HashMap.HashMap<string, Target>,
   executables: readonly Executable[],
-): Map<string, Target> => {
-  const named = byName(pages.keys());
-  const byReal = Map.groupBy(executables, ({ real }) => real);
-  return new Map(
+): HashMap.HashMap<string, Target> => {
+  const named = byName(HashMap.keys(pages));
+  const byReal = HashMap.fromIterable(
+    Record.toEntries(Array.groupBy(executables, ({ real }) => real)),
+  );
+  return HashMap.fromIterable(
     executables
-      .filter(({ name }) => !named.has(name))
-      .flatMap(({ name, real }) => {
-        const source = (byReal.get(real) ?? []).find((other) => named.has(other.name));
-        return source === undefined
-          ? []
-          : (named.get(source.name) ?? []).flatMap((key) => {
-              const target = pages.get(key);
-              const [section = "", base = ""] = key.split("/");
-              return target === undefined
-                ? []
-                : [[`${section}/${name}${base.slice(source.name.length)}`, target] as const];
-            });
-      }),
+      .filter(({ name }) => !HashMap.has(named, name))
+      .flatMap(({ name, real }) =>
+        Option.match(
+          Option.flatMap(HashMap.get(byReal, real), (siblings) =>
+            Array.findFirst(siblings, (other) => HashMap.has(named, other.name)),
+          ),
+          {
+            onNone: () => [],
+            onSome: (source) => remapPages(pages, named, { target: name, source: source.name }),
+          },
+        ),
+      ),
   );
 };
 
@@ -84,25 +109,22 @@ export const aliases = <Target>(
  * @returns The pages to add, by key.
  */
 export const parents = <Target>(
-  pages: ReadonlyMap<string, Target>,
+  pages: HashMap.HashMap<string, Target>,
   commands: readonly string[],
-): Map<string, Target> => {
-  const named = byName(pages.keys());
-  return new Map(
+): HashMap.HashMap<string, Target> => {
+  const named = byName(HashMap.keys(pages));
+  return HashMap.fromIterable(
     commands.flatMap((command) => {
-      const prefix = [...command.matchAll(/-/gu)]
+      const prefixes = [...command.matchAll(/-/gu)]
         .map(({ index }) => command.slice(0, index))
-        .toReversed()
-        .find((candidate) => named.has(candidate));
-      return prefix === undefined
-        ? []
-        : (named.get(prefix) ?? []).flatMap((key) => {
-            const target = pages.get(key);
-            const [section = "", base = ""] = key.split("/");
-            return target === undefined
-              ? []
-              : [[`${section}/${command}${base.slice(prefix.length)}`, target] as const];
-          });
+        .toReversed();
+      return Option.match(
+        Array.findFirst(prefixes, (candidate) => HashMap.has(named, candidate)),
+        {
+          onNone: () => [],
+          onSome: (prefix) => remapPages(pages, named, { target: command, source: prefix }),
+        },
+      );
     }),
   );
 };

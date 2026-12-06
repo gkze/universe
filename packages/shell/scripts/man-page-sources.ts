@@ -3,10 +3,11 @@
  * mise selects, the commands each puts on PATH, and the page files each
  * ships (see man-page-rules.ts for which count).
  */
-import { Array, Effect, FileSystem, Option, Order, Path, Schema } from "effect";
+import { Array, Effect, FileSystem, Filter, Option, Order, Path, Record, Schema } from "effect";
 import type { Executable, Page, Tool } from "#man-page-rules";
-import { Mise, MiseError } from "#mise";
 import { assign, isCommand, looksLikePage, owns, placeOf, supplies } from "#man-page-rules";
+import type { HashSet } from "effect";
+import { Mise } from "#mise";
 
 /** `mise ls --current --json`: each tool's selected versions. */
 const Listing = Schema.Record(
@@ -38,24 +39,15 @@ const binary = 2;
 export const tools = Effect.fn("tools")(function* (dir: string) {
   const mise = yield* Mise;
   const [listing, binPaths] = yield* Effect.all(
-    [
-      mise.run(dir, ["ls", "--current", "--json"]).pipe(
-        Effect.flatMap(decodeListing),
-        Effect.mapError(({ message }) => new MiseError({ message })),
-      ),
-      mise.run(dir, ["bin-paths"]),
-    ],
+    [mise.list(dir).pipe(Effect.flatMap(decodeListing)), mise.binPaths(dir)],
     { concurrency: "unbounded" },
   );
-  const installs = Object.entries(listing).flatMap(([name, versions]) =>
+  const installs = Record.toEntries(listing).flatMap(([name, versions]) =>
     versions
       .filter(({ installed }) => installed)
       .map(({ version, install_path: installPath }) => ({ name, version, installPath })),
   );
-  return assign(
-    Array.sort(installs, byName),
-    binPaths.split("\n").filter((line) => line !== ""),
-  );
+  return assign(Array.sort(installs, byName), binPaths);
 });
 
 /** Whether `file` is a regular executable file (following symlinks). */
@@ -84,15 +76,27 @@ const executable = Effect.fn("executable")(function* (file: string) {
 export const commandsOf = Effect.fn("commandsOf")(function* (tool: Tool) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const found = yield* Effect.forEach(tool.binDirs, (dir) =>
-    fs.readDirectory(dir).pipe(
-      Effect.flatMap((names) =>
-        Effect.forEach(names, (name) =>
-          executable(path.join(dir, name)).pipe(Effect.orElseSucceed(() => Option.none())),
+  const found = yield* Effect.forEach(
+    tool.binDirs,
+    (dir) =>
+      fs.readDirectory(dir).pipe(
+        Effect.flatMap((names) =>
+          Effect.forEach(
+            names,
+            (name) =>
+              executable(path.join(dir, name)).pipe(
+                Effect.catchReason("PlatformError", "NotFound", () =>
+                  Effect.succeed(Option.none<Executable>()),
+                ),
+              ),
+            { concurrency: "unbounded" },
+          ),
+        ),
+        Effect.catchReason("PlatformError", "NotFound", () =>
+          Effect.succeed(Array.empty<Option.Option<Executable>>()),
         ),
       ),
-      Effect.orElseSucceed(Array.empty<Option.Option<Executable>>),
-    ),
+    { concurrency: "unbounded" },
   );
   return Array.dedupeWith(
     Array.getSomes(found.flat()),
@@ -107,34 +111,42 @@ export const commandsOf = Effect.fn("commandsOf")(function* (tool: Tool) {
 export const pagesOf = Effect.fn("pagesOf")(function* (job: {
   readonly tool: Tool;
   readonly own: readonly string[];
-  readonly all: ReadonlySet<string>;
+  readonly all: HashSet.HashSet<string>;
 }) {
   const { tool } = job;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const [ownsPage, suppliesPage] = [owns(job.own), supplies(job.all)];
   const files = yield* fs.glob("**/*", { root: tool.installPath, exclude: ["**/node_modules"] });
-  const candidates = files.flatMap((file) =>
-    Option.match(placeOf(file), {
-      onNone: () => [],
-      onSome: (place) => {
+  const candidates = Array.filterMap(
+    files,
+    Filter.fromPredicateOption((file) =>
+      Option.flatMap(placeOf(file), (place) => {
         const own = ownsPage(place.name);
-        return own || suppliesPage(place.name) ? [{ ...place, file, own }] : [];
-      },
-    }),
+        return own || suppliesPage(place.name)
+          ? Option.some({ ...place, file, own })
+          : Option.none();
+      }),
+    ),
   );
   // A loose name can be a program's, a directory's or data's (`gawk-5.4.2`, `luajit-2.1/`).
-  const kept = yield* Effect.filter(candidates, ({ file, loose }) =>
-    loose
-      ? fs.readFile(path.join(tool.installPath, file)).pipe(
-          Effect.map(looksLikePage),
-          Effect.orElseSucceed(() => false),
-        )
-      : Effect.succeed(true),
+  const kept = yield* Effect.filter(
+    candidates,
+    ({ file, loose }) =>
+      loose
+        ? fs.readFile(path.join(tool.installPath, file)).pipe(
+            Effect.map(looksLikePage),
+            Effect.orElseSucceed(() => false),
+          )
+        : Effect.succeed(true),
+    { concurrency: "unbounded" },
   );
   // A tree page wins over a loose copy of it.
-  const treeFirst = [...kept.filter(({ loose }) => !loose), ...kept.filter(({ loose }) => loose)];
-  return Array.dedupeWith(treeFirst, (first, second) => first.key === second.key).map(
+  const [tree, loose] = Array.partition(
+    kept,
+    Filter.fromPredicate(({ loose: isLoose }) => !isLoose),
+  );
+  return Array.dedupeWith([...tree, ...loose], (first, second) => first.key === second.key).map(
     ({ key, file, own }): Page => ({ key, target: path.join(tool.installPath, file), own }),
   );
 });

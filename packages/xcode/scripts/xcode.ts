@@ -97,7 +97,8 @@ const platforms = Subprocess.output(
   Effect.catchTag("ExitError", () => Effect.succeed(noPlatforms)),
 );
 
-const readState = Effect.all(
+/** Probe the current Xcode setup state in parallel. */
+export const readState = Effect.all(
   {
     selected: Subprocess.output(["xcode-select", "--print-path"]).pipe(
       Effect.map((value) => Option.some(String.trim(value))),
@@ -113,16 +114,19 @@ const readState = Effect.all(
 const run = (argv: Subprocess.Argv) =>
   Console.log(`xcode: ${argv.join(" ")}`).pipe(Effect.andThen(Subprocess.run(argv)));
 
-const command = Command.make("xcode", {}, () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    if (yield* fs.exists(app)) {
-      const state = yield* readState;
-      yield* Effect.forEach(plan(state), run);
-    } else {
-      yield* Console.log(`xcode: ${app} isn't installed yet; nothing to set up`);
-    }
-  }),
-).pipe(Command.withDescription("Select Xcode, accept its license and finish its setup"));
+/** Finish Xcode setup when `appPath` is installed, or log and short-circuit otherwise. */
+export const setup = Effect.fn("setup")(function* (appPath: string = app) {
+  const fs = yield* FileSystem.FileSystem;
+  if (yield* fs.exists(appPath)) {
+    const state = yield* readState;
+    yield* Effect.forEach(plan(state), run, { discard: true });
+  } else {
+    yield* Console.log(`xcode: ${appPath} isn't installed yet; nothing to set up`);
+  }
+});
+
+const command = Command.make("xcode", {}, () => setup()).pipe(
+  Command.withDescription("Select Xcode, accept its license and finish its setup"),
+);
 
 Script.main(import.meta, command);

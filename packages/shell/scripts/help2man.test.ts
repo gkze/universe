@@ -1,8 +1,16 @@
 import * as Testing from "@universe/effect-bun/Testing";
-import { Effect, FileSystem, Layer, Path } from "effect";
+import { Effect, FileSystem, HashMap, Layer, Path, Ref } from "effect";
 import { Mise, MiseError } from "#mise";
 import { describe, expect, test } from "bun:test";
 import { failedName, generated, generatedName } from "#help2man";
+
+const unimplemented = (method: string) =>
+  Effect.fail(new MiseError({ message: `unexpected ${method}`, reason: "Exit" }));
+
+const responses: Readonly<Record<string, Effect.Effect<string, MiseError>>> = {
+  "/bin/broken": Effect.fail(new MiseError({ message: "exited with 255", reason: "Exit" })),
+  "/bin/slow": Effect.fail(new MiseError({ message: "timed out", reason: "Timeout" })),
+};
 
 describe("generated", () => {
   Testing.effect(
@@ -18,24 +26,22 @@ describe("generated", () => {
         );
         yield* Testing.writeFile(path.join(cacheDir, generatedName("/i/old/x")), "stale");
 
-        const runs: (readonly string[])[] = [];
+        const runs = yield* Ref.make<readonly (readonly string[])[]>([]);
         const mise = Layer.succeed(
           Mise,
           Mise.of({
-            run: (_dir, args) => {
-              runs.push(args);
-              switch (args.at(-1) ?? "") {
-                case "/bin/broken": {
-                  return Effect.fail(new MiseError({ message: "exited with 255" }));
-                }
-                case "/bin/slow": {
-                  return Effect.fail(new MiseError({ message: "timed out", timedOut: true }));
-                }
-                default: {
-                  return Effect.succeed(`.TH ${String(args.at(-1))}\n`);
-                }
-              }
-            },
+            list: () => unimplemented("list"),
+            binPaths: () => unimplemented("binPaths"),
+            where: () => unimplemented("where"),
+            which: () => unimplemented("which"),
+            usage: () => unimplemented("usage"),
+            exec: (_dir, argv) =>
+              Ref.update(runs, (prev) => [...prev, argv]).pipe(
+                Effect.andThen(() => {
+                  const target = argv.at(-1) ?? "";
+                  return responses[target] ?? Effect.succeed(`.TH ${target}\n`);
+                }),
+              ),
           }),
         );
 
@@ -54,7 +60,9 @@ describe("generated", () => {
         const { pages, failures } = yield* run;
 
         const bun = path.join(cacheDir, generatedName("/i/bun/bun"));
-        expect([...pages]).toEqual([
+        expect(
+          HashMap.toEntries(pages).toSorted(([first], [second]) => first.localeCompare(second)),
+        ).toEqual([
           ["bun", bun],
           ["bunx", bun],
           ["uvx", cached],
@@ -65,35 +73,13 @@ describe("generated", () => {
           { name: "slow", message: "help2man: timed out" },
         ]);
         expect(
-          runs.toSorted((first, second) => (first.at(-1) ?? "").localeCompare(second.at(-1) ?? "")),
+          (yield* Ref.get(runs)).toSorted((first, second) =>
+            (first.at(-1) ?? "").localeCompare(second.at(-1) ?? ""),
+          ),
         ).toEqual([
-          [
-            "exec",
-            "--",
-            "help2man",
-            "--no-info",
-            "--no-discard-stderr",
-            "--version-string=1",
-            "/bin/broken",
-          ],
-          [
-            "exec",
-            "--",
-            "help2man",
-            "--no-info",
-            "--no-discard-stderr",
-            "--version-string=1.4",
-            "/bin/bun",
-          ],
-          [
-            "exec",
-            "--",
-            "help2man",
-            "--no-info",
-            "--no-discard-stderr",
-            "--version-string=1",
-            "/bin/slow",
-          ],
+          ["help2man", "--no-info", "--no-discard-stderr", "--version-string=1", "/bin/broken"],
+          ["help2man", "--no-info", "--no-discard-stderr", "--version-string=1.4", "/bin/bun"],
+          ["help2man", "--no-info", "--no-discard-stderr", "--version-string=1", "/bin/slow"],
         ]);
         expect(yield* fs.readFileString(bun)).toBe(".TH /bin/bun\n");
         expect((yield* fs.readDirectory(cacheDir)).toSorted()).toEqual(
@@ -105,7 +91,7 @@ describe("generated", () => {
         );
 
         // A second run reuses the cached failure and retries only what timed out.
-        runs.length = 0;
+        yield* Ref.set(runs, []);
         const again = yield* run;
         expect(again.failures).toEqual([
           {
@@ -118,7 +104,7 @@ describe("generated", () => {
           },
           { name: "slow", message: "help2man: timed out" },
         ]);
-        expect(runs.map((args) => args.at(-1))).toEqual(["/bin/slow"]);
+        expect((yield* Ref.get(runs)).map((argv) => argv.at(-1))).toEqual(["/bin/slow"]);
       }),
   );
 });
