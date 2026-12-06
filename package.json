@@ -12,6 +12,7 @@
     "packages/rex",
     "packages/shell",
     "packages/skills",
+    "packages/tangram",
     "packages/xcode",
     "packages/xdg"
   ],

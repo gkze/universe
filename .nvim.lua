@@ -16,6 +16,9 @@ local mise_installs = vim.fs.joinpath(
 -- Extensionless config files whose names don't say what they are (Zed's
 -- file_types).
 vim.filetype.add({
+    extension = {
+        qnt = "quint",
+    },
     pattern = {
         [".*/files/git/config"] = "gitconfig",
         [".*/files/git/profiles/.*"] = "gitconfig",
@@ -53,6 +56,18 @@ vim.lsp.config("agnix", {
     filetypes = { "markdown" },
     root_markers = { ".git", "SKILL.md", "AGENTS.md", "CLAUDE.md" },
 })
+-- Tangram language server (`tg lsp`) for Tangram modules (`*.tg.ts`, `tangram.ts`).
+vim.lsp.config("tangram", {
+    cmd = { "tg", "lsp" },
+    filetypes = { "typescript" },
+    root_markers = { "tangram.ts" },
+})
+-- Quint language server for formal state-machine specifications (*.qnt).
+vim.lsp.config("quint", {
+    cmd = { "quint-language-server", "--stdio" },
+    filetypes = { "quint" },
+    root_markers = { ".git" },
+})
 vim.lsp.enable({
     "agnix",
     "bashls", -- ShellCheck
@@ -61,9 +76,11 @@ vim.lsp.enable({
     "oxfmt",
     "oxlint",
     "pkl",
+    "quint",
     "rumdl",
     "rust_analyzer",
     "sourcekit",
+    "tangram",
     "tombi",
     "ts_query_ls",
     "tsrs",

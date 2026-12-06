@@ -1,0 +1,19 @@
+# A Zed extension that runs `tg lsp` (Tangram's built-in language server) for
+# Tangram modules (`tangram.ts`, `*.tg.ts`, `*.tg.js`). Zed compiles it to
+# WebAssembly (wasm32-wasip2) when installed as a dev extension; as a workspace
+# member it shares Cargo.lock, .config/deny.toml and the lint levels.
+[package]
+name = "zed-tangram"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/tangram.rs"
+
+[dependencies]
+zed_extension_api = "0.7"
+
+[lints]
+workspace = true

@@ -21,12 +21,21 @@
 # Bun installs (isolated linker store under node_modules/.bun)
 node_modules/
 
-# Cargo builds and the Node-API modules napi-rs builds from them
+# Generated workspace package bin symlinks exposed on $PATH by mise.toml
+.mise/bin/
+
+# Cargo builds, napi-rs Node-API modules, and Zed WASM extension outputs
 target/
 *.node
+extension.wasm
+packages/zed-tangram/grammars/
 
 # SwiftPM builds (sourcekit-lsp indexes a package by building it in place)
 .build/
+
+# Generated Effect 4 runtime bundle and mirrored declarations for Tangram
+packages/tangram/src/generated/
+tangram.lock
 
 # rumdl cache
 .rumdl_cache/

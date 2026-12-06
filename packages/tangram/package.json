@@ -1,0 +1,22 @@
+{
+  "name": "@universe/tangram",
+  "private": true,
+  "description": "Effect 4 runtime bundle and napi-rs tangram_client Service bridge for Tangram build modules",
+  "type": "module",
+  "imports": {
+    "#native": "./src/native.js",
+    "#scripts/*": "./scripts/*.ts",
+    "#*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@universe/effect-bun": "workspace:*",
+    "effect": "4.1.5",
+    "es-git": "0.7.0"
+  },
+  "napi": {
+    "binaryName": "tangram-effect",
+    "targets": [
+      "aarch64-apple-darwin"
+    ]
+  }
+}

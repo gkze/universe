@@ -39,6 +39,14 @@
     "skipLibCheck": true
   },
   "include": ["**/*.ts"],
-  // The device's conf.d links back into packages/; skip the second copies.
-  "exclude": ["node_modules", "apps/*/mise-config/conf.d"]
+  // The device's conf.d links back into packages/; Tangram modules (*.tg.ts,
+  // tangram.ts) use Tangram's ambient `tg` namespace and are checked by `tg check`.
+  "exclude": [
+    "node_modules",
+    "apps/*/mise-config/conf.d",
+    "packages/zed-tangram/grammars",
+    "**/*.tg.ts",
+    "**/*.tg.js",
+    "**/tangram.ts"
+  ]
 }

@@ -14,13 +14,27 @@ all-features = true
 unmaintained = "all"
 unsound = "all"
 yanked = "deny"
-ignore = []
+# Transitive advisories in upstream tangram_client v0.0.0 (local dev build
+# client, publish = false); no upstream upgrade is available while pinned to
+# match mise's tg@0.0.0 daemon protocol.
+ignore = [
+  { id = "RUSTSEC-2023-0126", reason = "im::OrdSet transitive in tangram_client v0.0.0" },
+  { id = "RUSTSEC-2024-0320", reason = "yaml-rust transitive in tangram_client v0.0.0 (miette/syntect)" },
+  { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml transitive in tangram_client v0.0.0 (serde_yaml)" },
+  { id = "RUSTSEC-2025-0141", reason = "bincode transitive in tangram_client v0.0.0 (syntect)" },
+  { id = "RUSTSEC-2026-0247", reason = "bitmaps transitive in tangram_client v0.0.0 (im)" },
+  { id = "RUSTSEC-2026-0248", reason = "im transitive in tangram_client v0.0.0 (tangram_util)" },
+  { id = "RUSTSEC-2026-0251", reason = "sized-chunks transitive in tangram_client v0.0.0 (im)" },
+  { id = "RUSTSEC-2026-0255", reason = "sized-chunks transitive in tangram_client v0.0.0 (im)" },
+  { id = "RUSTSEC-2026-0542", reason = "humantime transitive in tangram_client v0.0.0" },
+]
 
 [licenses]
 # Permissive licenses only. An allowed license nothing uses also fails, so
 # the list stays exactly what the dependency tree needs.
 allow = [
   "Apache-2.0",
+  "BSD-2-Clause",
   "BSD-3-Clause",
   "BSL-1.0",
   "ISC",
@@ -37,10 +51,13 @@ unused-allowed-license = "deny"
 # here are private (publish = false) and their binaries aren't distributed;
 # both licenses' obligations attach to distribution.
 exceptions = [
+  { crate = "bitmaps", allow = ["MPL-2.0"] },
   { crate = "buffered-reader", allow = ["LGPL-2.0-or-later"] },
+  { crate = "im", allow = ["MPL-2.0"] },
   { crate = "option-ext", allow = ["MPL-2.0"] },
   { crate = "sequoia-directories", allow = ["LGPL-2.0-or-later"] },
   { crate = "sequoia-openpgp", allow = ["LGPL-2.0-or-later"] },
+  { crate = "sized-chunks", allow = ["MPL-2.0"] },
 ]
 
 # The workspace crates themselves: private (publish = false), so no license.
@@ -70,13 +87,23 @@ skip = [
   { crate = "shlex@1.3.0", reason = "bindgen (OpenSSL's build) pins shlex 1" },
   { crate = "thiserror@1.0.69", reason = "sequoia-directories and dirs' redox_users are on thiserror 1" },
   { crate = "thiserror-impl@1.0.69", reason = "sequoia-directories and dirs' redox_users are on thiserror 1" },
+  { crate = "base64@0.22.1", reason = "Sequoia uses base64 0.22 while tangram_client's plist uses 0.23" },
+  { crate = "bitflags@1.3.2", reason = "tangram_client's syntect/onig pins bitflags 1" },
+  { crate = "block-buffer@0.10.4", reason = "Sequoia uses digest 0.10 while tangram_client uses sha2 0.11" },
+  { crate = "convert_case@0.10.0", reason = "tangram_client's derive_more pins convert_case 0.10" },
+  { crate = "num-bigint@0.4.8", reason = "tangram_client's num pins num-bigint 0.4" },
+  { crate = "rand_core@0.6.4", reason = "Sequoia uses rand_core 0.6 while tangram_client uses 0.10" },
+  { crate = "unicode-width@0.1.14", reason = "tangram_client's miette/textwrap pins unicode-width 0.1" },
 ]
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# oxc_linter isn't on crates.io (Cargo.toml explains the pin).
-allow-git = ["https://github.com/oxc-project/oxc"]
+# oxc_linter and tangram_client aren't on crates.io (Cargo.toml explains each pin).
+allow-git = [
+  "https://github.com/oxc-project/oxc",
+  "https://github.com/tangramdotdev/tangram",
+]
 # Every git dependency is pinned to a commit.
 required-git-spec = "rev"

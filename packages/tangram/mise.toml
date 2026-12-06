@@ -1,0 +1,6 @@
+# tangram — XDG paths for Tangram's local store and configuration.
+# The `tg` CLI itself is installed by the repository's root mise.toml.
+
+[env]
+TANGRAM_CONFIG = "{{ env.XDG_CONFIG_HOME | default(value=env.HOME ~ '/.config') }}/tangram/config.json"
+TANGRAM_DIRECTORY = "{% if vars.build_volume_root %}{{ vars.build_volume_root }}/tangram{% else %}{{ env.XDG_DATA_HOME | default(value=env.HOME ~ '/.local/share') }}/tangram{% endif %}"

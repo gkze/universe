@@ -7,7 +7,9 @@ resolver = "3"
 members = [
   "packages/oxlint-effect",
   "packages/sequoia-secure-enclave",
+  "packages/tangram",
   "packages/zed-efm",
+  "packages/zed-tangram",
 ]
 
 [workspace.package]
@@ -48,6 +50,7 @@ missing_debug_implementations = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
 trivial_casts = "warn"
 trivial_numeric_casts = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 unreachable_pub = "warn"
 unsafe_op_in_unsafe_fn = "warn"
 unused_import_braces = "warn"

@@ -1,0 +1,5 @@
+# Zsh completions for this package's tools; see packages/shell/completions.toml.
+
+# `tg shell completion zsh` emits `#compdef tangram` and binds `tg` via `compdef _tangram tg`.
+[commands.tangram]
+run = ["tg", "shell", "completion", "zsh"]

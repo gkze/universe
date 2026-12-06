@@ -92,6 +92,7 @@
         "oxlint",
         "oxfmt",
         "typos",
+        "!tangram",
         "!vtsls",
         "!typescript-language-server",
         "..."
@@ -100,6 +101,21 @@
         { "code_action": "source.fixAll.oxc" },
         { "language_server": { "name": "oxfmt" } }
       ]
+    },
+    // Tangram modules (tangram.ts, *.tg.ts): served exclusively by `tg lsp`
+    // (packages/zed-tangram) and formatted with oxfmt; tsrs and oxlint stay off.
+    "Tangram TypeScript": {
+      "language_servers": [
+        "tangram",
+        "oxfmt",
+        "typos",
+        "!typescript-ls",
+        "!oxlint",
+        "!vtsls",
+        "!typescript-language-server",
+        "..."
+      ],
+      "formatter": [{ "language_server": { "name": "oxfmt" } }]
     },
     "TSX": {
       "language_servers": [
@@ -183,6 +199,10 @@
     "Pkl": {
       "language_servers": ["pkl", "..."],
       "formatter": { "language_server": { "name": "pkl" } }
+    },
+    // Quint (*.qnt): formal state-machine specs; no formatter exists.
+    "Quint": {
+      "language_servers": ["quint-language-server", "typos", "..."]
     }
   },
   "lsp": {
@@ -234,6 +254,14 @@
           "exec java -jar ~/.local/share/mise/installs/github-apple-pkl-lsp/latest/pkl-lsp.jar"
         ]
       }
+    },
+    // Tangram language server (`tg lsp`) for Tangram modules (`tangram.ts`, `*.tg.ts`).
+    "tangram": {
+      "binary": { "path": "tg", "arguments": ["lsp"] }
+    },
+    // Quint language server for formal state-machine specifications (*.qnt).
+    "quint-language-server": {
+      "binary": { "path": "quint-language-server", "arguments": ["--stdio"] }
     }
   }
 }

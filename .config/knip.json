@@ -9,6 +9,8 @@
   "rules": {
     "cycles": "error"
   },
+  // Tangram build modules use Tangram's ambient `tg` runtime and are checked by `tg check`.
+  "ignore": ["**/tangram.ts"],
   "workspaces": {
     ".": {
       // Loaded by name from .oxlintrc.json "jsPlugins", which Knip doesn't read.
@@ -34,6 +36,24 @@
     "packages/skills": {
       "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
       "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+    },
+    "packages/tangram": {
+      "entry": [
+        "scripts/*.ts!",
+        "scripts/*.test.ts",
+        "src/*.test.ts",
+        "src/client.ts!",
+        "src/effect-bundle.ts!"
+      ],
+      "project": [
+        "scripts/**/*.ts!",
+        "src/**/*.ts!",
+        "!scripts/**/*.test.ts!",
+        "!src/**/*.test.ts!"
+      ],
+      // Tangram modules checked by `tg check` (src/generated/** is gitignored),
+      // and napi-rs generated loader (mise run tangram-native:build).
+      "ignore": ["src/*.tg.ts", "src/native.js"]
     },
     "packages/xdg": {
       "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
