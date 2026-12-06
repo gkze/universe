@@ -1,0 +1,11 @@
+[workspace]
+members = [
+    "backend",
+    "softkeys",
+    "gpg-agent",
+    "openpgp-card",
+    "tpm",
+    "keystore",
+    "server",
+]
+resolver = "2"
