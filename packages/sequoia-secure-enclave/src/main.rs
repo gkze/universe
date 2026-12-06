@@ -62,17 +62,17 @@ fn whole_seconds(time: SystemTime) -> Result<SystemTime> {
 /// within the same nanosecond.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Removes `tmp`, reporting any cleanup failure without masking `primary`.
-fn cleanup_temp(tmp: &Path, primary: Result<()>) -> Result<()> {
-    match (primary, fs::remove_file(tmp)) {
+/// Removes `path`, reporting any cleanup failure under `label` without masking `primary`.
+fn remove_file_preserving(path: &Path, label: &str, primary: Result<()>) -> Result<()> {
+    match (primary, fs::remove_file(path)) {
         (Ok(()), Ok(())) => Ok(()),
         (Ok(()), Err(cleanup_err)) => {
-            Err(cleanup_err).with_context(|| format!("removing temporary file {}", tmp.display()))
+            Err(cleanup_err).with_context(|| format!("removing {label} {}", path.display()))
         }
         (Err(primary_err), Ok(())) => Err(primary_err),
         (Err(primary_err), Err(cleanup_err)) => Err(anyhow!(
-            "{primary_err:#}; also failed to remove temporary file {}: {cleanup_err}",
-            tmp.display()
+            "{primary_err:#}; also failed to remove {label} {}: {cleanup_err}",
+            path.display()
         )),
     }
 }
@@ -102,19 +102,31 @@ fn save_blob(path: &Path, blob: &[u8]) -> Result<()> {
     .with_context(|| format!("saving {}", path.display()));
     drop(file);
     if write_res.is_err() {
-        return cleanup_temp(&tmp, write_res);
+        return remove_file_preserving(&tmp, "temporary file", write_res);
     }
 
     let link_res = fs::hard_link(&tmp, path).with_context(|| format!("saving {}", path.display()));
-    cleanup_temp(&tmp, link_res)?;
+    if link_res.is_err() {
+        return remove_file_preserving(&tmp, "temporary file", link_res);
+    }
+
+    // `hard_link` succeeded, so `path` was newly created by us (never existed
+    // before). If temp cleanup or directory fsync fails, remove `path` so a
+    // failed `generate` doesn't leave an orphaned `.key` blob behind.
+    if let Err(err) = remove_file_preserving(&tmp, "temporary file", Ok(())) {
+        return remove_file_preserving(path, "key blob", Err(err));
+    }
 
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    fs::File::open(parent)
+    let sync_res = fs::File::open(parent)
         .and_then(|dir| dir.sync_all())
-        .with_context(|| format!("syncing directory {}", parent.display()))?;
+        .with_context(|| format!("syncing directory {}", parent.display()));
+    if sync_res.is_err() {
+        return remove_file_preserving(path, "key blob", sync_res);
+    }
     Ok(())
 }
 
@@ -261,15 +273,38 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_temp_preserves_primary_error_when_cleanup_fails() -> Result<()> {
+    fn remove_file_preserving_keeps_primary_error_and_label_when_cleanup_fails() -> Result<()> {
         let dir = TempDir::new("cleanup")?;
         let missing = dir.path().join("does-not-exist.tmp");
-        let Err(err) = cleanup_temp(&missing, Err(anyhow!("primary failure"))) else {
-            return Err(anyhow!("expected cleanup_temp to return Err"));
+        let Err(err) =
+            remove_file_preserving(&missing, "temporary file", Err(anyhow!("primary failure")))
+        else {
+            return Err(anyhow!("expected remove_file_preserving to return Err"));
         };
         let message = err.to_string();
         assert!(message.contains("primary failure"));
         assert!(message.contains("also failed to remove temporary file"));
+
+        let missing_key = dir.path().join("missing.key");
+        let Err(key_err) =
+            remove_file_preserving(&missing_key, "key blob", Err(anyhow!("sync failed")))
+        else {
+            return Err(anyhow!("expected remove_file_preserving to return Err"));
+        };
+        let key_message = key_err.to_string();
+        assert!(key_message.contains("sync failed"));
+        assert!(key_message.contains("also failed to remove key blob"));
+        Ok(())
+    }
+
+    #[test]
+    fn save_blob_fails_cleanly_in_missing_directory_without_orphans() -> Result<()> {
+        let dir = TempDir::new("missing-parent")?;
+        let missing_parent = dir.path().join("no-such-dir");
+        let target = missing_parent.join("orphan.key");
+
+        assert!(save_blob(&target, b"blob").is_err());
+        assert!(!missing_parent.exists());
         Ok(())
     }
 }

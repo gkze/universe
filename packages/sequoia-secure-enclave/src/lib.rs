@@ -108,19 +108,66 @@ impl Key {
     /// fails.
     pub fn sign(&self, hash_algo: HashAlgorithm, digest: &[u8]) -> Result<mpi::Signature> {
         let leftmost = leftmost_bits(hash_algo, digest)?;
-        Ok(ecdsa_signature(&ffi::sign_digest(&self.blob, &leftmost)?))
+        ecdsa_signature(&ffi::sign_digest(&self.blob, &leftmost)?)
     }
+}
+
+/// NIST P-256 field prime `p = 2^256 - 2^224 + 2^192 + 2^96 - 1` (big-endian).
+const P256_P: [u8; SCALAR_LEN] = [
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+];
+
+/// NIST P-256 curve order `n` (big-endian, FIPS 186-5).
+const P256_N: [u8; SCALAR_LEN] = [
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+];
+
+/// Returns `true` when big-endian 256-bit integer `a` is strictly less than `b`.
+const fn lt_be32(a: &[u8], b: &[u8; SCALAR_LEN]) -> bool {
+    if a.len() != SCALAR_LEN {
+        return false;
+    }
+    let mut i = 0;
+    while i < SCALAR_LEN {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Returns `true` when `bytes` contains at least one non-zero byte.
+fn is_nonzero(bytes: &[u8]) -> bool {
+    bytes.iter().any(|&b| b != 0)
+}
+
+/// Validates that `point` is an uncompressed SEC 1 / X9.63 P-256 point
+/// (`0x04 || x || y`) with `x < p`, `y < p`, and non-zero coordinates.
+fn validate_uncompressed_point(point: &[u8; POINT_LEN]) -> bool {
+    let x = &point[1..=SCALAR_LEN];
+    let y = &point[1 + SCALAR_LEN..];
+    point[0] == 0x04 && is_nonzero(&point[1..]) && lt_be32(x, &P256_P) && lt_be32(y, &P256_P)
 }
 
 /// An uncompressed P-256 point as an OpenPGP ECDSA key.
 ///
 /// # Errors
 ///
-/// When Sequoia rejects the key.
+/// When `point` is not an uncompressed P-256 point (`0x04 || x || y` with
+/// non-zero coordinates) or Sequoia rejects the key.
 pub fn openpgp_key(
     point: &[u8; POINT_LEN],
     creation_time: SystemTime,
 ) -> Result<packet::Key<PublicParts, UnspecifiedRole>> {
+    if !validate_uncompressed_point(point) {
+        return Err(anyhow!(
+            "invalid uncompressed P-256 point (prefix 0x{:02x})",
+            point[0]
+        ));
+    }
     Ok(Key4::new(
         creation_time,
         PublicKeyAlgorithm::ECDSA,
@@ -132,10 +179,9 @@ pub fn openpgp_key(
     .into())
 }
 
-/// Returns the uncompressed point of a NIST P-256 ECDSA key.
-#[must_use]
-pub fn point_of<P: KeyParts, R: KeyRole>(key: &packet::Key<P, R>) -> Option<&[u8]> {
-    match key.mpis() {
+/// Returns the uncompressed point of a NIST P-256 ECDSA public key MPI.
+fn public_key_point(mpis: &mpi::PublicKey) -> Option<&[u8]> {
+    match mpis {
         mpi::PublicKey::ECDSA {
             curve: Curve::NistP256,
             q,
@@ -144,26 +190,83 @@ pub fn point_of<P: KeyParts, R: KeyRole>(key: &packet::Key<P, R>) -> Option<&[u8
     }
 }
 
-/// The leftmost 256 bits of `digest`, which ECDSA on P-256 signs.
-fn leftmost_bits(hash_algo: HashAlgorithm, digest: &[u8]) -> Result<[u8; SCALAR_LEN]> {
+/// Returns `true` when `mpis` is a NIST P-256 ECDSA key matching `actual_point`.
+fn public_key_matches_point(mpis: &mpi::PublicKey, actual_point: &[u8; POINT_LEN]) -> bool {
+    public_key_point(mpis) == Some(&actual_point[..])
+}
+
+/// Returns the uncompressed point of a NIST P-256 ECDSA key.
+#[must_use]
+pub fn point_of<P: KeyParts, R: KeyRole>(key: &packet::Key<P, R>) -> Option<&[u8]> {
+    public_key_point(key.mpis())
+}
+
+/// Typed failure from [`leftmost_bits_checked`], separated from `anyhow`
+/// formatting so Kani can verify the digest-length contract directly.
+#[derive(Debug, PartialEq, Eq)]
+enum DigestError {
+    /// `digest.len()` did not match the declared hash algorithm's digest size.
+    LengthMismatch { expected: usize, actual: usize },
+    /// `digest` is shorter than P-256's 32-byte scalar length.
+    TooShort { actual: usize },
+}
+
+/// The leftmost 256 bits of `digest`, returning `None` if `digest` is shorter
+/// than 32 bytes.
+fn leftmost_256(digest: &[u8]) -> Option<[u8; SCALAR_LEN]> {
     digest
         .get(..SCALAR_LEN)
         .and_then(|leftmost| <[u8; SCALAR_LEN]>::try_from(leftmost).ok())
-        .ok_or_else(|| {
-            anyhow!(
-                "a {}-byte {hash_algo} digest is too short for P-256, which needs at least {SCALAR_LEN} bytes",
-                digest.len()
-            )
-        })
+}
+
+/// Checks `digest` against `expected_size` (when known) and returns its
+/// leftmost 256 bits.
+fn leftmost_bits_checked(
+    expected_size: Option<usize>,
+    digest: &[u8],
+) -> std::result::Result<[u8; SCALAR_LEN], DigestError> {
+    if let Some(expected) = expected_size
+        && digest.len() != expected
+    {
+        return Err(DigestError::LengthMismatch {
+            expected,
+            actual: digest.len(),
+        });
+    }
+    leftmost_256(digest).ok_or(DigestError::TooShort {
+        actual: digest.len(),
+    })
+}
+
+/// The leftmost 256 bits of `digest`, which ECDSA on P-256 signs.
+fn leftmost_bits(hash_algo: HashAlgorithm, digest: &[u8]) -> Result<[u8; SCALAR_LEN]> {
+    leftmost_bits_checked(hash_algo.digest_size().ok(), digest).map_err(|err| match err {
+        DigestError::LengthMismatch { expected, actual } => {
+            anyhow!("expected a {expected}-byte {hash_algo} digest, got {actual} bytes")
+        }
+        DigestError::TooShort { actual } => anyhow!(
+            "a {actual}-byte {hash_algo} digest is too short for P-256, which needs at least {SCALAR_LEN} bytes"
+        ),
+    })
+}
+
+/// Splits a raw ECDSA signature (`r || s`) into OpenPGP MPIs, returning `None`
+/// if either scalar is outside `1..n` (invalid per FIPS 186-5).
+fn split_ecdsa_signature(raw: &[u8; SIGNATURE_LEN]) -> Option<mpi::Signature> {
+    let (r, s) = raw.split_at(SCALAR_LEN);
+    if !is_nonzero(r) || !is_nonzero(s) || !lt_be32(r, &P256_N) || !lt_be32(s, &P256_N) {
+        return None;
+    }
+    Some(mpi::Signature::ECDSA {
+        r: mpi::MPI::new(r),
+        s: mpi::MPI::new(s),
+    })
 }
 
 /// An OpenPGP ECDSA signature from a raw one (r || s).
-fn ecdsa_signature(raw: &[u8; SIGNATURE_LEN]) -> mpi::Signature {
-    let (r, s) = raw.split_at(SCALAR_LEN);
-    mpi::Signature::ECDSA {
-        r: mpi::MPI::new(r),
-        s: mpi::MPI::new(s),
-    }
+fn ecdsa_signature(raw: &[u8; SIGNATURE_LEN]) -> Result<mpi::Signature> {
+    split_ecdsa_signature(raw)
+        .ok_or_else(|| anyhow!("invalid ECDSA signature with out-of-range r or s"))
 }
 
 /// A [`Signer`](openpgp::crypto::Signer) for a Secure Enclave key.
@@ -179,7 +282,7 @@ impl Signer {
         public: &packet::Key<PublicParts, UnspecifiedRole>,
         actual_point: &[u8; POINT_LEN],
     ) -> Result<()> {
-        if point_of(public) != Some(&actual_point[..]) {
+        if !public_key_matches_point(public.mpis(), actual_point) {
             return Err(anyhow!(
                 "{} is not this Secure Enclave key",
                 public.fingerprint()
@@ -230,17 +333,69 @@ mod tests {
     }
 
     #[test]
-    fn a_raw_signature_splits_into_r_and_s() {
+    fn mismatched_digest_length_for_hash_algo_is_refused() {
+        assert!(leftmost_bits(HashAlgorithm::SHA512, &[0; 32]).is_err());
+        assert!(leftmost_bits(HashAlgorithm::SHA1, &[0; 32]).is_err());
+    }
+
+    #[test]
+    fn a_raw_signature_splits_into_r_and_s() -> Result<()> {
         let mut raw = [0; SIGNATURE_LEN];
         raw[31] = 1;
         raw[32] = 0xff;
-        let signature = ecdsa_signature(&raw);
+        let signature = ecdsa_signature(&raw)?;
         let mpi::Signature::ECDSA { r, s } = &signature else {
             unreachable!("ecdsa_signature makes ECDSA signatures")
         };
         // MPIs drop leading zeros.
         assert_eq!(r.value(), [1]);
         assert_eq!(s.value().len(), SCALAR_LEN);
+        Ok(())
+    }
+
+    #[test]
+    fn zero_and_out_of_range_scalar_signatures_are_refused() {
+        let mut zero_r = [0; SIGNATURE_LEN];
+        zero_r[32] = 1;
+        assert!(ecdsa_signature(&zero_r).is_err());
+
+        let mut zero_s = [0; SIGNATURE_LEN];
+        zero_s[31] = 1;
+        assert!(ecdsa_signature(&zero_s).is_err());
+
+        let mut r_eq_n = [0; SIGNATURE_LEN];
+        r_eq_n[..SCALAR_LEN].copy_from_slice(&P256_N);
+        r_eq_n[SIGNATURE_LEN - 1] = 1;
+        assert!(ecdsa_signature(&r_eq_n).is_err());
+
+        let mut s_eq_n = [0; SIGNATURE_LEN];
+        s_eq_n[SCALAR_LEN - 1] = 1;
+        s_eq_n[SCALAR_LEN..].copy_from_slice(&P256_N);
+        assert!(ecdsa_signature(&s_eq_n).is_err());
+    }
+
+    #[test]
+    fn openpgp_key_rejects_invalid_uncompressed_points() {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_hours(470_000);
+        let mut bad_prefix = [0; POINT_LEN];
+        bad_prefix[1] = 1;
+        assert!(openpgp_key(&bad_prefix, t).is_err());
+
+        let mut all_zero_coords = [0; POINT_LEN];
+        all_zero_coords[0] = 4;
+        assert!(openpgp_key(&all_zero_coords, t).is_err());
+
+        let mut x_eq_p = [0; POINT_LEN];
+        x_eq_p[0] = 4;
+        x_eq_p[1..=SCALAR_LEN].copy_from_slice(&P256_P);
+        x_eq_p[POINT_LEN - 1] = 1;
+        assert!(openpgp_key(&x_eq_p, t).is_err());
+
+        let mut y_eq_p = [0; POINT_LEN];
+        y_eq_p[0] = 4;
+        y_eq_p[SCALAR_LEN] = 1;
+        y_eq_p[1 + SCALAR_LEN..].copy_from_slice(&P256_P);
+        assert!(openpgp_key(&y_eq_p, t).is_err());
     }
 
     #[test]
@@ -284,5 +439,127 @@ mod tests {
         };
         assert!(err.to_string().contains("is not this Secure Enclave key"));
         Ok(())
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    #[kani::proof]
+    #[kani::unwind(66)]
+    fn leftmost_256_matches_fips_186_5() {
+        let raw: [u8; 64] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= raw.len());
+        let digest = &raw[..len];
+
+        match leftmost_256(digest) {
+            None => {
+                assert!(len < SCALAR_LEN);
+            }
+            Some(leftmost) => {
+                assert!(len >= SCALAR_LEN);
+                assert_eq!(&leftmost[..], &digest[..SCALAR_LEN]);
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(66)]
+    fn leftmost_bits_checked_enforces_hash_algorithm_digest_size() {
+        let algo_choice: u8 = kani::any();
+        kani::assume(algo_choice < 5);
+        let expected_size = match algo_choice {
+            0 => Some(20), // SHA-1
+            1 => Some(32), // SHA-256
+            2 => Some(48), // SHA-384
+            3 => Some(64), // SHA-512
+            _ => None,     // unknown / variable-length hash algorithm
+        };
+
+        let raw: [u8; 64] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= raw.len());
+        let digest = &raw[..len];
+
+        match leftmost_bits_checked(expected_size, digest) {
+            Ok(leftmost) => {
+                assert!(expected_size.is_none_or(|e| e == len));
+                assert!(len >= SCALAR_LEN);
+                assert_eq!(&leftmost[..], &digest[..SCALAR_LEN]);
+            }
+            Err(DigestError::LengthMismatch { expected, actual }) => {
+                assert_eq!(expected_size, Some(expected));
+                assert_eq!(actual, len);
+                assert_ne!(len, expected);
+            }
+            Err(DigestError::TooShort { actual }) => {
+                assert!(expected_size.is_none_or(|e| e == len));
+                assert_eq!(actual, len);
+                assert!(len < SCALAR_LEN);
+            }
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(67)]
+    fn validated_point_preserves_full_65_byte_mpi_and_field_bounds() {
+        let point: [u8; POINT_LEN] = kani::any();
+        if validate_uncompressed_point(&point) {
+            assert_eq!(point[0], 0x04);
+            assert!(is_nonzero(&point[1..]));
+            assert!(lt_be32(&point[1..=SCALAR_LEN], &P256_P));
+            assert!(lt_be32(&point[1 + SCALAR_LEN..], &P256_P));
+            let encoded = mpi::MPI::new(&point);
+            assert_eq!(encoded.value(), &point[..]);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(67)]
+    fn public_key_point_matching_enforces_curve_and_exact_point() {
+        let point_a: [u8; POINT_LEN] = kani::any();
+        kani::assume(validate_uncompressed_point(&point_a));
+        let point_b: [u8; POINT_LEN] = kani::any();
+
+        let p256_mpis = mpi::PublicKey::ECDSA {
+            curve: Curve::NistP256,
+            q: mpi::MPI::new(&point_a),
+        };
+        assert_eq!(public_key_point(&p256_mpis), Some(&point_a[..]));
+        assert_eq!(
+            public_key_matches_point(&p256_mpis, &point_b),
+            point_a == point_b
+        );
+
+        let p384_mpis = mpi::PublicKey::ECDSA {
+            curve: Curve::NistP384,
+            q: mpi::MPI::new(&point_a),
+        };
+        assert_eq!(public_key_point(&p384_mpis), None);
+        assert!(!public_key_matches_point(&p384_mpis, &point_a));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(34)]
+    fn split_ecdsa_signature_rejects_out_of_range_and_preserves_bounds() {
+        let raw: [u8; SIGNATURE_LEN] = kani::any();
+        let r_slice = &raw[..SCALAR_LEN];
+        let s_slice = &raw[SCALAR_LEN..];
+        let r_valid = is_nonzero(r_slice) && lt_be32(r_slice, &P256_N);
+        let s_valid = is_nonzero(s_slice) && lt_be32(s_slice, &P256_N);
+
+        match split_ecdsa_signature(&raw) {
+            None => {
+                assert!(!r_valid || !s_valid);
+            }
+            Some(mpi::Signature::ECDSA { r, s }) => {
+                assert!(r_valid && s_valid);
+                assert!(!r.value().is_empty() && r.value().len() <= SCALAR_LEN);
+                assert!(!s.value().is_empty() && s.value().len() <= SCALAR_LEN);
+            }
+            Some(_) => panic!("split_ecdsa_signature must return ECDSA"),
+        }
     }
 }

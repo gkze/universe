@@ -1,0 +1,21 @@
+# sequoia-secure-enclave — Apple Secure Enclave keys for Sequoia PGP.
+# Builds sq-secure-enclave into ~/.local/bin/sq-secure-enclave so users can
+# generate Secure Enclave signing keys for sq. macOS only.
+
+[tools]
+swift = { version = "latest", os = ["macos"] }
+"apple-sdk:macos" = { version = "latest", os = ["macos"] }
+
+# Build the release binary and install it atomically (`/usr/bin/install -S`
+# uses macOS's BSD install safe-copy regardless of GNU coreutils on PATH) into
+# ~/.local/bin after Swift is installed.
+[bootstrap.hooks]
+post-tools = """
+cargo build --release --locked --package sequoia-secure-enclave --features tool,crypto-openssl --manifest-path "{{ config_root }}/../../Cargo.toml"
+/usr/bin/install -d "$HOME/.local/bin"
+/usr/bin/install -S -m 755 "${CARGO_TARGET_DIR:-{{ config_root }}/../../target}/release/sq-secure-enclave" "$HOME/.local/bin/sq-secure-enclave"
+"""
+
+# Allow the built binary in ~/.local/bin (checked by packages/xdg).
+[vars]
+bin_allow_sequoia_secure_enclave = "sq-secure-enclave"

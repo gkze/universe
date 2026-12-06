@@ -41,15 +41,16 @@ once it is notarized.
 
 ## How it fits together
 
-| Part                                 | Role                                                                                         |
-| ------------------------------------ | -------------------------------------------------------------------------------------------- |
-| [`metadata.lua`](metadata.lua)       | The plugin's name, OpenSSL dependency and the macOS programs its hooks run                   |
-| [`hooks/`](hooks)                    | mise's backend hooks: list versions, install, uninstall, exec environment                    |
-| [`lib/appcast.lua`](lib/appcast.lua) | Appcasts as data: parsing a feed into releases, naming and filtering them (pure)             |
-| [`lib/sparkle.lua`](lib/sparkle.lua) | The I/O: options, fetching, verification, unpacking, placing the app, the install receipt    |
-| [`lib/distilled/`](lib/distilled)    | distilled-lua's XML parser and base64, vendored byte for byte (hk's `distilled-vendor` step) |
-| [`types/`](types), [`tests/`](tests) | EmmyLua types for mise's API, and LuaUnit tests (hk's `lua-test` step)                       |
+| Part                                             | Role                                                                                                                                                                  |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`metadata.lua`](metadata.lua)                   | The plugin's name, OpenSSL dependency and the macOS programs its hooks run                                                                                            |
+| [`hooks/`](hooks)                                | mise's backend hooks: list versions, install, uninstall, exec environment                                                                                             |
+| [`lib/appcast.lua`](lib/appcast.lua)             | Appcasts as data: parsing a feed into releases, naming and filtering them (pure)                                                                                      |
+| [`lib/sparkle.lua`](lib/sparkle.lua)             | The I/O: options, fetching, verification, unpacking, placing the app, the install receipt                                                                             |
+| [`lib/sparkle_trust.qnt`](lib/sparkle_trust.qnt) | [Quint](https://quint-lang.org) state-machine model of trust establishment, tampering, and upgrade invariants                                                         |
+| [`lib/distilled/`](lib/distilled)                | [distilled-lua](https://github.com/dmmulroy/distilled-lua)'s XML parser and base64, vendored byte for byte ([hk](https://hk.jdx.dev)'s `distilled-vendor` step)       |
+| [`types/`](types), [`tests/`](tests)             | [EmmyLua](https://github.com/EmmyLuaLs/emmylua-analyzer-rust) types for mise's API, and [LuaUnit](https://github.com/bluebird75/luaunit) tests (hk's `lua-test` step) |
 
 The reasoning is in
 [decisions.md](../../docs/decisions.md#sparkle-apps-a-mise-backend-plugin-mise-as-the-updater-2026-11-24),
-and the surprises in [gotchas.md](../../docs/gotchas.md).
+and the surprises in [gotchas.md](../../docs/gotchas.md#mise).

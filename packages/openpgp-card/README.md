@@ -1,14 +1,17 @@
 # openpgp-card
 
-OpenPGP smartcard (YubiKey) tooling without GnuPG: Sequoia, card
+OpenPGP smartcard (YubiKey) tooling without GnuPG: [Sequoia](https://sequoia-pgp.org), card
 administration, git signing and an SSH agent backed by the card.
 
 ## What it provides
 
-- **Tools:** `sq` (Sequoia, built against mise's pinned `conda:openssl` via
-  `vars.openssl_version`, which [`mise-sparkle`](../mise-sparkle) also uses),
-  `oct` (card administration), `oct-git` (git commit and tag signing as
-  `gpg.program`) and `ykman`.
+- **Tools:** `sq` (Sequoia, built from crates.io against
+  [mise](https://mise.jdx.dev)'s pinned `conda:openssl` via
+  `vars.openssl_version`, which [mise-sparkle](../mise-sparkle) also uses,
+  patched with [`packages/sequoia-keystore`](../sequoia-keystore) for the
+  macOS `secure-enclave` backend, and installed into `~/.local/bin/sq`),
+  [`oct`](https://codeberg.org/openpgp-card/openpgp-card) (card administration), [`oct-git`](https://codeberg.org/openpgp-card/oct-git) (git commit and tag signing as
+  `gpg.program`) and [`ykman`](https://docs.yubico.com/software/yubikey/tools/ykman/).
 - **The `openpgp-card-ssh-agent` LaunchAgent:** an SSH agent backed by the
   card's authentication subkey, at `~/.ssh/openpgp-card-agent.sock`.
 - **Zsh completions**, in [`completions.toml`](completions.toml).
@@ -23,8 +26,9 @@ KDF PIN fix, the forks add:
   one ident per line, `#` comments allowed). Listed cards are tried in order;
   unlisted cards follow in PC/SC order.
 - **Secure Enclave fallback in `oct-git`:** if no plugged-in OpenPGP card holds
-  a matching signing subkey, `oct-git` falls back to `OCT_GIT_SQ_FALLBACK` or
-  `$XDG_DATA_HOME/sq-secure-enclave/bin/sq` (Mac Secure Enclave + Touch ID).
+  a matching signing subkey, `oct-git` falls back to `OCT_GIT_SQ_FALLBACK`
+  (set by [`mise.toml`](mise.toml) to `~/.local/bin/sq`, which carries the
+  Mac Secure Enclave + Touch ID backend).
 
 ## Runtime selection flow
 
@@ -38,7 +42,7 @@ flowchart TD
 
     OctGit --> CardCheck{"Matching card plugged in?"}
     CardCheck -->|First in card-order| YKSign["YubiKey SIG (Keychain PIN + Touch)"]
-    CardCheck -->|None| SECheck{"sq-secure-enclave available?"}
+    CardCheck -->|None| SECheck{"OCT_GIT_SQ_FALLBACK (sq) available?"}
     SECheck -->|Yes| SESign["Mac Secure Enclave (Touch ID)"]
     SECheck -->|No| Fail["Error: no signing key available"]
 
@@ -48,6 +52,6 @@ flowchart TD
 
 Which key to use, your card preference order, and whether git signs with it
 belong to a user app. A Mac can also sign with a key in its Secure Enclave
-([sequoia-secure-enclave](../sequoia-secure-enclave)), via `oct-git`'s
-`$XDG_DATA_HOME/sq-secure-enclave/bin/sq` fallback today and a mise-managed
-`sequoia-keystore` build once imported ([roadmap.md](../../docs/roadmap.md#next)).
+([sequoia-secure-enclave](../sequoia-secure-enclave) and
+[sequoia-keystore](../sequoia-keystore)), via `oct-git`'s `OCT_GIT_SQ_FALLBACK`
+pointing at the mise-managed `~/.local/bin/sq`.

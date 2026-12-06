@@ -663,6 +663,7 @@ local NEW_APP = {
 ---@param key string
 local function installed_town(key)
     fake.files[TOWN_APP] = true
+    fake.exec["codesign --verify"] = ""
     fake.exec["codesign --display"] = "TeamIdentifier=2RCWSL8M2A\n"
     fake.exec["plutil -extract"] = plist({ CFBundleIdentifier = "com.town.TownAssistantMac", SUPublicEDKey = key })
 end
@@ -742,6 +743,25 @@ function TestTrust.testPreUnpackKeyUsesOptionOrVerifiedInstall()
     lu.assertEquals(sparkle.pre_unpack_key(app_opts), nil)
     installed_town("bmV3")
     lu.assertEquals(sparkle.pre_unpack_key(app_opts), "bmV3")
+end
+
+function TestTrust.testIgnoresTamperedInstalledKey()
+    local app_opts = {
+        appcast = TOWN_OPTS.appcast,
+        team_id = "2RCWSL8M2A",
+        bundle_id = "com.town.TownAssistantMac",
+        app = "Town.app",
+        self_update = false,
+        allow_downgrade = false,
+    }
+    installed_town("ZXZpbA==")
+    fake.exec["codesign --verify"] = function()
+        error("a sealed resource is missing or invalid")
+    end
+    lu.assertEquals(sparkle.pre_unpack_key(app_opts), nil)
+    -- Falls back to the freshly verified new app's own key instead of the
+    -- tampered installed app's Info.plist.
+    lu.assertEquals(sparkle.trusted_key(NEW_APP, TOWN_OPTS), "bmV3")
 end
 
 local TestPlace = {}

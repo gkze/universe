@@ -36,8 +36,17 @@ internal let package = Package(
       exclude: Layout.otherSources,
       swiftSettings: [
         .swiftLanguageMode(.v6),
-        .unsafeFlags(["-warnings-as-errors"]),
+        .treatAllWarnings(as: .error),
       ],
-    )
+    ),
+    .testTarget(
+      name: "EnclaveShimTests",
+      dependencies: ["EnclaveShim"],
+      path: "tests/EnclaveShimTests",
+      swiftSettings: [
+        .swiftLanguageMode(.v6),
+        .treatAllWarnings(as: .error),
+      ],
+    ),
   ],
 )

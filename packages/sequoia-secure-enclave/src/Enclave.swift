@@ -221,7 +221,7 @@ public func enclaveSignDigest(
   _ length: UnsafeMutablePointer<Int>,
 ) -> Int32 {
   Enclave.OutputBuffer(start: out, capacity: capacity, length: length).respond {
-    guard digestLength >= 0, digestLength == Enclave.PrecomputedDigest.length else {
+    guard digestLength == Enclave.PrecomputedDigest.length else {
       throw Enclave.Failure.badDigestLength(digestLength)
     }
     let context = LAContext()

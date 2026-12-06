@@ -221,16 +221,25 @@ function M.certificate(app)
     return digest:match("^(%x+) ")
 end
 
---- Whether the app at path is signed the way a verified app was: by its Team
---- ID, or by its pinned certificate.
+--- Whether an app bundle's code signature is still intact on disk (preventing
+--- a locally tampered Info.plist from supplying a trusted Sparkle key).
 ---@param path string
----@param app SparkleApp
 ---@return boolean
-function M.same_signer(path, app)
-    if app.team_id ~= nil then
-        return M.signer(path) == app.team_id
+function M.signature_intact(path)
+    local ok = pcall(cmd.exec, 'codesign --verify --deep --strict "$APP"', { env = { APP = path } })
+    return ok
+end
+
+--- Whether the app at path is signed the way a verified app or tool options
+--- expect: by its Team ID, or by its pinned certificate.
+---@param path string
+---@param expected SparkleApp|SparkleOptions
+---@return boolean
+function M.same_signer(path, expected)
+    if expected.team_id ~= nil then
+        return M.signer(path) == expected.team_id
     end
-    return app.certificate ~= nil and M.certificate(path) == app.certificate
+    return expected.certificate ~= nil and M.certificate(path) == expected.certificate
 end
 
 --- Checks who signed an unpacked app against the options: a notarized
@@ -466,6 +475,26 @@ function M.find_app(dir, name)
     return apps[1]
 end
 
+--- Reads SUPublicEDKey from an already-installed app when it exists, matches
+--- bundle_id (when required), has an intact code signature, and matches the
+--- expected signer. Single authority for trusting an installed app's Sparkle key.
+---@param path string
+---@param bundle_id string|nil
+---@param expected SparkleApp|SparkleOptions
+---@return string|nil
+local function installed_ed_key(path, bundle_id, expected)
+    if not file.exists(path) then
+        return nil
+    end
+    if bundle_id ~= nil and M.bundle_value(path, "CFBundleIdentifier") ~= bundle_id then
+        return nil
+    end
+    if not M.signature_intact(path) or not M.same_signer(path, expected) then
+        return nil
+    end
+    return M.bundle_value(path, "SUPublicEDKey")
+end
+
 --- The Sparkle public key an archive must be signed with: the ed_key option,
 --- else the key of the same app already installed (Sparkle's own rule for
 --- updates), else the new app's own key, which its code signature and Team ID
@@ -477,11 +506,9 @@ end
 ---@return string|nil
 function M.trusted_key(app, opts)
     local trusted = opts.ed_key
-    local installed = M.app_dir() .. "/" .. app.path:match("([^/]+)$")
-    if trusted == nil and file.exists(installed) then
-        if M.bundle_value(installed, "CFBundleIdentifier") == app.bundle_id and M.same_signer(installed, app) then
-            trusted = M.bundle_value(installed, "SUPublicEDKey")
-        end
+    if trusted == nil then
+        local installed = M.app_dir() .. "/" .. app.path:match("([^/]+)$")
+        trusted = installed_ed_key(installed, app.bundle_id, app)
     end
     if trusted ~= nil and app.ed_key ~= trusted then
         error(app.path .. " carries a different Sparkle public key than the trusted one; not installing it")
@@ -536,19 +563,7 @@ function M.pre_unpack_key(opts)
     if opts.app == nil then
         return nil
     end
-    local installed = M.app_dir() .. "/" .. opts.app
-    if not file.exists(installed) then
-        return nil
-    end
-    if opts.bundle_id ~= nil and M.bundle_value(installed, "CFBundleIdentifier") ~= opts.bundle_id then
-        return nil
-    end
-    local matches_signer = opts.team_id ~= nil and M.signer(installed) == opts.team_id
-        or opts.certificate ~= nil and M.certificate(installed) == opts.certificate
-    if not matches_signer then
-        return nil
-    end
-    return M.bundle_value(installed, "SUPublicEDKey")
+    return installed_ed_key(M.app_dir() .. "/" .. opts.app, opts.bundle_id, opts)
 end
 
 --- Restores `previous` to `target` after a failed swap, elevating any rollback

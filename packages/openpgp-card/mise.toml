@@ -6,14 +6,22 @@
 # conda OpenSSL, pinned exactly: the sq binary loads this copy at runtime. The
 # pin and sq's paths (OPENSSL_DIR and the rpath) derive from one value so a bump
 # can't leave them pointing at an uninstalled version — see docs/gotchas.md.
+# Built from crates.io with a Cargo [patch] pointing sequoia-keystore at
+# packages/sequoia-keystore/keystore (which adds the macOS secure-enclave
+# backend), and installed atomically into ~/.local/bin/sq.
 [vars]
 openssl_version = "4.1.0"
+sq_version = "1.5.1"
+bin_allow_openpgp_card = "sq"
+
+[env]
+# Point oct-git's Secure Enclave fallback at the mise-managed patched sq.
+OCT_GIT_SQ_FALLBACK = "{{ env.HOME }}/.local/bin/sq"
 
 [tools]
 "pypi:yubikey-manager" = "latest"  # ykman
 "conda:capnproto" = "latest"  # build dependency of sequoia-sq (keystore)
 "conda:openssl" = "{{ vars.openssl_version }}"
-"cargo:sequoia-sq" = { version = "latest", default-features = false, features = "crypto-openssl", install_env = { PATH = "{{env.HOME}}/.local/share/mise/installs/conda-capnproto/latest/.mise-bins:{{env.PATH}}", OPENSSL_DIR = "{{env.HOME}}/.local/share/mise/installs/conda-openssl/{{ vars.openssl_version }}", RUSTFLAGS = "-C link-arg=-Wl,-rpath,{{env.HOME}}/.local/share/mise/installs/conda-openssl/{{ vars.openssl_version }}/lib" } }
 "cargo:openpgp-card-tools" = "latest"  # oct: OpenPGP card (YubiKey) administration
 # oct-git and the ssh-agent don't apply the card's KDF PIN transformation
 # upstream (codeberg.org/openpgp-card/ssh-agent issue 5), so every PIN check
@@ -23,6 +31,23 @@ openssl_version = "4.1.0"
 # Secure Enclave sq fallback); return to crates.io releases once upstreamed.
 "cargo:gkze/oct-git" = "rev:2832af4a0549d0bf58c3a4a9d318bcaa2683d18d"  # oct-git: git commit/tag signing with the card (gpg.program)
 "cargo:gkze/openpgp-card-ssh-agent" = "rev:5b1ea5c34a26ffee8aa287d4fc075c68aa029594"  # ssh-agent backed by the card's authentication key
+
+# Build sequoia-sq from crates.io patched with packages/sequoia-keystore and
+# install atomically into ~/.local/bin/sq.
+[bootstrap.hooks]
+post-tools = """
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+PATH="{{ env.HOME }}/.local/share/mise/installs/conda-capnproto/latest/.mise-bins:$PATH" \
+  OPENSSL_DIR="{{ env.HOME }}/.local/share/mise/installs/conda-openssl/{{ vars.openssl_version }}" \
+  RUSTFLAGS="-C link-arg=-Wl,-rpath,{{ env.HOME }}/.local/share/mise/installs/conda-openssl/{{ vars.openssl_version }}/lib" \
+  cargo install --root "$tmp" --version "{{ vars.sq_version }}" \
+    --no-default-features --features crypto-openssl \
+    --config "patch.crates-io.sequoia-keystore.path=\\"{{ config_root }}/../sequoia-keystore/keystore\\"" \
+    sequoia-sq
+/usr/bin/install -d "$HOME/.local/bin"
+/usr/bin/install -S -m 755 "$tmp/bin/sq" "$HOME/.local/bin/sq"
+"""
 
 # SSH agent backed by the card's OpenPGP authentication subkey; a user app
 # points ~/.ssh at its socket. Launched directly (not via mise, so macOS
