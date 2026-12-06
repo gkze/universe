@@ -6,22 +6,22 @@ auditor and System Settings pane cleaner. macOS only.
 ## What it provides
 
 - **The `TCCAuditCore` library** ([`Package.swift`](Package.swift),
-  [`src/TCCAuditCore/`](src/TCCAuditCore/)): pure Swift 6 domain model,
+  [`src/TCCAuditCore/`](src/TCCAuditCore/)): pure [Swift](https://www.swift.org) 6 domain model,
   read-only `SQLite3` adapter for
   `/Library/Application Support/com.apple.TCC/TCC.db`, `Info.plist` bundle
   indexer, exact-match `lsregister -dump` LaunchServices parser, deterministic
-  verdict classifier, XDG policy loader, native `AppKit`/`ApplicationServices`
+  verdict classifier, [XDG](https://specifications.freedesktop.org/basedir-spec/latest/) policy loader, native `AppKit`/`ApplicationServices`
   Accessibility bridge, and fail-closed pane-removal state machine.
 - **The `tcctool` CLI** ([`src/tcctool/`](src/tcctool/)): thin
-  `swift-argument-parser` facade exposing `tcctool audit`, `tcctool clean`, and
-  `tcctool remove`.
+  [`swift-argument-parser`](https://github.com/apple/swift-argument-parser)
+  facade exposing `tcctool audit`, `tcctool clean`, and `tcctool remove`.
 - **Policy configuration schema**
   ([`config.schema.json`](config.schema.json)): `tcctool` stays person- and
   org-neutral by reading optional keep-list prefixes, bundle identifiers, and
   extra application globs from `~/.config/tcctool/config.json` (or `--config`).
 - **Bootstrap install** ([`mise.toml`](mise.toml)): builds the release binary in
   `post-tools`, installs it to `~/.local/bin/tcctool`, and declares
-  `bin_allow_macos_tcc` for [packages/xdg](../xdg/README.md).
+  `bin_allow_macos_tcc` for [`packages/xdg`](../xdg).
 - **Tests** ([`tests/TCCAuditTests/`](tests/TCCAuditTests/)): Swift Testing unit
   and CLI integration tests covering database decoding, bundle indexing,
   LaunchServices parsing, classification, fail-closed removal state transitions,
@@ -31,5 +31,6 @@ auditor and System Settings pane cleaner. macOS only.
 
 Devices that run macOS link this package in `mise-config/conf.d/` and optionally
 supply `~/.config/tcctool/config.json` for MDM or device-specific keep-lists.
-The `audit-system` skill in [packages/skills](../skills/README.md) uses `tcctool`
-for its `tcc` audit mode.
+The [`audit-system`](../skills/files/skills/audit-system/SKILL.md) skill in
+[`packages/skills`](../skills) uses `tcctool`
+for its [`tcc`](../skills/files/skills/audit-system/references/tcc.md) audit mode.

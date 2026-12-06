@@ -5,6 +5,7 @@
 
 [tools]
 swift = { version = "latest", os = ["macos"] }
+"apple-sdk:macos" = { version = "latest", os = ["macos"] }
 
 # Build the release binary and install it atomically (`/usr/bin/install -S`
 # uses macOS's BSD install safe-copy regardless of GNU coreutils on PATH) into

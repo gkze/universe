@@ -1,0 +1,14 @@
+# mise-apple-sdk — the "apple-sdk" mise backend plugin (this directory's
+# metadata.lua, hooks/ and lib/) that provisions pinned Apple macOS SDKs
+# (MacOSX*.sdk) directly from Apple's public Software Update catalog
+# (swscan.apple.com) without sudo and without depending on the host's
+# /Library/Developer/CommandLineTools or /Applications/Xcode.app.
+#
+# Declare an SDK as a tool:
+#   "apple-sdk:macos" = "27.2"
+# Optional tool options: catalog (HTTPS sucatalog override), include_beta =
+# "true" (include beta CLT releases) and sha256 (pinned SHA-256 hex digest of
+# the .pkg, checked in addition to Apple's cryptographic signature).
+
+[plugins]
+apple-sdk = "./"

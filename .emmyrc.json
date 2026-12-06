@@ -138,12 +138,17 @@
     ],
     "workspaceRoots": [
       ".",
+      "packages/mise-apple-sdk/lib",
       "packages/mise-zed/lib",
       "packages/mise-zoom/lib",
       "packages/mise-sparkle/lib",
       "packages/neovim/files/nvim/lua"
     ],
-    "ignoreGlobs": ["**/distilled/**/*.lua", "**/plenary/_meta/_luassert.lua"]
+    "ignoreGlobs": [
+      "**/distilled/**/*.lua",
+      "**/plenary/_meta/_luassert.lua",
+      "**/generated/**/*.lua"
+    ]
   },
   "strict": {
     "arrayIndex": true,
