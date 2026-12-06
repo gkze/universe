@@ -5,21 +5,29 @@ standards.
 
 ## What it provides
 
-- **Skills:** `files/skills/asd-ste100/`, `files/skills/audit-system/`,
-  `files/skills/engineering-discipline/`, `files/skills/executor/`,
-  `files/skills/org-dir/`, `files/skills/refine/`, `files/skills/reorient/`,
-  `files/skills/review/`, and `files/skills/ship/`. Each holds a lean `SKILL.md`
+- **Skills:** [`asd-ste100`](files/skills/asd-ste100/SKILL.md),
+  [`audit-system`](files/skills/audit-system/SKILL.md),
+  [`engineering-discipline`](files/skills/engineering-discipline/SKILL.md),
+  [`executor`](files/skills/executor/SKILL.md),
+  [`org-dir`](files/skills/org-dir/SKILL.md),
+  [`refine`](files/skills/refine/SKILL.md),
+  [`reorient`](files/skills/reorient/SKILL.md),
+  [`review`](files/skills/review/SKILL.md), and
+  [`ship`](files/skills/ship/SKILL.md). Each holds a lean `SKILL.md`
   with optional on-demand `references/` documents.
 - **Supporting scripts & shared links:** `[dotfiles]` links
-  `scripts/org-dir.ts` to `~/.local/bin/org-dir` (the deterministic directory
-  guard/plan/verify CLI), `scripts/ste-check-structure.ts` to
-  `~/.local/bin/ste-check-structure` (the ASD-STE100 structural checker), and
-  `files/skills/engineering-discipline/references/engineering-discipline.md` to
-  `~/.agents/instructions/ENGINEERING_DISCIPLINE.md` so tools reading that path
-  share one source of truth.
+  [`scripts/org-dir.ts`](scripts/org-dir.ts) to `~/.local/bin/org-dir` (the deterministic directory
+  guard/plan/verify CLI), [`scripts/ste-check-structure.ts`](scripts/ste-check-structure.ts) to
+  `~/.local/bin/ste-check-structure` (the [ASD-STE100](https://www.asd-ste100.org/) structural checker), and
+  [`files/skills/engineering-discipline/references/engineering-discipline.md`](files/skills/engineering-discipline/references/engineering-discipline.md)
+  to `~/.agents/instructions/ENGINEERING_DISCIPLINE.md` so tools reading that
+  path share one source of truth. The scripts depend only on the
+  [Node.js](https://nodejs.org) standard library and TypeScript (zero npm
+  dependencies) so each skill remains an independently deployable unit.
 - **XDG allowlist:** Declares `home_allow_skills = ".agents"` for
   [`packages/xdg`](../xdg) because Agent Skills harnesses read `~/.agents`
-  directly with no XDG override.
+  directly with no
+  [XDG](https://specifications.freedesktop.org/basedir-spec/latest/) override.
 
 ## How it fits in
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 /**
  * Check technical text for structural ASD-STE100 candidates.
  *
@@ -6,19 +6,17 @@
  *
  * Usage: ste-check-structure --mode <procedural|descriptive> [files...]
  */
-import * as Script from "@universe/effect-bun/Script";
-import { Argument, Command, Flag } from "effect/cli";
-import { Console, Effect, FileSystem, Schema, Stdio, Stream } from "effect";
 import type { Finding, Mode, NumberedLine } from "#ste-patterns";
 import {
+  MODES,
   blockLabel,
   conditionWord,
-  descriptiveWordLimit,
   grammarRules,
+  isMode,
   limits,
   listMarker,
   maxDescriptiveSentences,
-  proceduralWordLimit,
+  modeSentenceLimit,
   unbalancedDelimiter,
 } from "#ste-patterns";
 import {
@@ -32,6 +30,11 @@ import {
   splitProse,
   wordCount,
 } from "#ste-rules";
+import { readFile, realpath } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import { pathToFileURL } from "node:url";
+import process from "node:process";
+import { text as streamText } from "node:stream/consumers";
 
 export type { Mode } from "#ste-patterns";
 export { limits } from "#ste-patterns";
@@ -45,8 +48,7 @@ type LengthCheck = {
 };
 
 const lengthFindings = ({ line, text, mode, inner }: LengthCheck): readonly Finding[] => {
-  const limit = mode === "procedural" ? proceduralWordLimit : descriptiveWordLimit;
-  const rule = mode === "procedural" ? "5.1" : "6.3";
+  const { limit, rule } = modeSentenceLimit[mode];
   const count = wordCount(text);
   const own: readonly Finding[] =
     count > limit
@@ -196,63 +198,102 @@ const checkBlock = (rawBlock: readonly NumberedLine[], mode: Mode): readonly Fin
 export const checkText = (text: string, mode: Mode): readonly Finding[] =>
   proseBlocks(sourceLines(text)).flatMap((block) => checkBlock(block, mode));
 
-/** Tagged error raised when structural candidates are found, setting exit code 1. */
-class CandidatesFound extends Schema.TaggedError<CandidatesFound>()("CandidatesFound", {
-  count: Schema.Int,
-}) {
-  public override get message(): string {
-    return `${String(this.count)} structural candidate(s) found.`;
-  }
-}
+type NamedFinding = { readonly finding: Finding; readonly name: string };
+type CliParseResult =
+  | { readonly _tag: "Help" }
+  | { readonly _tag: "Run"; readonly files: readonly string[]; readonly mode: Mode }
+  | { readonly _tag: "UsageError"; readonly message: string };
+
+const usageText = [
+  "Usage: ste-check-structure --mode <procedural|descriptive> [files...]",
+  "Find structural ASD-STE100 candidates.",
+  "  --mode <procedural|descriptive>  Select the text type and its sentence limit",
+  "  -h, --help                       Show this help message",
+  "",
+  limits,
+].join("\n");
 
 const formatRule = (rule: string): string =>
   rule.startsWith("GR-") || rule === "manual" ? rule : `R${rule}`;
 
-const readSources = Effect.fn("readSources")(function* (files: readonly string[]) {
-  if (files.length === 0) {
-    const stdio = yield* Stdio.Stdio;
-    const content = yield* stdio.stdin.pipe(Stream.decodeText(), Stream.mkString);
-    return [["<stdin>", content] as const];
-  }
-  const fs = yield* FileSystem.FileSystem;
-  return yield* Effect.forEach(files, (file) =>
-    fs.readFileString(file).pipe(Effect.map((content) => [file, content] as const)),
-  );
-});
+const formatFindings = (entries: readonly NamedFinding[]): readonly string[] => [
+  ...entries.map(
+    ({ name, finding }) =>
+      `${name}:${String(finding.line)}: ${formatRule(finding.rule)}: ${finding.message}\n  ${finding.text}`,
+  ),
+  limits,
+  entries.length > 0
+    ? `${String(entries.length)} structural candidate(s). Do the manual dictionary check.`
+    : "No structural candidate found. Do the manual dictionary check.",
+];
 
-const command = Command.make(
-  "ste-check-structure",
-  {
-    mode: Flag.Literals("mode", ["procedural", "descriptive"]).pipe(
-      Flag.withDescription("Select the text type and its sentence limit"),
-    ),
-    files: Argument.variadic(Argument.String("files")).pipe(
-      Argument.withDescription("Files to check (reads stdin when omitted)"),
-    ),
-  },
-  Effect.fn(function* ({ mode, files }) {
-    const sources = yield* readSources(files);
-    const entries = sources.flatMap(([name, text]) =>
-      checkText(text, mode).map((finding) => ({ name, finding })),
-    );
-    yield* Effect.forEach(
-      entries,
-      ({ name, finding }) =>
-        Console.log(
-          `${name}:${String(finding.line)}: ${formatRule(finding.rule)}: ${finding.message}\n  ${finding.text}`,
-        ),
-      { discard: true },
-    );
-    yield* Console.log(limits);
-    if (entries.length > 0) {
-      yield* Console.log(
-        `${String(entries.length)} structural candidate(s). Do the manual dictionary check.`,
-      );
-      yield* Effect.fail(new CandidatesFound({ count: entries.length }));
-    } else {
-      yield* Console.log("No structural candidate found. Do the manual dictionary check.");
+const parseCliArgs = (argv: readonly string[]): CliParseResult => {
+  try {
+    const { positionals, values } = parseArgs({
+      allowPositionals: true,
+      args: [...argv],
+      options: { help: { short: "h", type: "boolean" }, mode: { type: "string" } },
+      strict: true,
+    });
+    if (values.help === true) {
+      return { _tag: "Help" };
     }
-  }),
-).pipe(Command.withDescription(`Find structural ASD-STE100 candidates.\n\n${limits}`));
+    const rawMode = values.mode;
+    if (rawMode === undefined || !isMode(rawMode)) {
+      return { _tag: "UsageError", message: `--mode must be one of: ${MODES.join(", ")}` };
+    }
+    return { _tag: "Run", files: positionals, mode: rawMode };
+  } catch (error) {
+    return { _tag: "UsageError", message: error instanceof Error ? error.message : String(error) };
+  }
+};
 
-Script.main(import.meta, command);
+const readSources = async (
+  files: readonly string[],
+): Promise<readonly (readonly [string, string])[]> =>
+  files.length === 0
+    ? [["<stdin>", await streamText(process.stdin)]]
+    : Promise.all(files.map(async (file) => [file, await readFile(file, "utf8")] as const));
+
+const runCheck = async (files: readonly string[], mode: Mode): Promise<number> => {
+  try {
+    const sources = await readSources(files);
+    const entries: readonly NamedFinding[] = sources.flatMap(([name, content]) =>
+      checkText(content, mode).map((finding) => ({ finding, name })),
+    );
+    process.stdout.write(`${formatFindings(entries).join("\n")}\n`);
+    return entries.length > 0 ? 1 : 0;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`ste-check-structure: ${detail}\n`);
+    return 1;
+  }
+};
+
+const runCli = async (argv: readonly string[]): Promise<number> => {
+  const parsed = parseCliArgs(argv);
+  if (parsed._tag === "Help") {
+    process.stdout.write(`${usageText}\n`);
+    return 0;
+  }
+  if (parsed._tag === "UsageError") {
+    process.stderr.write(`ste-check-structure: ${parsed.message}\n`);
+    return 1;
+  }
+  const exitCode = await runCheck(parsed.files, parsed.mode);
+  return exitCode;
+};
+
+const isMainModule = async (): Promise<boolean> => {
+  const [, entry] = process.argv;
+  try {
+    return entry !== undefined && import.meta.url === pathToFileURL(await realpath(entry)).href;
+  } catch {
+    return false;
+  }
+};
+
+if (await isMainModule()) {
+  const ARG_START = 2;
+  process.exitCode = await runCli(process.argv.slice(ARG_START));
+}

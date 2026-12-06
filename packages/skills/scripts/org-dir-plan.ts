@@ -1,33 +1,32 @@
 /** Plan execution and applied-log writer for `org-dir`. */
-import * as Subprocess from "@universe/effect-bun/Subprocess";
-import { Console, Effect, FileSystem, Option, Path } from "effect";
-import { MAX_UNIQUE_ATTEMPTS, isInsideResolved } from "#org-dir-rules";
+import type { IoError, Result } from "#org-dir-result";
 import {
   PLAN_COLUMNS,
-  PlanError,
-  VerifyError,
+  allowsSuffix,
   appliedLogPath,
   parsePlanTsv,
-  validateRow,
-} from "#org-dir-validate";
+  planError,
+  verifyError,
+} from "#org-dir-tsv";
+import type { PlanError, PlanRow, VerifyError } from "#org-dir-tsv";
 import type {
-  PlanRow,
-  ValidateContext,
+  RowValidation,
   ValidatedChmodRow,
   ValidatedRow,
   ValidatedTransferRow,
 } from "#org-dir-validate";
-import { pathExists, resolveCanonical } from "#org-dir-guard";
-import { randomUUID } from "node:crypto";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { err, ioError, isErr, ok, okVoid, toErrorMessage, writeLines } from "#org-dir-result";
+import { extractArchive, nodeArchiveTool } from "#org-dir-archive";
+import { fileSize, pathExists, resolveCanonical } from "#org-dir-guard";
+import type { ArchiveTool } from "#org-dir-archive";
+import { MAX_UNIQUE_ATTEMPTS } from "#org-dir-rules";
+import path from "node:path";
+import { validateRow } from "#org-dir-validate";
 
 type AppliedRow = PlanRow & { readonly size: number; readonly status: string };
 type BlockedRow = { readonly problem: string; readonly row: PlanRow };
-
-const WINDOWS_DRIVE_RE = /^[a-zA-Z]:/u;
-const SAFE_ARCHIVE_ENTRY_RE = /^[-d]/u;
-const ZIP_MIN_LINES = 3;
-const ZIP_HEADER_LINES = 2;
-const ZIP_TRAILER_LINES = 1;
+export type ApplyError = PlanError | VerifyError | IoError;
 
 const formatTsvLine = (fields: readonly string[]): string =>
   fields.map((field) => field.replaceAll(/[\t\r\n]+/gu, " ")).join("\t");
@@ -35,213 +34,173 @@ const formatTsvLine = (fields: readonly string[]): string =>
 const formatAppliedRow = (row: AppliedRow): string =>
   formatTsvLine([row.action, row.src, row.dst, row.reason, row.mode, String(row.size), row.status]);
 
-const uniquePath = Effect.fn("uniquePath")(function* (dst: string) {
-  const path = yield* Path.Path;
-  if (!(yield* pathExists(dst))) {
-    return dst;
-  }
-  const dir = path.dirname(dst);
-  const ext = path.extname(dst);
-  const stem = path.basename(dst, ext);
-  const findFree = (counter: number): Effect.Effect<string, PlanError, FileSystem.FileSystem> =>
-    Effect.gen(function* () {
-      if (counter > MAX_UNIQUE_ATTEMPTS) {
-        return yield* Effect.fail(
-          new PlanError({
-            detail: `exhausted ${String(MAX_UNIQUE_ATTEMPTS)} unique suffix attempts for ${dst}`,
-          }),
-        );
-      }
-      const candidate = path.join(dir, `${stem} (${String(counter)})${ext}`);
-      const taken = yield* pathExists(candidate);
-      return taken ? yield* findFree(counter + 1) : candidate;
-    });
-  return yield* findFree(1);
-});
-
-const validateArchiveMembers = Effect.fn("validateArchiveMembers")(function* (
-  members: readonly string[],
-  destination: string,
-) {
-  const path = yield* Path.Path;
-  const destResolved = path.resolve(destination);
-  const bad = members.find(
-    (member) =>
-      member.startsWith("/") ||
-      member.startsWith("\\") ||
-      WINDOWS_DRIVE_RE.test(member) ||
-      member.split(/[/\\]/u).includes("..") ||
-      !isInsideResolved(path.resolve(destResolved, member), destResolved, path.sep),
-  );
-  if (bad !== undefined) {
-    yield* Effect.fail(
-      new PlanError({ detail: `unsafe archive member path: ${JSON.stringify(bad)}` }),
+const findFreeSuffix = async (
+  parts: {
+    readonly dir: string;
+    readonly dst: string;
+    readonly ext: string;
+    readonly stem: string;
+  },
+  counter: number,
+): Promise<Result<string, PlanError>> => {
+  if (counter > MAX_UNIQUE_ATTEMPTS) {
+    return err(
+      planError(`exhausted ${String(MAX_UNIQUE_ATTEMPTS)} unique suffix attempts for ${parts.dst}`),
     );
   }
-});
-
-const archiveEntryLines = (listing: readonly string[], isZip: boolean): readonly string[] => {
-  const nonEmpty = listing.filter((line) => line.length > 0);
-  if (!isZip) {
-    return nonEmpty;
-  }
-  const hasZipHeader =
-    nonEmpty.length >= ZIP_MIN_LINES &&
-    (nonEmpty[0]?.startsWith("Archive:") ?? false) &&
-    (nonEmpty[1]?.startsWith("Zip file size:") ?? false);
-  return hasZipHeader
-    ? nonEmpty.slice(ZIP_HEADER_LINES, nonEmpty.length - ZIP_TRAILER_LINES)
-    : nonEmpty;
+  const candidate = path.join(parts.dir, `${parts.stem} (${String(counter)})${parts.ext}`);
+  return (await pathExists(candidate)) ? findFreeSuffix(parts, counter + 1) : ok(candidate);
 };
 
-const inspectArchive = Effect.fn("inspectArchive")(function* (
-  archive: string,
-  destination: string,
-  isZip: boolean,
-) {
-  const namesArgv: Subprocess.Argv = isZip ? ["unzip", "-Z1", archive] : ["tar", "-tf", archive];
-  const listArgv: Subprocess.Argv = isZip ? ["unzip", "-Z", archive] : ["tar", "-tvf", archive];
-  const names = (yield* Subprocess.output(namesArgv))
-    .split(/\r?\n/u)
-    .filter((line) => line.length > 0);
-  yield* validateArchiveMembers(names, destination);
-  const listing = (yield* Subprocess.output(listArgv)).split(/\r?\n/u);
-  const entries = archiveEntryLines(listing, isZip);
-  if (entries.some((line) => !SAFE_ARCHIVE_ENTRY_RE.test(line))) {
-    yield* Effect.fail(
-      new PlanError({ detail: `archive contains unsupported entry type: ${archive}` }),
-    );
+const uniquePath = async (dst: string): Promise<Result<string, PlanError>> => {
+  if (!(await pathExists(dst))) {
+    return ok(dst);
   }
-});
+  const ext = path.extname(dst);
+  return findFreeSuffix({ dir: path.dirname(dst), dst, ext, stem: path.basename(dst, ext) }, 1);
+};
 
-const extractArchive = Effect.fn("extractArchive")(function* (
-  archive: string,
-  destination: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  if (yield* pathExists(destination)) {
-    yield* Effect.fail(
-      new PlanError({ detail: `extract destination already exists: ${destination}` }),
-    );
+const applyChmodAfterMove = async (finalDst: string, octal: number): Promise<string> => {
+  try {
+    await chmod(finalDst, octal);
+    return "ok";
+  } catch (error) {
+    return `moved: chmod failed: ${toErrorMessage(error)}`;
   }
-  const isZip = archive.toLowerCase().endsWith(".zip");
-  yield* inspectArchive(archive, destination, isZip);
-  const staging = `${destination}.extract.${String(process.pid)}.${randomUUID()}`;
-  yield* fs.makeDirectory(staging, { recursive: true });
-  yield* (
-    isZip
-      ? Subprocess.output(["unzip", "-q", "-n", archive, "-d", staging])
-      : Subprocess.output(["tar", "-xf", archive, "-C", staging])
-  ).pipe(
-    Effect.andThen(fs.rename(staging, destination)),
-    Effect.onError(() => fs.remove(staging, { force: true, recursive: true }).pipe(Effect.ignore)),
-  );
-});
+};
 
-const performMoveOrExtract = Effect.fn("performMoveOrExtract")(function* (
+const performMoveOrExtract = async (
   validated: ValidatedTransferRow,
   finalDst: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  yield* fs.makeDirectory(path.dirname(finalDst), { recursive: true });
-  if (validated.action === "extract") {
-    yield* extractArchive(validated.srcReal, finalDst);
-    return "ok";
+  archiveTool: ArchiveTool,
+): Promise<string> => {
+  try {
+    await mkdir(path.dirname(finalDst), { recursive: true });
+    if (validated.action === "extract") {
+      const extracted = await extractArchive(validated.srcReal, finalDst, archiveTool);
+      return isErr(extracted) ? `failed: ${extracted.error.message}` : "ok";
+    }
+    await rename(validated.srcReal, finalDst);
+    return validated.mode === undefined
+      ? "ok"
+      : await applyChmodAfterMove(finalDst, validated.mode);
+  } catch (error) {
+    return `failed: ${toErrorMessage(error)}`;
   }
-  yield* fs.rename(validated.srcReal, finalDst);
-  return yield* Option.match(validated.mode, {
-    onNone: () => Effect.succeed("ok"),
-    onSome: (octal) =>
-      fs.chmod(finalDst, octal).pipe(
-        Effect.as("ok"),
-        Effect.catch((error) => Effect.succeed(`moved: chmod failed: ${String(error)}`)),
-      ),
-  });
-});
+};
 
-const executeChmod = Effect.fn("executeChmod")(function* (validated: ValidatedChmodRow) {
-  const fs = yield* FileSystem.FileSystem;
-  const status = yield* fs.chmod(validated.srcReal, validated.mode).pipe(
-    Effect.as("ok"),
-    Effect.catch((error) => Effect.succeed(`failed: ${String(error)}`)),
-  );
-  return { ...validated.row, size: 0, src: validated.srcReal, status } satisfies AppliedRow;
-});
+const executeChmod = async (validated: ValidatedChmodRow): Promise<AppliedRow> => {
+  try {
+    await chmod(validated.srcReal, validated.mode);
+    return { ...validated.row, size: 0, src: validated.srcReal, status: "ok" };
+  } catch (error) {
+    return {
+      ...validated.row,
+      size: 0,
+      src: validated.srcReal,
+      status: `failed: ${toErrorMessage(error)}`,
+    };
+  }
+};
 
-const executeTransfer = Effect.fn("executeTransfer")(function* (validated: ValidatedTransferRow) {
-  const fs = yield* FileSystem.FileSystem;
-  const size = yield* fs.stat(validated.srcReal).pipe(
-    Effect.map((info) => Number(info.size)),
-    Effect.orElseSucceed(() => 0),
-  );
-  const dstExists = yield* pathExists(validated.dstReal);
+const executeTransfer = async (
+  validated: ValidatedTransferRow,
+  archiveTool: ArchiveTool,
+): Promise<AppliedRow> => {
+  const size = (await fileSize(validated.srcReal)) ?? 0;
+  const dstExists = await pathExists(validated.dstReal);
   const base = { ...validated.row, dst: validated.dstReal, size, src: validated.srcReal };
-  if (dstExists && !validated.row.reason.trimEnd().endsWith("[suffix]")) {
-    return { ...base, status: "conflict" } satisfies AppliedRow;
+  if (dstExists && !allowsSuffix(validated.row.reason)) {
+    return { ...base, status: "conflict" };
   }
-  return yield* (
-    dstExists ? uniquePath(validated.dstReal) : Effect.succeed(validated.dstReal)
-  ).pipe(
-    Effect.flatMap((finalDst) =>
-      performMoveOrExtract(validated, finalDst).pipe(
-        Effect.map((status) => ({ ...base, dst: finalDst, status })),
-      ),
-    ),
-    Effect.catch((error) => Effect.succeed({ ...base, status: `failed: ${String(error)}` })),
-  );
-});
+  const dstResult = dstExists ? await uniquePath(validated.dstReal) : ok(validated.dstReal);
+  if (isErr(dstResult)) {
+    return { ...base, status: `failed: ${dstResult.error.message}` };
+  }
+  const status = await performMoveOrExtract(validated, dstResult.value, archiveTool);
+  return { ...base, dst: dstResult.value, status };
+};
 
-const executeRow = (validated: ValidatedRow) =>
-  validated.action === "chmod" ? executeChmod(validated) : executeTransfer(validated);
+const executeRow = (validated: ValidatedRow, archiveTool: ArchiveTool): Promise<AppliedRow> =>
+  validated.action === "chmod" ? executeChmod(validated) : executeTransfer(validated, archiveTool);
 
-const initAppliedLog = Effect.fn("initAppliedLog")(function* (
+const initAppliedLog = async (
   logPath: string,
   blockedRows: readonly AppliedRow[],
-) {
-  const fs = yield* FileSystem.FileSystem;
-  if (yield* pathExists(logPath)) {
-    yield* Effect.fail(
-      new PlanError({
-        detail: `applied log already exists: ${logPath}; write a new plan/pass instead of re-applying`,
-      }),
+): Promise<Result<void, PlanError | IoError>> => {
+  if (await pathExists(logPath)) {
+    return err(
+      planError(
+        `applied log already exists: ${logPath}; write a new plan/pass instead of re-applying`,
+      ),
     );
   }
   const header = `${formatTsvLine([...PLAN_COLUMNS, "size", "status"])}\n`;
   const body =
     blockedRows.length > 0 ? `${blockedRows.map((row) => formatAppliedRow(row)).join("\n")}\n` : "";
-  yield* fs.writeFileString(logPath, `${header}${body}`, { flag: "wx" });
-});
+  try {
+    await writeFile(logPath, `${header}${body}`, { flag: "wx" });
+    return okVoid;
+  } catch (error) {
+    return err(ioError(error));
+  }
+};
 
-const appendAppliedRow = (logPath: string, row: AppliedRow) =>
-  FileSystem.FileSystem.use((fs) =>
-    fs.writeFileString(logPath, `${formatAppliedRow(row)}\n`, { flag: "a" }),
-  );
-
-const finishApply = Effect.fn("finishApply")(function* (
-  planAbs: string,
+const executeAllRows = async (
+  logPath: string,
   executable: readonly ValidatedRow[],
-  blocked: readonly BlockedRow[],
-) {
-  const logPath = appliedLogPath(planAbs);
-  const blockedRows: readonly AppliedRow[] = blocked.map(({ problem, row }) => ({
+  archiveTool: ArchiveTool,
+): Promise<Result<readonly AppliedRow[], IoError>> => {
+  const executed: AppliedRow[] = [];
+  for (const validated of executable) {
+    // Rows execute sequentially because later rows may depend on earlier moves.
+    // eslint-disable-next-line no-await-in-loop
+    const applied = await executeRow(validated, archiveTool);
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      await writeFile(logPath, `${formatAppliedRow(applied)}\n`, { flag: "a" });
+    } catch (error) {
+      return err(ioError(error));
+    }
+    executed.push(applied);
+  }
+  return ok(executed);
+};
+
+const reportApplied = (
+  logPath: string,
+  results: readonly AppliedRow[],
+): Result<void, VerifyError> => {
+  const okCount = results.filter((item) => item.status === "ok").length;
+  writeLines([
+    `applied: ${String(okCount)}  blocked/failed: ${String(results.length - okCount)}\nlog: ${logPath}`,
+  ]);
+  return okCount < results.length ? err(verifyError(results.length - okCount)) : okVoid;
+};
+
+const finishApply = async (
+  input: {
+    readonly blocked: readonly BlockedRow[];
+    readonly executable: readonly ValidatedRow[];
+    readonly planAbs: string;
+  },
+  archiveTool: ArchiveTool,
+): Promise<Result<void, ApplyError>> => {
+  const logPath = appliedLogPath(input.planAbs);
+  const blockedRows: readonly AppliedRow[] = input.blocked.map(({ problem, row }) => ({
     ...row,
     size: 0,
     status: problem,
   }));
-  yield* initAppliedLog(logPath, blockedRows);
-  const executed = yield* Effect.forEach(executable, (validated) =>
-    executeRow(validated).pipe(Effect.tap((applied) => appendAppliedRow(logPath, applied))),
-  );
-  const results: readonly AppliedRow[] = [...blockedRows, ...executed];
-  const okCount = results.filter((item) => item.status === "ok").length;
-  yield* Console.log(
-    `applied: ${String(okCount)}  blocked/failed: ${String(results.length - okCount)}\nlog: ${logPath}`,
-  );
-  if (okCount < results.length) {
-    yield* Effect.fail(new VerifyError({ problems: results.length - okCount }));
+  const initResult = await initAppliedLog(logPath, blockedRows);
+  if (isErr(initResult)) {
+    return initResult;
   }
-});
+  const executedResult = await executeAllRows(logPath, input.executable, archiveTool);
+  return isErr(executedResult)
+    ? executedResult
+    : reportApplied(logPath, [...blockedRows, ...executedResult.value]);
+};
 
 export type ApplyOptions = {
   readonly planPath: string;
@@ -250,46 +209,72 @@ export type ApplyOptions = {
   readonly yes: boolean;
 };
 
-const validateAll = Effect.fn("validateAll")(function* (
+const validateRowsSequential = async (
+  rows: readonly PlanRow[],
+  root: string,
+  recordsRoot: string,
+): Promise<readonly RowValidation[]> => {
+  let shadow: ReadonlyMap<string, boolean> = new Map();
+  const results: RowValidation[] = [];
+  for (const row of rows) {
+    // Shadow validation threads state sequentially across rows.
+    // eslint-disable-next-line no-await-in-loop
+    const { result, shadow: nextShadow } = await validateRow(row, { recordsRoot, root, shadow });
+    shadow = nextShadow;
+    results.push(result);
+  }
+  return results;
+};
+
+const validateAll = async (
   planAbs: string,
   root: string,
   records: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const rows = yield* parsePlanTsv(yield* fs.readFileString(planAbs), planAbs);
-  const ctx: ValidateContext = {
-    recordsRoot: path.join(root, records),
-    root,
-    shadow: new Map(),
-  };
-  return yield* Effect.forEach(rows, (row) => validateRow(row, ctx));
+): Promise<Result<readonly RowValidation[], PlanError | IoError>> => {
+  try {
+    const content = await readFile(planAbs, "utf8");
+    const parsed = parsePlanTsv(content, planAbs);
+    if (isErr(parsed)) {
+      return parsed;
+    }
+    return ok(await validateRowsSequential(parsed.value, root, path.join(root, records)));
+  } catch (error) {
+    return err(ioError(error));
+  }
+};
+
+const partitionValidation = (checked: readonly RowValidation[]) => ({
+  blocked: checked.flatMap((item): readonly BlockedRow[] =>
+    item._tag === "Blocked" ? [{ problem: item.problem, row: item.row }] : [],
+  ),
+  executable: checked.flatMap((item): readonly ValidatedRow[] =>
+    item._tag === "Valid" ? [item.validated] : [],
+  ),
 });
 
-/** Validate and optionally execute a plan TSV against `root`. */
-export const runApply = Effect.fn("runApply")(function* (options: ApplyOptions) {
-  const planAbs = yield* resolveCanonical(options.planPath);
-  const checked = yield* validateAll(planAbs, options.root, options.records);
-  const executable = checked.flatMap((item) => (item._tag === "Valid" ? [item.validated] : []));
-  const blocked = checked.flatMap((item) =>
-    item._tag === "Blocked" ? [{ problem: item.problem, row: item.row }] : [],
-  );
-  yield* Console.log(
-    `\nrows: ${String(checked.length)}  executable: ${String(executable.length)}  blocked: ${String(blocked.length)}`,
-  );
-  yield* Effect.forEach(
-    blocked,
-    ({ problem, row }) =>
-      Console.log(`BLOCKED  ${row.action}  ${row.src} -> ${row.dst}: ${problem}`),
-    { discard: true },
-  );
+export const runApply = async (
+  options: ApplyOptions,
+  archiveTool: ArchiveTool = nodeArchiveTool,
+): Promise<Result<void, ApplyError>> => {
+  const planAbs = await resolveCanonical(options.planPath);
+  const checkedResult = await validateAll(planAbs, options.root, options.records);
+  if (isErr(checkedResult)) {
+    return checkedResult;
+  }
+  const { blocked, executable } = partitionValidation(checkedResult.value);
+  writeLines([
+    `\nrows: ${String(checkedResult.value.length)}  executable: ${String(executable.length)}  blocked: ${String(blocked.length)}`,
+    ...blocked.map(
+      ({ problem, row }) => `BLOCKED  ${row.action}  ${row.src} -> ${row.dst}: ${problem}`,
+    ),
+  ]);
   if (!options.yes || (executable.length === 0 && blocked.length === 0)) {
-    yield* Console.log(
+    writeLines([
       options.yes
         ? "\nnothing to apply."
         : "\ndry run: nothing changed. Re-run with --yes to apply.",
-    );
-    return;
+    ]);
+    return okVoid;
   }
-  yield* finishApply(planAbs, executable, blocked);
-});
+  return finishApply({ blocked, executable, planAbs }, archiveTool);
+};

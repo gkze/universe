@@ -98,5 +98,5 @@ Transferable lessons from past runs:
 - **Near-duplicates are usually versions.** Same capture in a different encoding
   or the same export from a later date: keep both and record why.
 - **Prior records can be wrong.** If an older note contradicts its own log or
-  disk state, report that discrepancy in the *new* note rather than rewriting
+  disk state, report that discrepancy in the _new_ note rather than rewriting
   historical records.

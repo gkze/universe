@@ -50,14 +50,14 @@ it will recur, (3) status (`accepted`, `implemented`, `verified`, `planned`, or
 Inspect repository instructions, checkout state, existing checks, and docs
 before editing. Preserve all unrelated staged, unstaged, and untracked work.
 
-| Lesson type | Preferred owner |
-| --- | --- |
-| Deterministic invariant or demonstrated regression | Types, schemas, validation, tests, lint rules, or `hk`/build checks at the owning component |
-| Repeatable workflow needing automation | Existing component tooling or task runner; add a helper only for substantive reusable behavior |
-| Agent working convention or judgment rule | Narrowly scoped repository instructions (`AGENTS.md`) or the owning skill |
-| Purpose, contracts, commands, or runbook procedure | Owning component `README.md` or reference documentation |
-| Architectural choice, rationale, or planned direction | Existing decision record or architecture/roadmap doc with explicit status and tradeoffs |
-| Explicitly cross-project user preference | Canonical user instructions or personal skill, strictly scoped to the evidence |
+| Lesson type                                           | Preferred owner                                                                                |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Deterministic invariant or demonstrated regression    | Types, schemas, validation, tests, lint rules, or `hk`/build checks at the owning component    |
+| Repeatable workflow needing automation                | Existing component tooling or task runner; add a helper only for substantive reusable behavior |
+| Agent working convention or judgment rule             | Narrowly scoped repository instructions (`AGENTS.md`) or the owning skill                      |
+| Purpose, contracts, commands, or runbook procedure    | Owning component `README.md` or reference documentation                                        |
+| Architectural choice, rationale, or planned direction | Existing decision record or architecture/roadmap doc with explicit status and tradeoffs        |
+| Explicitly cross-project user preference              | Canonical user instructions or personal skill, strictly scoped to the evidence                 |
 
 Ownership rules:
 

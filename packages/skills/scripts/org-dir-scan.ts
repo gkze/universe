@@ -1,5 +1,4 @@
 /** Read-only header and inventory reporting for `org-dir`. */
-import { Array, Console, Effect, FileSystem, Option, Path } from "effect";
 import {
   COUNT_COL_WIDTH,
   EXT_COL_WIDTH,
@@ -12,60 +11,99 @@ import {
   humanSize,
   isExcludedName,
 } from "#org-dir-rules";
-import { fileSize, walkTree } from "#org-dir-guard";
+import { canStat, fileSize, walkTree } from "#org-dir-guard";
+import { groupBy, sumAll, writeLines } from "#org-dir-result";
+import { lstat, readdir, stat } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import path from "node:path";
 
-const readDirSafe = (dir: string) =>
-  FileSystem.FileSystem.use((fs) => fs.readDirectory(dir)).pipe(
-    Effect.orElseSucceed(Array.empty<string>),
-  );
+const readDirSafe = async (dir: string): Promise<readonly string[]> => {
+  try {
+    return await readdir(dir);
+  } catch {
+    return [];
+  }
+};
 
-/** Print target root, records path, prior passes, and guard warnings. */
-export const printHeader = Effect.fn("printHeader")(function* (
+const isDirectory = async (target: string): Promise<boolean> => {
+  try {
+    const info = await stat(target);
+    return info.isDirectory();
+  } catch {
+    return false;
+  }
+};
+
+type HeaderReport = {
+  readonly hasLegacyArchive: boolean;
+  readonly passes: readonly string[];
+  readonly recDir: string;
+  readonly root: string;
+  readonly warnings: readonly string[];
+};
+
+const renderHeaderReport = (report: HeaderReport): readonly string[] => [
+  `target: ${report.root}\nrecords: ${report.recDir}`,
+  report.passes.length > 0
+    ? `prior passes (${String(report.passes.length)}): ${report.passes.join(", ")}`
+    : "prior passes: none recorded here",
+  ...(report.hasLegacyArchive
+    ? ["note: this root keeps pass records in Archive/; pass --records Archive."]
+    : []),
+  ...report.warnings.map((warning) => `warning: ${warning}`),
+];
+
+/**
+ * Print target root, records path, prior passes, and guard warnings.
+ * @param root - Canonical target root.
+ * @param records - Records directory name.
+ * @param warnings - Non-fatal guard warnings.
+ */
+export const printHeader = async (
   root: string,
   records: string,
   warnings: readonly string[],
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
+): Promise<void> => {
   const recDir = path.join(root, records);
-  yield* Console.log(`target: ${root}\nrecords: ${recDir}`);
-  const passes = yield* readDirSafe(recDir).pipe(
-    Effect.flatMap((names) =>
-      Effect.filter(names.toSorted(), (name) =>
-        name === "quarantine"
-          ? Effect.succeed(false)
-          : fs.stat(path.join(recDir, name)).pipe(
-              Effect.map((info) => info.type === "Directory"),
-              Effect.catch(() => Effect.succeed(false)),
-            ),
-      ),
+  const [recNames, legacy] = await Promise.all([
+    readDirSafe(recDir),
+    readDirSafe(path.join(root, "Archive")),
+  ]);
+  const sortedNames = recNames.toSorted();
+  const dirFlags = await Promise.all(
+    sortedNames.map((name) =>
+      name === "quarantine" ? Promise.resolve(false) : isDirectory(path.join(recDir, name)),
     ),
   );
-  yield* Console.log(
-    passes.length > 0
-      ? `prior passes (${String(passes.length)}): ${passes.join(", ")}`
-      : "prior passes: none recorded here",
+  const passes = sortedNames.filter((_name, index) => dirFlags[index] === true);
+  writeLines(
+    renderHeaderReport({
+      hasLegacyArchive: legacy.some((entry) => entry.endsWith(".moves.tsv")),
+      passes,
+      recDir,
+      root,
+      warnings,
+    }),
   );
-  const legacy = yield* readDirSafe(path.join(root, "Archive"));
-  if (legacy.some((entry) => entry.endsWith(".moves.tsv"))) {
-    yield* Console.log("note: this root keeps pass records in Archive/; pass --records Archive.");
-  }
-  yield* Effect.forEach(warnings, (warning) => Console.log(`warning: ${warning}`), {
-    discard: true,
-  });
-});
+};
 
-const treeStats = Effect.fn("treeStats")(function* (dir: string, records: string) {
-  const walked = yield* walkTree(dir, records, true);
-  const sizes = yield* Effect.forEach(walked.files, fileSize);
-  let bytes = 0;
-  for (const item of sizes) {
-    if (item._tag === "Some") {
-      bytes += item.value;
-    }
-  }
-  return { bytes, files: walked.files.length, symlinks: walked.symlinks.length };
-});
+const treeStats = async (dir: string, records: string) => {
+  const walked = await walkTree(dir, records, true);
+  const sizes = await Promise.all(walked.files.map((file) => fileSize(file)));
+  return {
+    bytes: sumAll(sizes.flatMap((size) => (size === undefined ? [] : [size]))),
+    files: walked.files.length,
+    symlinks: walked.symlinks.length,
+  };
+};
+
+type SubdirEntry = {
+  readonly bytes: number;
+  readonly files: number;
+  readonly level: number;
+  readonly relPath: string;
+  readonly symlinks: number;
+};
 
 type SubdirOptions = {
   readonly depth: number;
@@ -75,192 +113,176 @@ type SubdirOptions = {
   readonly root: string;
 };
 
-const printSubdirs = (
-  options: SubdirOptions,
-): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const stats = yield* treeStats(options.dir, options.records);
-    const linkNote = stats.symlinks > 0 ? ` +${String(stats.symlinks)} symlink` : "";
-    yield* Console.log(
-      `${"  ".repeat(options.level + 1)}${path.relative(options.root, options.dir)}/ ${humanSize(stats.bytes).padStart(SIZE_COL_WIDTH)}  ${String(stats.files).padStart(COUNT_COL_WIDTH)} files${linkNote}`,
-    );
-    if (options.level + 1 >= options.depth) {
-      return;
-    }
-    const children = (yield* readDirSafe(options.dir))
-      .toSorted()
-      .filter((name) => !isExcludedName(name));
-    yield* Effect.forEach(
-      children,
-      (name) =>
-        Effect.gen(function* () {
-          const child = path.join(options.dir, name);
-          const stat = yield* fs.lstat(child).pipe(Effect.option);
-          if (Option.isSome(stat) && stat.value.type === "Directory") {
-            yield* printSubdirs({ ...options, dir: child, level: options.level + 1 });
-          }
-        }),
-      { discard: true },
-    );
-  });
+const collectSubdirs = async (options: SubdirOptions): Promise<readonly SubdirEntry[]> => {
+  const stats = await treeStats(options.dir, options.records);
+  const self: SubdirEntry = {
+    ...stats,
+    level: options.level,
+    relPath: path.relative(options.root, options.dir),
+  };
+  if (options.level + 1 >= options.depth) {
+    return [self];
+  }
+  const rawChildren = await readDirSafe(options.dir);
+  const children = rawChildren.toSorted().filter((name) => !isExcludedName(name));
+  const nested = await Promise.all(
+    children.map(async (name): Promise<readonly SubdirEntry[]> => {
+      const child = path.join(options.dir, name);
+      try {
+        const info = await lstat(child);
+        return info.isDirectory()
+          ? await collectSubdirs({ ...options, dir: child, level: options.level + 1 })
+          : [];
+      } catch {
+        return [];
+      }
+    }),
+  );
+  return [self, ...nested.flat()];
+};
 
-const classifyKind = (type: FileSystem.File.Type, name: string, records: string) => {
-  if (type === "File") {
+const classifyKind = (info: Stats, name: string, records: string) => {
+  if (info.isFile()) {
     return "loose" as const;
   }
-  if (type !== "Directory" || name === records) {
+  if (!info.isDirectory() || name === records) {
     return "skip" as const;
   }
   return isExcludedName(name) ? ("excluded" as const) : ("dir" as const);
 };
 
-const classifyOne = Effect.fn("classifyOne")(function* (
-  root: string,
-  records: string,
-  name: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
+const classifyOne = async (root: string, records: string, name: string) => {
   const entry = path.join(root, name);
-  const stat = yield* fs.lstat(entry).pipe(Effect.option);
-  return {
-    entry,
-    kind: Option.isNone(stat) ? ("skip" as const) : classifyKind(stat.value.type, name, records),
-  };
-});
-
-const printHistogram = Effect.fn("printHistogram")(function* (
-  files: readonly string[],
-  records: string,
-) {
-  const path = yield* Path.Path;
-  const sized = yield* Effect.forEach(files, (file) =>
-    fileSize(file).pipe(
-      Effect.map((size) => ({
-        bytes: size._tag === "Some" ? size.value : 0,
-        ext: path.extname(file).toLowerCase() || "(none)",
-      })),
-    ),
-  );
-  const grouped = new Map<string, { bytes: number; count: number }>();
-  for (const item of sized) {
-    const prev = grouped.get(item.ext) ?? { bytes: 0, count: 0 };
-    grouped.set(item.ext, { bytes: prev.bytes + item.bytes, count: prev.count + 1 });
+  try {
+    const info = await lstat(entry);
+    return { entry, kind: classifyKind(info, name, records) };
+  } catch {
+    return { entry, kind: "skip" as const };
   }
-  const top = [...grouped.entries()]
-    .toSorted((left, right) => right[1].count - left[1].count)
+};
+
+type ExtBucket = {
+  readonly bytes: number;
+  readonly count: number;
+  readonly ext: string;
+};
+
+type LooseFileRow = {
+  readonly name: string;
+  readonly size: number | undefined;
+};
+
+type InventoryReport = {
+  readonly dirCount: number;
+  readonly entryCount: number;
+  readonly excluded: readonly string[];
+  readonly extensions: readonly ExtBucket[];
+  readonly loose: readonly LooseFileRow[];
+  readonly records: string;
+  readonly signals: readonly string[];
+  readonly subdirs: readonly SubdirEntry[];
+  readonly symlinks: readonly string[];
+};
+
+const renderSkippedSection = (
+  label: string,
+  items: readonly string[],
+  suffix = "",
+): readonly string[] =>
+  items.length === 0
+    ? []
+    : [
+        `\n${label} (skipped, ${String(items.length)}):`,
+        ...items.map((item) => `  ${item}${suffix}`),
+      ];
+
+const renderSubdir = (entry: SubdirEntry): string => {
+  const linkNote = entry.symlinks > 0 ? ` +${String(entry.symlinks)} symlink` : "";
+  return `${"  ".repeat(entry.level + 1)}${entry.relPath}/ ${humanSize(entry.bytes).padStart(SIZE_COL_WIDTH)}  ${String(entry.files).padStart(COUNT_COL_WIDTH)} files${linkNote}`;
+};
+
+const renderInventoryReport = (report: InventoryReport): readonly string[] => [
+  `\nentries: ${String(report.entryCount)}  dirs: ${String(report.dirCount)}  loose files: ${String(report.loose.length)}\n\ndirectories:`,
+  ...(report.subdirs.length === 0 ? ["  (none)"] : report.subdirs.map(renderSubdir)),
+  ...renderSkippedSection("excluded directories", report.excluded, "/"),
+  "\nloose files:",
+  ...(report.loose.length === 0
+    ? ["  (none)"]
+    : report.loose.map(
+        ({ name, size }) =>
+          `  ${name.padEnd(NAME_COL_WIDTH)} ${(size === undefined ? "?" : humanSize(size)).padStart(SIZE_COL_WIDTH)}`,
+      )),
+  ...renderSkippedSection("symlinks", report.symlinks),
+  `\nextensions (live tree, ${report.records} excluded):`,
+  ...(report.extensions.length === 0
+    ? ["  (none)"]
+    : report.extensions.map(
+        ({ bytes, count, ext }) =>
+          `  ${ext.padEnd(EXT_COL_WIDTH)} ${String(count).padStart(EXT_COUNT_WIDTH)} files ${humanSize(bytes).padStart(EXT_SIZE_WIDTH)}`,
+      )),
+  ...(report.signals.length > 0 ? [`\nroot signals: ${report.signals.join(", ")}`] : []),
+];
+
+const buildHistogram = async (files: readonly string[]): Promise<readonly ExtBucket[]> => {
+  const sized = await Promise.all(
+    files.map(async (file) => ({
+      bytes: (await fileSize(file)) ?? 0,
+      ext: path.extname(file).toLowerCase() || "(none)",
+    })),
+  );
+  return [...groupBy(sized, (item) => item.ext).entries()]
+    .map(([ext, items]): ExtBucket => ({
+      bytes: sumAll(items.map((item) => item.bytes)),
+      count: items.length,
+      ext,
+    }))
+    .toSorted((left, right) => right.count - left.count)
     .slice(0, TOP_EXT_LIMIT);
-  yield* Console.log(`\nextensions (live tree, ${records} excluded):`);
-  yield* top.length === 0
-    ? Console.log("  (none)")
-    : Effect.forEach(
-        top,
-        ([ext, { bytes, count }]) =>
-          Console.log(
-            `  ${ext.padEnd(EXT_COL_WIDTH)} ${String(count).padStart(EXT_COUNT_WIDTH)} files ${humanSize(bytes).padStart(EXT_SIZE_WIDTH)}`,
-          ),
-        { discard: true },
-      );
-});
+};
 
-const printLooseFiles = Effect.fn("printLooseFiles")(function* (loose: readonly string[]) {
-  const path = yield* Path.Path;
-  yield* Console.log("\nloose files:");
-  if (loose.length === 0) {
-    yield* Console.log("  (none)");
-    return;
-  }
-  yield* Effect.forEach(
-    loose,
-    (file) =>
-      fileSize(file).pipe(
-        Effect.flatMap((size) =>
-          Console.log(
-            `  ${path.basename(file).padEnd(NAME_COL_WIDTH)} ${(size._tag === "Some" ? humanSize(size.value) : "?").padStart(SIZE_COL_WIDTH)}`,
-          ),
-        ),
-      ),
-    { discard: true },
-  );
-});
-
-const printSignals = Effect.fn("printSignals")(function* (root: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const signals = yield* Effect.filter(PROJECT_MARKERS, (marker) =>
-    fs.exists(path.join(root, marker)),
-  );
-  if (signals.length > 0) {
-    yield* Console.log(`\nroot signals: ${signals.join(", ")}`);
-  }
-});
-
-const printExcludedDirs = Effect.fn("printExcludedDirs")(function* (
-  root: string,
-  excluded: readonly string[],
-) {
-  const path = yield* Path.Path;
-  if (excluded.length === 0) {
-    return;
-  }
-  yield* Console.log(`\nexcluded directories (skipped, ${String(excluded.length)}):`);
-  yield* Effect.forEach(excluded, (dir) => Console.log(`  ${path.relative(root, dir)}/`), {
-    discard: true,
-  });
-});
-
-const printSymlinks = Effect.fn("printSymlinks")(function* (
-  root: string,
-  symlinks: readonly string[],
-) {
-  const path = yield* Path.Path;
-  if (symlinks.length === 0) {
-    return;
-  }
-  yield* Console.log(`\nsymlinks (skipped, ${String(symlinks.length)}):`);
-  yield* Effect.forEach(symlinks, (link) => Console.log(`  ${path.relative(root, link)}`), {
-    discard: true,
-  });
-});
-
-const printTopDirs = Effect.fn("printTopDirs")(function* (
-  dirs: readonly string[],
-  options: { readonly depth: number; readonly records: string; readonly root: string },
-) {
-  yield* dirs.length === 0
-    ? Console.log("  (none)")
-    : Effect.forEach(dirs, (dir) => printSubdirs({ ...options, dir, level: 0 }), {
-        discard: true,
-      });
-});
-
-const printWalkReport = Effect.fn("printWalkReport")(function* (root: string, records: string) {
-  const walked = yield* walkTree(root, records, false);
-  yield* printSymlinks(root, walked.symlinks);
-  yield* printHistogram(walked.files, records);
-  yield* printSignals(root);
-});
-
-/** Report directory shape, loose files, symlinks, and extension histogram. */
-export const runInventory = Effect.fn("runInventory")(function* (
+const collectInventory = async (
   root: string,
   records: string,
   depth: number,
-) {
-  const names = (yield* readDirSafe(root)).toSorted().filter((name) => name !== ".DS_Store");
-  const classified = yield* Effect.forEach(names, (name) => classifyOne(root, records, name));
-  const dirs = classified.filter((item) => item.kind === "dir").map((item) => item.entry);
-  const loose = classified.filter((item) => item.kind === "loose").map((item) => item.entry);
-  yield* Console.log(
-    `\nentries: ${String(names.length)}  dirs: ${String(dirs.length)}  loose files: ${String(loose.length)}\n\ndirectories:`,
+): Promise<InventoryReport> => {
+  const rawNames = await readDirSafe(root);
+  const names = rawNames.toSorted().filter((name) => name !== ".DS_Store");
+  const grouped = groupBy(
+    await Promise.all(names.map((name) => classifyOne(root, records, name))),
+    (item) => item.kind,
   );
-  yield* printTopDirs(dirs, { depth, records, root });
-  yield* printExcludedDirs(
-    root,
-    classified.filter((item) => item.kind === "excluded").map((item) => item.entry),
-  );
-  yield* printLooseFiles(loose);
-  yield* printWalkReport(root, records);
-});
+  const dirs = (grouped.get("dir") ?? []).map((item) => item.entry);
+  const loosePaths = (grouped.get("loose") ?? []).map((item) => item.entry);
+  const [subdirsNested, loose, walked, markerFlags] = await Promise.all([
+    Promise.all(dirs.map((dir) => collectSubdirs({ depth, dir, level: 0, records, root }))),
+    Promise.all(
+      loosePaths.map(async (file): Promise<LooseFileRow> => ({
+        name: path.basename(file),
+        size: await fileSize(file),
+      })),
+    ),
+    walkTree(root, records, false),
+    Promise.all(PROJECT_MARKERS.map((marker) => canStat(path.join(root, marker)))),
+  ]);
+  return {
+    dirCount: dirs.length,
+    entryCount: names.length,
+    excluded: (grouped.get("excluded") ?? []).map((item) => path.relative(root, item.entry)),
+    extensions: await buildHistogram(walked.files),
+    loose,
+    records,
+    signals: PROJECT_MARKERS.filter((_marker, index) => markerFlags[index] === true),
+    subdirs: subdirsNested.flat(),
+    symlinks: walked.symlinks.map((link) => path.relative(root, link)),
+  };
+};
+
+/**
+ * Report directory shape, loose files, symlinks, and extension histogram.
+ * @param root - Canonical target root.
+ * @param records - Records directory name.
+ * @param depth - Folder tree display depth.
+ */
+export const runInventory = async (root: string, records: string, depth: number): Promise<void> => {
+  writeLines(renderInventoryReport(await collectInventory(root, records, depth)));
+};

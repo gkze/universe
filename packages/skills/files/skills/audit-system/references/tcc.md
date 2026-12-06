@@ -52,14 +52,14 @@ Exit codes: `0` when all requested work succeeded (including a clean dry run or
 nothing actionable), `1` when any requested removal did not complete, `2` when
 `TCC.db`, LaunchServices, or the config file could not be read.
 
-| `audit` status | Meaning |
-| --- | --- |
-| `dead-path` | Path client whose binary no longer exists and whose pane name is unique (actionable) |
-| `hidden-orphan` | Unregistered bundle ID; System Settings hides the row and it is inert |
-| `name-ambiguous` | Two or more visible rows share this display name; automated targeting refused |
-| `policy-kept` | Protected by `~/.config/tcctool/config.json` (MDM or known-keep identity) |
-| `unrecognized` | Row whose service key, client kind, auth value, or column type is unknown |
-| `live` / `system` | Valid installed client or Apple-owned entry (`--all` only) |
+| `audit` status    | Meaning                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| `dead-path`       | Path client whose binary no longer exists and whose pane name is unique (actionable) |
+| `hidden-orphan`   | Unregistered bundle ID; System Settings hides the row and it is inert                |
+| `name-ambiguous`  | Two or more visible rows share this display name; automated targeting refused        |
+| `policy-kept`     | Protected by `~/.config/tcctool/config.json` (MDM or known-keep identity)            |
+| `unrecognized`    | Row whose service key, client kind, auth value, or column type is unknown            |
+| `live` / `system` | Valid installed client or Apple-owned entry (`--all` only)                           |
 
 ## Ground rules and invariants
 

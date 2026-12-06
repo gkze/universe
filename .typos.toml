@@ -2,7 +2,22 @@
 # it: its autofix (`hk fix`) would rewrite package names and break the digest.
 # hk.pkl excludes the same directories from every step.
 [files]
-extend-exclude = [".mise/locks/", "apps/*/mise-config/locks/"]
+extend-exclude = [
+  ".mise/locks/",
+  "apps/*/mise-config/locks/",
+  # Upstream sequoia-keystore files (Josh soft-fork); our secure-enclave/
+  # backend stays checked.
+  "packages/sequoia-keystore/README.md",
+  "packages/sequoia-keystore/LICENSE.txt",
+  "packages/sequoia-keystore/backend/",
+  "packages/sequoia-keystore/gpg-agent/",
+  "packages/sequoia-keystore/keystore/",
+  "packages/sequoia-keystore/openpgp-card/",
+  "packages/sequoia-keystore/server/",
+  "packages/sequoia-keystore/softkeys/",
+  "packages/sequoia-keystore/spec/",
+  "packages/sequoia-keystore/tpm/",
+]
 
 [default]
 # OpenPGP fingerprints written as groups of four hex digits. typos reads a group
@@ -16,3 +31,5 @@ Somes = "Somes"
 # selene's lint is named parenthese_conditions (selene.toml).
 parenthese = "parenthese"
 townco = "townco"
+# Info-ZIP `unzip -Z` host OS code for Unix.
+unx = "unx"

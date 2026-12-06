@@ -18,6 +18,24 @@ const fenceMarkerLength = 3;
 const lastItem = -1;
 const parenToken = /[()]/gu;
 
+const fold = <Item, Acc>(
+  items: readonly Item[],
+  initial: Acc,
+  step: (acc: Acc, item: Item, index: number) => Acc,
+): Acc => {
+  let acc = initial;
+  for (const [index, item] of items.entries()) {
+    acc = step(acc, item, index);
+  }
+  return acc;
+};
+
+const foldRight = <Item, Acc>(
+  items: readonly Item[],
+  initial: Acc,
+  step: (acc: Acc, item: Item) => Acc,
+): Acc => fold(items.toReversed(), initial, (acc, item) => step(acc, item));
+
 const visibleText = (text: string): string =>
   text.replaceAll(markdownLink, "$<label>").replaceAll("`", "");
 
@@ -40,15 +58,29 @@ export const protectedText = (text: string): string =>
 export const countView = (text: string): string =>
   visibleText(text).replaceAll(quotedText, " TOKEN ");
 
-const closeParen = (spans: Span[], depth: number, span: Span): number => {
-  if (depth === 0) {
-    return 0;
+type ParenState = {
+  readonly depth: number;
+  readonly start: number;
+  readonly spans: readonly Span[];
+};
+
+const stepParen = (state: ParenState, match: RegExpExecArray): ParenState => {
+  if (match[0] === "(") {
+    return {
+      depth: state.depth + 1,
+      spans: state.spans,
+      start: state.depth === 0 ? match.index : state.start,
+    };
   }
-  const nextDepth = depth - 1;
-  if (nextDepth === 0) {
-    spans.push(span);
+  if (state.depth === 0) {
+    return state;
   }
-  return nextDepth;
+  const nextDepth = state.depth - 1;
+  return {
+    depth: nextDepth,
+    spans: nextDepth === 0 ? [...state.spans, [state.start, match.index + 1]] : state.spans,
+    start: state.start,
+  };
 };
 
 /**
@@ -56,20 +88,12 @@ const closeParen = (spans: Span[], depth: number, span: Span): number => {
  * @param text - Input text to scan.
  * @returns Half-open `[start, end)` spans of outermost balanced parentheses.
  */
-export const parenthesisSpans = (text: string): readonly Span[] => {
-  const spans: Span[] = [];
-  let depth = 0;
-  let start = 0;
-  for (const { 0: token, index } of text.matchAll(parenToken)) {
-    if (token === "(") {
-      start = depth === 0 ? index : start;
-      depth += 1;
-    } else {
-      depth = closeParen(spans, depth, [start, index + 1]);
-    }
-  }
-  return spans;
-};
+export const parenthesisSpans = (text: string): readonly Span[] =>
+  fold<RegExpExecArray, ParenState>(
+    [...text.matchAll(parenToken)],
+    { depth: 0, spans: [], start: 0 },
+    stepParen,
+  ).spans;
 
 /**
  * Replace half-open spans from right to left so indices stay valid.
@@ -82,13 +106,12 @@ export const replaceSpans = (
   text: string,
   spans: readonly Span[],
   replacement: (span: Span) => string,
-): string => {
-  let current = text;
-  for (const span of spans.toReversed()) {
-    current = `${current.slice(0, span[0])}${replacement(span)}${current.slice(span[1])}`;
-  }
-  return current;
-};
+): string =>
+  foldRight(
+    spans,
+    text,
+    (current, span) => `${current.slice(0, span[0])}${replacement(span)}${current.slice(span[1])}`,
+  );
 
 /**
  * Estimate words with explicit Rules 8.5/8.6 exceptions, not font semantics.
@@ -105,33 +128,56 @@ export const wordCount = (text: string): number => {
   return [...normalized.matchAll(wordPattern)].length;
 };
 
-type SourceState = {
-  inFrontmatter: boolean;
-  inFence: boolean;
-  fenceMarker: string;
+type SourceState =
+  | { readonly _tag: "Normal" }
+  | { readonly _tag: "Frontmatter" }
+  | { readonly _tag: "Fence"; readonly marker: string };
+
+type SourceStep = {
+  readonly line: NumberedLine | undefined;
+  readonly state: SourceState;
 };
 
-const toggleFence = (state: SourceState, stripped: string): void => {
-  const marker = stripped.slice(0, fenceMarkerLength);
-  state.inFence = state.inFence ? marker !== state.fenceMarker : true;
-  state.fenceMarker = state.inFence ? marker : "";
+type SourceAcc = {
+  readonly lines: readonly NumberedLine[];
+  readonly state: SourceState;
 };
 
-const stepSourceLine = (
-  state: SourceState,
+const isFenceLine = (stripped: string): boolean =>
+  stripped.startsWith("```") || stripped.startsWith("~~~");
+
+const stepFence = (
+  state: Extract<SourceState, { readonly _tag: "Fence" }>,
   lineNumber: number,
-  rawLine: string,
-): NumberedLine | undefined => {
+  stripped: string,
+): SourceStep =>
+  stripped.startsWith(state.marker)
+    ? { line: [lineNumber, ""], state: { _tag: "Normal" } }
+    : { line: undefined, state };
+
+const stepNormal = (state: SourceState, lineNumber: number, rawLine: string): SourceStep => {
   const stripped = rawLine.trim();
-  if (state.inFrontmatter || (lineNumber === 1 && stripped === "---")) {
-    state.inFrontmatter = lineNumber === 1 || stripped !== "---";
-    return undefined;
+  if (lineNumber === 1 && stripped === "---") {
+    return { line: undefined, state: { _tag: "Frontmatter" } };
   }
-  if (stripped.startsWith("```") || stripped.startsWith("~~~")) {
-    toggleFence(state, stripped);
-    return [lineNumber, ""];
+  if (isFenceLine(stripped)) {
+    return {
+      line: [lineNumber, ""],
+      state: { _tag: "Fence", marker: stripped.slice(0, fenceMarkerLength) },
+    };
   }
-  return state.inFence ? undefined : [lineNumber, rawLine];
+  return { line: [lineNumber, rawLine], state };
+};
+
+const stepSourceLine = (state: SourceState, lineNumber: number, rawLine: string): SourceStep => {
+  const stripped = rawLine.trim();
+  if (state._tag === "Frontmatter") {
+    return { line: undefined, state: stripped === "---" ? { _tag: "Normal" } : state };
+  }
+  if (state._tag === "Fence") {
+    return stepFence(state, lineNumber, stripped);
+  }
+  return stepNormal(state, lineNumber, rawLine);
 };
 
 /**
@@ -139,20 +185,26 @@ const stepSourceLine = (
  * @param text - Raw Markdown or plain text.
  * @returns Remaining source lines with 1-based line numbers.
  */
-export const sourceLines = (text: string): readonly NumberedLine[] => {
-  const state: SourceState = { inFrontmatter: false, inFence: false, fenceMarker: "" };
-  const result: NumberedLine[] = [];
-  for (const [index, rawLine] of text.split(/\r?\n/u).entries()) {
-    const kept = stepSourceLine(state, index + 1, rawLine);
-    if (kept !== undefined) {
-      result.push(kept);
-    }
-  }
-  return result;
-};
+export const sourceLines = (text: string): readonly NumberedLine[] =>
+  fold<string, SourceAcc>(
+    text.split(/\r?\n/u),
+    { lines: [], state: { _tag: "Normal" } },
+    (acc, rawLine, index) => {
+      const next = stepSourceLine(acc.state, index + 1, rawLine);
+      return {
+        lines: next.line === undefined ? acc.lines : [...acc.lines, next.line],
+        state: next.state,
+      };
+    },
+  ).lines;
 
 const isBlockBreak = (value: string): boolean =>
   value.trim() === "" || value.trimStart().startsWith("#");
+
+type BlockAccumulator = {
+  readonly blocks: readonly (readonly NumberedLine[])[];
+  readonly current: readonly NumberedLine[];
+};
 
 /**
  * Group lines into blocks delimited by blank lines and Markdown headings.
@@ -162,24 +214,23 @@ const isBlockBreak = (value: string): boolean =>
 export const proseBlocks = (
   lines: readonly NumberedLine[],
 ): readonly (readonly NumberedLine[])[] => {
-  const blocks: NumberedLine[][] = [];
-  let current: NumberedLine[] = [];
-  for (const entry of lines) {
-    if (!isBlockBreak(entry[1])) {
-      current.push(entry);
-    } else if (current.length > 0) {
-      blocks.push(current);
-      current = [];
-    }
-  }
+  const { blocks, current } = fold<NumberedLine, BlockAccumulator>(
+    lines,
+    { blocks: [], current: [] },
+    (acc, entry) => {
+      if (!isBlockBreak(entry[1])) {
+        return { blocks: acc.blocks, current: [...acc.current, entry] };
+      }
+      return acc.current.length > 0 ? { blocks: [...acc.blocks, acc.current], current: [] } : acc;
+    },
+  );
   return current.length > 0 ? [...blocks, current] : blocks;
 };
 
 const buildMask = (text: string): string => {
-  let masked = text;
-  for (const pattern of maskPatterns) {
-    masked = masked.replaceAll(pattern, (match) => "x".repeat(match.length));
-  }
+  const masked = fold(maskPatterns, text, (current, pattern) =>
+    current.replaceAll(pattern, (match) => "x".repeat(match.length)),
+  );
   return replaceSpans(masked, parenthesisSpans(masked), ([start, end]) => "x".repeat(end - start));
 };
 
@@ -204,23 +255,24 @@ export const splitProse = (lines: readonly NumberedLine[]): readonly NumberedLin
   return starts.flatMap((start, idx): readonly NumberedLine[] => {
     const candidate = text.slice(start, ends[idx]).trim();
     const location = locations[start];
-    return candidate !== "" && location !== undefined ? [[location, candidate]] : [];
+    return candidate.length > 0 && location !== undefined ? [[location, candidate]] : [];
   });
 };
 
-const splitBlockSentences = (block: readonly NumberedLine[]): readonly NumberedLine[] => {
-  const runs: NumberedLine[][] = [[]];
-  for (const [lineNumber, raw] of block) {
-    const trimmed = raw.trim();
-    const marker = listMarker.exec(trimmed);
-    if (marker === null) {
-      runs.at(lastItem)?.push([lineNumber, trimmed]);
-    } else {
-      runs.push([[lineNumber, trimmed.slice(marker[0].length)]]);
-    }
-  }
-  return runs.flatMap((run) => splitProse(run));
-};
+const splitBlockSentences = (block: readonly NumberedLine[]): readonly NumberedLine[] =>
+  fold(
+    block,
+    [[]] as readonly (readonly NumberedLine[])[],
+    (runs, [lineNumber, raw]): readonly (readonly NumberedLine[])[] => {
+      const trimmed = raw.trim();
+      const marker = listMarker.exec(trimmed);
+      if (marker !== null) {
+        return [...runs, [[lineNumber, trimmed.slice(marker[0].length)]]];
+      }
+      const current = runs.at(lastItem) ?? [];
+      return [...runs.slice(0, lastItem), [...current, [lineNumber, trimmed]]];
+    },
+  ).flatMap((run) => splitProse(run));
 
 /**
  * Split source lines into sentence and list-item candidates.

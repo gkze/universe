@@ -74,15 +74,15 @@ refusal silently. A user who explicitly names a cloud-synced or project root can
 override with `--allow-synced` or `--allow-project`, and the override must be
 recorded in the pass note.
 
-| Target | Why |
-| --- | --- |
-| `/`, `/System`, `/Library`, `/Applications`, `/usr`, `/etc`, `/var`, `/tmp`, `/Volumes`, `/Users` | System or shared roots; not user-owned content |
-| `~` itself | Home layout is OS convention (`Library`, `Documents`, `Desktop`); name a specific subdirectory |
-| `~/Library`, `~/.ssh`, `~/.config`, `~/.local`, `~/.cache`, `~/.agents`, `~/.Trash`, and similar dotfiles | Owned by the OS or an application; filing fights the owner |
-| Anything resolving under `~/Library/CloudStorage` or iCloud (`Mobile Documents`) | Cloud-synced provider state, often shared; requires explicit `--allow-synced` |
-| `*.app`, `*.framework`, `*.bundle`, `*.photoslibrary`, disk images | Opaque bundles or images, not loose document folders |
-| A directory containing `.git` | Version control owns those paths; requires explicit `--allow-project` |
-| Missing, non-directory, unreadable, or non-writable paths | Nothing safe to organize |
+| Target                                                                                                    | Why                                                                                            |
+| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `/`, `/System`, `/Library`, `/Applications`, `/usr`, `/etc`, `/var`, `/tmp`, `/Volumes`, `/Users`         | System or shared roots; not user-owned content                                                 |
+| `~` itself                                                                                                | Home layout is OS convention (`Library`, `Documents`, `Desktop`); name a specific subdirectory |
+| `~/Library`, `~/.ssh`, `~/.config`, `~/.local`, `~/.cache`, `~/.agents`, `~/.Trash`, and similar dotfiles | Owned by the OS or an application; filing fights the owner                                     |
+| Anything resolving under `~/Library/CloudStorage` or iCloud (`Mobile Documents`)                          | Cloud-synced provider state, often shared; requires explicit `--allow-synced`                  |
+| `*.app`, `*.framework`, `*.bundle`, `*.photoslibrary`, disk images                                        | Opaque bundles or images, not loose document folders                                           |
+| A directory containing `.git`                                                                             | Version control owns those paths; requires explicit `--allow-project`                          |
+| Missing, non-directory, unreadable, or non-writable paths                                                 | Nothing safe to organize                                                                       |
 
 ## Workflow
 
@@ -111,16 +111,16 @@ than assuming GNU vs BSD flags or Spotlight indexing state.
 
 Use the cheapest read-only probe first, then escalate:
 
-| Kind | Probe |
-| --- | --- |
-| Text, code, config, logs | `head -c 1200`, then targeted `rg` for identifying strings |
-| CSV / JSON | Header row and row count; JSON top-level keys and schema hints |
-| PDF | `pdftotext` if installed, or render a thumbnail (`qlmanage -t -s 1200 -o /tmp/<pass>-scan file.pdf`) and inspect |
-| Image | Inspect directly; `sips -g pixelWidth -g pixelHeight`; convert HEIC via `sips -s format jpeg -Z 1200` |
-| Video | `ffprobe` for duration/streams, then `ffmpeg -ss <n> -frames:v 1` to inspect a frame |
-| Zip / tar | `unzip -l` / `tar -tzf`; extract only when members are documents |
-| `.dmg` / app zip | `Contents/Info.plist` `CFBundleShortVersionString` compared against installed apps |
-| Unknown binary | `file`, size, and sibling conventions |
+| Kind                     | Probe                                                                                                            |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| Text, code, config, logs | `head -c 1200`, then targeted `rg` for identifying strings                                                       |
+| CSV / JSON               | Header row and row count; JSON top-level keys and schema hints                                                   |
+| PDF                      | `pdftotext` if installed, or render a thumbnail (`qlmanage -t -s 1200 -o /tmp/<pass>-scan file.pdf`) and inspect |
+| Image                    | Inspect directly; `sips -g pixelWidth -g pixelHeight`; convert HEIC via `sips -s format jpeg -Z 1200`            |
+| Video                    | `ffprobe` for duration/streams, then `ffmpeg -ss <n> -frames:v 1` to inspect a frame                             |
+| Zip / tar                | `unzip -l` / `tar -tzf`; extract only when members are documents                                                 |
+| `.dmg` / app zip         | `Contents/Info.plist` `CFBundleShortVersionString` compared against installed apps                               |
+| Unknown binary           | `file`, size, and sibling conventions                                                                            |
 
 Write temporary probe renders under `/tmp/<pass>-scan/`, never inside the
 target. Never `chmod`, rename, or tidy while probing.

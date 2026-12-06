@@ -50,11 +50,11 @@ Use this workflow to write, rewrite, or audit technical text.
 See [references/rules.md](references/rules.md) for all 53 rules, eight general
 recommendations, and exceptions. Key limits at a glance:
 
-| Text type | Main form | Limit |
-| --- | --- | --- |
-| Procedural | Imperative (one instruction per sentence; condition before command). | 20 words |
+| Text type   | Main form                                                                 | Limit    |
+| ----------- | ------------------------------------------------------------------------- | -------- |
+| Procedural  | Imperative (one instruction per sentence; condition before command).      | 20 words |
 | Descriptive | Simple present, past, or future (one topic per paragraph, ≤ 6 sentences). | 25 words |
-| Safety | Risk level + preventive condition/command + explanation. | 20 words |
+| Safety      | Risk level + preventive condition/command + explanation.                  | 20 words |
 
 Core constraints: active voice (passive only in descriptive text when agent is
 unknown), simple verb forms, no contractions or semicolons, `-ing` only as an

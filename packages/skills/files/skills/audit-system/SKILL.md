@@ -23,12 +23,12 @@ Select the mode from the user's argument (`volume`, `orphans`, `load`, or
 `tcc`) or from the symptom they describe, detect the OS (`uname -s`), and load
 **only** the matching reference file:
 
-| Argument | Reference | Scope |
-| --- | --- | --- |
-| `volume` | `references/volume.md` | Disk capacity and `dust`-based usage ranked by safe reclaimable space (macOS + Linux) |
+| Argument  | Reference               | Scope                                                                                                 |
+| --------- | ----------------------- | ----------------------------------------------------------------------------------------------------- |
+| `volume`  | `references/volume.md`  | Disk capacity and `dust`-based usage ranked by safe reclaimable space (macOS + Linux)                 |
 | `orphans` | `references/orphans.md` | Evidence-ranked uninstalled-app/service residue, dead agents/units, and stale backups (macOS + Linux) |
-| `load` | `references/load.md` | Subtree CPU, RSS, and swap diagnostics with safe root-first load shedding (macOS + Linux) |
-| `tcc` | `references/tcc.md` | macOS-only TCC privacy-list audit and System Settings removal via `tcctool`, plus `EPERM` debugging |
+| `load`    | `references/load.md`    | Subtree CPU, RSS, and swap diagnostics with safe root-first load shedding (macOS + Linux)             |
+| `tcc`     | `references/tcc.md`     | macOS-only TCC privacy-list audit and System Settings removal via `tcctool`, plus `EPERM` debugging   |
 
 If the user passes no argument and the request is broad (for example "audit my
 machine"), inspect the cheapest read-only signals across modes or ask which

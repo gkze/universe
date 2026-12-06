@@ -72,7 +72,7 @@ Also read `AGENTS.md`, `CONTRIBUTING.md`, or `README.md` for commit style
    and they contain no secrets, review and stage them in the same commit.
 2. Run the most relevant checks/tests for touched areas before committing.
 3. Draft a concise commit message matching repository style that explains
-   *why*, not just *what*.
+   _why_, not just _what_.
 4. Commit **without** `--no-verify`. If hooks fail, fix the underlying issue
    and create a new commit; never amend unless explicitly requested.
 

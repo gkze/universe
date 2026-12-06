@@ -19,20 +19,20 @@ identified Issue 9 as current on the review date. Recheck that page when asked
 whether the edition is still current. Do not silently mix rules from different
 issues.
 
-| Content | Printed pages | PDF pages (one-based) |
-| --- | --- | --- |
-| General introduction | i–viii | 35–42 |
-| Words | 1-1-1–1-1-17 | 45–61 |
-| Multi-word nouns | 1-2-1–1-2-4 | 63–66 |
-| Verbs | 1-3-1–1-3-9 | 67–75 |
-| Sentences | 1-4-1–1-4-9 | 77–85 |
-| Procedures | 1-5-1–1-5-7 | 87–93 |
-| Descriptions | 1-6-1–1-6-7 | 95–101 |
-| Safety | 1-7-1–1-7-4 | 103–106 |
-| Punctuation and counting | 1-8-1–1-8-8 | 107–114 |
-| Writing practices and recommendations | 1-9-1–1-9-13 | 115–127 |
-| Dictionary instructions, selection flowchart, recurring errors, verb index | 2-0-3–2-0-19 | 131–147 |
-| Dictionary entries, A–Z (includes blank separator pages) | 2-1-A1 onward | 149–434 |
+| Content                                                                    | Printed pages | PDF pages (one-based) |
+| -------------------------------------------------------------------------- | ------------- | --------------------- |
+| General introduction                                                       | i–viii        | 35–42                 |
+| Words                                                                      | 1-1-1–1-1-17  | 45–61                 |
+| Multi-word nouns                                                           | 1-2-1–1-2-4   | 63–66                 |
+| Verbs                                                                      | 1-3-1–1-3-9   | 67–75                 |
+| Sentences                                                                  | 1-4-1–1-4-9   | 77–85                 |
+| Procedures                                                                 | 1-5-1–1-5-7   | 87–93                 |
+| Descriptions                                                               | 1-6-1–1-6-7   | 95–101                |
+| Safety                                                                     | 1-7-1–1-7-4   | 103–106               |
+| Punctuation and counting                                                   | 1-8-1–1-8-8   | 107–114               |
+| Writing practices and recommendations                                      | 1-9-1–1-9-13  | 115–127               |
+| Dictionary instructions, selection flowchart, recurring errors, verb index | 2-0-3–2-0-19  | 131–147               |
+| Dictionary entries, A–Z (includes blank separator pages)                   | 2-1-A1 onward | 149–434               |
 
 Read the full explanation and dictionary entry when an exception or meaning
 affects a decision. Text extraction can lose diagrams, column boundaries,
@@ -56,21 +56,21 @@ text is not in the extracted text layer.
 
 ## Section 1: words
 
-| Rule | Audit instruction |
-| --- | --- |
-| 1.1 | Use an approved word, a technical noun, or a technical verb. |
-| 1.2 | Use an approved word only as its approved part of speech. |
-| 1.3 | Use an approved word only with its approved meaning. |
-| 1.4 | Use only an approved verb form or adjective form. |
-| 1.5 | Use a domain word as a technical noun only in an applicable technical category. |
-| 1.6 | Use an unapproved word only when it is a technical noun or part of one. |
-| 1.7 | Do not use a technical noun as a verb. |
-| 1.8 | Use the technical nouns that the project, company, or domain approves. |
-| 1.9 | When you select a technical noun, select a short and clear noun. |
-| 1.10 | Do not use regional words, slang, or jargon as technical nouns. |
-| 1.11 | Use one technical noun for one item. |
-| 1.12 | Use a domain verb as a technical verb only in an applicable technical category. |
-| 1.13 | Do not use a technical verb as a noun. |
+| Rule | Audit instruction                                                                            |
+| ---- | -------------------------------------------------------------------------------------------- |
+| 1.1  | Use an approved word, a technical noun, or a technical verb.                                 |
+| 1.2  | Use an approved word only as its approved part of speech.                                    |
+| 1.3  | Use an approved word only with its approved meaning.                                         |
+| 1.4  | Use only an approved verb form or adjective form.                                            |
+| 1.5  | Use a domain word as a technical noun only in an applicable technical category.              |
+| 1.6  | Use an unapproved word only when it is a technical noun or part of one.                      |
+| 1.7  | Do not use a technical noun as a verb.                                                       |
+| 1.8  | Use the technical nouns that the project, company, or domain approves.                       |
+| 1.9  | When you select a technical noun, select a short and clear noun.                             |
+| 1.10 | Do not use regional words, slang, or jargon as technical nouns.                              |
+| 1.11 | Use one technical noun for one item.                                                         |
+| 1.12 | Use a domain verb as a technical verb only in an applicable technical category.              |
+| 1.13 | Do not use a technical verb as a noun.                                                       |
 | 1.14 | Use American English spelling unless an applicable directive specifies a different spelling. |
 
 ### Technical-term decisions (Rules 1.5–1.13)
@@ -85,30 +85,30 @@ read-only task, propose the glossary additions in the response.
 Rule 1.5 has 22 noun categories. This navigation list summarizes their scope,
 not a new list of approved words:
 
-| Category | Scope |
-| --- | --- |
-| 1 | Parts identified in official design information |
-| 2 | Vehicles, machines, and their locations |
-| 3 | Tools, support equipment, their parts and locations |
-| 4 | Materials, consumables, and contaminants |
-| 5 | Facilities, infrastructure, and logistics |
-| 6 | Systems, circuits, components, functions, and configurations |
-| 7 | Mathematics, science, engineering, and formulas |
-| 8 | Navigation and geography |
-| 9 | Numbers, measurements, time, and symbols |
-| 10 | Fixed quoted text, including interface labels |
-| 11 | Professional roles, people, organizations, and geopolitical entities |
-| 12 | Body parts |
-| 13 | Personal items, food, and drinks |
-| 14 | Medical concepts |
-| 15 | Official documents, their parts, standards, and guidance |
-| 16 | Environmental and operating conditions |
-| 17 | Colors |
-| 18 | Damage and defects |
-| 19 | Computing and communications technology |
-| 20 | Civil and military operations and support |
-| 21 | Legal and regulatory concepts |
-| 22 | Animals, plants, and other organisms |
+| Category | Scope                                                                |
+| -------- | -------------------------------------------------------------------- |
+| 1        | Parts identified in official design information                      |
+| 2        | Vehicles, machines, and their locations                              |
+| 3        | Tools, support equipment, their parts and locations                  |
+| 4        | Materials, consumables, and contaminants                             |
+| 5        | Facilities, infrastructure, and logistics                            |
+| 6        | Systems, circuits, components, functions, and configurations         |
+| 7        | Mathematics, science, engineering, and formulas                      |
+| 8        | Navigation and geography                                             |
+| 9        | Numbers, measurements, time, and symbols                             |
+| 10       | Fixed quoted text, including interface labels                        |
+| 11       | Professional roles, people, organizations, and geopolitical entities |
+| 12       | Body parts                                                           |
+| 13       | Personal items, food, and drinks                                     |
+| 14       | Medical concepts                                                     |
+| 15       | Official documents, their parts, standards, and guidance             |
+| 16       | Environmental and operating conditions                               |
+| 17       | Colors                                                               |
+| 18       | Damage and defects                                                   |
+| 19       | Computing and communications technology                              |
+| 20       | Civil and military operations and support                            |
+| 21       | Legal and regulatory concepts                                        |
+| 22       | Animals, plants, and other organisms                                 |
 
 Category 17 treats color adjectives as technical nouns for STE purposes.
 Comparative and superlative color forms are not permitted. An unapproved word or
@@ -144,10 +144,10 @@ blanket ban to the spelling.
 
 ## Section 2: multi-word nouns
 
-| Rule | Audit instruction |
-| --- | --- |
-| 2.1 | Keep a multi-word noun to three words or fewer. |
-| 2.2 | Write an official long technical noun in full first. Then define a clear short form or hyphenated unit. |
+| Rule | Audit instruction                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------- |
+| 2.1  | Keep a multi-word noun to three words or fewer.                                                         |
+| 2.2  | Write an official long technical noun in full first. Then define a clear short form or hyphenated unit. |
 
 Break a long noun chain with a preposition or a relative clause.
 
@@ -163,15 +163,15 @@ value for the connection pool`.
 
 ## Section 3: verbs
 
-| Rule | Audit instruction |
-| --- | --- |
-| 3.1 | Use only the verb forms that the dictionary gives. |
-| 3.2 | Use the infinitive, imperative, simple present, simple past, simple future, or an adjectival past participle. |
-| 3.3 | Use approved past participles as adjectives that describe a condition; see Rule 3.6 for the limited descriptive-passive exception. |
-| 3.4 | Do not use auxiliary verbs to make a complex verb construction. |
-| 3.5 | Use an `-ing` form as a technical noun or its modifier, or in a specifically approved dictionary role. |
-| 3.6 | Use the active voice. Use passive voice in descriptive text only when the agent is not known. |
-| 3.7 | Use a verb to describe an action. Do not hide the action in a noun phrase. |
+| Rule | Audit instruction                                                                                                                  |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| 3.1  | Use only the verb forms that the dictionary gives.                                                                                 |
+| 3.2  | Use the infinitive, imperative, simple present, simple past, simple future, or an adjectival past participle.                      |
+| 3.3  | Use approved past participles as adjectives that describe a condition; see Rule 3.6 for the limited descriptive-passive exception. |
+| 3.4  | Do not use auxiliary verbs to make a complex verb construction.                                                                    |
+| 3.5  | Use an `-ing` form as a technical noun or its modifier, or in a specifically approved dictionary role.                             |
+| 3.6  | Use the active voice. Use passive voice in descriptive text only when the agent is not known.                                      |
+| 3.7  | Use a verb to describe an action. Do not hide the action in a noun phrase.                                                         |
 
 Use simple tenses. Replace a perfect or progressive tense with a simple tense
 when the meaning stays correct.
@@ -204,13 +204,13 @@ approved noun with an approved verb can be necessary.
 
 ## Section 4: sentences
 
-| Rule | Audit instruction |
-| --- | --- |
-| 4.1 | Write a short sentence with a clear structure. |
-| 4.2 | Do not omit a necessary word. Do not use a contraction. |
-| 4.3 | Use a vertical list when one sentence contains many items or actions. |
-| 4.4 | Use a clear connecting word or phrase between related sentences. |
-| 4.5 | Use an article or demonstrative adjective before a noun when grammar requires it. |
+| Rule | Audit instruction                                                                 |
+| ---- | --------------------------------------------------------------------------------- |
+| 4.1  | Write a short sentence with a clear structure.                                    |
+| 4.2  | Do not omit a necessary word. Do not use a contraction.                           |
+| 4.3  | Use a vertical list when one sentence contains many items or actions.             |
+| 4.4  | Use a clear connecting word or phrase between related sentences.                  |
+| 4.5  | Use an article or demonstrative adjective before a noun when grammar requires it. |
 
 Do not make a sentence shorter by removing its subject, verb, article, or
 object.
@@ -232,13 +232,13 @@ placement must make clear which items an adjective modifies.
 
 ## Section 5: procedural writing
 
-| Rule | Audit instruction |
-| --- | --- |
-| 5.1 | Keep each procedural sentence to 20 words or fewer. |
-| 5.2 | Give one instruction in each sentence unless actions occur at the same time. |
-| 5.3 | Write an instruction in the imperative form. |
-| 5.4 | Put a necessary condition first. Separate the condition from the command with a comma. |
-| 5.5 | Use a note for supporting information, never for instructions, requirements, or limits. |
+| Rule | Audit instruction                                                                       |
+| ---- | --------------------------------------------------------------------------------------- |
+| 5.1  | Keep each procedural sentence to 20 words or fewer.                                     |
+| 5.2  | Give one instruction in each sentence unless actions occur at the same time.            |
+| 5.3  | Write an instruction in the imperative form.                                            |
+| 5.4  | Put a necessary condition first. Separate the condition from the command with a comma.  |
+| 5.5  | Use a note for supporting information, never for instructions, requirements, or limits. |
 
 Warnings and cautions use the same 20-word limit.
 
@@ -262,14 +262,14 @@ text, use notes only when necessary for illustrations or tables.
 
 ## Section 6: descriptive writing
 
-| Rule | Audit instruction |
-| --- | --- |
-| 6.1 | Give information gradually. Give one subject in each sentence. |
-| 6.2 | Use key words and phrases to give the text a logical structure. |
-| 6.3 | Keep each descriptive sentence to 25 words or fewer. |
-| 6.4 | Put related information in one paragraph. |
-| 6.5 | Give one topic in each paragraph. |
-| 6.6 | Keep each paragraph to six sentences or fewer. |
+| Rule | Audit instruction                                               |
+| ---- | --------------------------------------------------------------- |
+| 6.1  | Give information gradually. Give one subject in each sentence.  |
+| 6.2  | Use key words and phrases to give the text a logical structure. |
+| 6.3  | Keep each descriptive sentence to 25 words or fewer.            |
+| 6.4  | Put related information in one paragraph.                       |
+| 6.5  | Give one topic in each paragraph.                               |
+| 6.6  | Keep each paragraph to six sentences or fewer.                  |
 
 Descriptive text gives information. Do not use an imperative verb in descriptive
 text.
@@ -283,11 +283,11 @@ sentence (PDF page 101).
 
 ## Section 7: safety instructions
 
-| Rule | Audit instruction |
-| --- | --- |
-| 7.1 | Identify the risk level with the applicable safety word. |
-| 7.2 | Start the safety instruction with a clear command or condition. |
-| 7.3 | Then state the risk or the possible result. |
+| Rule | Audit instruction                                               |
+| ---- | --------------------------------------------------------------- |
+| 7.1  | Identify the risk level with the applicable safety word.        |
+| 7.2  | Start the safety instruction with a clear command or condition. |
+| 7.3  | Then state the risk or the possible result.                     |
 
 Use `WARNING` for a risk of injury or death when the applicable safety system
 uses that word.
@@ -306,15 +306,15 @@ formatting requirement.
 
 ## Section 8: punctuation and word count
 
-| Rule | Audit instruction |
-| --- | --- |
-| 8.1 | Use standard English punctuation, but do not use a semicolon. |
-| 8.2 | Use hyphens to connect words that form one unit. |
-| 8.3 | Use parentheses for references, item or step identifiers, abbreviations, singular/plural alternatives, explanations, or alternatives. |
-| 8.4 | In a vertical list, treat the lead-in colon as the end of a sentence. |
-| 8.5 | Count parenthetical text once in the enclosing sentence; count and check its contents separately as another sentence. |
-| 8.6 | Count each number, number with its measurement unit, abbreviation, alphanumeric identifier, fixed quotation, referenced title/heading/label, or qualifying proper name as one word. |
-| 8.7 | Count a hyphenated group as one word. |
+| Rule | Audit instruction                                                                                                                                                                   |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 8.1  | Use standard English punctuation, but do not use a semicolon.                                                                                                                       |
+| 8.2  | Use hyphens to connect words that form one unit.                                                                                                                                    |
+| 8.3  | Use parentheses for references, item or step identifiers, abbreviations, singular/plural alternatives, explanations, or alternatives.                                               |
+| 8.4  | In a vertical list, treat the lead-in colon as the end of a sentence.                                                                                                               |
+| 8.5  | Count parenthetical text once in the enclosing sentence; count and check its contents separately as another sentence.                                                               |
+| 8.6  | Count each number, number with its measurement unit, abbreviation, alphanumeric identifier, fixed quotation, referenced title/heading/label, or qualifying proper name as one word. |
+| 8.7  | Count a hyphenated group as one word.                                                                                                                                               |
 
 Preserve fixed quotations, executable code, commands, identifiers, and file
 paths during a wording-only task. If the user selects interface text, comments,
@@ -349,12 +349,12 @@ recognition of a title, unit, identifier, or proper name.
 
 ## Section 9: writing practices
 
-| Rule | Audit instruction |
-| --- | --- |
-| 9.1 | Change the sentence structure when a direct word replacement does not give a clear and correct result. |
-| 9.2 | Use each approved word with its approved meaning and part of speech. |
-| 9.3 | Do not combine words to make an unapproved phrasal verb. |
-| 9.4 | Use consistent terminology and wording in the same context. |
+| Rule | Audit instruction                                                                                      |
+| ---- | ------------------------------------------------------------------------------------------------------ |
+| 9.1  | Change the sentence structure when a direct word replacement does not give a clear and correct result. |
+| 9.2  | Use each approved word with its approved meaning and part of speech.                                   |
+| 9.3  | Do not combine words to make an unapproved phrasal verb.                                               |
+| 9.4  | Use consistent terminology and wording in the same context.                                            |
 
 Do not replace one difficult word with another difficult construction.
 
@@ -365,16 +365,16 @@ Rewrite the complete sentence when a direct replacement changes the meaning.
 The standard identifies these items as recommendations, not numbered writing
 rules.
 
-| ID | Audit instruction |
-| --- | --- |
-| GR-1 | Keep `that` when it makes a clause boundary clear. |
-| GR-2 | Examine each use of `with` for more than one possible meaning. |
+| ID   | Audit instruction                                                                                                |
+| ---- | ---------------------------------------------------------------------------------------------------------------- |
+| GR-1 | Keep `that` when it makes a clause boundary clear.                                                               |
+| GR-2 | Examine each use of `with` for more than one possible meaning.                                                   |
 | GR-3 | Make a referring pronoun's meaning unambiguous. Also permit dictionary-approved impersonal or introductory uses. |
-| GR-4 | Resolve an unclear `this` by repeating the relevant item or condition, or by rewriting the causal statement. |
-| GR-5 | Make sure that a word has its English meaning, not a false-friend meaning. |
-| GR-6 | Replace Latin abbreviations with clear English words. |
-| GR-7 | Use inclusive and gender-neutral language. |
-| GR-8 | Use a possessive form only when its meaning and grammar are clear. |
+| GR-4 | Resolve an unclear `this` by repeating the relevant item or condition, or by rewriting the causal statement.     |
+| GR-5 | Make sure that a word has its English meaning, not a false-friend meaning.                                       |
+| GR-6 | Replace Latin abbreviations with clear English words.                                                            |
+| GR-7 | Use inclusive and gender-neutral language.                                                                       |
+| GR-8 | Use a possessive form only when its meaning and grammar are clear.                                               |
 
 Replace `e.g.` with `for example`. Replace `i.e.` with `that is`.
 

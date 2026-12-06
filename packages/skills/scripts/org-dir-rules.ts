@@ -122,8 +122,19 @@ export const PROJECT_MARKERS: readonly string[] = [
   "setup.py",
 ];
 
+export const CLOUD_SYNC_PREFIXES: readonly (readonly string[])[] = [
+  ["Library", "Mobile Documents"],
+  ["Library", "CloudStorage"],
+];
+
+const SIZE_UNITS = ["B", "K", "M", "G", "T"] as const;
 const STOP_TOKENS = /\b(?:copy|final|draft|v\d+|version|rev|edit|updated)\b/giu;
 const DATE_TOKEN = /\b(?:19|20)\d{2}\s+\d{2}(?:\s+\d{2})?\b|\b(?:19|20)\d{6}\b/gu;
+
+const scaleSize = (value: number, index: number): readonly [number, number] =>
+  value >= KIBIBYTE && index < SIZE_UNITS.length - 1
+    ? scaleSize(value / KIBIBYTE, index + 1)
+    : [value, index];
 
 /**
  * Format a byte count into a compact human-readable string.
@@ -131,14 +142,8 @@ const DATE_TOKEN = /\b(?:19|20)\d{2}\s+\d{2}(?:\s+\d{2})?\b|\b(?:19|20)\d{6}\b/g
  * @returns Formatted size string such as `512B` or `2.0K`.
  */
 export const humanSize = (bytes: number): string => {
-  const units = ["B", "K", "M", "G", "T"] as const;
-  let value = bytes;
-  let index = 0;
-  while (value >= KIBIBYTE && index < units.length - 1) {
-    value /= KIBIBYTE;
-    index += 1;
-  }
-  const unit = units[index] ?? "T";
+  const [value, index] = scaleSize(bytes, 0);
+  const unit = SIZE_UNITS[index] ?? "T";
   return index === 0 ? `${String(Math.round(value))}B` : `${value.toFixed(1)}${unit}`;
 };
 

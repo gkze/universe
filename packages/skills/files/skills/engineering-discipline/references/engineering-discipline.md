@@ -40,18 +40,18 @@ available.
 Apply the principles matching the affected risks wherever higher-authority
 layers leave a choice.
 
-| Section | Focus |
-| --- | --- |
-| `ED-1` | Causal ownership, minimal coherent fix, no symptom masking |
-| `ED-2` | Essential vs. accidental complexity, build vs. buy, factoring, no unrequested compat |
-| `ED-3` | Executable invariants, trust boundaries, canonical schemas |
-| `ED-4` | Single semantic authority, codegen, representation-level transforms, owned pipelines |
-| `ED-5` | Data-oriented core, cohesive modules, explicit effects |
-| `ED-6` | Independent capabilities, transactional reunification, deterministic APIs |
-| `ED-7` | Failure, retries, concurrency, harm-model policy, durable recovery |
-| `ED-8` | Risk-mapped testing, native harnesses, consumer-boundary verification |
-| `ED-9` | Causal measurement, reproducible baselines, scoped benchmarks |
-| `ED-10` | Synchronized docs, structured observability, version guarantees |
+| Section | Focus                                                                                |
+| ------- | ------------------------------------------------------------------------------------ |
+| `ED-1`  | Causal ownership, minimal coherent fix, no symptom masking                           |
+| `ED-2`  | Essential vs. accidental complexity, build vs. buy, factoring, no unrequested compat |
+| `ED-3`  | Executable invariants, trust boundaries, canonical schemas                           |
+| `ED-4`  | Single semantic authority, codegen, representation-level transforms, owned pipelines |
+| `ED-5`  | Data-oriented core, cohesive modules, explicit effects                               |
+| `ED-6`  | Independent capabilities, transactional reunification, deterministic APIs            |
+| `ED-7`  | Failure, retries, concurrency, harm-model policy, durable recovery                   |
+| `ED-8`  | Risk-mapped testing, native harnesses, consumer-boundary verification                |
+| `ED-9`  | Causal measurement, reproducible baselines, scoped benchmarks                        |
+| `ED-10` | Synchronized docs, structured observability, version guarantees                      |
 
 ### 1. Find the causal owner
 

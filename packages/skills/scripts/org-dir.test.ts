@@ -1,147 +1,143 @@
 /** Unit and CLI integration tests for `org-dir`. */
-import * as Testing from "@universe/effect-bun/Testing";
-import { Effect, FileSystem, Path, Stream } from "effect";
-import { describe, expect, test } from "bun:test";
+import { PLAN_HEADER, cli, withTempDir, writeFixtureFile, writePlan } from "#org-dir-test-helpers";
+import { chmod, mkdir, readFile, rm, symlink } from "node:fs/promises";
+import { describe, test } from "node:test";
+import { findDupes, findVersions } from "#org-dir-dupes";
 import { humanSize, isExcludedName, normalizeStem } from "#org-dir-rules";
-import { ChildProcess } from "effect/process";
+import type { Hasher } from "#org-dir-guard";
+import assert from "node:assert/strict";
 import { isSymlink } from "#org-dir-guard";
+import { ok } from "#org-dir-result";
+import path from "node:path";
 
-const PLAN_HEADER = "action\tsrc\tdst\treason\tmode";
-
-const cli = Effect.fn("cli")(function* (
-  args: readonly string[],
-  env?: Readonly<Record<string, string>>,
-) {
-  const path = yield* Path.Path;
-  const script = path.join(import.meta.dir, "org-dir.ts");
-  const handle = yield* ChildProcess.make("bun", [script, ...args], {
-    ...(env === undefined ? {} : { env }),
-    extendEnv: true,
-    stderr: "pipe",
-    stdin: "ignore",
-  });
-  const [stdout, stderr, exitCode] = yield* Effect.all(
-    [
-      Stream.mkString(Stream.decodeText(handle.stdout)),
-      Stream.mkString(Stream.decodeText(handle.stderr)),
-      handle.exitCode,
-    ],
-    { concurrency: "unbounded" },
-  );
-  return { exitCode: Number(exitCode), out: `${stdout}${stderr}`, stderr, stdout };
-}, Effect.scoped);
-
-const writePlan = Effect.fn("writePlan")(function* (root: string, rows: readonly string[]) {
-  const path = yield* Path.Path;
-  const planFile = path.join(root, ".org-dir", "2026-12-05", "moves.tsv");
-  return yield* Testing.writeFile(planFile, [PLAN_HEADER, ...rows].join("\n"));
-});
-
-const setupFixture = Effect.fn("setupFixture")(function* (root: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const invoice = yield* Testing.writeFile(path.join(root, "invoice.txt"), "identical invoice");
-  const invoiceCopy = yield* Testing.writeFile(
+const setupFixture = async (root: string) => {
+  const invoice = await writeFixtureFile(path.join(root, "invoice.txt"), "identical invoice");
+  const invoiceCopy = await writeFixtureFile(
     path.join(root, "invoice (1).txt"),
     "identical invoice",
   );
-  yield* Testing.writeFile(path.join(root, "report v1.txt"), "version one");
-  yield* Testing.writeFile(path.join(root, "report v2.txt"), "version two differs");
-  const secret = yield* Testing.writeFile(path.join(root, "creds.txt"), "redacted");
+  await writeFixtureFile(path.join(root, "report v1.txt"), "version one");
+  await writeFixtureFile(path.join(root, "report v2.txt"), "version two differs");
+  const secret = await writeFixtureFile(path.join(root, "creds.txt"), "redacted");
   const link = path.join(root, "link.txt");
-  yield* fs.symlink(invoice, link);
+  await symlink(invoice, link);
   return { invoice, invoiceCopy, link, secret };
-});
+};
 
-describe("org-dir", () => {
-  test("humanSize, normalizeStem, and case-insensitive isExcludedName", () => {
-    expect(humanSize(512)).toBe("512B");
-    expect(humanSize(2048)).toBe("2.0K");
-    expect(humanSize(5 * 1024 * 1024)).toBe("5.0M");
-    expect(normalizeStem("Report_2026-04-01_final (1).pdf")).toBe("report");
-    expect(normalizeStem("Contract v2 draft.docx")).toBe("contract");
-    expect(isExcludedName("Example.APP")).toBe(true);
-    expect(isExcludedName("notes.txt")).toBe(false);
+void describe("org-dir", () => {
+  void test("humanSize, normalizeStem, and case-insensitive isExcludedName", () => {
+    assert.equal(humanSize(512), "512B");
+    assert.equal(humanSize(2048), "2.0K");
+    assert.equal(humanSize(5 * 1024 * 1024), "5.0M");
+    assert.equal(normalizeStem("Report_2026-04-01_final (1).pdf"), "report");
+    assert.equal(normalizeStem("Contract v2 draft.docx"), "contract");
+    assert.equal(isExcludedName("Example.APP"), true);
+    assert.equal(isExcludedName("notes.txt"), false);
   });
 
-  Testing.effect("guard refuses unsafe/unreadable roots and accepts a normal directory", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* Testing.temporaryDirectory;
-      expect((yield* cli(["guard", "/"])).exitCode).not.toBe(0);
-      const safe = yield* cli(["guard", root]);
-      expect(safe.exitCode).toBe(0);
-      expect(safe.stdout).toContain("ok: safe to organize");
-      yield* fs.makeDirectory(path.join(root, ".git"));
-      expect((yield* cli(["guard", root])).exitCode).not.toBe(0);
-      expect((yield* cli(["guard", root, "--allow-project"])).exitCode).toBe(0);
-      const unreadable = path.join(root, "no-read");
-      yield* fs.makeDirectory(unreadable, { recursive: true });
-      yield* fs.chmod(unreadable, 0o300);
-      const refused = yield* cli(["guard", unreadable]).pipe(
-        Effect.ensuring(fs.chmod(unreadable, 0o700).pipe(Effect.ignore)),
+  void test("findDupes and findVersions work in-process with a fake Hasher", () =>
+    withTempDir(async (root) => {
+      const { invoice, invoiceCopy } = await setupFixture(root);
+      const fakeHasher: Hasher = {
+        sha256File: (filePath) =>
+          Promise.resolve(ok(filePath.includes("invoice") ? "aaa111" : `unique:${filePath}`)),
+      };
+      const dupes = await findDupes(
+        { includeRecords: false, minSize: 1, records: ".org-dir", root },
+        fakeHasher,
       );
-      expect(refused.exitCode).not.toBe(0);
-      expect(refused.out).toContain("is not readable");
-    }),
-  );
+      assert.deepEqual(dupes.groups, [
+        { hash: "aaa111", members: [invoiceCopy, invoice].toSorted(), size: 17 },
+      ]);
+      const versions = await findVersions(
+        { includeRecords: false, records: ".org-dir", root },
+        fakeHasher,
+      );
+      assert.equal(versions.differing.length, 1);
+      assert.equal(versions.clusters.length, 2);
+    }));
 
-  Testing.effect("dupes, versions, dry-run BLOCKED, apply, and verify reconcile cleanly", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const root = yield* Testing.temporaryDirectory;
-      const { invoice, invoiceCopy, link, secret } = yield* setupFixture(root);
-      expect((yield* cli(["dupes", root])).stdout).toContain("1 byte-identical duplicate groups");
-      expect((yield* cli(["versions", root])).stdout).toContain(
-        "same-name clusters with differing bytes (versions, keep both): 1",
+  void test("guard refuses unsafe/unreadable roots and accepts a normal directory", () =>
+    withTempDir(async (root) => {
+      const rootRefusal = await cli(["guard", "/"]);
+      assert.notEqual(rootRefusal.exitCode, 0);
+      const safe = await cli(["guard", root]);
+      assert.equal(safe.exitCode, 0);
+      assert.ok(safe.stdout.includes("ok: safe to organize"));
+      await mkdir(path.join(root, ".git"));
+      const gitRefusal = await cli(["guard", root]);
+      assert.notEqual(gitRefusal.exitCode, 0);
+      const gitAllowed = await cli(["guard", root, "--allow-project"]);
+      assert.equal(gitAllowed.exitCode, 0);
+      const unreadable = path.join(root, "no-read");
+      await mkdir(unreadable, { recursive: true });
+      await chmod(unreadable, 0o300);
+      try {
+        const refused = await cli(["guard", unreadable]);
+        assert.notEqual(refused.exitCode, 0);
+        assert.ok(refused.out.includes("is not readable"));
+      } finally {
+        await chmod(unreadable, 0o700);
+      }
+    }));
+
+  void test("dupes, versions, dry-run BLOCKED, apply, and verify reconcile cleanly", () =>
+    withTempDir(async (root) => {
+      const { invoice, invoiceCopy, link, secret } = await setupFixture(root);
+      const dupesOut = await cli(["dupes", root]);
+      assert.ok(dupesOut.stdout.includes("1 byte-identical duplicate groups"));
+      const versionsOut = await cli(["versions", root]);
+      assert.ok(
+        versionsOut.stdout.includes(
+          "same-name clusters with differing bytes (versions, keep both): 1",
+        ),
       );
       const passDir = path.join(root, ".org-dir", "2026-12-05");
       const linkDst = path.join(root, "Finance", "link.txt");
-      const planPath = yield* writePlan(root, [
+      const planPath = await writePlan(root, [
         `move\t${invoice}\t${path.join(root, "Finance", "invoice.txt")}\tcanonical\t-`,
         `quarantine\t${invoiceCopy}\t${path.join(passDir, "quarantine", "invoice (1).txt")}\tdup\t-`,
         `move\t${secret}\t${path.join(root, "Vault", "creds.txt")}\tcredential\t600`,
         `move\t${link}\t${linkDst}\tsymlink blocks\t-`,
       ]);
-      const dryRun = yield* cli(["apply", root, "--plan", planPath]);
-      expect(dryRun.stdout).toContain("executable: 3  blocked: 1");
-      expect(dryRun.stdout).toContain(`BLOCKED  move  ${link} -> ${linkDst}: source is a symlink`);
-      const applied = yield* cli(["apply", root, "--plan", planPath, "--yes"]);
-      expect(applied.stdout).toContain("applied: 3  blocked/failed: 1");
-      expect(yield* isSymlink(link)).toBe(true);
-      const verified = yield* cli(["verify", root, "--plan", planPath]);
-      expect(verified.exitCode).toBe(0);
-      expect(verified.stdout).toContain("verified rows: 3  not applied: 1  problems: 0");
-    }),
-  );
+      const dryRun = await cli(["apply", root, "--plan", planPath]);
+      assert.ok(dryRun.stdout.includes("executable: 3  blocked: 1"));
+      assert.ok(
+        dryRun.stdout.includes(`BLOCKED  move  ${link} -> ${linkDst}: source is a symlink`),
+      );
+      const applied = await cli(["apply", root, "--plan", planPath, "--yes"]);
+      assert.ok(applied.stdout.includes("applied: 3  blocked/failed: 1"));
+      assert.equal(await isSymlink(link), true);
+      const verified = await cli(["verify", root, "--plan", planPath]);
+      assert.equal(verified.exitCode, 0);
+      assert.ok(verified.stdout.includes("verified rows: 3  not applied: 1  problems: 0"));
+    }));
 
-  Testing.effect("verify detects leftover source files, octal modes, and path reuse", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* Testing.temporaryDirectory;
-      const src = yield* Testing.writeFile(path.join(root, "secret.txt"), "top secret");
+  void test("verify detects leftover source files, octal modes, and path reuse", () =>
+    withTempDir(async (root) => {
+      const src = await writeFixtureFile(path.join(root, "secret.txt"), "top secret");
       const dst = path.join(root, "Vault", "secret.txt");
-      const planPath = yield* writePlan(root, [
+      const planPath = await writePlan(root, [
         `move\t${src}\t${dst}\tcredential\t0600`,
         `chmod\t${dst}\t-\tensure 0600\t0600`,
       ]);
-      expect((yield* cli(["apply", root, "--plan", planPath, "--yes"])).exitCode).toBe(0);
-      expect((yield* cli(["verify", root, "--plan", planPath])).exitCode).toBe(0);
-      yield* Testing.writeFile(src, "leftover copy");
-      const leftCheck = yield* cli(["verify", root, "--plan", planPath]);
-      expect(leftCheck.exitCode).not.toBe(0);
-      expect(leftCheck.stdout).toContain("problems: 1");
-      yield* fs.remove(src);
-      yield* fs.chmod(dst, 0o644);
-      const modeCheck = yield* cli(["verify", root, "--plan", planPath]);
-      expect(modeCheck.exitCode).not.toBe(0);
-      expect(modeCheck.stdout).toContain("problems: 2");
-      const fileA = yield* Testing.writeFile(path.join(root, "A.txt"), "old content");
+      const firstApply = await cli(["apply", root, "--plan", planPath, "--yes"]);
+      assert.equal(firstApply.exitCode, 0);
+      const firstVerify = await cli(["verify", root, "--plan", planPath]);
+      assert.equal(firstVerify.exitCode, 0);
+      await writeFixtureFile(src, "leftover copy");
+      const leftCheck = await cli(["verify", root, "--plan", planPath]);
+      assert.notEqual(leftCheck.exitCode, 0);
+      assert.ok(leftCheck.stdout.includes("problems: 1"));
+      await rm(src);
+      await chmod(dst, 0o644);
+      const modeCheck = await cli(["verify", root, "--plan", planPath]);
+      assert.notEqual(modeCheck.exitCode, 0);
+      assert.ok(modeCheck.stdout.includes("problems: 2"));
+      const fileA = await writeFixtureFile(path.join(root, "A.txt"), "old content");
       const oldA = path.join(root, "old-A.txt");
-      const newA = yield* Testing.writeFile(path.join(root, "new-A.txt"), "new content");
-      const reusePlan = yield* Testing.writeFile(
+      const newA = await writeFixtureFile(path.join(root, "new-A.txt"), "new content");
+      const reusePlan = await writeFixtureFile(
         path.join(root, ".org-dir", "2026-12-08", "moves.tsv"),
         [
           PLAN_HEADER,
@@ -150,139 +146,137 @@ describe("org-dir", () => {
           `chmod\t${fileA}\t-\tlock down A\t600`,
         ].join("\n"),
       );
-      expect((yield* cli(["apply", root, "--plan", reusePlan, "--yes"])).exitCode).toBe(0);
-      expect(yield* fs.readFileString(oldA)).toBe("old content");
-      expect(yield* fs.readFileString(fileA)).toBe("new content");
-      const reuseVerified = yield* cli(["verify", root, "--plan", reusePlan]);
-      expect(reuseVerified.exitCode).toBe(0);
-      expect(reuseVerified.stdout).toContain("verified rows: 3  not applied: 0  problems: 0");
-    }),
-  );
+      const reuseApplied = await cli(["apply", root, "--plan", reusePlan, "--yes"]);
+      assert.equal(reuseApplied.exitCode, 0);
+      assert.equal(await readFile(oldA, "utf8"), "old content");
+      assert.equal(await readFile(fileA, "utf8"), "new content");
+      const reuseVerified = await cli(["verify", root, "--plan", reusePlan]);
+      assert.equal(reuseVerified.exitCode, 0);
+      assert.ok(reuseVerified.stdout.includes("verified rows: 3  not applied: 0  problems: 0"));
+    }));
 
-  Testing.effect("suffix collisions preserve existing files and all-blocked --yes fails", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* Testing.temporaryDirectory;
-      const existing = yield* Testing.writeFile(path.join(root, "Docs", "a.txt"), "original");
-      const incoming = yield* Testing.writeFile(path.join(root, "a.txt"), "incoming");
-      const planPath = yield* writePlan(root, [
+  void test("suffix collisions preserve existing files and all-blocked --yes fails", () =>
+    withTempDir(async (root) => {
+      const existing = await writeFixtureFile(path.join(root, "Docs", "a.txt"), "original");
+      const incoming = await writeFixtureFile(path.join(root, "a.txt"), "incoming");
+      const planPath = await writePlan(root, [
         `move\t${incoming}\t${existing}\tkeep both [suffix]\t-`,
       ]);
-      expect((yield* cli(["apply", root, "--plan", planPath, "--yes"])).exitCode).toBe(0);
-      expect(yield* fs.readFileString(existing)).toBe("original");
-      expect(yield* fs.readFileString(path.join(root, "Docs", "a (1).txt"))).toBe("incoming");
-      expect((yield* cli(["verify", root, "--plan", planPath])).exitCode).toBe(0);
-      const blockedPlan = yield* Testing.writeFile(
+      const applied = await cli(["apply", root, "--plan", planPath, "--yes"]);
+      assert.equal(applied.exitCode, 0);
+      assert.equal(await readFile(existing, "utf8"), "original");
+      assert.equal(await readFile(path.join(root, "Docs", "a (1).txt"), "utf8"), "incoming");
+      const verified = await cli(["verify", root, "--plan", planPath]);
+      assert.equal(verified.exitCode, 0);
+      const blockedPlan = await writeFixtureFile(
         path.join(root, ".org-dir", "2026-12-06", "moves.tsv"),
         `${PLAN_HEADER}\nmove\t${path.join(root, "missing.txt")}\t${existing}\tbad\t-`,
       );
-      const allBlocked = yield* cli(["apply", root, "--plan", blockedPlan, "--yes"]);
-      expect(allBlocked.exitCode).not.toBe(0);
-      expect(allBlocked.stdout).toContain("applied: 0  blocked/failed: 1");
-    }),
-  );
+      const allBlocked = await cli(["apply", root, "--plan", blockedPlan, "--yes"]);
+      assert.notEqual(allBlocked.exitCode, 0);
+      assert.ok(allBlocked.stdout.includes("applied: 0  blocked/failed: 1"));
+    }));
 
-  Testing.effect("malformed plan TSV, bad column counts, and applied log fail closed", () =>
-    Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const root = yield* Testing.temporaryDirectory;
-      const badPlan = yield* Testing.writeFile(
+  void test("malformed plan TSV, bad column counts, and applied log fail closed", () =>
+    withTempDir(async (root) => {
+      const badPlan = await writeFixtureFile(
         path.join(root, ".org-dir", "bad-plan.tsv"),
         "action\tsrc\nmove\t/a\n",
       );
-      expect((yield* cli(["apply", root, "--plan", badPlan])).exitCode).not.toBe(0);
-      const truncated = yield* Testing.writeFile(
+      const badRes = await cli(["apply", root, "--plan", badPlan]);
+      assert.notEqual(badRes.exitCode, 0);
+      const truncated = await writeFixtureFile(
         path.join(root, ".org-dir", "truncated.tsv"),
         `${PLAN_HEADER}\nmove\t/a\t/b\n`,
       );
-      const truncRes = yield* cli(["apply", root, "--plan", truncated]);
-      expect(truncRes.exitCode).not.toBe(0);
-      expect(truncRes.out).toContain("expected 5 columns, got 3");
-      const extra = yield* Testing.writeFile(
+      const truncRes = await cli(["apply", root, "--plan", truncated]);
+      assert.notEqual(truncRes.exitCode, 0);
+      assert.ok(truncRes.out.includes("expected 5 columns, got 3"));
+      const extra = await writeFixtureFile(
         path.join(root, ".org-dir", "extra.tsv"),
         `${PLAN_HEADER}\nmove\t/a\t/b\tr\t-\textra\n`,
       );
-      const extraRes = yield* cli(["apply", root, "--plan", extra]);
-      expect(extraRes.exitCode).not.toBe(0);
-      expect(extraRes.out).toContain("expected 5 columns, got 6");
+      const extraRes = await cli(["apply", root, "--plan", extra]);
+      assert.notEqual(extraRes.exitCode, 0);
+      assert.ok(extraRes.out.includes("expected 5 columns, got 6"));
+      const dupHeader = await writeFixtureFile(
+        path.join(root, ".org-dir", "dup-header.tsv"),
+        `${PLAN_HEADER}\taction\nmove\t/a\t/b\tr\t-\tchmod\n`,
+      );
+      const dupHeaderRes = await cli(["apply", root, "--plan", dupHeader]);
+      assert.notEqual(dupHeaderRes.exitCode, 0);
+      assert.ok(dupHeaderRes.out.includes("duplicate columns: action"));
       const badLogPlan = path.join(root, ".org-dir", "bad-log.tsv");
-      yield* Testing.writeFile(
+      await writeFixtureFile(
         path.join(root, ".org-dir", "bad-log.applied.tsv"),
         `${PLAN_HEADER}\tsize\tstatus\nmove\t/a\t/b\tr\t-\tNaN\tok\n`,
       );
-      expect((yield* cli(["verify", root, "--plan", badLogPlan])).exitCode).not.toBe(0);
-    }),
-  );
+      const badLogRes = await cli(["verify", root, "--plan", badLogPlan]);
+      assert.notEqual(badLogRes.exitCode, 0);
+    }));
 
-  Testing.effect("guard --allow-synced under CloudStorage and inventory symlinks/excluded", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const fakeHome = yield* Testing.temporaryDirectory;
+  void test("guard --allow-synced under CloudStorage and inventory symlinks/excluded", () =>
+    withTempDir(async (fakeHome) => {
       const target = path.join(fakeHome, "Library", "CloudStorage", "Drive", "Inbox");
-      yield* fs.makeDirectory(target, { recursive: true });
-      const refused = yield* cli(["guard", target], { HOME: fakeHome });
-      expect(refused.exitCode).not.toBe(0);
-      expect(refused.out).toContain("--allow-synced");
-      expect((yield* cli(["guard", target, "--allow-synced"], { HOME: fakeHome })).exitCode).toBe(
-        0,
-      );
-      const doc = yield* Testing.writeFile(path.join(target, "Docs", "a.txt"), "hi");
-      yield* fs.symlink(doc, path.join(target, "Docs", "alias.txt"));
-      yield* fs.makeDirectory(path.join(target, "node_modules"), { recursive: true });
-      const inv = yield* cli(["inventory", target, "--allow-synced"], { HOME: fakeHome });
-      expect(inv.exitCode).toBe(0);
-      expect(inv.stdout).toContain("excluded directories (skipped, 1):");
-      expect(inv.stdout).toContain("node_modules/");
-      expect(inv.stdout).toContain("symlinks (skipped, 1):");
-      expect(inv.stdout).toContain("Docs/alias.txt");
-    }),
-  );
+      await mkdir(target, { recursive: true });
+      const refused = await cli(["guard", target], { HOME: fakeHome });
+      assert.notEqual(refused.exitCode, 0);
+      assert.ok(refused.out.includes("--allow-synced"));
+      const allowed = await cli(["guard", target, "--allow-synced"], { HOME: fakeHome });
+      assert.equal(allowed.exitCode, 0);
+      const doc = await writeFixtureFile(path.join(target, "Docs", "a.txt"), "hi");
+      await symlink(doc, path.join(target, "Docs", "alias.txt"));
+      await mkdir(path.join(target, "node_modules"), { recursive: true });
+      const inv = await cli(["inventory", target, "--allow-synced"], { HOME: fakeHome });
+      assert.equal(inv.exitCode, 0);
+      assert.ok(inv.stdout.includes("excluded directories (skipped, 1):"));
+      assert.ok(inv.stdout.includes("node_modules/"));
+      assert.ok(inv.stdout.includes("symlinks (skipped, 1):"));
+      assert.ok(inv.stdout.includes("Docs/alias.txt"));
+    }));
 
-  Testing.effect("bad src/dangling dst blocked; rerun --yes and escaped chmod fail", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* Testing.temporaryDirectory;
+  void test("bad src/dangling dst blocked; rerun --yes and escaped chmod fail", () =>
+    withTempDir(async (root) => {
       const realDir = path.join(root, "RealDir");
-      yield* fs.makeDirectory(realDir, { recursive: true });
-      const inside = yield* Testing.writeFile(path.join(realDir, "inside.txt"), "data");
+      await mkdir(realDir, { recursive: true });
+      const inside = await writeFixtureFile(path.join(realDir, "inside.txt"), "data");
       const linkDir = path.join(root, "LinkDir");
-      yield* fs.symlink(realDir, linkDir);
+      await symlink(realDir, linkDir);
       const dangling = path.join(root, "Docs", "dangling.txt");
-      yield* fs.makeDirectory(path.dirname(dangling), { recursive: true });
-      yield* fs.symlink(path.join(root, "missing.txt"), dangling);
-      const planPath = yield* writePlan(root, [
+      await mkdir(path.dirname(dangling), { recursive: true });
+      await symlink(path.join(root, "missing.txt"), dangling);
+      const planPath = await writePlan(root, [
         `move\trelative.txt\t${path.join(root, "Out", "a.txt")}\trelative\t-`,
         `move\t${linkDir}/\t${path.join(root, "Out", "dir")}\ttrailing slash\t-`,
         `move\t${path.join(linkDir, "inside.txt")}\t${path.join(root, "Out", "b.txt")}\tseg\t-`,
         `move\t${inside}\t${dangling}\tdangling\t-`,
+        `chmod\t${inside}\t${path.join(root, "Out", "c.txt")}\tbad chmod dst\t600`,
       ]);
-      expect((yield* cli(["apply", root, "--plan", planPath])).stdout).toContain(
-        "executable: 0  blocked: 4",
-      );
-      expect(yield* isSymlink(dangling)).toBe(true);
-      const okPlan = yield* Testing.writeFile(
+      const dryRun = await cli(["apply", root, "--plan", planPath]);
+      assert.ok(dryRun.stdout.includes("executable: 0  blocked: 5"));
+      assert.ok(dryRun.stdout.includes("destination is not supported for chmod"));
+      assert.equal(await isSymlink(dangling), true);
+      const okPlan = await writeFixtureFile(
         path.join(root, ".org-dir", "2026-12-06", "moves.tsv"),
         `${PLAN_HEADER}\nmove\t${inside}\t${path.join(root, "Filed", "inside.txt")}\tok\t-`,
       );
-      expect((yield* cli(["apply", root, "--plan", okPlan, "--yes"])).exitCode).toBe(0);
-      const rerun = yield* cli(["apply", root, "--plan", okPlan, "--yes"]);
-      expect(rerun.exitCode).not.toBe(0);
-      expect(rerun.out).toContain("applied log already exists");
-      const outside = yield* Testing.temporaryDirectory;
-      const extFile = yield* Testing.writeFile(path.join(outside, "ext.txt"), "ext");
-      yield* fs.chmod(extFile, 0o600);
-      const escPlan = path.join(root, ".org-dir", "2026-12-07", "moves.tsv");
-      yield* Testing.writeFile(
-        path.join(root, ".org-dir", "2026-12-07", "moves.applied.tsv"),
-        `${PLAN_HEADER}\tsize\tstatus\nchmod\t${extFile}\t-\tescape\t600\t0\tok\n`,
-      );
-      const verified = yield* cli(["verify", root, "--plan", escPlan]);
-      expect(verified.exitCode).not.toBe(0);
-      expect(verified.stdout).toContain(`PROBLEM  chmod  ${extFile}:`);
-      expect(verified.stdout).toContain("problems: 1");
-    }),
-  );
+      const okApply = await cli(["apply", root, "--plan", okPlan, "--yes"]);
+      assert.equal(okApply.exitCode, 0);
+      const rerun = await cli(["apply", root, "--plan", okPlan, "--yes"]);
+      assert.notEqual(rerun.exitCode, 0);
+      assert.ok(rerun.out.includes("applied log already exists"));
+      await withTempDir(async (outside) => {
+        const extFile = await writeFixtureFile(path.join(outside, "ext.txt"), "ext");
+        await chmod(extFile, 0o600);
+        const escPlan = path.join(root, ".org-dir", "2026-12-07", "moves.tsv");
+        await writeFixtureFile(
+          path.join(root, ".org-dir", "2026-12-07", "moves.applied.tsv"),
+          `${PLAN_HEADER}\tsize\tstatus\nchmod\t${extFile}\t-\tescape\t600\t0\tok\n`,
+        );
+        const verified = await cli(["verify", root, "--plan", escPlan]);
+        assert.notEqual(verified.exitCode, 0);
+        assert.ok(verified.stdout.includes(`PROBLEM  chmod  ${extFile}:`));
+        assert.ok(verified.stdout.includes("problems: 1"));
+      });
+    }));
 });

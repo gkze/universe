@@ -1,4 +1,4 @@
-import { Option, pipe } from "effect";
+import { Function, Option, pipe } from "effect";
 import type { ESTree } from "@oxlint/plugins";
 import { defineRule } from "@oxlint/plugins";
 
@@ -6,6 +6,15 @@ import { defineRule } from "@oxlint/plugins";
 // `"imports"` map adds it (`"#*": "./src/*.ts"`), so Node, Bun and TypeScript
 // all resolve `#foo` to `./src/foo.ts`.
 const extension = /\.[cm]?[jt]sx?$/u;
+
+const importingNodes = [
+  "ImportDeclaration",
+  "ExportNamedDeclaration",
+  "ExportAllDeclaration",
+  "ImportExpression",
+] as const;
+
+const importingSelector = importingNodes.join(", ");
 
 /** A node that names the module it imports or re-exports. */
 type Importing =
@@ -15,9 +24,10 @@ type Importing =
   | ESTree.ImportExpression;
 
 /**
- * The `#` specifier a node names with an extension, and where it is written.
+ * The `#` specifier a node names with an extension, its fixed form, and where
+ * it is written.
  * @param node - An import or re-export.
- * @returns The specifier and its literal, when the rule applies.
+ * @returns The specifier, replacement, and literal, when the rule applies.
  */
 const violation = (node: Importing) =>
   pipe(
@@ -28,6 +38,11 @@ const violation = (node: Importing) =>
         : Option.none(),
     ),
     Option.filter(({ specifier }) => specifier.startsWith("#") && extension.test(specifier)),
+    Option.map(({ literal, specifier }) => ({
+      literal,
+      specifier,
+      fixed: specifier.replace(extension, ""),
+    })),
   );
 
 export default defineRule({
@@ -39,20 +54,17 @@ export default defineRule({
     schema: [],
   },
   createOnce: (context) => ({
-    "ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression": (
-      node: Importing,
-    ) => {
-      Option.map(violation(node), ({ literal, specifier }) => {
-        context.report({
-          node: literal,
-          messageId: "extension",
-          data: { specifier },
-          fix: (fixer) =>
-            fixer.replaceTextRange(
-              [literal.start + 1, literal.end - 1],
-              specifier.replace(extension, ""),
-            ),
-        });
+    [importingSelector]: (node: Importing) => {
+      Option.match(violation(node), {
+        onNone: Function.constVoid,
+        onSome: ({ literal, specifier, fixed }) => {
+          context.report({
+            node: literal,
+            messageId: "extension",
+            data: { specifier },
+            fix: (fixer) => fixer.replaceTextRange([literal.start + 1, literal.end - 1], fixed),
+          });
+        },
       });
     },
   }),

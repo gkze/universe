@@ -63,13 +63,13 @@ weight() {
 
 Assign every nonzero-cost subtree to one bucket:
 
-| Bucket | Test | Action |
-| --- | --- | --- |
-| Protected | On the never-signal list below, or an ancestor of this shell | Exclude from proposals; mention only |
-| Active | Recent child CPU, live tty/session attached, active output, or user-started task | Leave alone |
-| Abandoned | Root of a long-lived session with no attached consumer and idle children | Top proposal (whole subtree) |
-| Orphaned | Reparented to PID 1, no listening socket or tty, parent gone | Safe to shed |
-| Hung | Alive far past plausible runtime, or accumulating `<defunct>` children | Top proposal (cite elapsed time) |
+| Bucket    | Test                                                                             | Action                               |
+| --------- | -------------------------------------------------------------------------------- | ------------------------------------ |
+| Protected | On the never-signal list below, or an ancestor of this shell                     | Exclude from proposals; mention only |
+| Active    | Recent child CPU, live tty/session attached, active output, or user-started task | Leave alone                          |
+| Abandoned | Root of a long-lived session with no attached consumer and idle children         | Top proposal (whole subtree)         |
+| Orphaned  | Reparented to PID 1, no listening socket or tty, parent gone                     | Safe to shed                         |
+| Hung      | Alive far past plausible runtime, or accumulating `<defunct>` children           | Top proposal (cite elapsed time)     |
 
 Rank proposals by leverage (`RSS freed + CPU freed × remaining time + swap
 relieved`), not raw `%cpu`. Under memory pressure, freeing 3 GiB of idle RSS

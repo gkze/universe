@@ -125,13 +125,13 @@ Resolve each server's scope first:
 
 ### 2. Collect evidence
 
-| Need | Cloud path | Local path |
-| :--- | :--- | :--- |
-| Liveness | `tools.executor.health.get` | none (`UnknownTool`) |
-| Full inventory | `tools.executor.organization.inventory` `{path:{organization}}` | `tools.executor.appManagement.list` + `tools.executor.accounts.list` `{query:{owner:"local"}}` |
-| Account detail and sign-in | `tools.executor.accounts.get` `{path:{organization,account}}` | `tools.executor.accounts.get` `{path:{account}}`, then `tools.executor.accounts.provider` |
-| Per-app links and checks | `tools.executor.appAccounts.userList` `{path:{organization,app}}` | `tools.executor.appAccounts.userList` `{path:{app}}` |
-| Discovery failures | `search` with a non-matching query; read `unavailableApps` | same |
+| Need                       | Cloud path                                                        | Local path                                                                                     |
+| :------------------------- | :---------------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+| Liveness                   | `tools.executor.health.get`                                       | none (`UnknownTool`)                                                                           |
+| Full inventory             | `tools.executor.organization.inventory` `{path:{organization}}`   | `tools.executor.appManagement.list` + `tools.executor.accounts.list` `{query:{owner:"local"}}` |
+| Account detail and sign-in | `tools.executor.accounts.get` `{path:{organization,account}}`     | `tools.executor.accounts.get` `{path:{account}}`, then `tools.executor.accounts.provider`      |
+| Per-app links and checks   | `tools.executor.appAccounts.userList` `{path:{organization,app}}` | `tools.executor.appAccounts.userList` `{path:{app}}`                                           |
+| Discovery failures         | `search` with a non-matching query; read `unavailableApps`        | same                                                                                           |
 
 `organization.inventory` is the only complete cloud account map (there is no
 cloud `accounts.list`) and can exceed 1 MB; filter it inside `execute` or parse
@@ -144,14 +144,14 @@ cached output with `jq`/`python3` instead of loading it raw into context. Treat
 
 Collapse per-account state to one cell per `(provider, label)` per server:
 
-| Code | Rule |
-| :--- | :--- |
-| `ok` | linked app's recorded check is `healthy` |
-| `unv` | `check_failed` saying the endpoint answers without credentials (inconclusive, not a failure) |
-| `fail` | `credentials_rejected`, `forbidden`, or `check_failed` with any other message |
-| `blocked` | app appears in `unavailableApps`, or account reports `signIn.state: reconnect` |
-| `on` | account exists with no recorded check (often unlinked or local inventory omitting health) |
-| `-` | no matching connection on this server |
+| Code      | Rule                                                                                         |
+| :-------- | :------------------------------------------------------------------------------------------- |
+| `ok`      | linked app's recorded check is `healthy`                                                     |
+| `unv`     | `check_failed` saying the endpoint answers without credentials (inconclusive, not a failure) |
+| `fail`    | `credentials_rejected`, `forbidden`, or `check_failed` with any other message                |
+| `blocked` | app appears in `unavailableApps`, or account reports `signIn.state: reconnect`               |
+| `on`      | account exists with no recorded check (often unlinked or local inventory omitting health)    |
+| `-`       | no matching connection on this server                                                        |
 
 `signIn.state` comes only from `accounts.get` (cloud) or `appAccounts.userList`
 (local), never from inventory.

@@ -16,11 +16,11 @@ explicitly asks for fixes.
 
 ## Mode routing
 
-| Mode | Trigger | Authority |
-| --- | --- | --- |
-| `diff` | User asks to summarize uncommitted changes | Read-only; brief thematic summary |
-| `review` (default) | User asks to review staged, working-tree, or branch changes | Read-only; severity-ranked findings and verdict |
-| `fix` | User explicitly asks to review *and fix* issues | Edits, re-stages intended hunks, runs checks; never commits or pushes |
+| Mode               | Trigger                                                     | Authority                                                             |
+| ------------------ | ----------------------------------------------------------- | --------------------------------------------------------------------- |
+| `diff`             | User asks to summarize uncommitted changes                  | Read-only; brief thematic summary                                     |
+| `review` (default) | User asks to review staged, working-tree, or branch changes | Read-only; severity-ranked findings and verdict                       |
+| `fix`              | User explicitly asks to review _and fix_ issues             | Edits, re-stages intended hunks, runs checks; never commits or pushes |
 
 Honor plan-only requests. For deep architectural or standards-conformance
 audits, also load `engineering-discipline`.

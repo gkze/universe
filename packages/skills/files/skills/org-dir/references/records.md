@@ -42,13 +42,13 @@ extract	/t/audit.zip	/t/Work/Compliance/2026	audit report + letter	-
 chmod	/t/Personal/Vault/creds.txt	-	credential material	600
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `action` | `move`, `quarantine`, `extract`, or `chmod` |
-| `src` | Absolute source path; for `extract`, the archive path |
-| `dst` | Absolute destination path; `extract` takes a directory; `chmod` uses `-` |
-| `reason` | Single-line, content-based justification for this placement |
-| `mode` | Octal permission string for `chmod` (and optionally `move`); `-` otherwise |
+| Field    | Meaning                                                                    |
+| -------- | -------------------------------------------------------------------------- |
+| `action` | `move`, `quarantine`, `extract`, or `chmod`                                |
+| `src`    | Absolute source path; for `extract`, the archive path                      |
+| `dst`    | Absolute destination path; `extract` takes a directory; `chmod` uses `-`   |
+| `reason` | Single-line, content-based justification for this placement                |
+| `mode`   | Octal permission string for `chmod` (and optionally `move`); `-` otherwise |
 
 Rules enforced by `org-dir apply`:
 
@@ -93,7 +93,7 @@ What the directory was, what it now is, and which folders existed before this
 pass versus which folders this pass created.
 
 | Path | Size | Files | Contents |
-| --- | --- | --- | --- |
+| ---- | ---- | ----- | -------- |
 
 ## Classification applied
 
@@ -102,12 +102,12 @@ pass versus which folders this pass created.
 ## Duplicates quarantined
 
 | Item | Reason |
-| --- | --- |
+| ---- | ------ |
 
 ## Retained deliberately (bytes differ)
 
 | Folder | Cluster |
-| --- | --- |
+| ------ | ------- |
 
 ## Permissions
 
@@ -133,4 +133,4 @@ recovery.
 
 Never rewrite an earlier pass's `NOTE.md` or `moves.tsv` to match a newer
 schema. Historical records are evidence even when inaccurate; document any
-discrepancy in the *new* pass note instead.
+discrepancy in the _new_ pass note instead.

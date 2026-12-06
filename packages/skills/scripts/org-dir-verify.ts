@@ -1,35 +1,35 @@
 /** Post-apply log verification for `org-dir`. */
-import { Console, Effect, FileSystem, Option, Path, Schema } from "effect";
+import type { IoError, Result } from "#org-dir-result";
 import { MODE_MODULO, isInsideResolved } from "#org-dir-rules";
 import {
   PLAN_COLUMNS,
-  PlanActionSchema,
-  PlanError,
-  VerifyError,
   appliedLogPath,
+  hasExplicitMode,
+  isPlanAction,
   parseOctal,
   parseTsvTable,
-} from "#org-dir-validate";
-import { pathExists, resolveCanonical } from "#org-dir-guard";
-import type { PlanAction } from "#org-dir-validate";
+  planError,
+  verifyError,
+} from "#org-dir-tsv";
+import type { PlanAction, PlanError, VerifyError } from "#org-dir-tsv";
+import { err, fold, ioError, isErr, ok, okVoid, writeLines } from "#org-dir-result";
+import { expandHome, pathExists, resolveCanonical } from "#org-dir-guard";
+import { readFile, realpath, stat } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import path from "node:path";
 
 const LOG_COLUMNS = [...PLAN_COLUMNS, "size", "status"] as const;
+const NON_NEGATIVE_INT_RE = /^\d+$/u;
 
-const NonNegativeIntFromString = Schema.NumberFromString.pipe(
-  Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
-);
-
-const LoggedRowSchema = Schema.Struct({
-  action: PlanActionSchema,
-  dst: Schema.String,
-  mode: Schema.String,
-  reason: Schema.String,
-  size: NonNegativeIntFromString,
-  src: Schema.String,
-  status: Schema.NonEmptyString,
-});
-
-type LoggedRow = typeof LoggedRowSchema.Type;
+type LoggedRow = {
+  readonly action: PlanAction;
+  readonly dst: string;
+  readonly mode: string;
+  readonly reason: string;
+  readonly size: number;
+  readonly src: string;
+  readonly status: string;
+};
 
 type RowCounts = {
   readonly checked: number;
@@ -37,44 +37,68 @@ type RowCounts = {
   readonly problems: number;
 };
 
+type RowReport = {
+  readonly counts: RowCounts;
+  readonly lines: readonly string[];
+};
+
+const decodeLoggedRow = (raw: Readonly<Record<string, string>>): Result<LoggedRow, string> => {
+  const action = raw["action"] ?? "";
+  if (!isPlanAction(action)) {
+    return err(`invalid action ${JSON.stringify(action)}`);
+  }
+  const sizeStr = raw["size"] ?? "";
+  if (!NON_NEGATIVE_INT_RE.test(sizeStr)) {
+    return err(`invalid size ${JSON.stringify(sizeStr)}`);
+  }
+  const status = raw["status"] ?? "";
+  if (status.length === 0) {
+    return err("empty status");
+  }
+  return ok({
+    action,
+    dst: raw["dst"] ?? "",
+    mode: raw["mode"] ?? "",
+    reason: raw["reason"] ?? "",
+    size: Math.trunc(Number(sizeStr)),
+    src: raw["src"] ?? "",
+    status,
+  });
+};
+
 const parseLoggedRows = (
   content: string,
   logPath: string,
-): Effect.Effect<readonly LoggedRow[], PlanError> =>
+): Result<readonly LoggedRow[], PlanError> =>
   parseTsvTable({
     columns: LOG_COLUMNS,
     content,
+    decode: decodeLoggedRow,
     label: `log ${logPath}`,
-    schema: LoggedRowSchema,
   });
 
 const isMovedAction = (action: PlanAction): boolean => action === "move" || action === "quarantine";
-
 const isOkMove = (row: LoggedRow): boolean => isMovedAction(row.action) && row.status === "ok";
 
-const followHops = (rows: readonly LoggedRow[], startIndex: number, startPath: string): string => {
-  let cursor = startPath;
-  for (const row of rows.slice(startIndex + 1)) {
-    if (isOkMove(row) && row.src === cursor) {
-      cursor = row.dst;
-    }
+const followHops = (rows: readonly LoggedRow[], startIndex: number, startPath: string): string =>
+  fold(rows.slice(startIndex + 1), startPath, (cursor, row) =>
+    isOkMove(row) && row.src === cursor ? row.dst : cursor,
+  );
+
+const safeStat = async (target: string): Promise<Stats | undefined> => {
+  try {
+    return await stat(target);
+  } catch {
+    return undefined;
   }
-  return cursor;
 };
 
-const isModeBad = (
-  stat: Option.Option<FileSystem.File.Info>,
-  modeStr: string,
-  required: boolean,
-): boolean => {
-  if (!required && (modeStr.length === 0 || modeStr === "-")) {
+const isModeBad = (info: Stats | undefined, modeStr: string, required: boolean): boolean => {
+  if (!required && !hasExplicitMode(modeStr)) {
     return false;
   }
   const expected = parseOctal(modeStr);
-  if (Option.isNone(expected) || Option.isNone(stat)) {
-    return true;
-  }
-  return stat.value.mode % MODE_MODULO !== expected.value;
+  return expected === undefined || info === undefined ? true : info.mode % MODE_MODULO !== expected;
 };
 
 type VerifyContext = {
@@ -83,120 +107,152 @@ type VerifyContext = {
   readonly rows: readonly LoggedRow[];
 };
 
-const logIssues = (action: PlanAction, issues: readonly (readonly [boolean, string, string])[]) => {
-  const failed = issues.filter(([hit]) => hit);
-  return Effect.forEach(
-    failed,
-    ([, itemPath, reason]) => Console.log(`PROBLEM  ${action}  ${itemPath}: ${reason}`),
-    { discard: true },
-  ).pipe(Effect.as({ checked: 1, notApplied: 0, problems: failed.length } satisfies RowCounts));
+const collectIssues = (
+  action: PlanAction,
+  issues: readonly (readonly [boolean, string, string])[],
+): RowReport => {
+  const lines = issues.flatMap(([hit, itemPath, reason]) =>
+    hit ? [`PROBLEM  ${action}  ${itemPath}: ${reason}`] : [],
+  );
+  return {
+    counts: { checked: 1, notApplied: 0, problems: lines.length },
+    lines,
+  };
 };
 
-const verifyMoveRow = Effect.fn("verifyMoveRow")(function* (
+const verifyMoveRow = async (
   row: LoggedRow,
   index: number,
   ctx: VerifyContext,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
+): Promise<RowReport> => {
   const target = followHops(ctx.rows, index, row.dst);
-  const escaped = !isInsideResolved(yield* resolveCanonical(target), ctx.root, path.sep);
-  const srcLeft =
-    isMovedAction(row.action) && (yield* pathExists(row.src)) && !ctx.destinations.has(row.src);
-  const stat = yield* fs.stat(target).pipe(Effect.option);
+  const [resolvedTarget, srcExists, info] = await Promise.all([
+    resolveCanonical(target),
+    isMovedAction(row.action) ? pathExists(row.src) : Promise.resolve(false),
+    safeStat(target),
+  ]);
+  const escaped = !isInsideResolved(resolvedTarget, ctx.root, path.sep);
+  const srcLeft = srcExists && !ctx.destinations.has(row.src);
   const sizeBad =
-    Option.isNone(stat) ||
-    (row.action !== "extract" &&
-      stat.value.type !== "Directory" &&
-      Number(stat.value.size) !== row.size);
-  const sizeMsg = Option.isNone(stat)
-    ? "destination missing"
-    : `size mismatch (expected ${String(row.size)}, got ${String(stat.value.size)})`;
-  return yield* logIssues(row.action, [
+    info === undefined
+      ? true
+      : row.action !== "extract" && !info.isDirectory() && info.size !== row.size;
+  const sizeMsg =
+    info === undefined
+      ? "destination missing"
+      : `size mismatch (expected ${String(row.size)}, got ${String(info.size)})`;
+  return collectIssues(row.action, [
     [escaped, target, "destination resolves outside target root"],
     [srcLeft, row.src, "source still exists"],
     [sizeBad, target, sizeMsg],
     [
-      row.action !== "extract" && isModeBad(stat, row.mode, false),
+      row.action !== "extract" && isModeBad(info, row.mode, false),
       target,
       `mode mismatch (expected ${row.mode})`,
     ],
   ]);
-});
+};
 
-const verifyChmodRow = Effect.fn("verifyChmodRow")(function* (
+const verifyChmodRow = async (
   row: LoggedRow,
   index: number,
   ctx: VerifyContext,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
+): Promise<RowReport> => {
   const target = followHops(ctx.rows, index, row.src);
-  const escaped = !isInsideResolved(yield* resolveCanonical(target), ctx.root, path.sep);
-  const stat = yield* fs.stat(target).pipe(Effect.option);
-  const modeMsg = Option.isNone(stat) ? "target missing" : `mode mismatch (expected ${row.mode})`;
-  return yield* logIssues("chmod", [
+  const [resolvedTarget, info] = await Promise.all([resolveCanonical(target), safeStat(target)]);
+  const escaped = !isInsideResolved(resolvedTarget, ctx.root, path.sep);
+  const modeMsg = info === undefined ? "target missing" : `mode mismatch (expected ${row.mode})`;
+  return collectIssues("chmod", [
     [escaped, target, "target resolves outside target root"],
-    [isModeBad(stat, row.mode, true), target, modeMsg],
+    [isModeBad(info, row.mode, true), target, modeMsg],
   ]);
-});
+};
 
-const verifyLoggedRow = Effect.fn("verifyLoggedRow")(function* (
-  row: LoggedRow,
-  index: number,
-  ctx: VerifyContext,
-) {
+const verifyLoggedRow = (row: LoggedRow, index: number, ctx: VerifyContext): Promise<RowReport> => {
   if (row.status !== "ok") {
-    yield* Console.log(`NOT APPLIED  ${row.src}: ${row.status}`);
     const failed = row.status.startsWith("failed") || row.status.startsWith("moved:");
-    return { checked: 0, notApplied: 1, problems: failed ? 1 : 0 };
+    return Promise.resolve({
+      counts: { checked: 0, notApplied: 1, problems: failed ? 1 : 0 },
+      lines: [`NOT APPLIED  ${row.src}: ${row.status}`],
+    });
   }
-  return row.action === "chmod"
-    ? yield* verifyChmodRow(row, index, ctx)
-    : yield* verifyMoveRow(row, index, ctx);
-});
-
-const sumCounts = (counts: readonly RowCounts[]): RowCounts => {
-  let checked = 0;
-  let notApplied = 0;
-  let problems = 0;
-  for (const item of counts) {
-    checked += item.checked;
-    notApplied += item.notApplied;
-    problems += item.problems;
-  }
-  return { checked, notApplied, problems };
+  return row.action === "chmod" ? verifyChmodRow(row, index, ctx) : verifyMoveRow(row, index, ctx);
 };
 
-const buildVerifyContext = (rows: readonly LoggedRow[], root: string): VerifyContext => {
-  const destinations = new Set<string>();
-  for (const row of rows) {
+const ZERO_COUNTS: RowCounts = { checked: 0, notApplied: 0, problems: 0 };
+
+const sumCounts = (counts: readonly RowCounts[]): RowCounts =>
+  fold(counts, ZERO_COUNTS, (acc, item) => ({
+    checked: acc.checked + item.checked,
+    notApplied: acc.notApplied + item.notApplied,
+    problems: acc.problems + item.problems,
+  }));
+
+const buildVerifyContext = (rows: readonly LoggedRow[], root: string): VerifyContext => ({
+  destinations: fold(rows, new Set<string>(), (destinations, row) => {
+    const next = new Set(destinations);
     if (isOkMove(row)) {
-      destinations.delete(row.src);
-      destinations.add(row.dst);
+      next.delete(row.src);
+      next.add(row.dst);
     } else if (row.action === "extract" && row.status === "ok") {
-      destinations.add(row.dst);
+      next.add(row.dst);
     }
-  }
-  return { destinations, root, rows };
+    return next;
+  }),
+  root,
+  rows,
+});
+
+const renderVerifyReport = (reports: readonly RowReport[]) => {
+  const summary = sumCounts(reports.map((report) => report.counts));
+  const lines = [
+    ...reports.flatMap((report) => report.lines),
+    `\nverified rows: ${String(summary.checked)}  not applied: ${String(summary.notApplied)}  problems: ${String(summary.problems)}`,
+  ];
+  return { lines, summary };
 };
 
-/** Reconcile an executed plan's `.applied.tsv` log against the live filesystem. */
-export const runVerify = Effect.fn("runVerify")(function* (root: string, planPath: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const logPath = appliedLogPath(yield* resolveCanonical(planPath));
-  if (!(yield* fs.exists(logPath))) {
-    yield* Effect.fail(new PlanError({ detail: `no applied log at ${logPath}` }));
+const readAppliedRows = async (
+  planPath: string,
+): Promise<Result<readonly LoggedRow[], PlanError | IoError>> => {
+  const logPath = appliedLogPath(await resolveCanonical(planPath));
+  if (!(await pathExists(logPath))) {
+    return err(planError(`no applied log at ${logPath}`));
   }
-  const rows = yield* parseLoggedRows(yield* fs.readFileString(logPath), logPath);
+  try {
+    return parseLoggedRows(await readFile(logPath, "utf8"), logPath);
+  } catch (error) {
+    return err(ioError(error));
+  }
+};
+
+const resolveTargetRoot = async (target: string): Promise<Result<string, IoError>> => {
+  try {
+    return ok(await realpath(expandHome(target)));
+  } catch (error) {
+    return err(ioError(error));
+  }
+};
+
+const verifyRows = async (
+  rows: readonly LoggedRow[],
+  root: string,
+): Promise<Result<void, VerifyError>> => {
   const ctx = buildVerifyContext(rows, root);
-  const summary = sumCounts(
-    yield* Effect.forEach(rows, (row, index) => verifyLoggedRow(row, index, ctx)),
-  );
-  yield* Console.log(
-    `\nverified rows: ${String(summary.checked)}  not applied: ${String(summary.notApplied)}  problems: ${String(summary.problems)}`,
-  );
-  if (summary.problems > 0) {
-    yield* Effect.fail(new VerifyError({ problems: summary.problems }));
+  const reports = await Promise.all(rows.map((row, index) => verifyLoggedRow(row, index, ctx)));
+  const { lines, summary } = renderVerifyReport(reports);
+  writeLines(lines);
+  return summary.problems > 0 ? err(verifyError(summary.problems)) : okVoid;
+};
+
+export const runVerify = async (
+  target: string,
+  planPath: string,
+): Promise<Result<void, PlanError | VerifyError | IoError>> => {
+  const rootResult = await resolveTargetRoot(target);
+  if (isErr(rootResult)) {
+    return rootResult;
   }
-});
+  const rowsResult = await readAppliedRows(planPath);
+  return isErr(rowsResult) ? rowsResult : verifyRows(rowsResult.value, rootResult.value);
+};

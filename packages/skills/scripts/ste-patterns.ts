@@ -1,7 +1,18 @@
 /** Declarative ASD-STE100 structural limits, regex patterns, and grammar rules. */
 
 /** Supported ASD-STE100 text classification modes. */
-export type Mode = "procedural" | "descriptive";
+export const MODES = ["procedural", "descriptive"] as const;
+
+/** Supported ASD-STE100 text classification mode type. */
+export type Mode = (typeof MODES)[number];
+
+/**
+ * Type guard for supported ASD-STE100 text classification modes.
+ * @param value - Candidate mode string.
+ * @returns True when `value` is a supported mode.
+ */
+export const isMode = (value: string): value is Mode =>
+  (MODES as readonly string[]).includes(value);
 
 /** One structural candidate reported by the checker. */
 export type Finding = {
@@ -24,11 +35,13 @@ export type GrammarRule = {
   readonly message: string;
 };
 
-/** Word limit for procedural and safety sentences (Rules 5.1, 7.1–7.3). */
-export const proceduralWordLimit = 20;
-
-/** Word limit for descriptive sentences and notes (Rules 6.3, 5.6). */
-export const descriptiveWordLimit = 25;
+/** Sentence word limit and rule identifier per ASD-STE100 mode (Rules 5.1, 6.3, 5.6, 7.1–7.3). */
+export const modeSentenceLimit: Readonly<
+  Record<Mode, { readonly limit: number; readonly rule: string }>
+> = {
+  descriptive: { limit: 25, rule: "6.3" },
+  procedural: { limit: 20, rule: "5.1" },
+};
 
 /** Maximum sentences per descriptive paragraph (Rule 6.6). */
 export const maxDescriptiveSentences = 6;
