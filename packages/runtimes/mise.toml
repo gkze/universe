@@ -1,0 +1,49 @@
+# runtimes — language runtimes and toolchains: Bun (which runs this
+# repository's TypeScript), Python with uv, Rust, and Perl, Ruby and Tcl in
+# place of the OS's old copies (Perl 5.34, Ruby 2.6, Tcl 8.5).
+
+[tools]
+# Bun canary (bleeding edge): the
+# rolling "canary" GitHub release, attestation-verified. It's one tag that
+# moves, so mise keeps the build it installed; `mise install --force
+# github:oven-sh/bun` takes the newest.
+"github:oven-sh/bun" = "canary"
+python = "latest"
+uv = "latest"
+perl = "latest"  # relocatable-perl (aqua: GitHub release, checksums in the lock)
+ruby = "latest"  # precompiled builds (ruby.precompiled_url), not ruby-build
+"conda:tcl" = { version = "latest", os = ["macos", "linux"] }  # tclsh, wish
+mr-boxington = "latest"
+
+# Stable is the default; nightly is installed alongside. mbx wraps Cargo for
+# both (mise's native `mr_boxington` option, 2026.9.2+), so plain `cargo`
+# restores matching compiler outputs from one shared store instead of
+# recompiling. Rust and mr-boxington are versioned independently, and the
+# 24h minimum release age still applies to mr-boxington.
+[[tools.rust]]
+version = "latest"
+mr_boxington = true
+
+[[tools.rust]]
+version = "nightly"
+mr_boxington = true
+
+[dotfiles]
+"~/.config/environment.d/20-runtimes.conf" = { source = "files/environment.d/20-runtimes.conf" }  # loaded with packages/xdg's environment.d
+"~/.config/.bunfig.toml" = { source = "files/bunfig.toml" }  # Bun's global config: $XDG_CONFIG_HOME/.bunfig.toml, dot included
+
+# Run a Bun TypeScript script in the universe workspace without installing the
+# repo's whole development toolchain: `-C` the repo runs its [deps.bun]
+# provider, and naming Bun installs only Bun. Shared across every package's
+# bootstrap hooks and tasks.
+[vars]
+run_bun = "mise -C {{ config_root }}/../.. exec github:oven-sh/bun -- bun"
+
+# Fetch the universe repo's Bun workspace now, once, rather than on first use
+# (its [deps.bun] provider; this package's config root links into the repo,
+# two levels below its root). Every package's bootstrap scripts need it.
+# Not `mise deps install`, which first installs every tool the repo declares
+# (its whole development toolchain); `mise exec` naming Bun installs only Bun,
+# then runs the auto provider before the command (`true`, a no-op).
+[bootstrap.hooks]
+post-tools = "mise -C {{ config_root }}/../.. exec github:oven-sh/bun -- true"

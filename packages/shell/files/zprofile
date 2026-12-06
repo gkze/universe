@@ -1,0 +1,23 @@
+# Managed by universe/packages/shell — edit there, not here.
+# ShellCheck can't parse zsh. An editor that runs it on every shell script
+# (bash-language-server) would otherwise check this file as bash.
+# shellcheck disable=all
+
+# Login shells only, after /etc/zprofile: macOS path_helper has just moved the
+# system directories ahead of everything ~/.zshenv added, so restore the order.
+
+[[ -r $ZDOTDIR/path.zsh ]] && source "$ZDOTDIR/path.zsh"
+
+# path_helper also puts /etc/manpaths' directories ahead of MANPATH, and so
+# ahead of the mise tools' pages (packages/shell's 20-shell.conf). When
+# MANPATH keeps man's own search path (an empty entry), that already has
+# them, so drop them again.
+() {
+  local f
+  local -a entries=("${(@s.:.)MANPATH}") system
+  ((${entries[(Ie)]})) || return 0
+  for f in /etc/manpaths /etc/manpaths.d/*(N); do
+    system+=(${(f)"$(<$f)"})
+  done
+  export MANPATH=${(j.:.)"${(@)entries:|system}"}
+}

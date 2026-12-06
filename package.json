@@ -1,0 +1,22 @@
+{
+  "name": "universe",
+  "private": true,
+  "workspaces": [
+    "packages/catppuccin",
+    "packages/effect-bun",
+    "packages/macos-desktop",
+    "packages/oxlint-effect",
+    "packages/oxlint-plugin-universe",
+    "packages/rex",
+    "packages/shell",
+    "packages/skills",
+    "packages/xcode",
+    "packages/xdg"
+  ],
+  "type": "module",
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@universe/oxlint-plugin": "workspace:*",
+    "eslint-plugin-no-relative-import-paths": "1.7.3"
+  }
+}

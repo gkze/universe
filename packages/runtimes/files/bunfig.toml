@@ -1,0 +1,7 @@
+# Global Bun settings ($XDG_CONFIG_HOME/.bunfig.toml), under every project's
+# own bunfig.toml, which overrides them key by key.
+[install]
+# Isolated installs (pnpm-style) everywhere, including projects that don't ask
+# for them: each package sees only the dependencies it declares, so an
+# undeclared import fails instead of resolving by accident.
+linker = "isolated"

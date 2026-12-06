@@ -1,0 +1,24 @@
+# neovim — Neovim with rocks.nvim (plugins as LuaRocks packages). OS-neutral.
+
+[tools]
+neovim = "latest"  # aqua: GitHub release, checksums in the lock
+# rocks.nvim drives LuaRocks to install plugins for Lua 5.1 (Neovim's LuaJIT
+# ABI). mise's conda backend can't choose a build variant, so conda-forge's
+# luarocks is its Lua 5.5 build; files/nvim/init.lua points it at the LuaJIT
+# below (--lua-dir, rocks.nvim's luarocks_config) instead of letting rocks.nvim
+# build its own LuaRocks.
+"conda:luarocks" = { version = "latest", os = ["macos", "linux"] }
+# The interpreter and headers native rocks build against: LuaJIT, as Neovim
+# embeds, so every release keeps the Lua 5.1 ABI and it can track latest.
+# (An exact conda:lua 5.1.5 pin kept being bumped to 5.5, which breaks rocks.)
+# init.lua finds it at installs/conda-luajit/latest.
+"conda:luajit" = { version = "latest", os = ["macos", "linux"] }
+# Builds tree-sitter parser rocks that have no prebuilt binary for this
+# platform, or that depend on one (JSONC, TypeScript, JavaScript, Pkl), via
+# `tree-sitter build` with the system C compiler.
+tree-sitter = "latest"  # aqua: GitHub release, checksums in the lock
+
+[dotfiles]
+# The whole config directory is a symlink, so rocks.nvim's edits to rocks.toml
+# (:Rocks install/update/prune) land in this repository, ready to commit.
+"~/.config/nvim" = { source = "files/nvim" }

@@ -1,0 +1,9 @@
+---
+# selene standard library for mise Lua plugins (vfox runtime, Lua 5.1). Types
+# for the same API are in packages/mise-zed/types for EmmyLua.
+base: lua51
+globals:
+  PLUGIN:
+    any: true
+  RUNTIME:
+    any: true

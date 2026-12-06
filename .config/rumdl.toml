@@ -1,0 +1,62 @@
+# rumdl: Markdown lint and format (hk steps "rumdl", "rumdl-format"). Every
+# rule is on, the opt-in ones included (MD060 table alignment, MD063 heading
+# capitalization).
+[global]
+extend-enable = ["ALL"]
+
+[MD063]
+# Headings are sentence case. Words written lowercase on purpose (package and
+# tool names) and proper nouns spelled with a single capital can't be told
+# apart from ordinary words, so they're listed; mixed-case names (TypeScript)
+# are kept as written automatically.
+style = "sentence-case"
+ignore-words = [
+  # Lowercase names (apps and packages among them)
+  "audit-system",
+  "catppuccin",
+  "cli-tools",
+  "coding-agents",
+  "device-zeus",
+  "display-notify",
+  "effect-bun",
+  "git",
+  "gnu-userland",
+  "identity-gkze",
+  "macos-desktop",
+  "macos-tcc",
+  "mise",
+  "mise-sparkle",
+  "mise-zed",
+  "mise-zoom",
+  "neovim",
+  "openpgp-card",
+  "oxlint-effect",
+  "oxlint-plugin-universe",
+  "rex",
+  "runtimes",
+  "secrets",
+  "sequoia-secure-enclave",
+  "shell",
+  "skills",
+  "ssh",
+  "starship",
+  "tcctool",
+  "universe",
+  "unix-userland",
+  "user-gkze",
+  "xcode",
+  "xdg",
+  "zed",
+  "zed-efm",
+  # Proper nouns
+  "Bun",
+  "Code",
+  "Effect",
+  "Enclave",
+  "Executor",
+  "Infisical",
+  "Nix",
+  "Secure",
+]
+# Numbered headings ("1. Format the drives"): the sentence starts after "N.".
+sentence-case-restart-after = ["."]

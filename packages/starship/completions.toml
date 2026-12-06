@@ -1,0 +1,4 @@
+# Zsh completions for this package's tools; see packages/shell/completions.toml.
+
+[commands.starship]
+run = ["starship", "completions", "zsh"]

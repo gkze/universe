@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Topgrade configuration (the keys this repository sets)",
+  "description": "The subset of Topgrade's TOML configuration (https://github.com/topgrade-rs/topgrade/blob/main/config.example.toml) that files/topgrade.toml uses. Topgrade publishes no schema; Topgrade itself rejects unknown step names when it loads the file. Add a key here when the config starts using it",
+  "examples": [
+    {
+      "misc": {
+        "disable": ["claude_code"]
+      }
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "misc": {
+      "type": "object",
+      "properties": {
+        "disable": {
+          "description": "Steps Topgrade skips (the values of its --disable flag)",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]+$"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

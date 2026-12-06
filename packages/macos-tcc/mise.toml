@@ -1,0 +1,21 @@
+# macos-tcc — library-first macOS TCC privacy-list auditor and System Settings
+# pane remover (`TCCAuditCore` + `tcctool`). Builds the release binary into
+# ~/.local/bin/tcctool so the `audit-system` skill and users can audit and clean
+# stale TCC entries cleanly. macOS only.
+
+[tools]
+swift = { version = "latest", os = ["macos"] }
+
+# Build the release binary and install it atomically (`/usr/bin/install -S`
+# uses macOS's BSD install safe-copy regardless of GNU coreutils on PATH) into
+# ~/.local/bin after Swift is installed.
+[bootstrap.hooks]
+post-tools = """
+swift build -c release --package-path {{ config_root }}
+/usr/bin/install -d "$HOME/.local/bin"
+/usr/bin/install -S -m 755 "{{ config_root }}/.build/release/tcctool" "$HOME/.local/bin/tcctool"
+"""
+
+# Allow the built binary in ~/.local/bin (checked by packages/xdg).
+[vars]
+bin_allow_macos_tcc = "tcctool"

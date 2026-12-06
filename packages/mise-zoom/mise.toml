@@ -1,0 +1,13 @@
+# mise-zoom — the "zoom" mise package-manager plugin (this directory's
+# metadata.lua, hooks/ and lib/) that installs Zoom's macOS app from the app
+# bundle inside Zoom's installer package, verified, and registers Zoom's own
+# updater. Nothing needs root and Zoom's installer never runs. Declare the app
+# as a package (packages/macos-desktop does):
+#   "zoom:workplace" = "latest"
+
+# This entry declares the plugin; it can't install it (docs/gotchas.md:
+# [bootstrap.plugins] links only absolute paths). The first run links the
+# plugin by hand instead (README.md, "First run"); afterwards this phase sees
+# it installed.
+[bootstrap.plugins]
+zoom = "."

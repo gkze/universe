@@ -1,0 +1,44 @@
+{
+  // Repo-wide TypeScript settings, checked with `tsrs --noEmit` (hk) and used
+  // by tsrs's language server and Oxlint's type-aware rules. Bun runs
+  // TypeScript directly, so nothing is emitted. Strictness is the maximum
+  // tsrs accepts: Bun's recommended config, the options Effect's docs
+  // recommend, and every remaining check that makes code stricter.
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ESNext"],
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    // Resolve packages' "bun" export condition as Bun does: rex-sdk (a git
+    // dependency, never built) exports its TypeScript source only there.
+    "customConditions": ["bun"],
+    "moduleDetection": "force",
+    "types": ["bun"],
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "noUncheckedSideEffectImports": true,
+    // Bun strips types without transforming: no enums, namespaces or
+    // parameter properties.
+    "erasableSyntaxOnly": true,
+    "isolatedModules": true,
+    // Not isolatedDeclarations: it requires a written type on every export,
+    // and an Effect Schema's type is the one inferred from its definition.
+    "skipLibCheck": true
+  },
+  "include": ["**/*.ts"],
+  // The device's conf.d links back into packages/; skip the second copies.
+  "exclude": ["node_modules", "apps/*/mise-config/conf.d"]
+}

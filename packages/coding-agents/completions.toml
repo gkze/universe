@@ -1,0 +1,15 @@
+# Zsh completions for this package's tools; see packages/shell/completions.toml.
+
+[commands.codex]
+run = ["codex", "completion", "zsh"]
+
+# fx prints a script to source (`source <(fx completion zsh)`): it opens with a
+# comment, not `#compdef`, defines _fx and binds it with `compdef _fx fx`. The
+# generator adds the header and calls _fx, which compinit's first invocation
+# would otherwise only define, completing on the Tab after.
+[commands.fx]
+run = ["fx", "completion", "zsh"]
+sourced = true
+
+[commands.grok]
+run = ["grok", "completions", "zsh"]

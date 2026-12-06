@@ -1,0 +1,49 @@
+# Oxlint's linter (Oxc's oxc_linter crate) as a Node-API module. napi-rs
+# generates the JavaScript loader and the TypeScript declarations
+# (src/native.js, src/native.d.ts) from the #[napi] items in src/native.rs.
+#
+# oxc_linter isn't published to crates.io (publish = false), so every Oxc
+# crate comes from the Oxc repository at the commit tagged oxlint_v1.94.0,
+# keeping them one consistent set; Cargo.lock pins the rest. Each also states
+# its exact version, which Cargo checks against the commit and cargo-deny
+# requires (a dependency without a version is a wildcard).
+[package]
+name = "oxlint-effect"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/native.rs"
+
+[dependencies]
+napi = {
+  version = "3",
+  default-features = false,
+  features = ["napi4", "serde-json"]
+}
+napi-derive = "3"
+oxc_allocator = {
+  git = "https://github.com/oxc-project/oxc",
+  rev = "229b69bf10a9c876f84287123fdf9d5e0747c96b",
+  version = "=0.159.0"
+}
+oxc_linter = {
+  git = "https://github.com/oxc-project/oxc",
+  rev = "229b69bf10a9c876f84287123fdf9d5e0747c96b",
+  version = "=1.94.0"
+}
+oxc_napi = {
+  git = "https://github.com/oxc-project/oxc",
+  rev = "229b69bf10a9c876f84287123fdf9d5e0747c96b",
+  version = "=0.159.0"
+}
+rustc-hash = "2"
+serde_json = "1"
+
+[build-dependencies]
+napi-build = "2"
+
+[lints]
+workspace = true

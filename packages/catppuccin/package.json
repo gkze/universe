@@ -1,0 +1,13 @@
+{
+  "name": "@universe/catppuccin",
+  "private": true,
+  "description": "The catppuccin-flavor agent's script",
+  "type": "module",
+  "imports": {
+    "#*": "./scripts/*.ts"
+  },
+  "dependencies": {
+    "@universe/effect-bun": "workspace:*",
+    "effect": "4.1.5"
+  }
+}

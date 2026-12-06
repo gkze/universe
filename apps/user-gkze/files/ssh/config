@@ -1,0 +1,10 @@
+# Managed by universe/apps/user-gkze — edit there, not here.
+# Linked as ~/.ssh/config.d/user; packages/ssh's ~/.ssh/config includes it
+# before its own defaults.
+
+Host *
+  # Client keys come solely from openpgp-card-ssh-agent (packages/openpgp-card),
+  # which serves plugged-in YubiKeys in ~/.config/openpgp-card/card-order order.
+  # Leave IdentitiesOnly unset so OpenSSH offers keys in the agent's order
+  # across cards with distinct AUT subkeys (e.g. dock 5 NFC vs 5C Nano).
+  IdentityAgent ~/.ssh/openpgp-card-agent.sock

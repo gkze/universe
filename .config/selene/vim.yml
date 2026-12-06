@@ -1,0 +1,8 @@
+---
+# selene standard library for Neovim configuration (packages/neovim; Neovim
+# runs LuaJIT, Lua 5.1). EmmyLua type-checks the vim API against Neovim's own
+# annotations (.emmyrc.json), so for selene the vim table is open.
+base: lua51
+globals:
+  vim:
+    any: true

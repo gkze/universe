@@ -1,0 +1,7 @@
+# mise package-manager plugin: packages are Zed release channels.
+[package-manager]
+# Host programs the hooks run (all ship with macOS).
+requires = ["codesign", "diskutil", "ditto", "plutil", "spctl"]
+# Zed's feed serves only the latest build of each channel.
+supports_version_pins = false
+os = ["macos"]

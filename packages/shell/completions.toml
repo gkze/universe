@@ -1,0 +1,29 @@
+# Zsh completions for this package's tools. scripts/zsh-completions.ts writes
+# each command's as $XDG_CACHE_HOME/zsh/completions/_<command>, first on
+# fpath. A command takes either `tool` and `file` (a glob, relative to
+# `mise where <tool>`, matching the completion the tool ships) or `run` (a
+# command that prints it). A `run` entry whose tool prints a script meant to
+# be sourced, defining `_<command>` and binding it with a `compdef` call
+# instead of opening with `#compdef`, sets `sourced = true`: the generator
+# adds the header and calls the function, which compinit's first invocation
+# would otherwise only define. A `file` entry whose tool ships a bashcompinit
+# script (registering the command with `complete`) sets `bashcompinit = true`:
+# the generator adds `#compdef` and dispatches the registered `_comps[<cmd>]`
+# once so the first Tab completes too. Tools whose completion zsh already ships
+# (git, curl, ssh, tar, coreutils, jq, …) aren't listed. Every package
+# that has completions to declare keeps its own completions.toml.
+
+# mise isn't one of this package's tools, but this package activates it.
+[commands.mise]
+run = ["mise", "completion", "zsh"]
+
+[commands.sheldon]
+tool = "conda:sheldon"
+file = "share/zsh/site-functions/_sheldon"
+
+[commands.atuin]
+run = ["atuin", "gen-completions", "--shell", "zsh"]
+
+[commands.zoxide]
+tool = "zoxide"
+file = "completions/_zoxide"

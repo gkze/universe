@@ -1,0 +1,21 @@
+# Managed by universe/apps/user-gkze — edit there, not here.
+# Included last by packages/git's config.
+[user]
+	# OpenPGP certificate (identity/README.md); the signing subkey is on the YubiKey.
+	signingkey = F6FAF2EBE3BEF11A8071B271426CBD5C1F84F442 # gitleaks:allow (public fingerprint)
+[gpg]
+	# Sign and verify with the card through oct-git, not GnuPG.
+	program = oct-git
+[commit]
+	gpgsign = true
+[tag]
+	gpgsign = true
+
+# Identity by forge path. Keep these last so they override everything above.
+[includeIf "gitdir/i:~/Development/github.com/gkze/"]
+	path = profiles/personal
+[includeIf "gitdir/i:~/Development/github.com/townco/"]
+	path = profiles/town
+# Personal forks of others' projects stay under the upstream author's path.
+[includeIf "gitdir/i:~/Development/github.com/dmmulroy/"]
+	path = profiles/personal

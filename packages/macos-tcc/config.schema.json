@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "tcctool configuration",
+  "description": "Device- or user-level policy keep-list and extra application bundle globs read by tcctool from $XDG_CONFIG_HOME/tcctool/config.json",
+  "examples": [
+    {
+      "keepPrefixes": ["com.example.mdm."],
+      "keepBundleIds": ["com.example.helper"],
+      "extraAppGlobs": ["~/Library/Application Support/Claude/claude-code/*/claude.app"]
+    }
+  ],
+  "type": "object",
+  "properties": {
+    "keepPrefixes": {
+      "description": "Bundle-id or path prefixes protected as company-managed identities and never proposed for removal",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "keepBundleIds": {
+      "description": "Exact bundle identifiers protected as known-keep identities and never proposed for removal",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "extraAppGlobs": {
+      "description": "Additional application bundle globs outside standard app roots (supports leading ~ and single-segment * wildcards)",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "additionalProperties": false
+}

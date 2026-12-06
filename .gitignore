@@ -1,0 +1,38 @@
+# Only what this repository's own tools and conventions leave in the tree;
+# nothing speculative.
+
+# Machine-local overrides, never committed. *.local covers git profiles and
+# .zshrc.local; *.local.* covers hk.local.pkl, mise.local.toml,
+# .claude/settings.local.json and CLAUDE.local.md.
+*.local
+*.local.*
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# OpenPGP files (apps/user-gkze/identity): a certificate carries the private
+# email addresses, and keys and revocation certificates never belong here.
+*.pgp
+*.gpg
+*.asc
+
+# Bun installs (isolated linker store under node_modules/.bun)
+node_modules/
+
+# Cargo builds and the Node-API modules napi-rs builds from them
+target/
+*.node
+
+# SwiftPM builds (sourcekit-lsp indexes a package by building it in place)
+.build/
+
+# rumdl cache
+.rumdl_cache/
+
+# Claude Code worktrees
+.claude/worktrees/
+
+# macOS Finder
+.DS_Store

@@ -1,0 +1,73 @@
+# device-zeus
+
+Zeus: a work MacBook Pro (M5 Max) on macOS 27, enrolled in Rippling
+MDM, belonging to [user-gkze](../user-gkze). `mise-config/` becomes
+`~/.config/mise`; [`mise-config/conf.d/`](mise-config/conf.d) composes that
+user app and the packages it links.
+
+## What it has
+
+Exact package, tool, and app inventories live in
+[`mise-config/conf.d/`](mise-config/conf.d) and each package's `mise.toml`.
+Summary by area:
+
+- **Apps:**
+  - User-level (`~/Applications`): desktop and agent apps via `brew-cask:`,
+    hash-pinned `macos-app:` DMGs/zips, `sparkle:` appcasts (Town, 1git,
+    Clearly, Nimbus), `zed:nightly` (`packages/mise-zed`), and `zoom:workplace`
+    (`packages/mise-zoom`).
+  - System-level (`/Applications`): 1Password and Tailscale (required by their
+    system extensions), plus Amphetamine and Xcode from the App Store (with
+    Xcode CLI tools and the iOS platform).
+  - MDM-owned apps are listed in `mise-config/config.toml` and never declared
+    here.
+- **Dock & personal tuning:** Managed by [`apps/user-gkze`](../user-gkze)
+  (pinned apps, tile size, trackpad speed, Berkeley Mono font, Zed/Devin
+  settings).
+- **macOS settings:** Dock auto-hide and minimize-to-application, Finder path
+  bar, keyboard repeat and full keyboard navigation, Caps Lock remapped to
+  Escape, Control-scroll zoom, native window tiling disabled, tap-to-click, and
+  `pmset` power management (`packages/macos-desktop`).
+- **LaunchAgents (`dev.mise.<name>`):** `xdg-env`, `path-env`,
+  `capslock-escape`, `catppuccin-flavor`, `flashspace-power`,
+  `betterdisplay-external`, and `openpgp-card-ssh-agent`.
+- **Shell & themes:** Zsh with XDG layout, Sheldon plugins, fzf, Atuin (local
+  only), Starship prompt, and automatic Catppuccin Latte/Frappé switching via
+  `packages/catppuccin`.
+- **Editors:** Zed Nightly (`packages/zed`, `packages/zed-efm`) and Neovim
+  (`packages/neovim`).
+- **Languages & runtimes:** Bun canary with Effect, Python, uv, Rust (stable
+  and nightly), Perl, Ruby, and Tcl (`packages/runtimes`).
+- **Identity:** Three YubiKeys (with `card-order` preference) plus Mac Secure
+  Enclave Touch ID signing fallback from [user-gkze](../user-gkze/identity).
+
+## Device-wide settings
+
+`mise-config/config.toml` holds the settings mise only reads globally:
+paranoid mode, trusted config paths, the 24-hour minimum release age and its
+exceptions, the GitHub token command, Rust's XDG homes and source-only cargo
+builds.
+
+## First run
+
+Follow the repository's [first run](../../README.md#first-run). Before
+`mise bootstrap`:
+
+- **Let MDM finish.** The Dock pins Claude, Slack, Linear and Cursor, which
+  Rippling installs during enrollment, and mise refuses a Dock that names a
+  missing app (macOS defaults would fail).
+- **Give the terminal Full Disk Access** (System Settings > Privacy &
+  Security; Terminal on a fresh Mac). macos-desktop sets Control-scroll zoom,
+  an accessibility preference macOS lets only such an app write; without the
+  access, macOS defaults fails and bootstrap stops there (see
+  [gotchas.md](../../docs/gotchas.md)).
+- **App Store apps need one install by hand.** The first bootstrap skips
+  them, since mas arrives with the tools, and mise can't install them with
+  mas 7 (see [gotchas.md](../../docs/gotchas.md)). Before bootstrapping
+  again, run `sudo "$(mise which mas)" get 937984704 497799835`.
+- **If `sparkle:town` fails with "no longer lists version",** Town shipped a
+  newer build than `mise.lock` records; run `mise upgrade sparkle:town`, then
+  bootstrap again (see [gotchas.md](../../docs/gotchas.md)).
+
+See [docs/architecture.md](../../docs/architecture.md) for how bootstrap
+applies all of this.

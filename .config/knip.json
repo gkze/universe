@@ -1,0 +1,65 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Unused files, exports, types, dependencies and import cycles across the
+  // Bun workspace. hk runs Knip twice: the default mode (everything, tests
+  // included) and --production --strict (only shipped code, and only the
+  // dependencies each workspace declares itself). Every issue type is an
+  // error, and so is a configuration hint. In patterns, a trailing "!" marks
+  // production code.
+  "rules": {
+    "cycles": "error"
+  },
+  "workspaces": {
+    ".": {
+      // Loaded by name from .oxlintrc.json "jsPlugins", which Knip doesn't read.
+      "ignoreDependencies": ["@universe/oxlint-plugin", "eslint-plugin-no-relative-import-paths"]
+    },
+    // Scripts mise runs directly (bootstrap hooks, tasks, launchd agents).
+    "packages/macos-desktop": {
+      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
+      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+    },
+    "packages/xcode": {
+      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
+      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+    },
+    "packages/shell": {
+      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
+      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+    },
+    "packages/skills": {
+      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
+      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+    },
+    "packages/xdg": {
+      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
+      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+    },
+    "packages/catppuccin": {
+      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
+      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+    },
+    "packages/oxlint-effect": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"],
+      // napi-rs generates the loader (mise run oxlint-effect:build); it
+      // requires every platform's optional binary package by name.
+      "ignore": ["src/native.js"]
+    },
+    "packages/oxlint-plugin-universe": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+    },
+    // A library: every module is an entry (package.json "exports"). Testing
+    // is for test suites only: not production code.
+    "packages/effect-bun": {
+      "entry": ["src/*.ts!", "!src/Testing.ts!", "!src/*.test.ts!", "src/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/Testing.ts!", "!src/*.test.ts!"]
+    },
+    "packages/rex": {
+      // The bootstrap script mise runs is production code.
+      "entry": ["scripts/*.ts!"],
+      "project": ["scripts/**/*.ts!"]
+    }
+  }
+}

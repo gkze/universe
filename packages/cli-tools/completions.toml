@@ -1,0 +1,56 @@
+# Zsh completions for this package's tools; see packages/shell/completions.toml.
+
+[commands.bat]
+tool = "bat"
+file = "*/autocomplete/bat.zsh"
+
+[commands.eza]
+tool = "conda:eza"
+file = "share/zsh/site-functions/_eza"
+
+[commands.fd]
+tool = "fd"
+file = "*/autocomplete/_fd"
+
+[commands.rg]
+tool = "ripgrep"
+file = "*/complete/_rg"
+
+[commands.sd]
+tool = "sd"
+file = "*/completions/_sd"
+
+[commands.ast-grep]
+run = ["ast-grep", "completions", "zsh"]
+
+[commands.topgrade]
+run = ["topgrade", "--gen-completion", "zsh"]
+
+[commands.yazi]
+tool = "yazi"
+file = "*/completions/_yazi"
+
+[commands.ya]
+tool = "yazi"
+file = "*/completions/_ya"
+
+[commands.rclone]
+run = ["rclone", "completion", "zsh", "-"]
+
+# The Google Cloud SDK ships one bashcompinit script that registers gcloud,
+# gsutil and bq via `complete`; wrapping it with `bashcompinit = true` keeps it
+# lazy-loaded on first Tab.
+[commands.gcloud]
+tool = "gcloud"
+file = "completion.zsh.inc"
+bashcompinit = true
+
+[commands.gsutil]
+tool = "gcloud"
+file = "completion.zsh.inc"
+bashcompinit = true
+
+[commands.bq]
+tool = "gcloud"
+file = "completion.zsh.inc"
+bashcompinit = true

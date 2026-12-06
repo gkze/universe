@@ -1,0 +1,85 @@
+# Zeus — device-wide global mise config.
+# ~/.config/mise is a symlink to this directory. Its user (conf.d/user ->
+# apps/user-gkze) and packages are composed via the relative symlinks in
+# ./conf.d. Global-only settings live here and nowhere else.
+#
+# Apps owned by MDM (Rippling) — NEVER declare these in [bootstrap.packages]:
+# installed by root during enrollment (2026-11-21), no quarantine, no App Store
+# receipt. Two owners for one app means fights over versions and updates.
+#   Claude, Cursor, Dropbox, Figma, GitHub Desktop, Granola, Linear, Loom,
+#   Notion, Okta Verify, Postman, Rippling, SentinelOne, Slack,
+#   Visual Studio Code
+
+[settings]
+paranoid = true
+trusted_config_paths = ["~/Development/github.com/gkze"]
+# The 24h minimum release age default stays on for everything except
+# first-party language runtimes, T3 Code Nightly and Pi, which track bleeding
+# edge (Pi: https://pi.dev, declared in conf.d/coding-agents).
+minimum_release_age_excludes = [
+  "github:oven-sh/bun",
+  "macos-app:t3code-nightly",
+  "npm:@earendil-works/pi-coding-agent",
+  "python",
+  "rust",
+  "uv",
+]
+# GitHub API token for mise (release lookups, attestation checks) from gh, whose
+# login lives in the macOS Keychain; anonymous requests hit the rate limit.
+# gh by its install path: mise strips its shims from the command's PATH and
+# a shim would re-enter mise mid-lookup (mise's docs warn of the loop). The
+# `latest` link follows upgrades; the glob matches the versioned folder aqua
+# unpacks (gh_<version>_macOS_arm64). sh runs it, so `\` continues the line.
+github.credential_command = '''
+"$HOME"/.local/share/mise/installs/gh/latest/gh_*/bin/gh auth token \
+  --hostname "$MISE_CREDENTIAL_HOST"'''
+# XDG instead of ~/.rustup and ~/.cargo
+rust.rustup_home = "~/.local/share/rustup"
+rust.cargo_home = "~/.local/share/cargo"
+# Build cargo: tools from source with the declared features, never as
+# third-party prebuilt binaries (cargo-binstall/quickinstall).
+cargo.binstall = false
+# Keep bash out of the shims directory: mise invokes `bash` via PATH for
+# `_.source` env directives without stripping shims, so a `bash` shim (from
+# conda:bash) re-enters mise in an infinite recursion loop in repos that use
+# `_.source`. Interactive shells still get conda:bash via `mise activate`.
+shims.exclude = ["bash"]
+
+# Tools only this device needs (work tooling); shared ones belong to a package.
+[tools]
+"github:basetenlabs/baseten-cli" = "latest"
+# psycopg[binary] bundles libpq in a wheel; without it psycopg's pure-Python
+# implementation fails at import with "libpq library not found".
+# catppuccin[pygments] supplies the catppuccin-latte and catppuccin-frappe
+# Pygments styles selected by files/pgcli/{latte,frappe} below.
+"pypi:pgcli" = { version = "latest", with = [
+  "psycopg[binary]",
+  "catppuccin[pygments]",
+] }
+tombi = "latest"
+"github:JFryy/qq" = "latest"
+"github:datenoio/undatum" = "latest"
+"pypi:litecli" = "latest"
+
+# Town desktop (work): no cask; installed from its Sparkle appcast by
+# packages/mise-sparkle. arm64 only, macOS 15+. Notarized.
+[tools."sparkle:town"]
+version = "latest"
+appcast = "https://town-macos-app.s3.us-east-1.amazonaws.com/desktop/appcast.xml"
+team_id = "2RCWSL8M2A"  # Town.com, Inc.
+bundle_id = "com.town.TownAssistantMac"
+app = "Town.app"
+
+[dotfiles]
+# pgcli's Pygments style per Catppuccin flavor, switched by packages/catppuccin
+# via PGCLIRC in packages/shell's .zshrc.
+"~/.config/catppuccin/latte/pgclirc" = { source = "files/pgcli/latte" }
+"~/.config/catppuccin/frappe/pgclirc" = { source = "files/pgcli/frappe" }
+# Device-specific MDM and known-keep TCC identities for packages/macos-tcc.
+"~/.config/tcctool/config.json" = { source = "files/tcctool/config.json" }
+
+[vars]
+# Rippling MDM keeps ~/.rippling; allowed in $HOME (see packages/xdg).
+home_allow_device = ".rippling"
+# This Mac's name, applied by packages/macos-desktop's pre-packages hook.
+hostname = "zeus"

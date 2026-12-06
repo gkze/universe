@@ -1,0 +1,17 @@
+# skills — reusable Agent Skills (agentskills.io) and shared standards.
+# Skills install into ~/.agents/skills and symlink into coding agents via the
+# `skills` CLI (`bun add -g skills`). The canonical Engineering Discipline text
+# lives inside the skill (`references/engineering-discipline.md`) so `skills`
+# never skips an escaping symlink, and [dotfiles] exposes it at
+# ~/.agents/instructions/ENGINEERING_DISCIPLINE.md as well.
+
+[dotfiles]
+"~/.agents/instructions/ENGINEERING_DISCIPLINE.md" = { source = "files/skills/engineering-discipline/references/engineering-discipline.md" }
+"~/.local/bin/org-dir" = { source = "scripts/org-dir.ts" }
+"~/.local/bin/ste-check-structure" = { source = "scripts/ste-check-structure.ts" }
+
+# Agent Skills' canonical user-level directory (~/.agents) has no XDG location
+# across harnesses (Antigravity, Claude, Codex, Cursor, Factory, etc.); allowed
+# in $HOME (see packages/xdg).
+[vars]
+home_allow_skills = ".agents"

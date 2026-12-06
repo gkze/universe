@@ -1,0 +1,6 @@
+{
+  "editor.accessibilitySupport": "on",
+  "window.autoDetectColorScheme": true,
+  "workbench.preferredLightColorTheme": "Catppuccin Latte",
+  "workbench.preferredDarkColorTheme": "Catppuccin Frappé"
+}

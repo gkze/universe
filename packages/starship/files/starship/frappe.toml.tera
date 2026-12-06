@@ -1,0 +1,16 @@
+{#- Catppuccin Frappé (dark) prompt: settings.toml, then catppuccin/starship's
+    themes/frappe.toml verbatim from the pinned checkout ([bootstrap.repos] in
+    packages/starship/mise.toml). That file is a single [palettes.catppuccin_frappe]
+    table, so the aliases at the end join it. -#}
+{%- set theme = vars.catppuccin_starship ~ "/themes/frappe.toml" -%}
+{%- set p = read_toml(path=theme)["palettes"]["catppuccin_frappe"] -%}
+#:schema https://starship.rs/config-schema.json
+# Managed by universe/packages/starship (rendered by mise) — edit there, not here.
+palette = "catppuccin_frappe"
+
+{{ read_file(path="files/starship/settings.toml") | replace(from="#:schema https://starship.rs/config-schema.json\n", to="") }}
+# catppuccin/starship themes/frappe.toml (MIT), unmodified:
+{{ read_file(path=theme) }}
+# Starship's defaults also use purple and cyan, which Catppuccin doesn't name.
+purple = "{{ p.mauve }}"
+cyan = "{{ p.sky }}"

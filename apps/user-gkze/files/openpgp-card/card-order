@@ -1,0 +1,9 @@
+# Managed by universe/apps/user-gkze — edit there, not here.
+# Preferred OpenPGP card order for openpgp-card-ssh-agent and oct-git
+# (first plugged-in card wins; oct-git falls back to Mac Secure Enclave when no card matches).
+#
+# 1. Dock YubiKeys (preferred when plugged into home/work docks)
+0006:33855990  # YubiKey 5C NFC (USB-C, george-spare)
+0006:38837282  # YubiKey 5 NFC (USB-A, george-backup)
+# 2. Always-in MacBook fallback
+0006:38751311  # YubiKey 5C Nano (USB-C, george-primary)

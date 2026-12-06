@@ -1,0 +1,35 @@
+---
+# yamllint (hk runs it with --strict, so warnings fail too). The default rule
+# set, plus every rule it leaves off, at error level.
+extends: default
+rules:
+  anchors:
+    forbid-duplicated-anchors: true
+    forbid-undeclared-aliases: true
+    forbid-unused-anchors: true
+  comments:
+    min-spaces-from-content: 2
+    require-starting-space: true
+  comments-indentation: enable
+  # Trailing `...` markers aren't used (yamlfmt doesn't emit them).
+  document-end: disable
+  document-start:
+    present: true
+  float-values:
+    forbid-inf: true
+    forbid-nan: true
+    forbid-scientific-notation: true
+    require-numeral-before-decimal: true
+  key-ordering: enable
+  # A long URL can't be wrapped; it may overrun as a mapping value too.
+  line-length:
+    allow-non-breakable-inline-mappings: true
+  octal-values:
+    forbid-explicit-octal: true
+    forbid-implicit-octal: true
+  quoted-strings:
+    quote-type: double
+    required: only-when-needed
+  truthy:
+    allowed-values: ["true", "false"]
+    check-keys: true

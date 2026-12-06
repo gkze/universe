@@ -1,0 +1,4 @@
+# Managed by universe/apps/device-zeus — edit there, not here.
+# Merged by pgcli on top of its built-in defaults via PGCLIRC.
+[main]
+syntax_style = catppuccin-frappe

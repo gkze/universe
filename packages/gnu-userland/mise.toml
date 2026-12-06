@@ -1,0 +1,53 @@
+# gnu-userland — current GNU userland from conda-forge instead of the OS
+# copies (macOS ships BSD tools, GNU make 3.81, bash 3.2, rsync's openrsync):
+# mise's PATH entries come before the system directories, so these win under
+# their usual names. mise links only each package's own binaries, not its
+# dependencies'. git and OpenSSH live with their features (packages/git,
+# packages/ssh).
+
+[tools]
+"conda:coreutils" = { version = "latest", os = ["macos", "linux"] }  # ls, cat, date, stat, sort, …
+"conda:findutils" = { version = "latest", os = ["macos", "linux"] }  # find, xargs
+"conda:diffutils" = { version = "latest", os = ["macos", "linux"] }  # diff, cmp, diff3, sdiff
+"conda:gawk" = { version = "latest", os = ["macos", "linux"] }  # awk
+"conda:sed" = { version = "latest", os = ["macos", "linux"] }
+"conda:grep" = { version = "latest", os = ["macos", "linux"] }
+"conda:tar" = { version = "latest", os = ["macos", "linux"] }
+"conda:gzip" = { version = "latest", os = ["macos", "linux"] }
+"conda:bzip2" = { version = "latest", os = ["macos", "linux"] }
+"conda:xz-tools" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # xz, unxz, xzcat (conda-forge's xz is a metapackage)
+"conda:zstd" = { version = "latest", os = ["macos", "linux"] }
+"conda:unzip" = { version = "latest", os = ["macos", "linux"] }
+"conda:zip" = { version = "latest", os = ["macos", "linux"] }
+"conda:patch" = { version = "latest", os = ["macos", "linux"] }
+"conda:make" = { version = "latest", os = ["macos", "linux"] }
+"conda:m4" = { version = "latest", os = ["macos", "linux"] }
+"conda:bc" = { version = "latest", os = ["macos", "linux"] }
+"conda:file" = { version = "latest", os = ["macos", "linux"] }
+"conda:less" = { version = "latest", os = ["macos", "linux"] }
+"conda:rsync" = { version = "latest", os = ["macos", "linux"] }
+"conda:curl" = { version = "latest", os = ["macos", "linux"] }
+"conda:ed" = { version = "latest", os = ["macos", "linux"] }
+"conda:cpio" = { version = "latest", os = ["macos", "linux"] }
+"conda:indent" = { version = "latest", os = ["macos", "linux"] }
+"conda:bison" = { version = "latest", os = ["macos", "linux"] }  # macOS ships 2.3 (2006)
+"conda:gperf" = { version = "latest", os = ["macos", "linux"] }
+"conda:ncurses" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # tic, infocmp, tput, clear, reset (macOS ships 6.0 from 2015)
+"conda:screen" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # macOS ships 4.0.3 (2006)
+"conda:nano" = { version = "latest", os = ["macos", "linux"] }
+"conda:bash" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # for scripts and `env bash`; the login shell stays the OS zsh
+
+[dotfiles]
+"~/.config/environment.d/20-gnu-userland.conf" = { source = "files/environment.d/20-gnu-userland.conf" }  # loaded with packages/xdg's environment.d

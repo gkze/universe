@@ -1,0 +1,2 @@
+# Atuin shell history. Local only: no sync account, no update checks.
+update_check = false

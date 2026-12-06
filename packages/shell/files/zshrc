@@ -1,0 +1,402 @@
+# Managed by universe/packages/shell — edit there, not here.
+# ShellCheck can't parse zsh. An editor that runs it on every shell script
+# (bash-language-server) would otherwise check this file as bash.
+# shellcheck disable=all
+
+# History (set here: macOS /etc/zshrc overrides HISTFILE after .zshenv)
+HISTFILE="$XDG_STATE_HOME/zsh/history"
+[[ -d ${HISTFILE:h} ]] || mkdir -p "${HISTFILE:h}"
+HISTSIZE=100000
+SAVEHIST=100000
+setopt EXTENDED_HISTORY HIST_IGNORE_ALL_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS SHARE_HISTORY
+setopt AUTO_CD INTERACTIVE_COMMENTS NO_BEEP
+
+# Vim mode, from zsh's own widgets (docs/decisions.md). Set before the
+# deferred tasks, so fzf and Atuin bind their keys into the vi keymaps.
+bindkey -v
+# Words in insert mode are names, filenames, flags and globs. Slashes, `=`,
+# operators and expansions end them (zsh's default WORDCHARS counts all of
+# those as part of a word), so Ctrl-W takes one path component, or the
+# value after --flag=. Alt-Backspace takes everything back to a space: a whole
+# path.
+WORDCHARS='*?_-.[]~'
+autoload -Uz backward-kill-word-match
+zle -N backward-kill-space-word backward-kill-word-match
+zstyle :zle:backward-kill-space-word word-style space
+# Insert mode keeps the Emacs editing keys, and its kills reach past where
+# insert mode began (vi's stop there).
+bindkey -M viins '^A' beginning-of-line '^E' end-of-line '^K' kill-line \
+  '^U' backward-kill-line '^W' backward-kill-word '^?' backward-delete-char \
+  '^H' backward-delete-char '^[b' backward-word '^[f' forward-word \
+  '^[d' kill-word '^[^?' backward-kill-space-word
+# Text objects (ci", da(, yiB) and surround (cs"', ds(, ys, S in visual).
+autoload -Uz select-bracketed select-quoted surround edit-command-line add-zle-hook-widget
+zle -N select-bracketed
+zle -N select-quoted
+zle -N add-surround surround
+zle -N change-surround surround
+zle -N delete-surround surround
+() {
+  local km c
+  for km in viopp visual; do
+    for c in {a,i}${(s::)^:-'()[]{}<>bB'}; do bindkey -M $km -- $c select-bracketed; done
+    for c in {a,i}${(s::)^:-\'\"\`\|,./:\;=+@}; do bindkey -M $km -- $c select-quoted; done
+  done
+}
+bindkey -M vicmd cs change-surround ds delete-surround ys add-surround
+bindkey -M visual S add-surround
+# v in normal mode edits the line in $EDITOR.
+zle -N edit-command-line
+bindkey -M vicmd v edit-command-line
+# Escape waits KEYTIMEOUT for a key that would make it an Alt sequence, and
+# cs, ds and ys wait as long to tell themselves from c, d and y. So insert
+# mode waits 10 ms and normal mode the default 400; the cursor is a bar in
+# insert mode, a block in normal mode, and the terminal's own while a command
+# runs.
+_universe_vi_mode() {
+  if [[ $KEYMAP == vicmd ]]; then
+    KEYTIMEOUT=40
+    print -n '\e[2 q'
+  else
+    KEYTIMEOUT=1
+    print -n '\e[6 q'
+  fi
+}
+add-zle-hook-widget keymap-select _universe_vi_mode
+add-zle-hook-widget line-init _universe_vi_mode
+add-zle-hook-widget line-finish _universe_vi_cursor_reset
+_universe_vi_cursor_reset() { print -n '\e[0 q'; }
+
+# Startup is staged: only the prompt is set up before it first draws. mise
+# activation, compinit, plugins, fzf and Atuin are queued with zsh-defer
+# (loaded by Sheldon) and run in order once zle is idle. Until then, tools
+# resolve through mise's shims, which path.zsh puts on PATH. Typed keys are
+# buffered, not lost.
+
+# _has CMD: is CMD on PATH? ${CMD:c} searches PATH for the one name;
+# $commands would hash every directory on it (~2 ms), and again after mise
+# activation changes PATH.
+_has() { [[ ${1:c} == /* ]]; }
+
+# _cached_source NAME [DEP...] -- CMD [ARG...]
+# Sources CMD's output from $XDG_CACHE_HOME/zsh/init/NAME.zsh and re-runs CMD
+# only when its binary's resolved path changes (mise installs each version at
+# a new path), or when mise.lock or a DEP file is newer than the cache. Before
+# mise activates, CMD resolves to a shim, so mise.lock is what catches
+# upgrades; the same goes for a CMD that is a function. Saves a fork per tool
+# per shell. Only for output that doesn't depend on the environment.
+_cached_source() {
+  local cache=$XDG_CACHE_HOME/zsh/init/$1.zsh
+  shift
+  local -i sep=${@[(i)--]}
+  local -a deps=("${MISE_CONFIG_DIR:-$XDG_CONFIG_HOME/mise}/mise.lock" "${@[1,sep-1]}")
+  local -a cmd=("${@[sep+1,-1]}")
+  # A function stays a bare name; :A would resolve it against the directory.
+  local bin=${cmd[1]:c} line dep
+  [[ $bin == /* ]] && bin=${bin:A}
+  local stamp="# $bin"
+  local -i stale=1
+  if [[ -r $cache ]] && IFS= read -r line <"$cache" && [[ $line == "$stamp" ]]; then
+    stale=0
+    for dep in $deps; do [[ $dep -nt $cache ]] && stale=1; done
+  fi
+  if ((stale)); then
+    [[ -d ${cache:h} ]] || mkdir -p "${cache:h}"
+    # Write to a temporary file and rename, so concurrent shells never source
+    # a half-written cache.
+    if { print -r -- "$stamp" && "${cmd[@]}"; } >|"$cache.$$"; then
+      mv -f "$cache.$$" "$cache"
+    else
+      rm -f "$cache.$$"
+      return 1
+    fi
+  fi
+  source "$cache"
+}
+
+# Colors: Catppuccin Latte in light mode, Frappé in dark. Each package puts
+# its flavor files in ~/.config/catppuccin/latte and frappe, and on macOS the
+# catppuccin-flavor agent (packages/catppuccin) keeps `current` linked to the
+# one for the appearance. Resolve the active flavor early so Sheldon's
+# fast-syntax-highlighting sees its per-flavor FAST_WORK_DIR.
+# Elsewhere, or before the agent first runs: Frappé.
+_universe_flavor=$XDG_CONFIG_HOME/catppuccin/current
+[[ -e $_universe_flavor ]] || _universe_flavor=$XDG_CONFIG_HOME/catppuccin/frappe
+_universe_flavor_name=${_universe_flavor:A:t}
+FAST_WORK_DIR=$XDG_CACHE_HOME/fsh/$_universe_flavor_name
+[[ -d $FAST_WORK_DIR ]] || mkdir -p "$FAST_WORK_DIR"
+
+# Completions and plugins. Sheldon loads zsh-defer and queues compinit and the
+# plugins (see ~/.config/sheldon/plugins.toml); without it, load inline.
+# Tool completions come first on fpath, so a tool's own wins over the copies
+# zsh and zsh-completions ship: each package declares its tools' in a
+# completions.toml, and packages/shell/scripts/zsh-completions.ts writes them
+# here (at bootstrap, and when stale; see _universe_regenerate).
+# Sheldon's fpath plugins prepend themselves, so it's prepended again after
+# them; typeset -U keeps each entry's first occurrence.
+_universe_completions=$XDG_CACHE_HOME/zsh/completions
+typeset -U fpath
+fpath=("$_universe_completions" $fpath)
+[[ -d /opt/homebrew/share/zsh/site-functions ]] && fpath+=(/opt/homebrew/share/zsh/site-functions)
+[[ -d $XDG_CACHE_HOME/zsh ]] || mkdir -p "$XDG_CACHE_HOME/zsh"
+if _has sheldon; then
+  _cached_source sheldon \
+    "${XDG_CONFIG_HOME:-$HOME/.config}/sheldon/plugins.toml" \
+    "${XDG_DATA_HOME:-$HOME/.local/share}/sheldon/plugins.lock" \
+    -- sheldon source
+  fpath=("$_universe_completions" $fpath)
+else
+  autoload -Uz compinit && compinit -d "$XDG_CACHE_HOME/zsh/zcompdump"
+fi
+
+# _defer CMD [ARG...]: queue behind Sheldon's tasks (no per-task prompt
+# redraw), or run now if zsh-defer didn't load.
+if typeset -f zsh-defer >/dev/null; then
+  _defer() { zsh-defer -mp "$@"; }
+else
+  _defer() { "$@"; }
+fi
+
+# fzf's keys and zoxide (z, zi; its chpwd hook is queued like the rest) come
+# before mise activation, the slowest task in the queue (~75 ms): neither
+# needs it, and their keys work that much sooner.
+_has mise && _defer _universe_mise_path_return
+_has fzf && _defer _cached_source fzf -- fzf --zsh
+_has zoxide && _defer _cached_source zoxide -- zoxide init zsh
+
+# Tools. Interactive shells upgrade mise's shims to full activation, which
+# costs two runs of mise (~70 ms): `mise activate zsh` prints a script, and
+# that script runs `mise hook-env --force` to work out the environment. Both
+# outputs are cached, and mise only checks the second (~20 ms):
+#
+# - The script depends on PATH, which it embeds, so there is one per PATH
+#   (mise-activate-<hash>): terminals that start shells with different PATHs
+#   each get their own. _universe_mise_init prints it with the
+#   `_mise_hook --force` line replaced by a call to _universe_mise_hook_env.
+#   If mise's script no longer has that line, the cache is just a failure,
+#   until mise itself changes.
+# - The environment also depends on the directory (mise-env-<dir>-<hash>).
+#   _universe_mise_hook_env sources it and runs an unforced `mise hook-env`,
+#   which exits early when nothing mise watches has changed and otherwise
+#   prints the correction. A corrected cache is dropped, and the next shell
+#   writes a new one from the forced run.
+#
+# They are separate because `mise activate` touches mise's data directory to
+# make every shell look again, cached environments included: rebuilding one
+# cache with it would make every other one stale.
+#
+# The environment cache's first line serves the first prompt, which draws
+# before any of this runs: Starship would run git and bun through shims
+# (~65 ms each, ~130 ms for the prompt in a repository, against ~30 ms). With
+# _universe_mise_path set, the cache only puts the PATH it leads to in place.
+_universe_mise_init() {
+  local script marker=$'\n_mise_hook --force\n'
+  script=$("${${:-mise}:c}" activate zsh) || return
+  if [[ $script != *$marker* ]]; then
+    print -r -- 'return 1'
+    return 0
+  fi
+  print -r -- "[[ \$PATH == ${(qq)PATH} ]] || return 1"
+  print -r -- "${script%%$marker*}"
+  print -r -- '_universe_mise_hook_env || return 1'
+  print -r -- "${script#*$marker}"
+}
+_universe_mise_hook_env() {
+  local out
+  if [[ -r $_universe_mise_env ]]; then
+    source "$_universe_mise_env"
+    _universe_mise_changed=$("$_universe_mise_bin" hook-env --shell-pid $$ -s zsh)
+    eval "$_universe_mise_changed"
+    return 0
+  fi
+  out=$("$_universe_mise_bin" hook-env --shell-pid $$ -s zsh --force) || return
+  eval "$out"
+  # Written to a temporary file and renamed, as in _cached_source.
+  {
+    print -r -- "[[ -z \$_universe_mise_path ]] || { [[ \$PATH == ${(qq)__MISE_ORIG_PATH} ]] && PATH=${(qq)PATH}; return; }"
+    print -r -- "$out"
+  } >|"$_universe_mise_env.$$" && mv -f "$_universe_mise_env.$$" "$_universe_mise_env"
+  return 0
+}
+
+# _universe_mise_cache_names sets the two caches' names for this directory
+# and PATH. The PATH part is a djb2 hash, computed here (~0.8 ms) since zsh
+# has none built in and a fork costs several times that; a PATH test in each
+# cache settles a collision.
+_universe_mise_cache_names() {
+  local -i h=5381 i
+  # let, not ((...)): shfmt cannot parse #name (a character's code) there.
+  for ((i = 1; i <= $#PATH; i++)); do let 'h = (h * 33 + #PATH[i]) & 4294967295'; done
+  typeset -g _universe_mise_key=$h
+  typeset -g _universe_mise_env=$XDG_CACHE_HOME/zsh/init/mise-env-${PWD//\//%}-$_universe_mise_key.zsh
+}
+
+# The caches are used only where no mise state is inherited (a nested shell's
+# script differs); without them this is plain activation. mise's path is
+# looked up first: the script puts the shims ahead of it.
+# Activation changes PATH, which empties zsh's command table; refill it here
+# (~3 ms), in the queue, or the highlighter does it at the first key typed.
+_universe_mise_activate() {
+  local _universe_mise_changed _universe_mise_bin=${${:-mise}:c}
+  [[ -n $_universe_mise_key ]] || _universe_mise_cache_names
+  if [[ -n $__MISE_SESSION$__MISE_DIFF ]] ||
+    ! _cached_source mise-activate-$_universe_mise_key "$_universe_mise_bin" -- _universe_mise_init; then
+    eval "$(mise activate zsh)"
+  elif [[ -n $_universe_mise_changed ]]; then
+    rm -f "$_universe_mise_env"
+  fi
+  hash -f
+}
+_has mise && _defer _universe_mise_activate
+
+# _universe_mise_path_borrow lends the first prompt the cached PATH (above),
+# as the last thing .zshrc does, and _universe_mise_path_return takes it back
+# as the first of these tasks. So everything else here and in the queue still
+# sees the PATH it would have, and each _cached_source the same binary paths,
+# whether or not a cache existed. A stale cache costs the first prompt a
+# module at worst; the queue's last redraw corrects it.
+_universe_mise_path_borrow() {
+  [[ -z $__MISE_SESSION$__MISE_DIFF ]] || return 0
+  _universe_mise_cache_names
+  local _universe_mise_path=$PATH
+  [[ -r $_universe_mise_env ]] && source "$_universe_mise_env" || return 0
+  typeset -g _universe_mise_path_lent=$_universe_mise_path
+}
+_universe_mise_path_return() {
+  [[ -n $_universe_mise_path_lent ]] && PATH=$_universe_mise_path_lent
+  unset _universe_mise_path_lent
+}
+
+# History search: Atuin (after fzf, so its Ctrl-R and Up bindings win, and
+# after mise: its init runs `atuin uuid`, which through a shim costs ~45 ms).
+_has atuin && _defer _cached_source atuin -- atuin init zsh
+
+# zsh-autosuggestions bound its widgets before the highlighter loaded and no
+# longer rebinds on precmd (plugins.toml). Bind the widgets defined since
+# (fzf's, Atuin's), or a suggestion stays on screen after one replaces the
+# buffer. Those the highlighter wrapped are bound underneath it already;
+# binding them again would add a second layer.
+#
+# Suggestions come from zsh's own history, which SHARE_HISTORY keeps in step
+# across shells: a lookup in memory takes under 0.1 ms. Atuin's init puts its
+# strategy first, which forks `atuin search` for every key typed (~15-20 ms,
+# and hundreds when another shell is writing its database), so that is
+# dropped. With nothing slow left to wait on, fetch synchronously: async mode,
+# which the plugin turns on as it loads, forks a subshell per key.
+_universe_autosuggest_rebind() {
+  (($+functions[_zsh_autosuggest_bind_widgets])) || return 0
+  ZSH_AUTOSUGGEST_STRATEGY=(history)
+  unset ZSH_AUTOSUGGEST_USE_ASYNC
+  local -a ZSH_AUTOSUGGEST_IGNORE_WIDGETS=(
+    $ZSH_AUTOSUGGEST_IGNORE_WIDGETS
+    ${(bk)widgets[(R)user:_zsh_highlight_widget_*]}
+  )
+  _zsh_autosuggest_bind_widgets
+}
+_defer _universe_autosuggest_rebind
+
+# Regenerate what a generator in conf.d/shell/scripts derives from mise's
+# tools, in the background, when a file its last run listed in .inputs (a
+# completions.toml, a mise.lock, conf.d) is newer than it, as after `mise up`:
+# the tool completions (the next shell loads them; compinit rescans when the
+# directory is newer than its dump) and the man pages on MANPATH. Touching
+# .inputs first keeps other shells from starting a second run. Costs a few
+# stats per shell.
+# _universe_regenerate SCRIPT OUTPUT-DIR
+_universe_regenerate() {
+  local script=$1 out=$2 f
+  local inputs=$out/.inputs
+  local -i stale=1
+  if [[ -r $inputs ]]; then
+    stale=0
+    for f in ${(f)"$(<$inputs)"}; do
+      [[ $f -nt $inputs ]] && {
+        stale=1
+        break
+      }
+    done
+  fi
+  ((stale)) && _has bun || return 0
+  mkdir -p "$out" "$XDG_STATE_HOME/zsh" && command touch "$inputs"
+  bun "${MISE_CONFIG_DIR:-$XDG_CONFIG_HOME/mise}/conf.d/shell/scripts/$script.ts" \
+    "$out" >|"$XDG_STATE_HOME/zsh/$script.log" 2>&1 &|
+}
+_defer _universe_regenerate zsh-completions "$_universe_completions"
+_defer _universe_regenerate man-pages "$XDG_CACHE_HOME/man"
+
+# Colors: fzf, Atuin, eza, pgcli, LS_COLORS (vivid) and fast-syntax-highlighting
+# all follow $_universe_flavor (resolved above).
+# fzf everywhere (Ctrl-T, Alt-C, zi) and fzf-tab's completion menu, which
+# drops FZF_DEFAULT_OPTS but not the options file.
+[[ -e $_universe_flavor/fzfrc ]] && export FZF_DEFAULT_OPTS_FILE=$_universe_flavor/fzfrc
+[[ -e $_universe_flavor/atuin/config.toml ]] && export ATUIN_CONFIG_DIR=$_universe_flavor/atuin
+[[ -e $_universe_flavor/eza/theme.yml ]] && export EZA_CONFIG_DIR=$_universe_flavor/eza
+[[ -e $_universe_flavor/pgclirc ]] && export PGCLIRC=$_universe_flavor/pgclirc
+[[ -r $_universe_flavor/opencode-cli.json ]] && export OPENCODE_CLI_CONFIG_CONTENT="$(<$_universe_flavor/opencode-cli.json)"
+
+# LS_COLORS for fd, GNU ls and zsh completion menus, cached per flavor via vivid.
+if _has vivid; then
+  _universe_vivid_init() {
+    local colors
+    colors=$(vivid generate "catppuccin-$_universe_flavor_name") || return
+    print -r -- "export LS_COLORS=${(qq)colors}"
+    print -r -- 'zstyle ":completion:*" list-colors "${(s.:.)LS_COLORS}"'
+  }
+  _cached_source "ls-colors-$_universe_flavor_name" -- _universe_vivid_init
+  unfunction _universe_vivid_init
+fi
+
+# Compile fast-syntax-highlighting's Catppuccin theme once per flavor into
+# FAST_WORK_DIR (when missing or older than the .ini file).
+_universe_fsh_theme() {
+  local ini=$XDG_CONFIG_HOME/fsh/catppuccin-$_universe_flavor_name.ini
+  [[ -r $ini ]] && typeset -f fast-theme >/dev/null || return 0
+  [[ -r $FAST_WORK_DIR/current_theme.zsh && ! $ini -nt $FAST_WORK_DIR/current_theme.zsh ]] && return 0
+  fast-theme -q "XDG:catppuccin-$_universe_flavor_name"
+}
+_defer _universe_fsh_theme
+
+# Prompt
+if _has starship; then
+  export STARSHIP_CONFIG=$_universe_flavor/starship.toml
+  # `starship init zsh` only prints a line that runs this second command. Its
+  # last line forks starship for the continuation prompt (~5 ms in every
+  # shell), which only the config can change: put the result in the cache
+  # instead, one cache per flavor, stale when that flavor's config changes.
+  _universe_starship_init() {
+    local init cont
+    init=$(starship init zsh --print-full-init) || return
+    # STARSHIP_SHELL as the script sets it: starship then wraps colors in %{ %}.
+    cont=$(STARSHIP_SHELL=zsh starship prompt --continuation) || return
+    print -r -- "${init/PROMPT2=\"\$\(*prompt --continuation\)\"/PROMPT2=${(qq)cont}}"
+  }
+  _cached_source "starship-$_universe_flavor_name" "$STARSHIP_CONFIG" -- _universe_starship_init
+  unfunction _universe_starship_init
+  # No right_format is configured, so skip the fork that renders it (~5 ms on
+  # every prompt). Remove this line when adding one.
+  RPROMPT=
+fi
+unset _universe_flavor
+
+# Rex puts its own CLI first on PATH in terminals it opens; path_helper and
+# path.zsh push it back, so re-prepend it (per Rex's docs). Deferred mise
+# activation prepends its own paths, so this runs again at the end.
+[[ -n $REX_BIN_DIR ]] && path=("$REX_BIN_DIR" $path)
+
+# Machine-local, uncommitted overrides
+[[ -f $ZDOTDIR/.zshrc.local ]] && source "$ZDOTDIR/.zshrc.local"
+
+# Last in the queue: restore Rex's PATH entry, drop the helpers, then let
+# zsh-defer run precmd hooks and redraw the prompt once (its defaults).
+_universe_startup_done() {
+  [[ -n $REX_BIN_DIR ]] && path=("$REX_BIN_DIR" $path)
+  unfunction _has _cached_source _defer _universe_mise_init _universe_mise_hook_env _universe_mise_cache_names _universe_mise_activate \
+    _universe_mise_path_borrow _universe_mise_path_return _universe_autosuggest_rebind _universe_regenerate _universe_fsh_theme _universe_startup_done
+  unset _universe_completions _universe_mise_key _universe_mise_env _universe_flavor_name
+}
+if typeset -f zsh-defer >/dev/null; then
+  zsh-defer _universe_startup_done
+  _has mise && _universe_mise_path_borrow
+else
+  _universe_startup_done
+fi

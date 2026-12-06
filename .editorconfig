@@ -1,0 +1,26 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+# shfmt: parse these extensionless files as zsh
+[{zshrc,zshenv,zprofile,*.zsh}]
+shell_variant = zsh
+
+# Markdown indentation is set by list markers (3 spaces under "1. "), not a fixed
+# width; rumdl owns it.
+[*.md]
+indent_size = unset
+
+# Lua follows stylua.toml (4 spaces)
+[*.lua]
+indent_size = 4
+
+# git config files are tab-indented
+[{packages,apps}/*/files/git/**]
+indent_style = tab

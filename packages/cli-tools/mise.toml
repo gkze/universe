@@ -1,0 +1,51 @@
+# cli-tools — modern command-line utilities: search, listing, viewing,
+# structural rewrite, JSON, a file manager, and the one-shot upgrader.
+
+[tools]
+jq = "latest"
+ripgrep = "latest"
+fd = "latest"
+bat = "latest"  # aqua: GitHub release, checksums in the lock
+dust = "latest"  # disk usage analyzer (aqua: GitHub release, checksums in the lock); used by audit-system
+sd = "latest"  # aqua: GitHub release, checksums in the lock
+ast-grep = "latest"  # structural search and rewrite (aqua: GitHub release, checksums in the lock); its `sg` alias is deprecated
+"conda:eza" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # maintained fork of exa (unmaintained since 2023); upstream ships no macOS binaries, conda-forge does
+# eza's man pages, which conda-forge's package leaves out: its releases ship
+# them as a separate archive (checksums in the lock). packages/shell's
+# man-pages.ts links them for the eza command above.
+"github:eza-community/eza" = { version = "latest", asset_pattern = "man-*.tar.gz" }
+yazi = "latest"  # terminal file manager
+vivid = "latest"  # LS_COLORS generator with built-in Catppuccin Latte/Frappé themes (aqua: GitHub release, checksums in the lock)
+topgrade = "latest"  # one-shot upgrader (aqua: GitHub release, checksums in the lock); its self-updater is off in files/environment.d/20-cli-tools.conf; config in files/topgrade.toml
+rclone = "latest"  # aqua:rclone/rclone (GitHub release, checksums in the lock); config in $XDG_CONFIG_HOME/rclone, its default
+# gcloud: vfox:jdx/vfox-gcloud. Its install.sh accepts only Python 3.9–3.14 and
+# the plugin probes for an exact minor, so point both at mise's own interpreter
+# rather than the system 3.9, which can't run the SDK.
+gcloud = { version = "latest", install_env = { CLOUDSDK_PYTHON = "{{env.HOME}}/.local/share/mise/installs/python/latest/bin/python" } }
+
+[vars]
+catppuccin_eza = "{{ env.HOME }}/.local/share/catppuccin/eza"
+catppuccin_yazi = "{{ env.HOME }}/.local/share/catppuccin/yazi"
+
+# Official Yazi Catppuccin flavors (MIT, includes tmtheme.xml for code previews)
+# and Catppuccin's official eza themes (MIT), pinned to full commit SHAs and
+# cloned before dotfiles apply so the links below resolve.
+[bootstrap.repos]
+"{{ vars.catppuccin_eza }}" = { url = "https://github.com/catppuccin/eza", ref = "70f805f6cc27fa5b91750b75afb4296a0ec7fec9" }
+"{{ vars.catppuccin_yazi }}" = { url = "https://github.com/yazi-rs/flavors", ref = "38c08d8eb9ea0d28c8c911a249a08f27ba2151ac" }
+
+[dotfiles]
+"~/.config/environment.d/20-cli-tools.conf" = { source = "files/environment.d/20-cli-tools.conf" }
+"~/.config/topgrade.toml" = { source = "files/topgrade.toml" }  # skips the steps that would upgrade mise-owned tools
+# Yazi picks Latte or Frappé natively from the terminal's background.
+"~/.config/yazi/theme.toml" = { source = "files/yazi/theme.toml" }
+"~/.config/yazi/flavors/catppuccin-latte.yazi" = { source = "~/.local/share/catppuccin/yazi/catppuccin-latte.yazi" }
+"~/.config/yazi/flavors/catppuccin-frappe.yazi" = { source = "~/.local/share/catppuccin/yazi/catppuccin-frappe.yazi" }
+# eza's colors, one theme per Catppuccin flavor, in the flavor directories
+# packages/catppuccin switches between; .zshrc (packages/shell) points
+# EZA_CONFIG_DIR at current/eza.
+"~/.config/catppuccin/latte/eza/theme.yml" = { source = "~/.local/share/catppuccin/eza/themes/latte/catppuccin-latte-mauve.yml" }
+"~/.config/catppuccin/frappe/eza/theme.yml" = { source = "~/.local/share/catppuccin/eza/themes/frappe/catppuccin-frappe-mauve.yml" }

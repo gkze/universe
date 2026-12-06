@@ -1,0 +1,4 @@
+# Zsh completions for this package's tools; see packages/shell/completions.toml.
+
+[commands.gh]
+run = ["gh", "completion", "--shell", "zsh"]

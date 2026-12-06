@@ -1,0 +1,8 @@
+# Zsh completions for this package's tools; see packages/shell/completions.toml.
+# LuaRocks' own completion replaces the older one zsh ships for luarocks.
+
+[commands.luarocks]
+run = ["luarocks", "completion", "zsh"]
+
+[commands.luarocks-admin]
+run = ["luarocks-admin", "completion", "zsh"]

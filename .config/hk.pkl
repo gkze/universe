@@ -1,0 +1,470 @@
+amends "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Config.pkl"
+
+import "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Builtins.pkl"
+
+// Generated lock material: mise.lock pins each of these directories by digest,
+// so no step may lint it and no fixer may rewrite it. .typos.toml repeats the
+// list, because typos' autofix is the one that silently changes content.
+exclude = List(".mise/locks/**", "apps/*/mise-config/locks/**")
+
+// Vendored upstream code, kept byte-identical to its pinned release by the
+// distilled-vendor step: style and lint steps leave it in upstream's form.
+// .emmyrc.json repeats it for EmmyLua (as **/distilled/**/*.lua: its globs
+// match paths relative to the workspace root that holds the file).
+local vendored = List("packages/mise-sparkle/lib/distilled/**")
+
+// Shared by `check`, `fix`, and `pre-commit` (which runs fast steps in `fix`
+// mode on staged files, with `gitleaks` scanning staged content; `pre-push`
+// runs `hk check --all --slow`).
+// Python's steps are added with its first code.
+steps {
+  // Hygiene (built into hk, no tools)
+  ["trailing-whitespace"] = Builtins.trailing_whitespace
+  ["newlines"] = Builtins.newlines
+  ["mixed-line-ending"] = Builtins.mixed_line_ending
+  ["merge-conflict"] = Builtins.check_merge_conflict
+  ["large-files"] = Builtins.check_added_large_files
+  ["case-conflict"] = Builtins.check_case_conflict
+  ["symlinks"] = Builtins.check_symlinks
+  ["destroyed-symlinks"] = Builtins.destroyed_symlinks
+  ["shebangs"] = Builtins.check_executables_have_shebangs
+  ["shebang-exec"] = Builtins.check_shebang_scripts_are_executable
+  ["private-key"] = Builtins.detect_private_key
+  ["editorconfig"] = (Builtins.editorconfig_checker) { exclude = vendored }
+
+  // Secrets, private data, spelling
+  ["gitleaks"] = Builtins.gitleaks
+  ["private-emails"] {
+    // Emails come from the uncommitted git profile .local files, so nothing
+    // private is ever written into this repo, including this rule.
+    check =
+      #"""
+      list="${TMPDIR:-/tmp}/hk-private-emails.$$"
+      for f in "${XDG_CONFIG_HOME:-$HOME/.config}"/git/profiles/*.local; do
+        [ -f "$f" ] && git config -f "$f" --get user.email
+      done > "$list"
+      if [ ! -s "$list" ]; then
+        echo "private-emails: no git profile .local files found; skipping" >&2
+        rm -f "$list"; exit 0
+      fi
+      if grep -F -i -l -f "$list" {{files}}; then
+        echo "private-emails: the files above contain a private email address" >&2
+        rm -f "$list"; exit 1
+      fi
+      rm -f "$list"
+      """#
+  }
+  ["typos"] = Builtins.typos
+
+  // TOML
+  ["tombi"] = Builtins.tombi
+  ["tombi-format"] = (Builtins.tombi_format) { depends = "tombi" }
+
+  // Shell
+  ["shellcheck"] = Builtins.shellcheck // sh/bash only; ShellCheck has no zsh support
+  ["shfmt"] = Builtins.shfmt // includes zsh (shfmt >= 3.13)
+  ["zsh-syntax"] {
+    types = List("zsh")
+    check = #"rc=0; for f in {{files}}; do zsh -n "$f" || rc=1; done; exit $rc"#
+  }
+
+  // environment.d (systemd format, also sourced by zsh): no formatter exists;
+  // check every line is blank, a comment or KEY=VALUE, and that zsh parses it.
+  ["environment-d"] {
+    glob = "**/environment.d/*.conf"
+    check =
+      #"rc=0; for f in {{files}}; do zsh -n "$f" || rc=1; grep -nvE '^([[:space:]]*(#.*)?|[A-Za-z_][A-Za-z0-9_]*=.*)$' "$f" && rc=1; done; exit $rc"#
+  }
+
+  // Tera (mise dotfile templates): no Tera formatter or linter exists. Render
+  // every dotfile template through mise without writing anything; a template
+  // error or a missing input (such as an unpinned palette) fails. Renders the
+  // device config at ~/.config/mise, which links into the main checkout.
+  ["mise-templates"] {
+    glob = List("**/*.tera", "packages/*/files/starship/*.toml", "packages/*/files/atuin/*.toml")
+    check = "mise dot diff >/dev/null"
+  }
+
+  // Markdown
+  ["rumdl"] = Builtins.rumdl
+  ["rumdl-format"] = (Builtins.rumdl_format) { depends = "rumdl" }
+  // Agent Skills (SKILL.md and skill references): agnix --strict.
+  ["agnix"] {
+    glob = List("**/SKILL.md", "packages/skills/files/skills/**/*.md")
+    check = "agnix --strict {{files}}"
+    fix = "agnix --fix {{files}}"
+  }
+  // Mermaid diagrams in Markdown: mmdc renders each block with Mermaid's own
+  // parser (no Mermaid linter or formatter exists), so a syntax error fails.
+  // Output goes to a temporary directory; files without diagrams are skipped.
+  ["mermaid"] {
+    glob = "**/*.md"
+    check =
+      #"out=$(mktemp -d); cache="$(mise where npm:@mermaid-js/mermaid-cli)/puppeteer"; rc=0; for f in $(grep -l '^```mermaid' {{files}}); do PUPPETEER_CACHE_DIR="$cache" mmdc --quiet --input "$f" --output "$out/out.md" >/dev/null || rc=1; done; rm -rf "$out"; exit $rc"#
+  }
+  // Links (.config/lychee.toml: 2xx only, fragments, links in code too). Every check
+  // goes over the network, so under --slow only.
+  ["lychee"] {
+    glob = "**/*.md"
+    profiles = List("slow")
+    check = "lychee --no-progress -c .config/lychee.toml {{files}}"
+  }
+
+  // Pkl: evaluation is the type check (no standalone Pkl linter exists)
+  ["pkl-eval"] {
+    glob = "**/*.pkl"
+    check = #"rc=0; for f in {{files}}; do pkl eval "$f" >/dev/null || rc=1; done; exit $rc"#
+  }
+  ["pkl-format"] = (Builtins.pkl_format) { depends = "pkl-eval" }
+
+  // Lua (5.1): format, lint, type-check; Rex config also gets Rex's own validator
+  ["stylua"] {
+    glob = List("**/*.lua")
+    exclude = vendored
+    check = "stylua --config-path .config/stylua.toml --check {{files}}"
+    fix = "stylua --config-path .config/stylua.toml {{files}}"
+  }
+  ["selene"] {
+    glob = List("**/*.lua")
+    depends = "stylua"
+    exclude = vendored
+    check = "selene --config .config/selene/selene.toml {{files}}"
+  }
+  // packages/mise-sparkle vendors distilled-lua's XML parser and base64 (a mise
+  // plugin's code must ship inside it): each file must equal its copy in the
+  // pinned http:distilled-lua release, and the fixer copies them from there.
+  ["distilled-vendor"] {
+    glob = List("packages/mise-sparkle/lib/distilled/**", "mise.toml")
+    check =
+      #"src=$(mise where http:distilled-lua) && cd packages/mise-sparkle/lib/distilled && for f in $(find . -type f); do case $f in ./LICENSE|./NOTICE) s=$src/$f;; *) s=$src/lua/distilled/$f;; esac; cmp -s "$s" "$f" || { echo "distilled-vendor: $f differs from http:distilled-lua" >&2; exit 1; }; done"#
+    fix =
+      #"src=$(mise where http:distilled-lua) && cd packages/mise-sparkle/lib/distilled && for f in $(find . -type f); do case $f in ./LICENSE|./NOTICE) s=$src/$f;; *) s=$src/lua/distilled/$f;; esac; cp "$s" "$f"; done"#
+  }
+  // EmmyLua type check (.emmyrc.json is strict JSON so exceptions live here):
+  // ignores vendored distilled-lua and plenary's upstream _luassert.lua stubs,
+  // and relaxes docBaseConstMatchBaseType for Lua 5.1 / Neovim meta stubs.
+  ["emmylua-check"] {
+    glob = List("**/*.lua")
+    check = "emmylua_check --warnings-as-errors ."
+  }
+  ["rex-config-check"] {
+    glob = "packages/*/files/rex/init.lua"
+    check =
+      #"command -v rex >/dev/null 2>&1 || { echo "rex-config-check: rex CLI not installed; skipping" >&2; exit 0; }; rc=0; for f in {{files}}; do rex config check "$f" >/dev/null || rc=1; done; exit $rc"#
+  }
+  // Every package's tests/*_test.lua runs under LuaJIT with LuaUnit, with the
+  // package's lib/ on the module path (as in mise). Under --slow only.
+  // *_nvim_test.lua need Neovim's APIs and run in nvim-test instead.
+  ["lua-test"] {
+    glob = "packages/**/*.lua"
+    profiles = List("slow")
+    depends = "emmylua-check"
+    check =
+      #"lu=$(mise where http:luaunit); rc=0; for t in packages/*/tests/*_test.lua; do case $t in *_nvim_test.lua) continue;; esac; p=${t%/tests/*}; LUA_PATH="$p/lib/?.lua;$lu/?.lua;;" luajit "$t" || rc=1; done; exit $rc"#
+  }
+  // Tests that need Neovim's APIs (packages/neovim's formatting, sidebars,
+  // status column and Tree-sitter text object coverage) run inside Neovim with
+  // LuaUnit, against the parsers and plugins its rocks installed. Under --slow
+  // only.
+  ["nvim-test"] {
+    glob = List("packages/**/*.lua", "packages/**/*.scm", "packages/neovim/files/nvim/rocks.toml")
+    profiles = List("slow")
+    depends = List("emmylua-check", "ts-query-check")
+    check =
+      #"lu=$(mise where http:luaunit); rc=0; for t in packages/*/tests/*_nvim_test.lua; do LUA_PATH="$lu/?.lua;;" nvim --clean -l "$t" || rc=1; done; exit $rc"#
+  }
+
+  // Tree-sitter queries (packages/neovim's queries/<lang>/*.scm): ts_query_ls
+  // formats them, lints them and checks every node, field, capture, predicate
+  // and directive against the installed parsers (.tsqueryrc.json).
+  ["ts-query-format"] {
+    glob = "**/*.scm"
+    check = "ts_query_ls format --check {{files}}"
+    fix = "ts_query_ls format {{files}}"
+  }
+  ["ts-query-check"] {
+    glob = List("**/*.scm", ".tsqueryrc.json")
+    depends = "ts-query-format"
+    check = "ts_query_ls check packages/neovim/files/nvim/queries"
+  }
+
+  // YAML
+  ["yamllint"] = Builtins.yamllint
+  ["yamlfmt"] {
+    glob = List("**/*.yml", "**/*.yaml")
+    depends = "yamllint"
+    check = "yamlfmt -conf .config/yamlfmt.yaml -lint {{files}}"
+    fix = "yamlfmt -conf .config/yamlfmt.yaml {{files}}"
+  }
+
+  // Schemas for JSON, JSONC and YAML (TOML's are tombi's): v8r finds each
+  // file's schema in SchemaStore or the repo catalog (.config/v8rrc.yml); a file
+  // with no schema fails. The excluded files have no schema anywhere.
+  ["v8r"] {
+    glob = List("**/*.json", "**/*.jsonc", "**/*.json5", "**/*.yml", "**/*.yaml")
+    exclude =
+      List(
+        // Zed generates its settings schema at runtime (zed://schemas/settings)
+        // and publishes no copy; Zed validates the file when it loads it.
+        ".zed/settings.json",
+        "apps/*/files/zed/settings.json",
+        // Devin (Windsurf/VS Code) publishes no standalone settings JSON Schema.
+        "apps/*/files/devin/settings.json",
+        // OpenCode v2's cli.json schema (https://opencode.ai/v2/cli.json) is
+        // not published yet; OpenCode validates cli.json with Effect Schema on
+        // load.
+        "apps/*/files/opencode/*.json",
+        // The repo's own schemas: v8r's validator refuses to check a schema
+        // against a metaschema; jsonschema-metaschema does that below.
+        "**/*.schema.json",
+        // SwiftLint publishes no schema for its config. SwiftLint itself
+        // reports an unknown key or rule when it loads the file (hk step
+        // "swiftlint"), but only as a warning.
+        ".config/swiftlint.yml",
+        // swift-format publishes no schema for its config; swift-format
+        // ignores unknown keys, so the file is `swift format dump-configuration`
+        // with every rule turned on.
+        ".config/swift-format.json",
+      )
+    check = "v8r {{files}}"
+  }
+  // The repo's own JSON Schemas: Sourcemeta's jsonschema checks each against
+  // its metaschema and lints it. Oxfmt formats them like any JSON, as editors
+  // do on save (no editor can pick a formatter by file name).
+  ["jsonschema-metaschema"] {
+    glob = "**/*.schema.json"
+    check = "jsonschema metaschema {{files}}"
+  }
+  ["jsonschema-lint"] {
+    glob = "**/*.schema.json"
+    depends = "jsonschema-metaschema"
+    check = "jsonschema lint {{files}}"
+    fix = "jsonschema lint --fix {{files}}"
+  }
+
+  // TypeScript / JavaScript / JSON / JSONC: Oxc formats (Oxfmt, defaults) and
+  // lints (Oxlint, .oxlintrc.json: type-aware via tsrs (tsrs-lint), plus the
+  // ESLint plugin that bans relative imports). tsrs type-checks; Bun tests.
+  // Oxfmt's parse also checks JSON syntax; Oxlint has no JSON rules.
+  ["oxfmt"] {
+    glob =
+      List(
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.js",
+        "**/*.mjs",
+        "**/*.cjs",
+        "**/*.json",
+        "**/*.jsonc",
+      )
+    check = "oxfmt --check {{files}}"
+    fix = "oxfmt {{files}}"
+  }
+  ["oxlint"] {
+    glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.cjs")
+    depends = "oxfmt"
+    check = "oxlint --max-warnings 0 {{files}}"
+    fix = "oxlint --fix {{files}}"
+  }
+  // bun.lock must match every workspace package.json, so a dependency change
+  // is committed with its lockfile. A dry run: checks without installing.
+  ["bun-lockfile"] {
+    glob = List("package.json", "bun.lock", "packages/*/package.json")
+    check = "bun install --frozen-lockfile --dry-run"
+  }
+  // Types cross file boundaries, so check the whole project, not just the files.
+  ["tsrs-check"] {
+    glob = List("**/*.ts", "**/*.tsx")
+    depends = "oxlint"
+    check = "tsrs --noEmit --fast"
+  }
+  // oxlint-effect's Node-API loader and TypeScript declarations are generated
+  // by napi-rs: check builds into a temporary directory and compares them
+  // without mutating committed files; fix regenerates them in place.
+  ["oxlint-effect-codegen"] {
+    glob =
+      List(
+        "packages/oxlint-effect/src/**/*.rs",
+        "packages/oxlint-effect/src/native.js",
+        "packages/oxlint-effect/src/native.d.ts",
+        "packages/oxlint-effect/Cargo.toml",
+        "packages/oxlint-effect/build.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+      )
+    profiles = List("slow")
+    check =
+      #"out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; (cd packages/oxlint-effect && napi build --platform --release --esm --no-const-enum --output-dir "$out" --js native.js --dts native.d.ts >/dev/null && oxfmt "$out/native.js" "$out/native.d.ts" >/dev/null) && for f in native.js native.d.ts; do cmp -s "$out/$f" "packages/oxlint-effect/src/$f" || { echo "oxlint-effect-codegen: packages/oxlint-effect/src/$f is stale; run mise run oxlint-effect:build" >&2; exit 1; }; done"#
+    fix = "mise run --force oxlint-effect:build"
+  }
+  // Tests run under `hk check --slow` (pre-push, `mise run check`). bun test
+  // finds *.test.ts files and passes when there are none yet.
+  ["bun-test"] {
+    glob = List("**/*.ts", "**/*.tsx", "packages/oxlint-effect/src/**/*.rs")
+    profiles = List("slow")
+    depends = List("tsrs-check", "oxlint-effect-codegen")
+    // oxlint-effect's tests load its gitignored Node-API binary: build into a
+    // temporary directory and copy only *.node so committed codegen files are
+    // never mutated during check.
+    check =
+      #"out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; (cd packages/oxlint-effect && napi build --platform --release --esm --no-const-enum --output-dir "$out" --js native.js --dts native.d.ts >/dev/null) && cp "$out"/*.node packages/oxlint-effect/src/ && bun test --pass-with-no-tests --path-ignore-patterns='packages/oxlint-plugin-universe/**'"#
+  }
+  // Oxlint's RuleTester runs only on Node (it refuses Bun), so the plugin's
+  // rule tests use Node's test runner.
+  ["node-test"] {
+    glob = List("packages/oxlint-plugin-universe/**")
+    profiles = List("slow")
+    depends = "tsrs-check"
+    check = "node --test 'packages/oxlint-plugin-universe/**/*.test.ts'"
+  }
+  // Dead code across the Bun workspace (.config/knip.json): unused files, exports,
+  // types and dependencies, and import cycles; a configuration hint fails
+  // too. Twice: everything (tests included), then only shipped code with each
+  // workspace's own dependencies (--production --strict). Whole-project, like
+  // tsrs.
+  ["knip"] {
+    glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/package.json", ".config/knip.json")
+    depends = "tsrs-check"
+    check = "knip -c .config/knip.json --no-progress --treat-config-hints-as-errors"
+  }
+  ["knip-production"] {
+    glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/package.json", ".config/knip.json")
+    depends = "knip"
+    check =
+      "knip -c .config/knip.json --no-progress --production --strict --treat-config-hints-as-errors"
+  }
+
+  // Rust (the Cargo workspace in Cargo.toml): rustfmt formats, Clippy lints
+  // with warnings as errors (levels in Cargo.toml),
+  // cargo test runs the tests. Clippy compiles every crate (Oxc included),
+  // so it and the tests run under --slow.
+  ["rustfmt"] {
+    glob = List("**/*.rs")
+    check = "cargo fmt --all --check"
+    fix = "cargo fmt --all"
+  }
+  // packages/sequoia-secure-enclave's build script compiles its Swift, so
+  // Clippy is also where a Swift compile error (Swift 6 mode, warnings as
+  // errors) fails.
+  ["clippy"] {
+    glob = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", ".config/clippy.toml", "**/*.swift")
+    profiles = List("slow")
+    depends = "rustfmt"
+    check = "cargo clippy --workspace --locked --all-targets -- -D warnings"
+  }
+  // sq-secure-enclave builds only with its tool feature and a crypto
+  // backend, so the workspace step above skips it.
+  ["clippy-sq-secure-enclave"] {
+    glob = List("packages/sequoia-secure-enclave/**", "Cargo.lock")
+    profiles = List("slow")
+    depends = "clippy"
+    check =
+      "cargo clippy --package sequoia-secure-enclave --locked --all-targets --features tool,crypto-openssl -- -D warnings"
+  }
+  ["cargo-test-sq-secure-enclave"] {
+    glob = List("packages/sequoia-secure-enclave/**", "Cargo.lock")
+    profiles = List("slow")
+    depends = "clippy-sq-secure-enclave"
+    check = "cargo test --package sequoia-secure-enclave --locked --features tool,crypto-openssl"
+  }
+  ["cargo-test"] {
+    glob = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "**/*.swift")
+    profiles = List("slow")
+    depends = "clippy"
+    check = "cargo test --workspace --locked"
+  }
+  // Dependency policy (.config/deny.toml): advisories, licenses, bans, sources. It
+  // fetches the RustSec database, so under --slow.
+  ["cargo-deny"] = (Builtins.cargo_deny) { profiles = List("slow") }
+
+  // Swift (packages/sequoia-secure-enclave, display-notify, macos-tcc):
+  // swift-format formats and lints (.config/swift-format.json: every rule on;
+  // --strict fails on warnings), SwiftLint lints (.config/swiftlint.yml: every
+  // rule, strict). SwiftLint loads SourceKit from a toolchain; with only the
+  // Command Line Tools installed it finds none, so TOOLCHAIN_DIR points it at
+  // mise's swift.org toolchain.
+  ["swift-format"] {
+    glob = List("**/*.swift")
+    check = "swift format lint --configuration .config/swift-format.json --strict {{files}}"
+    fix = "swift format format --configuration .config/swift-format.json --in-place {{files}}"
+  }
+  ["swiftlint"] {
+    glob = List("**/*.swift")
+    depends = "swift-format"
+    check =
+      #"TOOLCHAIN_DIR="$(mise where swift)" swiftlint lint --config .config/swiftlint.yml --quiet {{files}}"#
+    fix =
+      #"TOOLCHAIN_DIR="$(mise where swift)" swiftlint lint --config .config/swiftlint.yml --fix --quiet {{files}}"#
+  }
+  ["swift-test"] {
+    glob = List("packages/display-notify/**/*.swift", "packages/macos-tcc/**/*.swift")
+    profiles = List("slow")
+    depends = "swiftlint"
+    check =
+      #"if [ "$(uname -s)" != "Darwin" ]; then echo "swift-test: macOS only; skipping" >&2; exit 0; fi; swift test --package-path packages/display-notify && swift test --package-path packages/macos-tcc"#
+  }
+
+  // Known vulnerabilities in every lockfile (bun.lock, Cargo.lock) from the
+  // OSV database. Network-bound, so under --slow.
+  ["osv-scanner"] = (Builtins.osv_scanner) { profiles = List("slow") }
+
+  // git config (INI): no formatter exists; parse-check, editorconfig enforces style
+  ["git-config"] {
+    glob = List("packages/*/files/git/**", "apps/*/files/git/**")
+    check =
+      #"rc=0; for f in {{files}}; do git config -f "$f" --list >/dev/null || rc=1; done; exit $rc"#
+  }
+
+  // OpenSSH client config and known_hosts: no formatter or linter exists;
+  // parse-check with OpenSSH itself, editorconfig enforces style
+  ["ssh-config"] {
+    glob = List("packages/*/files/ssh/config", "apps/*/files/ssh/config")
+    check =
+      #"rc=0; for f in {{files}}; do ssh -G -F "$f" check.invalid >/dev/null || rc=1; done; exit $rc"#
+  }
+  ["ssh-known-hosts"] {
+    glob = List("packages/*/files/ssh/known_hosts", "apps/*/files/ssh/known_hosts")
+    check =
+      #"rc=0; for f in {{files}}; do ssh-keygen -l -f "$f" >/dev/null || rc=1; done; exit $rc"#
+  }
+
+  // The installed OpenPGP tooling, launched. sq is built from source against a
+  // conda OpenSSL pinned in the package config and links it by absolute rpath;
+  // an OpenSSL bump installs the new version, mise's auto-prune removes the old
+  // one, and the already-installed binary is left without its libraries, which
+  // nothing else reports (docs/gotchas.md). dyld resolves them before main(),
+  // so running sq is the test: it fails on a dangling rpath, a pruned conda
+  // prefix or a half-installed tool. macOS-only, like the package.
+  ["sq-runs"] {
+    glob = List("packages/openpgp-card/**")
+    profiles = List("slow")
+    // macOS-only, like the package: dyld is what resolves the rpath.
+    check = #"[ "$(uname -s)" = Darwin ] || exit 0; sq version >/dev/null"#
+  }
+}
+
+hooks {
+  ["pre-commit"] {
+    steps {
+      ["gitleaks"] = (Builtins.gitleaks) { scan = "staged" }
+    }
+  }
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] = Builtins.check_conventional_commit
+    }
+  }
+  ["pre-push"] {
+    steps {
+      // Full-history scan: hk 2.13's gitleaks builtin has no commit-range mode,
+      // and a full scan also covers a branch's first push.
+      ["gitleaks-history"] {
+        check = "gitleaks git --redact --verbose --no-banner"
+      }
+      ["check-all"] {
+        exclusive = true
+        check = "hk check --all --slow"
+      }
+    }
+  }
+}

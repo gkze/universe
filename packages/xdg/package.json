@@ -1,0 +1,13 @@
+{
+  "name": "@universe/xdg",
+  "private": true,
+  "description": "The xdg mise package's guard against undeclared entries in $HOME and ~/.local/bin",
+  "type": "module",
+  "imports": {
+    "#*": "./scripts/*.ts"
+  },
+  "dependencies": {
+    "@universe/effect-bun": "workspace:*",
+    "effect": "4.1.5"
+  }
+}

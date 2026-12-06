@@ -1,0 +1,21 @@
+# Managed by universe/packages/xdg — edit there, not here.
+# ShellCheck can't parse zsh. An editor that runs it on every shell script
+# (bash-language-server) would otherwise check this file as bash.
+# shellcheck disable=all
+
+# The only zsh file in $HOME: zsh-specific bootstrap only. Session variables
+# live in ~/.config/environment.d, loaded by $ZDOTDIR/environment.zsh (also
+# published to launchd at login, so GUI apps see the same values).
+#
+# Linked twice, as ~/.zshenv and as $ZDOTDIR/.zshenv: a zsh that inherits
+# ZDOTDIR reads only the second. Everything here is safe to run again.
+
+export ZDOTDIR="${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
+
+[[ -r $ZDOTDIR/environment.zsh ]] && source "$ZDOTDIR/environment.zsh"
+
+# PATH for every zsh, interactive or not (owned by packages/shell).
+[[ -r $ZDOTDIR/path.zsh ]] && source "$ZDOTDIR/path.zsh"
+
+# Apple Terminal's ~/.zsh_sessions; read by /etc/zshrc, so it must be set here.
+export SHELL_SESSIONS_DISABLE=1

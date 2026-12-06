@@ -1,0 +1,14 @@
+# mise-zed — the "zed" mise package-manager plugin (this directory's
+# metadata.lua, hooks/ and lib/): packages are Zed's release channels. It
+# installs a channel once, after verifying its signature, Team ID (MQ55VZLNZQ),
+# notarization and bundle ID, since Zed's feed publishes no checksums; its
+# upgrade is a no-op, so Zed's own updater keeps the app current. Declare a
+# channel as a package (packages/zed does):
+#   "zed:nightly" = "latest"
+
+# This entry declares the plugin; it can't install it (docs/gotchas.md:
+# [bootstrap.plugins] links only absolute paths). The first run links the
+# plugin by hand instead (README.md, "First run"); afterwards this phase sees
+# it installed.
+[bootstrap.plugins]
+zed = "."

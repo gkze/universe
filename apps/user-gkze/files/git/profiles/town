@@ -1,0 +1,6 @@
+# Town profile — github.com/townco/*
+[user]
+	name = gkze
+# user.email lives in the uncommitted town.local next to this file.
+[include]
+	path = town.local

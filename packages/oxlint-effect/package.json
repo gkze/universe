@@ -1,0 +1,25 @@
+{
+  "name": "@universe/oxlint-effect",
+  "private": true,
+  "description": "Oxlint's native linter (oxc_linter) as an Effect API, through a napi-rs Node-API module",
+  "type": "module",
+  "imports": {
+    "#native": "./src/native.js",
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "effect": "4.1.5"
+  },
+  "devDependencies": {
+    "oxlint": "1.94.0"
+  },
+  "napi": {
+    "binaryName": "oxlint-effect",
+    "targets": [
+      "aarch64-apple-darwin"
+    ]
+  }
+}

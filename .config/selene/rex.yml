@@ -1,0 +1,7 @@
+---
+# selene standard library for Rex configuration files (Rex runs Lua 5.1).
+# Rex publishes no typed API definitions, so the rex table is open.
+base: lua51
+globals:
+  rex:
+    any: true

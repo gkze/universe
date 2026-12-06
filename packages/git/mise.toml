@@ -1,0 +1,35 @@
+# git — git from conda-forge, delta, the GitHub CLI, and the person-neutral git
+# config (a user app links ~/.config/git/user for identity and signing).
+
+[tools]
+"conda:git" = { version = "latest", os = ["macos", "linux"] }  # current git, not the OS copy
+delta = "latest"  # syntax-highlighting pager for git diffs (aqua:dandavison/delta, checksums in the lock)
+gh = "latest"
+# Git LFS (aqua:git-lfs/git-lfs). Short name and exact pin on purpose:
+# `git lfs install` writes this install's absolute path
+# (~/.local/share/mise/installs/git-lfs/3.8.1/git-lfs-3.8.1/git-lfs) into each
+# repo's filter.lfs, so an `aqua:` key (a different install dir) or a version
+# bump breaks LFS checkouts until `git lfs install` is rerun in them.
+git-lfs = "3.8.1"
+# 1git (https://git.1bye.dev), a native Git GUI, from its Sparkle appcast
+# (packages/mise-sparkle, which a device links beside this package). macOS 13+
+# on Apple Silicon only. Team ID ZY7Z29Y97G (ABSOLUTEPIXEL, UNIPESSOAL, LDA);
+# bundle ID dev.1git.gpuix; ed_key is the app's SUPublicEDKey, pinned so the
+# first install is checked too. Its `1git` terminal launcher is opt-in, from
+# the app's Settings > Application > Install.
+"sparkle:1git" = { version = "latest", os = ["macos"], appcast = "https://git.1bye.dev/appcast.xml", team_id = "ZY7Z29Y97G", bundle_id = "dev.1git.gpuix", app = "1git.app", ed_key = "ueKaIrOc9pPXDV/ljn6XvhbNBynA+Sw3/6JV8/cipYM=" }
+
+[vars]
+catppuccin_delta = "{{ env.HOME }}/.local/share/catppuccin/delta"
+
+# Official Catppuccin delta themes (MIT), pinned to a full commit SHA and
+# included by ~/.config/git/config.
+[bootstrap.repos]
+"{{ vars.catppuccin_delta }}" = { url = "https://github.com/catppuccin/delta", ref = "011516f5d14f66b771b3e716f29c77231e008c74" }
+
+[dotfiles]
+"~/.config/git/config" = { source = "files/git/config" }  # generic; a user app links ~/.config/git/user
+# Delta's active Catppuccin flavor, switched by packages/catppuccin via
+# ~/.config/catppuccin/current/delta.gitconfig (included by git/config).
+"~/.config/catppuccin/latte/delta.gitconfig" = { source = "files/git/delta/latte" }
+"~/.config/catppuccin/frappe/delta.gitconfig" = { source = "files/git/delta/frappe" }

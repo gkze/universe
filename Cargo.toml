@@ -1,0 +1,61 @@
+# The repository's Rust crates, one Cargo workspace: one lockfile
+# (Cargo.lock), one dependency policy (deny.toml), one target directory, and
+# the lint levels below declared once for every member ([lints] workspace =
+# true).
+[workspace]
+resolver = "3"
+members = [
+  "packages/oxlint-effect",
+  "packages/sequoia-secure-enclave",
+  "packages/zed-efm",
+]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+# Maximum strictness; hk runs Clippy with -D warnings, so every warning fails.
+# The all, cargo, nursery and pedantic groups are on. Clippy's restriction
+# group isn't enabled as a whole (its lints contradict each other by design,
+# per Clippy's own guidance), so the restriction lints that fit these crates
+# are opted into singly. multiple_crate_versions is allowed: duplicates are
+# cargo-deny's job (deny.toml), which checks only the targets the crates are
+# built for and requires a reason per exception.
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "warn"
+cargo = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+expect_used = "warn"
+multiple_crate_versions = "allow"
+multiple_unsafe_ops_per_block = "warn"
+nursery = { level = "warn", priority = -1 }
+panic = "warn"
+pedantic = { level = "warn", priority = -1 }
+print_stderr = "warn"
+print_stdout = "warn"
+# Contradicts rustc's unreachable_pub (below): an item a private module
+# shares with its parent must be pub(crate) or pub(super) for one, and
+# plain pub for the other.
+redundant_pub_crate = "allow"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unreachable_pub = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+unused_results = "warn"
+
+[profile.release]
+strip = "symbols"
+lto = "fat"
+codegen-units = 1

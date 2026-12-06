@@ -1,0 +1,20 @@
+# A Zed extension that runs efm-langserver, so linters with no language
+# server of their own report in Zed. Zed compiles it to WebAssembly
+# (wasm32-wasip2) when it is installed as a dev extension; as a workspace
+# member it shares Cargo.lock, deny.toml and the lint levels, and Zed builds
+# it with its own --target-dir.
+[package]
+name = "zed-efm"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/efm.rs"
+
+[dependencies]
+zed_extension_api = "0.7"
+
+[lints]
+workspace = true

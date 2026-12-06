@@ -1,0 +1,171 @@
+# Agent instructions
+
+Standing rules for anyone (human or agent) changing this repository. They are
+enforced by review and, where possible, by hk hooks.
+
+## Layout
+
+- `apps/` holds executable entrypoints, `packages/` holds reusable building
+  blocks. Both are flat: one level of directories (`apps/device-zeus`,
+  `packages/starship`), never nested categories. Apps are named
+  `<kind>-<name>`. A package that extends another tool rather than serving a
+  feature of the machine is named after that tool (`mise-sparkle`,
+  `oxlint-plugin-universe`). Every app and package has a `README.md`
+  saying what it is, what it provides and how it fits in.
+- **Packages are features (the Common Closure Principle).** What changes
+  together lives together: one package holds everything a feature needs,
+  whatever kind of thing it is (tools, dotfiles, apps, macOS defaults,
+  LaunchAgents, hooks, scripts and their tests, libraries, zsh completions).
+  Don't split a feature by platform or file type. A feature that exists only
+  on one platform is its own package, which other devices leave out
+  (`packages/rex`, `packages/macos-desktop`). A GUI app goes in the package
+  of the feature it serves; `macos-desktop` takes the rest.
+- **Colocate by module, not by language.**
+  - Inside a package, code serving one module sits together whatever its
+    language (a Swift `src/Enclave.swift` beside the `src/ffi.rs` that calls
+    it, a Rust `src/native.rs` beside the `src/native.js` generated from it).
+  - Split directories by feature or purpose, never by language or toolchain
+    (`swift/`, `rust/`, `ts/`, `native/`, `bindings/`); point each toolchain at
+    the shared tree (`[lib] path` in Cargo, `path` in SwiftPM).
+  - Keep each toolchain's manifest at the package root (`Cargo.toml`,
+    `Package.swift`, `package.json`).
+  - Only deviate when a tool requires a fixed path and can't be configured
+    otherwise (Neovim's `lua/` on its runtimepath), with the reason beside it.
+- A device is `apps/device-<name>`. Its `mise-config/` directory becomes
+  `~/.config/mise`, and `mise-config/conf.d/` holds relative symlinks to the
+  packages it composes. Global-only mise settings live only in the device's
+  `config.toml`, with any tools only that device needs.
+- A user is `apps/user-<name>`, holding everything specific to one person:
+  identity and keys, accounts and forge paths, licensed assets, and personal
+  tuning (Dock, fonts, editor settings). A device names its user by linking it
+  as `mise-config/conf.d/user`.
+- **Packages are person-neutral.** No names, keys, emails, org paths or
+  personal preferences in `packages/`. Where a package's file needs a
+  person's settings, it includes a file the user app links (as
+  `~/.config/git/user` and `~/.ssh/config.d/user` do).
+
+## Tooling
+
+- **mise first.** Prefer native mise features (tools, `[dotfiles]`,
+  `mise bootstrap` sections, plugins) over custom scripts. Install every tool
+  through mise.
+- **Self-contained.** Prefer mise-installed tools (such as OpenSSH and OpenSSL
+  from conda-forge) over the copies the OS ships.
+- **Bleeding edge, guarded.** Track the latest versions, behind the 24-hour
+  minimum release age, exact pins and lockfiles.
+- **Reproducible, not manual.** Anything vendored or pinned is fetched by
+  tooling (a mise tool with a checksum, a lockfile), never copied by hand.
+- **Every language, toolchain and file format gets a best-in-class formatter,
+  and a best-in-class linter wherever one exists.**
+  - Where applicable, also add a type checker, a test runner (with tests for
+    its logic), and a project-local language server.
+  - Introducing a new format means adding its tools to `mise.toml`, its steps
+    to `.config/hk.pkl`, and its editor wiring to both `.zed/settings.json` and
+    `.nvim.lua` in the same change, so editors format on save and report what
+    hk reports (a linter with no language server goes in
+    `.config/efm-langserver.yaml` for Zed and in `.nvim.lua`'s nvim-lint
+    table).
+  - Where a tool doesn't exist, use the closest check (evaluator, syntax check
+    or parse check) and say so.
+- **Maximum strictness.** Every tool runs at its strictest: every rule
+  category on and warnings failing. A rule is off or relaxed only where it
+  contradicts another enabled rule or the platform, and the reason sits next to
+  the exception. Every JSON, YAML and TOML file is checked against a schema; a
+  file with no schema anywhere is excluded in `.config/hk.pkl` with the reason.
+- **Reuse, don't reinvent.** Generic functionality comes from the platform's
+  built-ins or best-in-class existing packages (vendored if the runtime can't
+  install them). Only domain-specific logic is written here.
+- **No shell scripts unless absolutely necessary.** Automation, tasks and
+  scripts are written in **Bun TypeScript**. Shell is acceptable only where the
+  platform requires it (shell startup files) or for a one-line invocation inside
+  a tool's config; anything with logic belongs in TypeScript. Existing
+  multi-line steps in `.config/hk.pkl` are legacy migration items
+  ([roadmap.md](docs/roadmap.md)), not precedent for new shell scripts.
+- **TypeScript is Effect.**
+  - Programs are Effect values: typed failures (tagged errors), boundary data
+    decoded with `Schema`, I/O through Effect's services (`FileSystem`, `Path`,
+    `ChildProcess`, `Config`, `Console`), and dependencies provided as layers.
+  - Scripts are `effect/cli` commands run with `Script.main`.
+  - No `async`/`await`, `try`/`catch`, `throw`, `process.argv` or `console` in
+    a package's own logic.
+  - Synchronous host callbacks (an Oxlint rule's visitor) use Effect's data
+    modules (`Option`, `pipe`, `Schema`) without running an Effect per call.
+- **Declarative, data-oriented, factored once.** Describe what varies as data
+  (a table of records) and write one function over it; prefer pure functions
+  and Effect's combinators to loops and mutation. Nothing is written twice:
+  what two packages share moves to `packages/effect-bun`, and what Effect
+  already provides is not rewritten.
+- **No relative imports in TypeScript.** A package imports its own modules
+  through its `package.json` `"imports"` map (`#…`, such as
+  `"#*": "./src/*.ts"`, imported as `#Protocol` with no extension) and other
+  packages by name. Oxlint enforces both.
+- All hk hooks must pass. Commit messages follow Conventional Commits.
+
+## Machine conventions
+
+- **Strict XDG.** Nothing writes dotfiles into `$HOME` beyond what a
+  package declares in its `home_allow_<name>` var, and nothing lands in
+  `~/.local/bin` beyond `[dotfiles]` entries and `bin_allow_<name>` vars
+  (`packages/xdg` checks both); redirect tools with env vars or settings. Go
+  only as far as a tool natively supports: no wrappers, symlink tricks or
+  patches to move files it can't be configured to move. Allow those entries
+  instead, with the reason beside them.
+- **Git identity by forge path.** `~/Development/github.com/<org>/` selects the
+  profile through `includeIf`; there is no fallback identity.
+- **User-level apps.** GUI apps install to `~/Applications` with `appdir` set
+  on every cask. System-level only when the app requires it, with the reason
+  next to the entry.
+- **Never declare MDM-owned apps.** The list is in
+  `apps/device-zeus/mise-config/config.toml`.
+- **Linux is a future target.** A cross-platform feature package keeps its
+  macOS-only parts in sections only macOS applies (`bootstrap.macos`,
+  `bootstrap.settings.macos`) or behind `os` keys (tools, packages); dotfiles
+  and hooks take no `os` key, so a platform-only one belongs in a
+  platform-only feature package.
+
+## Verification and operational invariants
+
+- Prepare a fresh checkout or worktree with `mise run setup` (installs the repo
+  toolchain, runs `mise deps`, builds `oxlint-effect`, and installs `hk` git
+  hooks).
+- Run `mise run lint` (fast checks), `mise run fix` (autofix/format), and
+  `mise run check` (full `hk check --all --slow`, matching `pre-push`). Preview
+  dotfile link changes with `mise dot diff`.
+- **Never edit or format lock directories** (`.mise/locks/`,
+  `apps/*/mise-config/locks/`): `mise.lock` pins them by digest.
+- **Lock new global tools selectively:** `mise install <tool>` re-locks all
+  entries; run `mise lock --global <tool>` and check `git diff` on `mise.lock`.
+- **Moving a `[dotfiles]` source breaks live symlinks immediately** (including
+  git signing and SSH) until `mise dot apply` runs.
+
+## Privacy and security
+
+- Never commit private email addresses, secrets or credentials. Emails live
+  only in uncommitted `~/.config/git/profiles/*.local` files.
+- Secrets live in Infisical and reach a command only through
+  `infisical run`; never export them from shell startup or write them to
+  files (documented exception: per-user Keychain reads in `apps/user-<name>`
+  such as `BASETEN_API_KEY` and `RCLONE_PASSWORD_COMMAND`). Recovery roots stay
+  offline, on paper. See [decisions.md](docs/decisions.md).
+- Verify downloaded apps: signature, notarization and Team ID (documented
+  exceptions: un-notarized Sparkle apps pinned by leaf `certificate`, and
+  ad-hoc signed personal forks, with the reason beside each entry).
+- Agents never handle secret key material, passphrases or PINs; a human
+  enters them.
+
+## Documentation
+
+`docs/` explains the repository; update it in the same change as what it
+describes. Keep **mechanisms, categories and exceptions** in prose and link to
+canonical config files (`mise.toml`, `Cargo.toml`, `conf.d/`) rather than
+duplicating exhaustive app/tool inventories that drift.
+
+- [philosophy.md](docs/philosophy.md): the reasoning behind these rules
+- [decisions.md](docs/decisions.md): design choices and roads not taken; add
+  an entry when a choice is made or reversed
+- [architecture.md](docs/architecture.md): layout, composition, bootstrap
+  order, build graph, quality gates, supply chain
+- [gotchas.md](docs/gotchas.md): non-obvious behavior; add an entry when
+  something surprising costs time
+- [roadmap.md](docs/roadmap.md): planned work and open decisions
+- [research.md](docs/research.md): research directions kept ready to explore

@@ -1,0 +1,112 @@
+{
+  "context_servers": {
+    "Executor": {
+      "enabled": true,
+      "url": "https://mcp.executor.sh/mcp"
+    }
+  },
+  "agent": {
+    "default_model": {
+      "provider": "zed.dev",
+      "model": "gemini-4-neon",
+      "enable_thinking": true,
+      "effort": "HIGH"
+    },
+    "commit_message_model": {
+      "provider": "x_ai_subscribed",
+      "model": "grok-4.7",
+      "enable_thinking": false
+    },
+    "sandbox_permissions": {
+      "allow_unsandboxed": true,
+      "write_paths": [
+        {
+          "requested": "/Users/george/.local/state/mise",
+          "resolved": "/Users/george/.local/state/mise"
+        },
+        {
+          "requested": "/Users/george/.local/share/mise",
+          "resolved": "/Users/george/.local/share/mise"
+        }
+      ]
+    },
+    "expand_terminal_card": false,
+    "expand_edit_card": false,
+    "thinking_display": "always_collapsed",
+    "favorite_models": [],
+    "model_parameters": [],
+    "tool_permissions": {
+      "tools": {
+        "create_directory": {
+          "always_allow": [
+            {
+              "pattern": "^cortex/"
+            }
+          ]
+        },
+        "terminal": {
+          "default": "allow"
+        }
+      }
+    }
+  },
+  // Catppuccin icons in the same flavors as the theme below.
+  "icon_theme": {
+    "mode": "system",
+    "light": "Catppuccin Latte",
+    "dark": "Catppuccin Frappé"
+  },
+  "vim_mode": true,
+  "agent_servers": {
+    "cursor": {
+      "type": "registry"
+    },
+    "codex-acp": {
+      "type": "registry"
+    },
+    "claude-acp": {
+      "type": "registry"
+    }
+  },
+  "ui_font_size": 15,
+  "buffer_font_family": "Berkeley Mono",
+  "buffer_font_size": 12,
+  "show_whitespaces": "all",
+  "wrap_guides": [80, 100],
+  "terminal": {
+    "font_family": "Berkeley Mono"
+  },
+  "project_panel": {
+    "dock": "left"
+  },
+  // Catppuccin's official theme and icon extensions; Zed installs and updates
+  // them.
+  "auto_install_extensions": {
+    "catppuccin": true,
+    "catppuccin-icons": true,
+    // Language servers that repos configure in .zed/settings.json (Zed only
+    // installs extensions from user settings); the servers come from mise.
+    "emmylua": true,
+    "tombi": true,
+    "rumdl": true,
+    "typos": true,
+    "pkl": true,
+    "tsgo": true,
+    "oxc": true,
+    "swift": true,
+    "tree-sitter-query": true,
+    // bash-language-server (ShellCheck in the editor).
+    "basher": true,
+    // Syntax for the extensionless git and SSH configs (file_types in
+    // .zed/settings.json) and .editorconfig.
+    "editorconfig": true,
+    "git-firefly": true,
+    "ssh-config": true
+  },
+  // Latte in light mode, Frappé in dark, matching the Starship prompt.
+  "theme": {
+    "mode": "system",
+    "light": "Catppuccin Latte",
+    "dark": "Catppuccin Frappé"
+  }
+}

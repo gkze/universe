@@ -1,0 +1,4 @@
+# Vendored upstream code, kept byte-identical to its pinned release
+# (.config/hk.pkl: distilled-vendor). Editors pass --respect-ignores so
+# formatting on save leaves it alone, as hk does.
+lib/distilled/

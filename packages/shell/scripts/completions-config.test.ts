@@ -1,0 +1,141 @@
+import * as Testing from "@universe/effect-bun/Testing";
+import { Effect, FileSystem, Path, Result } from "effect";
+import { collect, discover, parse } from "#completions-config";
+import { describe, expect } from "bun:test";
+
+describe("parse", () => {
+  Testing.effect("reads file and run commands, and resolves includes beside the file", () =>
+    Effect.gen(function* () {
+      const { entries, includes } = yield* parse(
+        "/pkg/completions.toml",
+        `include = ["../repo/completions.toml"]
+[commands.fd]
+tool = "fd"
+file = "*/autocomplete/_fd"
+[commands.gcloud]
+tool = "gcloud"
+file = "completion.zsh.inc"
+bashcompinit = true
+[commands.ykman]
+run = ["ykman"]
+env = { _YKMAN_COMPLETE = "zsh_source" }
+[commands.fx]
+run = ["fx", "completion", "zsh"]
+sourced = true
+`,
+      );
+      expect(includes).toEqual(["/repo/completions.toml"]);
+      expect(entries).toEqual([
+        {
+          command: "fd",
+          source: { tool: "fd", file: "*/autocomplete/_fd" },
+          declaredIn: "/pkg/completions.toml",
+        },
+        {
+          command: "gcloud",
+          source: { tool: "gcloud", file: "completion.zsh.inc", bashcompinit: true },
+          declaredIn: "/pkg/completions.toml",
+        },
+        {
+          command: "ykman",
+          source: { run: ["ykman"], env: { _YKMAN_COMPLETE: "zsh_source" } },
+          declaredIn: "/pkg/completions.toml",
+        },
+        {
+          command: "fx",
+          source: { run: ["fx", "completion", "zsh"], sourced: true },
+          declaredIn: "/pkg/completions.toml",
+        },
+      ]);
+    }),
+  );
+
+  for (const [name, text] of [
+    ["a file without a tool", `[commands.fd]\nfile = "_fd"`],
+    ["both file and run", `[commands.fd]\ntool = "fd"\nfile = "_fd"\nrun = ["fd"]`],
+    ["an empty run", `[commands.fd]\nrun = []`],
+    ["a non-string env value", `[commands.fd]\nrun = ["fd"]\nenv = { A = 1 }`],
+    ["a sourced flag without run", `[commands.fd]\nsourced = true`],
+    [
+      "a sourced flag on a shipped file",
+      `[commands.fd]\ntool = "fd"\nfile = "_fd"\nsourced = true`,
+    ],
+    ["a non-boolean sourced flag", `[commands.fd]\nrun = ["fd"]\nsourced = "yes"`],
+    ["a bashcompinit flag without file", `[commands.fd]\nbashcompinit = true`],
+    [
+      "a bashcompinit flag on a printed command",
+      `[commands.fd]\nrun = ["fd"]\nbashcompinit = true`,
+    ],
+    [
+      "a non-boolean bashcompinit flag",
+      `[commands.fd]\ntool = "fd"\nfile = "_fd"\nbashcompinit = "yes"`,
+    ],
+    ["an unknown top-level key", `commandz = {}`],
+    ["a command name with a slash", `[commands."a/b"]\nrun = ["x"]`],
+    ["invalid TOML", `[commands`],
+  ] as const) {
+    Testing.effect(`rejects ${name}`, () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(parse("/pkg/completions.toml", text));
+        expect(Result.isFailure(result) && result.failure.message).toStartWith(
+          "/pkg/completions.toml: ",
+        );
+      }),
+    );
+  }
+});
+
+describe("discover and collect", () => {
+  Testing.effect(
+    "finds the config directory's file and each conf.d package's, then follows includes once",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* Testing.temporaryDirectory;
+        const config = path.join(dir, "mise");
+        const repo = path.join(dir, "repo");
+        yield* Testing.writeFile(
+          path.join(config, "completions.toml"),
+          `include = ["../repo/completions.toml"]\n[commands.yazi]\nrun = ["yazi"]\n`,
+        );
+        yield* Testing.writeFile(
+          path.join(repo, "completions.toml"),
+          `include = ["packages/shell/completions.toml"]\n[commands.hk]\nrun = ["hk"]\n`,
+        );
+        yield* Testing.writeFile(
+          path.join(repo, "packages/shell/completions.toml"),
+          `[commands.gh]\nrun = ["gh"]\n`,
+        );
+        yield* Testing.writeFile(path.join(repo, "packages/xdg/mise.toml"), "");
+        yield* fs.makeDirectory(path.join(config, "conf.d"));
+        yield* fs.symlink(path.join(repo, "packages/shell"), path.join(config, "conf.d/shell"));
+        yield* fs.symlink(path.join(repo, "packages/xdg"), path.join(config, "conf.d/xdg"));
+
+        const roots = yield* discover(config);
+        expect(roots).toEqual([
+          path.join(config, "completions.toml"),
+          path.join(repo, "packages/shell/completions.toml"),
+        ]);
+        const { entries, files } = yield* collect(roots);
+        expect(entries.map((entry) => entry.command)).toEqual(["yazi", "hk", "gh"]);
+        expect(files).toHaveLength(3);
+      }),
+  );
+
+  Testing.effect("rejects a command declared twice", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* Testing.temporaryDirectory;
+      const first = yield* Testing.writeFile(
+        path.join(dir, "a.toml"),
+        `include = ["b.toml"]\n[commands.gh]\nrun = ["gh"]\n`,
+      );
+      yield* Testing.writeFile(path.join(dir, "b.toml"), `[commands.gh]\nrun = ["gh"]\n`);
+      const result = yield* Effect.result(collect([first]));
+      expect(Result.isFailure(result) && result.failure.message).toBe(
+        `gh is declared twice: in ${first} and ${path.join(dir, "b.toml")}`,
+      );
+    }),
+  );
+});

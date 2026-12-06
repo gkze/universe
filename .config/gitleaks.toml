@@ -1,0 +1,17 @@
+# gitleaks (hk steps "gitleaks" and pre-push): every default rule. `gitleaks
+# dir` scans the whole tree, ignored files included, so build output that
+# git never sees is allowed here: Cargo's target/ holds compiled crates whose
+# test vectors contain PEM private-key markers.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Cargo and SwiftPM build output (gitignored)"
+paths = ['''^target/''', '''(^|/)\.build/''']
+
+# A Sparkle EdDSA public key (a sparkle: tool's ed_key) is public by design:
+# every app ships it as SUPublicEDKey in its Info.plist.
+[[allowlists]]
+description = "Sparkle EdDSA public keys (ed_key on sparkle: tools)"
+regexTarget = "line"
+regexes = ['''\bed_key = "[A-Za-z0-9+/]{43}="''']

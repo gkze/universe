@@ -1,0 +1,25 @@
+# catppuccin — one switch for every tool's Catppuccin flavor: Latte in light
+# mode, Frappé in dark. Other packages deploy their flavor files into
+# ~/.config/catppuccin/latte and ~/.config/catppuccin/frappe (Starship's
+# starship.toml, fzf's fzfrc) and read them through ~/.config/catppuccin/current,
+# which (on macOS) the agent below links to the flavor for the appearance.
+
+[tools]
+# Reports the light/dark appearance as apps see it; the catppuccin-flavor
+# agent below runs it. Prebuilt universal binary, ad hoc signed (no Team ID).
+"github:cormacrelf/dark-notify" = { version = "latest", os = ["macos"] }
+
+# dark-notify stays running, and at login and on every light/dark switch it
+# runs scripts/catppuccin-flavor.ts, which points ~/.config/catppuccin/current
+# at the matching flavor's directory and updates ~/.codex/config.toml and
+# ~/.claude.json when present. `defaults read -g AppleInterfaceStyle`
+# can't replace it: with Appearance set to Auto, macOS never writes that key.
+# A login zsh supplies PATH (mise shims), as for packages/shell's path-env.
+[bootstrap.macos.launchd.agents.catppuccin-flavor]
+program = "/bin/zsh"
+args = [
+  "-lc",
+  'exec dark-notify -c "bun $XDG_CONFIG_HOME/mise/conf.d/catppuccin/scripts/catppuccin-flavor.ts $XDG_CONFIG_HOME/catppuccin"',
+]
+run_at_load = true
+keep_alive = true

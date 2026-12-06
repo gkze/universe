@@ -1,0 +1,6 @@
+{#- Catppuccin Latte (light) Atuin config: shared settings from config.toml
+    plus the pinned catppuccin/atuin Latte theme. -#}
+# Managed by universe/packages/shell (rendered by mise) — edit there, not here.
+{{ read_file(path="files/atuin/config.toml") }}
+[theme]
+name = "catppuccin-latte-mauve"

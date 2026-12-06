@@ -1,0 +1,17 @@
+# Zsh completions for this package's tools; see packages/shell/completions.toml.
+
+[commands.bun]
+run = ["bun", "completions"]
+
+[commands.uv]
+run = ["uv", "generate-shell-completion", "zsh"]
+
+[commands.rustup]
+run = ["rustup", "completions", "zsh"]
+
+[commands.cargo]
+run = ["rustup", "completions", "zsh", "cargo"]
+
+# Covers pip, pip3 and pip3.x (#compdef -P pip[0-9.]#).
+[commands.pip]
+run = ["pip", "completion", "--zsh"]

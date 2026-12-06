@@ -1,0 +1,18 @@
+#:schema ../topgrade.schema.json
+# Topgrade configuration (~/.config/topgrade.toml). Topgrade's own defaults
+# apply to everything not set here; config.example.toml in its repository
+# lists every key.
+
+[misc]
+# Steps that would upgrade a tool mise owns from outside mise:
+# - claude_code: `claude update` replaces the locked npm:@anthropic-ai/claude-code
+#   (packages/coding-agents) and can reinstall it through `npm -g`.
+# - node: `npm update --location=global` upgrades whatever sits in the global
+#   prefix of mise's node, which mise doesn't lock; npm 12 also blocks Claude
+#   Code's postinstall there, leaving a stub `claude` ahead of mise's on PATH
+#   (docs/gotchas.md).
+# - cursor_agent: `cursor-agent update` installs a second copy under
+#   ~/.local/share/cursor-agent and writes `agent`, `cursor-agent` and a
+#   `cursor` shim into ~/.local/bin; the shim fails without the IDE CLI on
+#   PATH, which breaks the `cursor` step (docs/gotchas.md).
+disable = ["claude_code", "cursor_agent", "node"]

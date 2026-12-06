@@ -1,0 +1,14 @@
+#:schema https://starship.rs/config-schema.json
+# Starship settings shared by every flavor; reference: https://starship.rs/config/.
+# mise renders <flavor>.toml.tera into ~/.config/catppuccin/<flavor>/starship.toml: this
+# file plus one Catppuccin palette, whose keys override same-named colors (so
+# the defaults' red, green and so on pick it up). `palette` is set there.
+
+add_newline = false
+
+[line_break]
+disabled = true
+
+# Hidden: the active gcloud account and project add noise to every prompt.
+[gcloud]
+disabled = true

@@ -1,0 +1,36 @@
+# xcode — Apple's IDE, SDKs and simulators, for building macOS and iOS apps
+# from the command line (xcodebuild, a build agent over SSH). macOS only.
+
+[vars]
+catppuccin_xcode = "{{ env.HOME }}/.local/share/catppuccin/xcode"
+
+# The App Store is Xcode's only download that needs no sign-in to Apple's
+# developer site; it always installs to /Applications. mas is packages/
+# macos-desktop's, which every Mac links. mise runs `mas install` without
+# root, which mas 7 refuses, so the first install is by hand (see
+# docs/gotchas.md).
+[bootstrap.packages]
+"mas:497799835" = "latest"  # Xcode; updates via the App Store; Apple Inc.; bundle ID com.apple.dt.Xcode
+
+# mise installs Xcode but doesn't select it, accept its license or run its
+# first-launch setup, and command-line builds need all three. The script
+# checks each step first and asks for sudo only for one that is needed, then
+# downloads the iOS platform (its simulator runtime), which building for iOS
+# requires. It does nothing until Xcode is installed. Uses vars.run_bun (from
+# packages/runtimes) since it runs before tools.
+[bootstrap.hooks]
+post-packages = "{{ vars.run_bun }} {{ config_root }}/scripts/xcode.ts"
+
+# Catppuccin's official Xcode themes (MIT), pinned to a full commit SHA and
+# cloned before dotfiles apply so the theme links below resolve.
+[bootstrap.repos]
+"{{ vars.catppuccin_xcode }}" = { url = "https://github.com/catppuccin/xcode", ref = "e3816a60caaf9889b81866924fd6ef0a4e2ad571" }
+
+# Native Light/Dark editor themes in Xcode (Latte in light mode, Frappé in dark).
+[bootstrap.settings.macos.defaults."com.apple.dt.Xcode"]
+XCFontAndColorCurrentTheme = "Catppuccin Latte.xccolortheme"
+XCFontAndColorCurrentDarkTheme = "Catppuccin Frappé.xccolortheme"
+
+[dotfiles]
+"~/Library/Developer/Xcode/UserData/FontAndColorThemes/Catppuccin Latte.xccolortheme" = { source = "~/.local/share/catppuccin/xcode/themes/Catppuccin Latte.xccolortheme" }
+"~/Library/Developer/Xcode/UserData/FontAndColorThemes/Catppuccin Frappé.xccolortheme" = { source = "~/.local/share/catppuccin/xcode/themes/Catppuccin Frappé.xccolortheme" }

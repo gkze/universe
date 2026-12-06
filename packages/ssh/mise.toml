@@ -1,0 +1,16 @@
+# ssh — OpenSSH from conda-forge and the person-neutral client config (a user
+# app links ~/.ssh/config.d/user for its identity).
+
+[tools]
+"conda:openssh" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # upstream OpenSSH with libfido2, not the OS copy
+
+[dotfiles]
+"~/.ssh/config" = { source = "files/ssh/config" }
+"~/.ssh/known_hosts.d/universe" = { source = "files/ssh/known_hosts" }  # pinned host keys; ~/.ssh/known_hosts stays local
+
+# OpenSSH's directory has no XDG location; allowed in $HOME (see packages/xdg).
+[vars]
+home_allow_ssh = ".ssh"

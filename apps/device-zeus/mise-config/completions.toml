@@ -1,0 +1,12 @@
+# Zsh completions for the tools this device's config.toml declares; see
+# packages/shell/completions.toml. Also includes the universe repository's own
+# development tools, so they complete inside the checkout.
+include = ["../../../completions.toml"]
+
+[commands.baseten]
+run = ["baseten", "completion", "zsh"]
+
+# qq is a jq-compatible selector over ~20 config formats; its cobra CLI prints
+# a #compdef script, so it needs no `sourced` treatment.
+[commands.qq]
+run = ["qq", "completion", "zsh"]

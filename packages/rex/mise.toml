@@ -1,0 +1,51 @@
+# rex — the Rex terminal (macOS): the app, its CLI, its Lua config and its
+# Catppuccin themes, which scripts/rex-themes.ts selects through rex-sdk (the
+# gkze/rex-sdk fork, pinned in package.json).
+
+[vars]
+catppuccin_ghostty = "{{ env.HOME }}/.local/share/catppuccin/ghostty"
+
+# Rex (Superlogical) public beta: no cask, so hash-pinned from its Sparkle appcast
+# (https://blob.superlogical.com/public/rex-app/snapshot/appcast.xml). Installs to
+# $MISE_BREW_CASK_OPT_APPDIR (~/Applications). Team ID AG92C3PT77 (Superlogical, Inc.).
+[bootstrap.packages."macos-app:rex"]
+version = "0.1.0-2083"
+url = "https://blob.superlogical.com/public/rex-app/snapshot/Rex-{{version}}.dmg"
+sha256 = "ea3a6d72225305eec694abfca0a498abdbfa15f5af839a5dc56a99a5a7cb030d"
+artifact = "Rex.app"
+os = "macos"
+
+# Catppuccin's official Ghostty palettes (MIT), pinned to a full commit SHA:
+# the source of Rex's Latte and Frappé themes (Rex imports Ghostty palettes;
+# it has no Catppuccin built in).
+[bootstrap.repos]
+"{{ vars.catppuccin_ghostty }}" = { url = "https://github.com/catppuccin/ghostty", ref = "92b40c1137b647bdc21f999c098d19d3f59a0227" }
+
+# Settings > General > Client Info > Remote Control: lets `rex do` drive Rex.
+# The final hook below selects themes with it. (Rex's terminal font is a user
+# app's choice.)
+[bootstrap.settings.macos.defaults."com.superlogical.rex"]
+"rex.client.remoteControl" = true
+
+# Rex doesn't watch its config; reload a running server after dotfiles apply.
+[bootstrap.hooks]
+post-dotfiles = "command -v rex >/dev/null 2>&1 && rex config reload >/dev/null 2>&1 || true"
+
+# Rex themes: Catppuccin Latte (light) and Frappé (dark), matching Starship and
+# Zed. Rex has no theme setting a config file can hold, so this selects them
+# through Rex.app's API, importing each once. Needs Rex.app running; otherwise
+# it says so and they apply on the next bootstrap.
+[bootstrap.hooks.final]
+description = "Select Rex's Catppuccin themes"
+run = "{{ vars.run_bun }} {{ config_root }}/scripts/rex-themes.ts ~/.local/share/catppuccin/themes"
+
+[dotfiles]
+"~/.config/rex/init.lua" = { source = "files/rex/init.lua" }
+# Rex's CLI ships inside the app; link it so it works outside Rex terminals and
+# always matches the installed app (the path survives Sparkle updates).
+"~/.local/bin/rex" = { source = "~/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex" }
+# The pinned Ghostty palettes under their theme names: Rex names an imported
+# theme after its file. (Dotfile sources aren't templated, so the path is
+# vars.catppuccin_ghostty spelled out.)
+"~/.local/share/catppuccin/themes/Catppuccin Latte" = { source = "~/.local/share/catppuccin/ghostty/themes/catppuccin-latte.conf" }
+"~/.local/share/catppuccin/themes/Catppuccin Frappé" = { source = "~/.local/share/catppuccin/ghostty/themes/catppuccin-frappe.conf" }

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ribru17/ts_query_ls/refs/heads/master/schemas/config.json",
+  "parser_install_directories": [
+    "${HOME}/.local/share/nvim/rocks/lib/lua/5.1/parser",
+    "${HOME}/.local/share/mise/installs/neovim/latest/lib/nvim/parser"
+  ],
+  "parser_aliases": {
+    "ecma": "javascript"
+  },
+  "diagnostic_options": {
+    "string_argument_style": "prefer_quoted",
+    "warn_unused_underscore_captures": true
+  },
+  "valid_captures": {
+    "textobjects": {
+      "assignment.inner": "An assignment's left- or right-hand side",
+      "assignment.lhs": "An assignment's left-hand side",
+      "assignment.outer": "A whole assignment",
+      "assignment.rhs": "An assignment's right-hand side",
+      "attribute.inner": "An attribute or decorator without its marker",
+      "attribute.outer": "A whole attribute or decorator",
+      "block.inner": "A block's contents",
+      "block.outer": "A whole block",
+      "call.inner": "A call's arguments",
+      "call.outer": "A whole call",
+      "class.inner": "A class-like body",
+      "class.outer": "A whole class-like declaration",
+      "comment.inner": "A comment's text",
+      "comment.outer": "A whole comment",
+      "conditional.inner": "A conditional's body",
+      "conditional.outer": "A whole conditional",
+      "frame.inner": "A frame's contents",
+      "frame.outer": "A whole frame",
+      "function.inner": "A function's body",
+      "function.outer": "A whole function",
+      "loop.inner": "A loop's body",
+      "loop.outer": "A whole loop",
+      "number.inner": "A number",
+      "parameter.inner": "A parameter or argument",
+      "parameter.outer": "A parameter or argument with its separator",
+      "regex.inner": "A regex's pattern",
+      "regex.outer": "A whole regex literal",
+      "return.inner": "A return's value",
+      "return.outer": "A whole return",
+      "scopename.inner": "A scope's name",
+      "statement.outer": "A whole statement"
+    }
+  },
+  "valid_predicates": {
+    "eq": {
+      "parameters": [
+        { "type": "capture", "arity": "required" },
+        { "type": "any", "arity": "required" }
+      ],
+      "description": "The capture's text equals a string or another capture's text"
+    },
+    "lua-match": {
+      "parameters": [
+        { "type": "capture", "arity": "required" },
+        { "type": "string", "arity": "required" }
+      ],
+      "description": "The capture's text matches a Lua pattern"
+    }
+  },
+  "valid_directives": {
+    "offset": {
+      "parameters": [
+        { "type": "capture", "arity": "required" },
+        { "type": "string", "arity": "required", "constraint": "integer" },
+        { "type": "string", "arity": "required", "constraint": "integer" },
+        { "type": "string", "arity": "required", "constraint": "integer" },
+        { "type": "string", "arity": "required", "constraint": "integer" }
+      ],
+      "description": "Moves the captured range by start row, start column, end row and end column"
+    }
+  }
+}

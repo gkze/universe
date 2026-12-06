@@ -1,0 +1,5 @@
+---
+# Keep the "---" document start that yamllint (strict) requires.
+formatter:
+  include_document_start: true
+  type: basic

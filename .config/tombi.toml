@@ -1,0 +1,26 @@
+# TOML lint and format with tombi (hk steps "tombi", "tombi-format"), with
+# SchemaStore schemas.
+#
+# No schema exists anywhere for deny.toml. tombi still formats and lints
+# it; cargo-deny checks its own keys and fails on an unknown one.
+
+[format.rules]
+# Without a width tombi never wraps. At 80 it splits long arrays, and long
+# inline tables in files whose schema declares TOML 1.1 (Cargo.toml); a
+# string that alone runs past 80 stays as it is.
+line-width = 80
+
+[lint.rules]
+# Every lint rule is an error, not the default warning.
+dotted-keys-out-of-order = "error"
+key-empty = "error"
+tables-out-of-order = "error"
+
+[schema]
+# A schema that leaves additionalProperties unspecified is read as false, so
+# an unknown key fails instead of passing silently.
+strict = true
+
+[schema.lint.rules]
+# Keys a schema marks deprecated fail.
+deprecated = "error"

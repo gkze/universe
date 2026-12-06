@@ -1,0 +1,6 @@
+# Personal profile — github.com/gkze/*
+[user]
+	name = gkze
+# user.email lives in the uncommitted personal.local next to this file.
+[include]
+	path = personal.local

@@ -1,0 +1,39 @@
+# Managed by universe/packages/git — edit there, not here.
+[user]
+	# No fallback identity: git refuses to commit until a user's config (the
+	# include at the end) sets one for the repository's path.
+	useConfigOnly = true
+[init]
+	defaultBranch = main
+[core]
+	pager = delta
+[interactive]
+	diffFilter = delta --color-only
+[delta]
+	navigate = true
+	side-by-side = true
+	line-numbers = true
+[merge]
+	conflictStyle = zdiff3
+[pull]
+	rebase = true
+[push]
+	autoSetupRemote = true
+[fetch]
+	prune = true
+[transfer]
+	fsckObjects = true
+
+# Catppuccin palettes for delta (cloned by packages/git's [bootstrap.repos])
+# and the active flavor (switched by packages/catppuccin via current). Git
+# skips missing includes silently on devices without packages/catppuccin.
+[include]
+	path = ~/.local/share/catppuccin/delta/catppuccin.gitconfig
+[include]
+	path = ~/.config/catppuccin/current/delta.gitconfig
+
+# The user's identity, signing and per-forge profiles, linked by their user
+# app (apps/user-<name>). Keep this last so it overrides everything above;
+# git skips it silently when no user app provides it.
+[include]
+	path = user

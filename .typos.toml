@@ -1,0 +1,18 @@
+# Generated lock material that mise.lock pins by digest. typos must never touch
+# it: its autofix (`hk fix`) would rewrite package names and break the digest.
+# hk.pkl excludes the same directories from every step.
+[files]
+extend-exclude = [".mise/locks/", "apps/*/mise-config/locks/"]
+
+[default]
+# OpenPGP fingerprints written as groups of four hex digits. typos reads a group
+# such as 6AFE as a misspelling, and its autofix rewrites the fingerprint.
+extend-ignore-re = ['\b[0-9A-F]{4}(?: +[0-9A-F]{4})+\b']
+
+[default.extend-words]
+gkze = "gkze"
+# Effect's Array.getSomes (the values of the Some options in an array).
+Somes = "Somes"
+# selene's lint is named parenthese_conditions (selene.toml).
+parenthese = "parenthese"
+townco = "townco"

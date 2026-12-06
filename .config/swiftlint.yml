@@ -1,0 +1,42 @@
+---
+# SwiftLint (hk step "swiftlint"): every rule, opt-in ones included, and
+# strict mode, so every warning fails. swift-format (.swift-format) owns
+# layout; the settings below make the two agree. A rule is off only where it
+# contradicts another enabled rule, with the reason beside it.
+#
+# Analyzer rules (`swiftlint analyze`) need a full compiler log and aren't
+# run; the compiler itself runs with warnings as errors in Swift 6 mode
+# (packages/sequoia-secure-enclave's build.rs under Clippy, and swift test for
+# packages/display-notify and packages/macos-tcc).
+disabled_rules:
+  # Contradicts opening_brace (same-line braces), which swift-format applies.
+  - contrasted_opening_brace
+  # Contradicts redundant_type_annotation: one demands an annotation on every
+  # property, the other forbids it where the type is inferable.
+  - explicit_type_interface
+  # Contradicts swift-format's UseLetInEveryBoundCaseVariable, which rewrites
+  # `case let .x(a, b)` as `case .x(let a, let b)`.
+  - pattern_matching_keywords
+  # Contradicts swift-format, which owns trailing commas (alwaysUsed): it
+  # adds them to multi-element collections but strips one from a
+  # single-element collection, which this rule demands on any multi-line one.
+  - trailing_comma
+excluded:
+  - "**/.build"
+  - node_modules
+  - target
+# SwiftPM requires its manifest's name, whatever the manifest declares.
+file_name:
+  excluded:
+    - Package.swift
+# A C function passes each buffer as a pointer and a length, so the shim's
+# @_cdecl functions take up to seven parameters.
+function_parameter_count:
+  error: 7
+  warning: 7
+# Match swift-format's two-space indentation (.editorconfig).
+indentation_width:
+  indentation_width: 2
+opt_in_rules:
+  - all
+strict: true

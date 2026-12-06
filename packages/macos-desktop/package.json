@@ -1,0 +1,13 @@
+{
+  "name": "@universe/macos-desktop",
+  "private": true,
+  "description": "Bootstrap scripts for the macos-desktop mise package",
+  "type": "module",
+  "imports": {
+    "#*": "./scripts/*.ts"
+  },
+  "dependencies": {
+    "@universe/effect-bun": "workspace:*",
+    "effect": "4.1.5"
+  }
+}

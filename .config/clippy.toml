@@ -1,0 +1,5 @@
+# Clippy settings for the Cargo workspace (Cargo.toml sets the lint levels).
+
+# Product names that doc_markdown would otherwise ask to put in backticks as
+# code. ".." keeps Clippy's default list.
+doc-valid-idents = ["OpenPGP", ".."]

@@ -1,0 +1,39 @@
+# openpgp-card — OpenPGP smartcard (YubiKey) tooling, GnuPG-free: Sequoia,
+# card administration, git signing and an SSH agent backed by the card. Which
+# key to use, and whether to sign with it, belongs to a user app.
+
+# sq needs OpenSSL (crypto backend and its DNS library). Built against mise's
+# conda OpenSSL, pinned exactly: the sq binary loads this copy at runtime. The
+# pin and sq's paths (OPENSSL_DIR and the rpath) derive from one value so a bump
+# can't leave them pointing at an uninstalled version — see docs/gotchas.md.
+[vars]
+openssl_version = "4.1.0"
+
+[tools]
+"pypi:yubikey-manager" = "latest"  # ykman
+"conda:capnproto" = "latest"  # build dependency of sequoia-sq (keystore)
+"conda:openssl" = "{{ vars.openssl_version }}"
+"cargo:sequoia-sq" = { version = "latest", default-features = false, features = "crypto-openssl", install_env = { PATH = "{{env.HOME}}/.local/share/mise/installs/conda-capnproto/latest/.mise-bins:{{env.PATH}}", OPENSSL_DIR = "{{env.HOME}}/.local/share/mise/installs/conda-openssl/{{ vars.openssl_version }}", RUSTFLAGS = "-C link-arg=-Wl,-rpath,{{env.HOME}}/.local/share/mise/installs/conda-openssl/{{ vars.openssl_version }}/lib" } }
+"cargo:openpgp-card-tools" = "latest"  # oct: OpenPGP card (YubiKey) administration
+# oct-git and the ssh-agent don't apply the card's KDF PIN transformation
+# upstream (codeberg.org/openpgp-card/ssh-agent issue 5), so every PIN check
+# fails on a KDF-enabled card. Built from forks pinned to commits on their
+# fix/kdf-pin-verification branches (KDF fix, card-order preference via
+# ~/.config/openpgp-card/card-order / OPENPGP_CARD_ORDER, and oct-git's
+# Secure Enclave sq fallback); return to crates.io releases once upstreamed.
+"cargo:gkze/oct-git" = "rev:2832af4a0549d0bf58c3a4a9d318bcaa2683d18d"  # oct-git: git commit/tag signing with the card (gpg.program)
+"cargo:gkze/openpgp-card-ssh-agent" = "rev:5b1ea5c34a26ffee8aa287d4fc075c68aa029594"  # ssh-agent backed by the card's authentication key
+
+# SSH agent backed by the card's OpenPGP authentication subkey; a user app
+# points ~/.ssh at its socket. Launched directly (not via mise, so macOS
+# attributes the background item to the agent itself), through mise's
+# `rev-latest` install link, which follows the pinned fork commit above. When
+# the agent returns to crates.io, this becomes
+# cargo-openpgp-card-ssh-agent/latest.
+[bootstrap.macos.launchd.agents.openpgp-card-ssh-agent]
+program = "~/.local/share/mise/installs/cargo-gkze-openpgp-card-ssh-agent/rev-latest/bin/openpgp-card-ssh-agent"
+args = ["--host", "unix://{{ env.HOME }}/.ssh/openpgp-card-agent.sock"]
+run_at_load = true
+keep_alive = true
+stdout_path = "~/Library/Logs/openpgp-card-ssh-agent.log"
+stderr_path = "~/Library/Logs/openpgp-card-ssh-agent.log"

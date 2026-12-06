@@ -1,0 +1,22 @@
+# display-notify — event-driven macOS external display watcher (like
+# dark-notify, for displays). Builds the Swift package into
+# ~/.local/bin/display-notify so LaunchAgents and scripts can react to
+# CoreGraphics display changes without polling. macOS only.
+
+[tools]
+swift = { version = "latest", os = ["macos"] }
+
+# Build the release binary and install it atomically (`/usr/bin/install -S`
+# uses macOS's BSD install safe-copy regardless of GNU coreutils on PATH) into
+# ~/.local/bin after Swift is installed, so a running agent keeps its mapped
+# image until restarted.
+[bootstrap.hooks]
+post-tools = """
+swift build -c release --package-path {{ config_root }}
+/usr/bin/install -d "$HOME/.local/bin"
+/usr/bin/install -S -m 755 "{{ config_root }}/.build/release/display-notify" "$HOME/.local/bin/display-notify"
+"""
+
+# Allow the built binary in ~/.local/bin (checked by packages/xdg).
+[vars]
+bin_allow_display_notify = "display-notify"

@@ -1,0 +1,14 @@
+{
+  "name": "@universe/rex",
+  "private": true,
+  "description": "The Rex terminal's mise package: its bootstrap scripts, on rex-sdk (pinned to the gkze/rex-sdk fork)",
+  "type": "module",
+  "imports": {
+    "#*": "./scripts/*.ts"
+  },
+  "dependencies": {
+    "@universe/effect-bun": "workspace:*",
+    "effect": "4.1.5",
+    "rex-sdk": "github:gkze/rex-sdk#a942cac6c8a2d6a78927fbbf01c24033773725fd"
+  }
+}

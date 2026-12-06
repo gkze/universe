@@ -1,0 +1,22 @@
+# starship — the prompt: one config per Catppuccin flavor, rendered from
+# Catppuccin's pinned palettes. packages/catppuccin picks the flavor for the
+# light/dark appearance.
+
+[tools]
+starship = "latest"
+
+[vars]
+catppuccin_starship = "{{ env.HOME }}/.local/share/catppuccin/starship"
+
+# Catppuccin's official Starship palettes (MIT), read by files/starship/*.tera,
+# pinned to a full commit SHA. Repos are cloned before dotfiles apply, so the
+# templates can read them on a fresh machine.
+[bootstrap.repos]
+"{{ vars.catppuccin_starship }}" = { url = "https://github.com/catppuccin/starship", ref = "5906cc369dd8207e063c0e6e2d27bd0c0b567cb8" }
+
+# One config per Catppuccin flavor, in the flavor directories packages/catppuccin
+# switches between; .zshrc (packages/shell) reads current/starship.toml (Latte
+# light, Frappé dark).
+[dotfiles]
+"~/.config/catppuccin/latte/starship.toml" = { source = "files/starship/latte.toml.tera", mode = "template" }
+"~/.config/catppuccin/frappe/starship.toml" = { source = "files/starship/frappe.toml.tera", mode = "template" }

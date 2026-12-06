@@ -1,0 +1,12 @@
+# Bun settings for the repo's TypeScript. Bun (canary) installs packages, runs
+# code and tests (bun test); Oxc formats and lints (Oxfmt, Oxlint:
+# .oxlintrc.json); tsrs type-checks.
+[install]
+# Isolated installs (pnpm-style): each package sees only the dependencies it
+# declares, so an undeclared import fails instead of resolving by accident.
+linker = "isolated"
+# Record exact versions; bun.lock pins the full tree.
+exact = true
+# Mirror mise's 24-hour minimum release age (apps/device-zeus config) for npm
+# packages: refuse versions published less than a day ago.
+minimumReleaseAge = 86400

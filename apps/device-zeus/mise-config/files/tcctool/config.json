@@ -1,0 +1,5 @@
+{
+  "keepPrefixes": ["com.rippling.", "com.sentinelone."],
+  "keepBundleIds": ["com.openai.sky.CUAService"],
+  "extraAppGlobs": ["~/Library/Application Support/Claude/claude-code/*/claude.app"]
+}

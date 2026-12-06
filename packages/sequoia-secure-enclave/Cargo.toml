@@ -1,0 +1,56 @@
+# Keys in the Apple Secure Enclave for Sequoia PGP (macOS only): a library
+# that creates them, presents them as OpenPGP ECDSA keys and signs with them,
+# used by the key store's secure-enclave backend
+# (packages/sequoia-keystore/secure-enclave), and the sq-secure-enclave tool
+# that creates a key for sq.
+#
+# CryptoKit, the only interface to the Secure Enclave that needs no
+# entitlement, is Swift-only: src/Enclave.swift exports C functions, which
+# build.rs builds with swift-rs (Package.swift) and links in.
+[package]
+name = "sequoia-secure-enclave"
+version = "0.1.0"
+edition.workspace = true
+description = "Keys in the Apple Secure Enclave for Sequoia PGP"
+license = "LGPL-2.0-or-later"
+publish.workspace = true
+
+[features]
+# The tool's crypto backend: OpenSSL, as for sq, built from the openssl-src
+# crate and linked statically, so the binary needs only macOS at runtime.
+crypto-openssl = ["dep:openssl", "sequoia-openpgp/crypto-openssl"]
+tool = ["dep:clap", "dep:sequoia-directories"]
+
+[[bin]]
+name = "sq-secure-enclave"
+path = "src/main.rs"
+# The tool's own dependencies stay out of the library's users (the key store
+# backend).
+required-features = ["tool"]
+
+[dependencies]
+anyhow = "1.0.105"
+clap = {
+  version = "4.6.9",
+  features = ["derive", "wrap_help"],
+  optional = true
+}
+# Only for its vendored feature (crypto-openssl).
+openssl = { version = "0.10.82", features = ["vendored"], optional = true }
+sequoia-directories = { version = "0.1.0", optional = true }
+sequoia-openpgp = { version = "2.4.2", default-features = false }
+
+[dev-dependencies]
+# The tests' crypto backend: the same vendored OpenSSL.
+openssl = { version = "0.10.82", features = ["vendored"] }
+sequoia-openpgp = {
+  version = "2.4.2",
+  default-features = false,
+  features = ["crypto-openssl"]
+}
+
+[build-dependencies]
+swift-rs = { version = "1.0.9", features = ["build"] }
+
+[lints]
+workspace = true

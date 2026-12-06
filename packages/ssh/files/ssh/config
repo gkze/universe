@@ -1,0 +1,32 @@
+# Managed by universe/packages/ssh — edit there, not here.
+#
+# OpenSSH (mise's conda build) defaults are already strong: post-quantum key
+# exchange first, no SHA-1 RSA signatures, agent and X11 forwarding off. This
+# file only overrides where that adds something, and trims algorithms by
+# subtracting from the defaults so upgrades keep improving the rest.
+
+# ~/.ssh/config.d/*: the user app's client identity (config.d/user) and
+# untracked, machine-local hosts (work servers etc.). Read first, so their
+# settings win over the defaults below.
+Include config.d/*
+
+Host github.com
+  User git
+
+Host *
+  # Trust on first use: new hosts are recorded without a prompt; a changed key
+  # is refused. Pinned keys (packages/ssh/files/ssh/known_hosts) come second,
+  # read-only; OpenSSH writes only to the first file.
+  StrictHostKeyChecking accept-new
+  UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/known_hosts.d/universe
+  HashKnownHosts yes
+  # Use DNSSEC-validated SSHFP records when a host publishes them (e.g. Codeberg).
+  VerifyHostKeyDNS yes
+  # Accept host key rotations announced by already-trusted servers.
+  UpdateHostKeys yes
+
+  # Drop the weakest defaults: SHA-1 and 64-bit-tag MACs, encrypt-and-MAC
+  # modes, 2048-bit DH, and RSA keys under 2048 bits.
+  MACs -hmac-sha1*,umac-64*,hmac-sha2-256,hmac-sha2-512,umac-128@openssh.com
+  KexAlgorithms -diffie-hellman-group14-sha256
+  RequiredRSASize 2048

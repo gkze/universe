@@ -1,0 +1,239 @@
+// Project settings for Zed: every language server and formatter is the copy
+// mise installs for this repo (mise.toml), found on the project shell's PATH.
+// A bare `binary.path` overrides Zed's and the extensions' own lookup, so a
+// missing tool fails loudly instead of Zed downloading its own copy. Zed only
+// installs extensions from user settings: see apps/user-gkze/files/zed.
+//
+// Every language formats on save with the formatter hk runs (.config/hk.pkl)
+// and reports what hk's linters report: through the tool's own language server,
+// through bash-language-server (ShellCheck), or through efm-langserver
+// (.config/efm-langserver.yaml) for linters with no server of their own. Neovim
+// does the same through its own plugins (.nvim.lua).
+{
+  "format_on_save": "on",
+  // Extensionless config files whose names don't say what they are. The
+  // languages come from the git-firefly and ssh-config extensions.
+  "file_types": {
+    "Git Config": ["**/files/git/config", "**/files/git/profiles/*"],
+    "SSH Config": ["**/files/ssh/config", "**/files/ssh/config.d/*"]
+  },
+  "languages": {
+    "Lua": {
+      "language_servers": ["emmylua", "efm", "typos", "!lua-language-server", "..."],
+      "formatter": {
+        "external": {
+          "command": "stylua",
+          "arguments": [
+            "--config-path",
+            ".config/stylua.toml",
+            "--respect-ignores",
+            "--stdin-filepath",
+            "{buffer_path}",
+            "-"
+          ]
+        }
+      }
+    },
+    // The EmmyLua extension registers its own language for .lua files.
+    "EmmyLua": {
+      "language_servers": ["emmylua", "efm", "typos", "!lua-language-server", "..."],
+      "formatter": {
+        "external": {
+          "command": "stylua",
+          "arguments": [
+            "--config-path",
+            ".config/stylua.toml",
+            "--respect-ignores",
+            "--stdin-filepath",
+            "{buffer_path}",
+            "-"
+          ]
+        }
+      }
+    },
+    "TOML": {
+      "language_servers": ["tombi", "typos", "!taplo", "..."],
+      "formatter": { "language_server": { "name": "tombi" } }
+    },
+    "Markdown": {
+      "language_servers": ["rumdl", "efm", "typos", "..."],
+      "formatter": { "language_server": { "name": "rumdl" } }
+    },
+    "YAML": {
+      "language_servers": ["yaml-language-server", "efm", "typos", "..."],
+      "formatter": {
+        "external": {
+          "command": "yamlfmt",
+          "arguments": ["-conf", ".config/yamlfmt.yaml", "-in"]
+        }
+      }
+    },
+    "JSON": {
+      "language_servers": ["json-language-server", "typos", "..."],
+      "formatter": {
+        "external": {
+          "command": "oxfmt",
+          "arguments": ["--stdin-filepath", "{buffer_path}"]
+        }
+      }
+    },
+    "JSONC": {
+      "language_servers": ["json-language-server", "typos", "..."],
+      "formatter": {
+        "external": {
+          "command": "oxfmt",
+          "arguments": ["--stdin-filepath", "{buffer_path}"]
+        }
+      }
+    },
+    "TypeScript": {
+      "language_servers": [
+        "typescript-ls",
+        "oxlint",
+        "oxfmt",
+        "typos",
+        "!vtsls",
+        "!typescript-language-server",
+        "..."
+      ],
+      "formatter": [
+        { "code_action": "source.fixAll.oxc" },
+        { "language_server": { "name": "oxfmt" } }
+      ]
+    },
+    "TSX": {
+      "language_servers": [
+        "typescript-ls",
+        "oxlint",
+        "oxfmt",
+        "typos",
+        "!vtsls",
+        "!typescript-language-server",
+        "..."
+      ],
+      "formatter": [
+        { "code_action": "source.fixAll.oxc" },
+        { "language_server": { "name": "oxfmt" } }
+      ]
+    },
+    "JavaScript": {
+      "language_servers": [
+        "typescript-ls",
+        "oxlint",
+        "oxfmt",
+        "typos",
+        "!vtsls",
+        "!typescript-language-server",
+        "..."
+      ],
+      "formatter": [
+        { "code_action": "source.fixAll.oxc" },
+        { "language_server": { "name": "oxfmt" } }
+      ]
+    },
+    "Rust": {
+      "language_servers": ["rust-analyzer", "typos", "..."],
+      "formatter": { "language_server": { "name": "rust-analyzer" } }
+    },
+    // sourcekit-lsp (the swift extension's server) serves Swift; swift-format
+    // formats with .config/swift-format.json, as hk does.
+    "Swift": {
+      "language_servers": ["sourcekit-lsp", "efm", "typos", "..."],
+      "formatter": {
+        "external": {
+          "command": "swift",
+          "arguments": [
+            "format",
+            "--configuration",
+            ".config/swift-format.json",
+            "--assume-filename",
+            "{buffer_path}"
+          ]
+        }
+      }
+    },
+    // Tree-sitter queries (packages/neovim's queries/*/*.scm), through the
+    // tree-sitter-query extension; it reads .tsqueryrc.json.
+    "Tree-sitter Query": {
+      "language_servers": ["ts-query-ls", "typos", "..."],
+      "formatter": { "language_server": { "name": "ts-query-ls" } }
+    },
+    // ShellCheck through bash-language-server (the basher extension); shfmt
+    // formats, reading .editorconfig for the buffer's path (zsh files parse as
+    // zsh). efm runs zsh's parse check.
+    "Shell Script": {
+      "language_servers": ["bash-language-server", "efm", "typos", "..."],
+      "formatter": {
+        "external": {
+          "command": "shfmt",
+          "arguments": ["--filename", "{buffer_path}"]
+        }
+      }
+    },
+    // No formatter exists: editorconfig-checker (through efm) checks style.
+    "Git Config": {
+      "language_servers": ["efm", "typos", "..."]
+    },
+    "SSH Config": {
+      "language_servers": ["efm", "typos", "..."]
+    },
+    // pkl-lsp formats with Pkl's own formatter, as `pkl format` does; the
+    // command line exits 11 whenever it changes something, which Zed reads as
+    // a failure.
+    "Pkl": {
+      "language_servers": ["pkl", "..."],
+      "formatter": { "language_server": { "name": "pkl" } }
+    }
+  },
+  "lsp": {
+    // packages/zed-efm's server, configured for this repository.
+    "efm": {
+      "binary": {
+        "path": "efm-langserver",
+        "arguments": ["-c", ".config/efm-langserver.yaml"]
+      }
+    },
+    "bash-language-server": {
+      "binary": { "path": "bash-language-server", "arguments": ["start"] }
+    },
+    // vscode-json-language-server from mise, in place of the copy Zed
+    // downloads; each file's $schema selects its schema, as in v8r.
+    "json-language-server": {
+      "binary": { "path": "vscode-json-language-server", "arguments": ["--stdio"] }
+    },
+    "emmylua": { "binary": { "path": "emmylua_ls" } },
+    "tombi": { "binary": { "path": "tombi", "arguments": ["lsp"] } },
+    "rumdl": { "binary": { "path": "rumdl", "arguments": ["server"] } },
+    "yaml-language-server": {
+      "binary": { "path": "yaml-language-server", "arguments": ["--stdio"] }
+    },
+    "typos": { "binary": { "path": "typos-lsp" } },
+    "ts-query-ls": { "binary": { "path": "ts_query_ls" } },
+    // rust-analyzer finds every crate through the workspace in Cargo.toml,
+    // and checks with Clippy (hk's clippy step; levels in Cargo.toml).
+    "rust-analyzer": {
+      "binary": { "path": "rust-analyzer" },
+      "initialization_options": { "check": { "command": "clippy" } }
+    },
+    // mise's swift.org toolchain; it finds each package's Package.swift.
+    "sourcekit-lsp": { "binary": { "path": "sourcekit-lsp" } },
+    // Oxc (the oxc extension's server ids): lint with .oxlintrc.json, format.
+    "oxlint": { "binary": { "path": "oxlint", "arguments": ["--lsp"] } },
+    "oxfmt": { "binary": { "path": "oxfmt", "arguments": ["--lsp"] } },
+    // tsrs (TypeScript 7's language server, ported to Rust) through the tsgo
+    // extension's server id; it speaks the same protocol as `tsgo --lsp`.
+    "typescript-ls": {
+      "binary": { "path": "tsrs", "arguments": ["--lsp", "--stdio"] }
+    },
+    // pkl-lsp is a jar; sh expands ~ to reach mise's install of it.
+    "pkl": {
+      "binary": {
+        "path": "sh",
+        "arguments": [
+          "-c",
+          "exec java -jar ~/.local/share/mise/installs/github-apple-pkl-lsp/latest/pkl-lsp.jar"
+        ]
+      }
+    }
+  }
+}

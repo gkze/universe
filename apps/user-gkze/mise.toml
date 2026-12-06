@@ -1,0 +1,128 @@
+# user-gkze — everything specific to one person: identity, git profiles,
+# editor and terminal preferences, the Dock, licensed fonts and OpenCode from
+# a personal fork. A device names this user by linking it into its conf.d;
+# packages stay generic.
+
+# Baseten's API key, which the device's baseten-cli reads. The value lives in
+# the login Keychain as a generic password (service "baseten-api-key", account
+# $USER), seeded from 1Password (`op://Employee/baseten-api-key/credential`), so
+# it never sits in a file or in this repository. `security` reads it from the
+# Keychain whenever mise renders the config (it created the item, so the
+# Keychain trusts it); absolute, since the render context's PATH starts with
+# Rex's own app directory. No exec() cache, which would put the value on disk.
+# This
+# exports it to every activated shell, wider than docs/decisions.md's
+# per-command rule; fnox with the 1Password provider would be the narrower
+# alternative.
+[env]
+BASETEN_API_KEY = { value = "{{ exec(command='/usr/bin/security find-generic-password -s baseten-api-key -w') }}", redact = true }
+
+# The password that encrypts rclone's config (packages/cli-tools), where
+# rclone keeps its Google Drive OAuth token. It lives in the login Keychain as
+# a generic password (service "rclone-config", account $USER), generated on
+# this machine and never shown; rclone runs this command only when it opens
+# its config, so the value never reaches the shell's environment. Only the
+# command is exported. See docs/decisions.md.
+RCLONE_PASSWORD_COMMAND = "/usr/bin/security find-generic-password -s rclone-config -w"
+
+# OpenCode's CLI from this user's fork (github.com/gkze/opencode, branch
+# gkze/patches: upstream anomalyco/opencode plus personal patches, rebased and
+# built nightly by the fork's CI), not upstream's builds. One person's fork, so
+# it is declared here and not in packages/coding-agents. Every fork release is
+# a prerelease tagged fork-v<version>, which mise lists only with `prerelease`
+# and `version_prefix`; `matching_regex` keeps the desktop app's archives in
+# the same release out of the choice. The fork publishes no attestations: the
+# asset digests (also in each release's SHA256SUMS) recorded in the lock are
+# the guard. Fork builds compile OpenCode's own update check out, so mise owns
+# the version. Its state is XDG already (~/.config/opencode,
+# ~/.local/share/opencode).
+[tools."github:gkze/opencode"]
+version = "latest"
+version_prefix = "fork-v"
+prerelease = true
+matching_regex = "^opencode-(darwin|linux|windows)-"
+
+[dotfiles]
+# Git: signing and per-forge identity, included last by packages/git's
+# config. ~/.config/git/profiles/*.local (user.email) are created by hand,
+# never committed.
+"~/.config/git/user" = { source = "files/git/user" }
+"~/.config/git/profiles/personal" = { source = "files/git/profiles/personal" }
+"~/.config/git/profiles/town" = { source = "files/git/profiles/town" }
+# SSH client identity: the card's authentication key, read before
+# packages/ssh's defaults.
+"~/.ssh/config.d/user" = { source = "files/ssh/config" }
+# Session environment: point SSH_AUTH_SOCK at openpgp-card-ssh-agent so
+# ssh-add and GUI apps match IdentityAgent above.
+"~/.config/environment.d/60-user.conf" = { source = "files/environment.d/60-user.conf" }
+# OpenPGP card preference order (dock NFCs -> 5C Nano), read by
+# openpgp-card-ssh-agent and oct-git.
+"~/.config/openpgp-card/card-order" = { source = "files/openpgp-card/card-order" }
+"~/.config/zed/settings.json" = { source = "files/zed/settings.json" }
+"~/Library/Application Support/Devin/User/settings.json" = { source = "files/devin/settings.json" }
+# OpenCode CLI themes per Catppuccin flavor, switched by packages/catppuccin
+# via OPENCODE_CLI_CONFIG_CONTENT in packages/shell's .zshrc (OpenCode's
+# built-in "catppuccin" theme pairs Latte with Mocha rather than Frappé).
+"~/.config/catppuccin/latte/opencode-cli.json" = { source = "files/opencode/latte.json" }
+"~/.config/catppuccin/frappe/opencode-cli.json" = { source = "files/opencode/frappe.json" }
+# Berkeley Mono (U.S. Graphics, licensed, not in git). Source of truth is
+# $XDG_DATA_HOME/fonts/berkeley-mono, downloaded from the U.S. Graphics account;
+# copied (not linked) so macOS registers them. Fingerprints: fonts/berkeley-mono.toml.
+"~/Library/Fonts/BerkeleyMono-Regular.otf" = { source = "~/.local/share/fonts/berkeley-mono/BerkeleyMono-Regular.otf", mode = "copy" }
+"~/Library/Fonts/BerkeleyMono-Oblique.otf" = { source = "~/.local/share/fonts/berkeley-mono/BerkeleyMono-Oblique.otf", mode = "copy" }
+"~/Library/Fonts/BerkeleyMono-Bold.otf" = { source = "~/.local/share/fonts/berkeley-mono/BerkeleyMono-Bold.otf", mode = "copy" }
+"~/Library/Fonts/BerkeleyMono-Bold-Oblique.otf" = { source = "~/.local/share/fonts/berkeley-mono/BerkeleyMono-Bold-Oblique.otf", mode = "copy" }
+
+# OpenCode Dev, the same fork's desktop app (macOS): no cask, so hash-pinned to
+# a fork prerelease (sha256 is the release asset's digest, also in the
+# release's SHA256SUMS). Installs to $MISE_BREW_CASK_OPT_APPDIR
+# (~/Applications); updates itself from the fork's releases (its updater reads
+# the repository's releases.atom feed). The fork's CI has no Apple developer
+# identity, so the app is ad-hoc signed and not notarized, with no Team ID:
+# the hash is the only guard. Bundle ID io.github.gkze.opencode.
+[bootstrap.packages."macos-app:opencode-dev"]
+version = "2.4.1-gkze.nightly.20261127.71"
+url = "https://github.com/gkze/opencode/releases/download/fork-v{{version}}/opencode-desktop-mac-arm64.dmg"
+sha256 = "e88e83450e7469d02d4805247a35ec07a601a01f2ad89ad2ab6abb66078df194"
+artifact = "OpenCode Dev.app"
+os = "macos"
+
+# The Dock's pinned apps are exactly this list, in order (mise replaces it).
+[bootstrap.settings.macos.dock]
+tilesize = 50
+apps = [
+  "~/Applications/Wispr Flow.app",
+  "/System/Applications/Messages.app",
+  "/Applications/Slack.app",  # MDM-owned; pinned only, never installed here
+  "~/Applications/Aside.app",
+  "/Applications/Linear.app",  # MDM-owned; pinned only, never installed here
+  "~/Applications/Grok Bot.app",
+  "/Applications/Claude.app",  # MDM-owned; pinned only, never installed here
+  "~/Applications/ChatGPT.app",
+  "~/Applications/OpenCode (Rune).app",
+  "~/Applications/Capy.app",
+  "/Applications/Cursor.app",  # MDM-owned; pinned only, never installed here
+  "~/Applications/Devin.app",
+  "~/Applications/Antigravity.app",
+  "~/Applications/Zed Nightly.app",
+  "~/Applications/Rex.app",
+  "/Applications/1Password.app",
+  "/System/Applications/System Settings.app",
+]
+
+# Trackpad pointer tracking speed (System Settings > Trackpad > Tracking speed;
+# the slider runs 0.0 to 3.0). No named mise key covers it.
+[bootstrap.settings.macos.defaults.NSGlobalDomain]
+"com.apple.trackpad.scaling" = 2.0
+
+# Rex terminal font. Rex's Lua config has no font API; these are the
+# preferences its Settings > Terminal > Typography pane writes (family name).
+[bootstrap.settings.macos.defaults."com.superlogical.rex"]
+"Workspace.terminalFontName" = "Berkeley Mono"
+"Workspace.terminalFontPointSize" = 12.0  # Rex's default, set explicitly
+
+# Install Catppuccin's VS Code theme extension in Devin Desktop so
+# files/devin/settings.json's Catppuccin Latte / Frappé themes resolve.
+[bootstrap.hooks.final]
+description = "Install Catppuccin theme in Devin"
+run = "{{ vars.run_bun }} {{ config_root }}/../../packages/catppuccin/scripts/editor-theme.ts devin"

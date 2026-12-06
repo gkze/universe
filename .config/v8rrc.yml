@@ -1,0 +1,48 @@
+---
+# v8r: schema validation for JSON, JSON5 and YAML (hk step "v8r"). SchemaStore's
+# catalog matches most files by name; this catalog is searched first and covers
+# the rest. Files with no schema anywhere are listed, with the reason, in
+# .config/hk.pkl's v8r step (its exclude list). A file that matches no schema
+# fails the check, so a new format must be added here or there.
+# Keep fetched catalogs and schemas (in $TMPDIR) for a day, so most runs work
+# offline.
+cacheTtl: 86400
+customCatalog:
+  schemas:
+    # JSONC (comments): parse with JSON5, which accepts them.
+    - fileMatch: [tsconfig.json, tsconfig.*.json]
+      location: https://www.schemastore.org/tsconfig.json
+      name: tsconfig
+      parser: json5
+    - fileMatch: [.oxlintrc.json]
+      location: https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json
+      name: Oxlint configuration
+      parser: json5
+    - fileMatch: [.config/knip.json]
+      location: https://unpkg.com/knip@6/schema.json
+      name: Knip configuration
+      parser: json5
+    - fileMatch: [.emmyrc.json]
+      location: https://raw.githubusercontent.com/EmmyLuaLs/emmylua-analyzer-rust/main/crates/emmylua_code_analysis/resources/schema.json
+      name: EmmyLua configuration
+    - fileMatch: [.tsqueryrc.json]
+      location: https://raw.githubusercontent.com/ribru17/ts_query_ls/refs/heads/master/schemas/config.json
+      name: ts_query_ls configuration
+    - fileMatch: [.config/efm-langserver.yaml]
+      location: https://raw.githubusercontent.com/mattn/efm-langserver/master/schema.json
+      name: efm-langserver configuration
+    - fileMatch: [.config/v8rrc.yml]
+      location: https://raw.githubusercontent.com/chris48s/v8r/main/config-schema.json
+      name: v8r configuration
+    - fileMatch: [.config/yamllint.yaml]
+      location: https://www.schemastore.org/yamllint.json
+      name: yamllint configuration
+    - fileMatch:
+        - .config/selene/rex.yml
+        - .config/selene/vim.yml
+        - .config/selene/mise_plugin.yml
+      location: .config/selene/std.schema.json
+      name: selene standard library
+    - fileMatch: ["**/tcctool/config.json"]
+      location: packages/macos-tcc/config.schema.json
+      name: tcctool configuration

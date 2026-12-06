@@ -1,0 +1,31 @@
+# unix-userland — current versions of the non-GNU Unix tools macOS ships
+# (SQLite, tcsh, bsdtar, xmllint, OpenLDAP's clients, …), from
+# conda-forge: mise's PATH entries come before the system directories, so
+# these win under their usual names. GNU tools are in packages/gnu-userland.
+# Apple's own builds of lsof, sudo, tcpdump and the like stay, since they
+# follow Apple's kernel and security model, as does the login shell (OS zsh).
+# Not here: conda-forge's Vim for macOS links Homebrew's pixman by absolute
+# path (/opt/homebrew/opt/pixman), so it fails to load; packages/neovim is the
+# editor. conda-forge's libiconv for macOS ships no iconv binary.
+
+[tools]
+"conda:sqlite" = { version = "latest", os = ["macos", "linux"] }  # sqlite3
+"conda:tcsh" = { version = "latest", os = ["macos", "linux"] }  # tcsh, csh
+"conda:libarchive" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # bsdtar, bsdcpio, bsdcat, bsdunzip
+"conda:tidy-html5" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # tidy (macOS ships a 2006 build)
+"conda:libxml2" = { version = "latest", os = ["macos", "linux"] }  # xmllint, xmlcatalog
+"conda:libxslt" = { version = "latest", os = ["macos", "linux"] }  # xsltproc
+"conda:openldap" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # ldapsearch, ldapmodify, … (macOS ships 2.4.28)
+"conda:universal-ctags" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # ctags, readtags (maintained; replaces Xcode's BSD ctags)

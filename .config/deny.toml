@@ -1,0 +1,82 @@
+# cargo-deny: dependency policy for the Cargo workspace (Cargo.toml; hk step
+# "cargo-deny"). Every check is at its strictest; each exception names why.
+
+[graph]
+# The only target the workspace crates are built for: oxlint-effect's module
+# (package.json "napi.targets"), sequoia-secure-enclave (Apple silicon Secure
+# Enclave), and zed-efm (workspace member; Zed compiles it to wasm32-wasip2).
+targets = ["aarch64-apple-darwin"]
+all-features = true
+
+[advisories]
+# RustSec advisories of every kind fail: vulnerabilities, unsoundness,
+# unmaintained crates (direct or transitive) and yanked versions.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licenses only. An allowed license nothing uses also fails, so
+# the list stays exactly what the dependency tree needs.
+allow = [
+  "Apache-2.0",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib"
+]
+confidence-threshold = 1.0
+unused-allowed-license = "deny"
+
+# Copyleft licenses are allowed only for the crates that need them, not
+# globally. Sequoia (sequoia-secure-enclave's OpenPGP library) is LGPL;
+# option-ext (through dirs, which sequoia-directories uses) is MPL. The crates
+# here are private (publish = false) and their binaries aren't distributed;
+# both licenses' obligations attach to distribution.
+exceptions = [
+  { crate = "buffered-reader", allow = ["LGPL-2.0-or-later"] },
+  { crate = "option-ext", allow = ["MPL-2.0"] },
+  { crate = "sequoia-directories", allow = ["LGPL-2.0-or-later"] },
+  { crate = "sequoia-openpgp", allow = ["LGPL-2.0-or-later"] },
+]
+
+# The workspace crates themselves: private (publish = false), so no license.
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = false
+highlight = "all"
+# Duplicates that dependencies' own trees pull in, which these crates can't
+# unify. Each names the older version; the newest is the one kept. Remove an
+# entry as soon as cargo-deny reports it unused.
+skip = [
+  { crate = "foldhash@0.1.5", reason = "Oxc's tree also needs foldhash 0.2" },
+  { crate = "hashbrown@0.14.5", reason = "Oxc's tree spans four hashbrown majors" },
+  { crate = "hashbrown@0.15.5", reason = "Oxc's tree spans four hashbrown majors" },
+  { crate = "hashbrown@0.16.1", reason = "Oxc's tree spans four hashbrown majors" },
+  { crate = "syn@2.0.119", reason = "proc macros in Oxc's tree are split across syn 2 and 3" },
+  { crate = "base64@0.21.7", reason = "swift-rs (build) pins base64 0.21" },
+  { crate = "crypto-common@0.1.7", reason = "Sequoia's argon2 and blake2 are still on the digest 0.10 stack" },
+  { crate = "digest@0.10.7", reason = "Sequoia's argon2 and blake2 are still on the digest 0.10 stack" },
+  { crate = "generic-array@0.14.7", reason = "Sequoia's argon2 and blake2 are still on the digest 0.10 stack" },
+  { crate = "itertools@0.13.0", reason = "bindgen (OpenSSL's build) pins itertools 0.13" },
+  { crate = "libloading@0.8.9", reason = "clang-sys (OpenSSL's build) pins libloading 0.8" },
+  { crate = "shlex@1.3.0", reason = "bindgen (OpenSSL's build) pins shlex 1" },
+  { crate = "thiserror@1.0.69", reason = "sequoia-directories and dirs' redox_users are on thiserror 1" },
+  { crate = "thiserror-impl@1.0.69", reason = "sequoia-directories and dirs' redox_users are on thiserror 1" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# oxc_linter isn't on crates.io (Cargo.toml explains the pin).
+allow-git = ["https://github.com/oxc-project/oxc"]
+# Every git dependency is pinned to a commit.
+required-git-spec = "rev"

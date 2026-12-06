@@ -1,0 +1,21 @@
+# Zsh completions for this repository's development tools (mise.toml);
+# included by the device's completions.toml. See
+# packages/shell/completions.toml. Not covered: pkl prints a bash-compatibility
+# script that runs compinit itself, not an autoloadable completion.
+
+[commands.hk]
+run = ["hk", "completion", "zsh"]
+
+[commands.gitleaks]
+run = ["gitleaks", "completion", "zsh"]
+
+[commands.tombi]
+run = ["tombi", "completion", "zsh"]
+
+[commands.jsonschema]
+tool = "jsonschema"
+file = "*/share/zsh/site-functions/_jsonschema"
+
+[commands.lychee]
+tool = "lychee"
+file = "*/complete/_lychee"

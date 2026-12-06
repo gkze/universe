@@ -1,0 +1,83 @@
+# Sheldon zsh plugins, loaded in this order. Each is pinned to the commit of
+# its latest release (tag noted). Lock file: $XDG_DATA_HOME/sheldon.
+#
+# Everything heavier than an fpath entry is deferred with zsh-defer until the
+# first prompt has drawn, so the prompt appears in ~45 ms; the queue then runs
+# in order whenever zle is idle. -m and -p skip zsh-defer's per-task precmd
+# hooks and prompt redraw (a Starship fork each); .zshrc queues one final
+# redraw after its own deferred tasks.
+shell = "zsh"
+
+[templates]
+defer = "{% for file in files %}zsh-defer -mp source \"{{ file }}\"\n{% endfor %}"
+
+# Must load first: everything below queues through it. No releases; pinned to
+# the latest commit (2024-02-10).
+[plugins.zsh-defer]
+github = "romkatv/zsh-defer"
+rev = "53a26e287fbbe2dcebb3aa1801546c6de32416fa"
+
+# Completion definitions must be on fpath before compinit runs.
+[plugins.zsh-completions]
+github = "zsh-users/zsh-completions"
+rev = "28c5bdcaf81bb89e56d0df8267d822c3b8aed9e0"  # 0.36.0
+dir = "src"
+apply = ["fpath"]
+
+# Full compinit (compaudit plus an $fpath rescan) only when the dump is over a
+# day old or older than the tool completions directory (.zshrc; it changes
+# when they're regenerated); otherwise trust it with -C, which saves ~15 ms
+# per shell. A full run leaves an unchanged dump alone, so touch it to restart
+# the clock. The dump is also zcompiled, which halves the time compinit takes
+# to load it.
+[plugins.compinit]
+inline = '''
+_universe_compinit() {
+  autoload -Uz compinit
+  local dump=$XDG_CACHE_HOME/zsh/zcompdump
+  local -a fresh=($dump(N.mh-24))
+  if (($#fresh)) && [[ ! $XDG_CACHE_HOME/zsh/completions -nt $dump ]]; then
+    compinit -C -d $dump
+  else
+    compinit -d $dump && command touch $dump
+  fi
+  [[ $dump.zwc -nt $dump ]] || zcompile $dump
+  unfunction _universe_compinit
+}
+zsh-defer -mp _universe_compinit
+'''
+
+# fzf-tab: after compinit, before plugins that wrap ZLE widgets.
+[plugins.fzf-tab]
+github = "Aloxaf/fzf-tab"
+rev = "d7e0234614dbe5369fdd760907d12c0e05a4dccc"  # v1.3.0
+apply = ["defer"]
+
+[plugins.zsh-autosuggestions]
+github = "zsh-users/zsh-autosuggestions"
+rev = "e52ee8ca55bcc56a17c828767a3f98f22a68d4eb"  # v0.7.1
+apply = ["defer"]
+
+# zsh-autosuggestions only binds its widgets in a precmd hook, and -m skips
+# those, so left alone it stays inert until the queue's last task. Bind as
+# soon as it has loaded instead, ahead of the highlighter.
+# MANUAL_REBIND drops the hook, which would otherwise wrap the highlighter's
+# wrappers in a second layer and fetch every suggestion twice. Widgets defined
+# later are bound once by .zshrc (_universe_autosuggest_rebind).
+[plugins.zsh-autosuggestions-start]
+inline = '''
+ZSH_AUTOSUGGEST_MANUAL_REBIND=1
+zsh-defer -mp _zsh_autosuggest_start
+'''
+
+# The highlighter keeps its compiled theme in a per-flavor work directory
+# (.zshrc sets FAST_WORK_DIR to $XDG_CACHE_HOME/fsh/<flavor>); fall back here
+# only if .zshrc didn't set it.
+[plugins.fast-syntax-highlighting-work-dir]
+inline = ": ${FAST_WORK_DIR:=$XDG_CACHE_HOME/fsh}"
+
+# Syntax highlighting goes last.
+[plugins.fast-syntax-highlighting]
+github = "zdharma-continuum/fast-syntax-highlighting"
+rev = "5ecd353c81214f82bdeca5483fab6ccc5a2d5494"  # v1.56
+apply = ["defer"]

@@ -1,0 +1,21 @@
+# zed — the Zed editor (macOS): Zed Nightly, installed by packages/mise-zed's
+# plugin, and its CLI. Zed's settings are a user app's choice.
+
+# Zed Nightly: no cask, and Zed's feed publishes no checksums, so the "zed"
+# plugin (packages/mise-zed) installs it once, verified. "latest" plus the
+# plugin's no-op upgrade leaves updates to Zed's own updater, without drift.
+[bootstrap.packages."zed:nightly"]
+version = "latest"
+os = "macos"
+
+# mise installs plugin packages only after tools, but the dotfiles phase below
+# links the CLI from inside the app, and the Dock (a user app's choice) pins
+# it; both refuse a missing app. Install it before dotfiles; the plugin
+# packages phase then finds it installed.
+[bootstrap.hooks]
+pre-dotfiles = "mise bootstrap packages apply --manager zed --yes"
+
+[dotfiles]
+# Zed Nightly's CLI ships inside the app (no cask to link it); the path
+# survives Zed's self-updates.
+"~/.local/bin/zed" = { source = "~/Applications/Zed Nightly.app/Contents/MacOS/cli" }

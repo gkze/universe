@@ -1,0 +1,7 @@
+#:schema https://yazi-rs.github.io/schemas/theme.json
+# Managed by universe/packages/cli-tools — edit there, not here.
+# Yazi picks the light or dark flavor from the terminal's background.
+
+[flavor]
+light = "catppuccin-latte"
+dark = "catppuccin-frappe"

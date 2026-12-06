@@ -1,0 +1,79 @@
+# shell — zsh: startup files, the one PATH list, plugins, history, frecency
+# `cd`, the zsh completions every package declares in its completions.toml,
+# and the man pages of mise and its tools.
+
+[tools]
+fzf = "latest"
+"conda:sheldon" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # zsh plugins (files/sheldon/plugins.toml); upstream's macOS binary links Homebrew's OpenSSL, conda-forge's is self-contained
+atuin = "latest"  # shell history (SQLite, local only)
+zoxide = "latest"  # frecency `cd` (aqua: GitHub release, checksums in the lock); database in $XDG_DATA_HOME/zoxide via files/environment.d/20-shell.conf
+"conda:help2man" = { version = "latest", os = [
+  "macos",
+  "linux",
+] }  # writes a man page from a command's --help, for the commands whose tools ship none (scripts/man-pages.ts)
+"aqua:jdx/usage" = "latest"  # renders mise's own man page from `mise usage`, as mise's repository does (scripts/mise-man-page.ts); aqua: GitHub release, checksums in the lock
+
+[vars]
+catppuccin_atuin = "{{ env.HOME }}/.local/share/catppuccin/atuin"
+catppuccin_fzf = "{{ env.HOME }}/.local/share/catppuccin/fzf"
+catppuccin_zsh_fsh = "{{ env.HOME }}/.local/share/catppuccin/zsh-fsh"
+# mise itself: its installer puts it in ~/.local/bin (README, first run), which
+# files/path.zsh puts on PATH; allowed there (see packages/xdg).
+bin_allow_shell = "mise"
+
+[dotfiles]
+"~/.config/environment.d/20-shell.conf" = { source = "files/environment.d/20-shell.conf" }  # loaded with packages/xdg's environment.d
+"~/.config/zsh/path.zsh" = { source = "files/path.zsh" }  # the one PATH list; see files/path.md
+"~/.config/zsh/.zprofile" = { source = "files/zprofile" }
+"~/.config/zsh/.zshrc" = { source = "files/zshrc" }
+"~/.config/sheldon/plugins.toml" = { source = "files/sheldon/plugins.toml" }
+"~/.config/atuin/config.toml" = { source = "files/atuin/config.toml" }
+# Atuin's Catppuccin themes (read from $XDG_DATA_HOME/atuin/themes) and
+# per-flavor configs in the flavor directories packages/catppuccin switches
+# between; .zshrc points ATUIN_CONFIG_DIR at current/atuin.
+"~/.local/share/atuin/themes/catppuccin-latte-mauve.toml" = { source = "~/.local/share/catppuccin/atuin/themes/latte/catppuccin-latte-mauve.toml" }
+"~/.local/share/atuin/themes/catppuccin-frappe-mauve.toml" = { source = "~/.local/share/catppuccin/atuin/themes/frappe/catppuccin-frappe-mauve.toml" }
+"~/.config/catppuccin/latte/atuin/config.toml" = { source = "files/atuin/latte.toml.tera", mode = "template" }
+"~/.config/catppuccin/frappe/atuin/config.toml" = { source = "files/atuin/frappe.toml.tera", mode = "template" }
+# fzf's colors, one options file per Catppuccin flavor, in the flavor
+# directories packages/catppuccin switches between; .zshrc names
+# current/fzfrc in FZF_DEFAULT_OPTS_FILE. (Sources aren't templated, hence
+# vars.catppuccin_fzf spelled out.)
+"~/.config/catppuccin/latte/fzfrc" = { source = "~/.local/share/catppuccin/fzf/themes/catppuccin-fzf-latte.rc" }
+"~/.config/catppuccin/frappe/fzfrc" = { source = "~/.local/share/catppuccin/fzf/themes/catppuccin-fzf-frappe.rc" }
+# fast-syntax-highlighting's Catppuccin themes; .zshrc points FAST_WORK_DIR at
+# a per-flavor cache dir and compiles each flavor once on first use.
+"~/.config/fsh/catppuccin-latte.ini" = { source = "~/.local/share/catppuccin/zsh-fsh/themes/catppuccin-latte.ini" }
+"~/.config/fsh/catppuccin-frappe.ini" = { source = "~/.local/share/catppuccin/zsh-fsh/themes/catppuccin-frappe.ini" }
+
+# Catppuccin's official Atuin, fzf and zsh-fsh colors (MIT), pinned to full
+# commit SHAs and cloned before dotfiles apply, so the links above resolve.
+[bootstrap.repos]
+"{{ vars.catppuccin_atuin }}" = { url = "https://github.com/catppuccin/atuin", ref = "68aa64b77573c235044b614e752a781701af4eec" }
+"{{ vars.catppuccin_fzf }}" = { url = "https://github.com/catppuccin/fzf", ref = "7508f8141286fb95249100a2b5325960320dcf32" }
+"{{ vars.catppuccin_zsh_fsh }}" = { url = "https://github.com/catppuccin/zsh-fsh", ref = "a9bdf479f8982c4b83b5c5005c8231c6b3352e2a" }
+
+# Fetch the zsh plugins now, once, rather than on first use. Then write the
+# zsh completions every package declares in its completions.toml, and link
+# the man pages of mise's tools onto MANPATH (.zshrc reruns both when they go
+# stale). Uses vars.run_bun (from packages/runtimes).
+[bootstrap.hooks]
+post-tools = [
+  "sheldon lock",
+  "{{ vars.run_bun }} {{ config_root }}/scripts/zsh-completions.ts",
+  "{{ vars.run_bun }} {{ config_root }}/scripts/man-pages.ts",
+]
+
+[bootstrap.mise_shell_activate]
+zsh = false  # $ZDOTDIR/path.zsh and .zshrc handle mise; keep ~/.zprofile and ~/.zshrc absent
+
+# GUI apps inherit launchd's PATH, not a shell's. At login, run a login zsh,
+# which builds PATH from $ZDOTDIR/path.zsh exactly as terminals do, and hand
+# the result to the user's launchd session. See files/path.md.
+[bootstrap.macos.launchd.agents.path-env]
+program = "/bin/zsh"
+args = ["-lc", 'launchctl setenv PATH "$PATH"']
+run_at_load = true

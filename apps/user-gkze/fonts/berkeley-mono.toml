@@ -1,0 +1,10 @@
+# Berkeley Mono 2.004, U.S. Graphics Standard Compiler v1.1.3 (build ticket
+# KMX34X6Q, 2026-11-22). OTF; Regular/Bold x upright/Oblique; zero.standard,
+# seven.standard. Font files are licensed and live outside git in
+# $XDG_DATA_HOME/fonts/berkeley-mono; only their SHA-256 fingerprints are here.
+
+[sha256]
+"BerkeleyMono-Regular.otf" = "0c8677e001695255cc19bf63da1825c8dae14f107d91c0920c53bc5077171489"
+"BerkeleyMono-Oblique.otf" = "1ba396b43ccfe98c61f2dd6ce7fae3bbc106e8b48722d66dbe17d7370eb6ef7d"
+"BerkeleyMono-Bold.otf" = "c2b0fc90de1ed5ddd86d74b7ab53a77ce48df533c7e471f0097f232a0b388048"
+"BerkeleyMono-Bold-Oblique.otf" = "f4a8110eb7181479543e1f6988cfa3c4aa375192fb94cffbbc7036d196cd8ac3"

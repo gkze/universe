@@ -1,0 +1,13 @@
+{
+  "name": "@universe/skills",
+  "private": true,
+  "description": "The skills mise package's reusable Agent Skills and supporting scripts",
+  "type": "module",
+  "imports": {
+    "#*": "./scripts/*.ts"
+  },
+  "dependencies": {
+    "@universe/effect-bun": "workspace:*",
+    "effect": "4.1.5"
+  }
+}

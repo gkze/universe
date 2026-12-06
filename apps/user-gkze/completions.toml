@@ -1,0 +1,5 @@
+# Zsh completions for the tools this user app's mise.toml declares; see
+# packages/shell/completions.toml.
+
+[commands.opencode]
+run = ["opencode", "--completions", "zsh"]

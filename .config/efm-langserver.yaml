@@ -1,0 +1,82 @@
+---
+# efm-langserver: a language server for the linters that have none of their
+# own, so Zed shows their findings as it does any server's (packages/zed-efm
+# registers it for these languages; .zed/settings.json points it here).
+# Neovim runs the same commands through nvim-lint instead (.nvim.lua). Each
+# command is the one hk runs, on the file on disk when it is opened and saved
+# (lint-stdin false), so the editor reports what a commit would. The schema
+# is in .config/v8rrc.yml's catalog.
+
+# Keys are LSP language ids, which packages/zed-efm maps from Zed's languages.
+languages:
+  # No formatter exists for git and SSH config: editorconfig-checker checks
+  # their style.
+  git-config:
+    - &editorconfig-checker
+      lint-after-open: true
+      lint-command: editorconfig-checker -format gcc -no-color ${INPUT}
+      lint-formats: ["%f:%l:%c: %trror: %m"]
+      lint-ignore-exit-code: true
+      lint-on-save: true
+      lint-stdin: false
+  lua:
+    - lint-after-open: true
+      lint-command: |-
+        selene --config .config/selene/selene.toml \
+          --display-style=quiet ${INPUT}
+      # The message keeps selene's [rule] prefix, as yamllint and SwiftLint
+      # keep their (rule) suffix.
+      lint-formats: ["%f:%l:%c: %trror%m", "%f:%l:%c: %tarning%m"]
+      lint-ignore-exit-code: true
+      lint-on-save: true
+      lint-stdin: false
+  # Agent Skills linter (as hk's agnix step; Neovim uses agnix-lsp directly).
+  markdown:
+    - lint-after-open: true
+      lint-command: agnix --strict ${INPUT}
+      lint-formats: ["%f:%l:%c %trror: %m", "%f:%l:%c %tarning: %m"]
+      lint-ignore-exit-code: true
+      lint-on-save: true
+      lint-stdin: false
+  # zsh's own parse check (no zsh linter exists), as hk's zsh-syntax step. Zed
+  # has no zsh language: zsh files are its Shell Script, and the repository's
+  # shell scripts are all zsh.
+  shellscript:
+    - lint-after-open: true
+      lint-command: zsh -n ${INPUT}
+      lint-formats: ["%f:%l: %m"]
+      lint-ignore-exit-code: true
+      lint-on-save: true
+      lint-stdin: false
+  ssh-config:
+    - *editorconfig-checker
+  # swift-format lints with every rule strict; SwiftLint loads SourceKit from
+  # mise's swift.org toolchain (see .config/hk.pkl).
+  swift:
+    - lint-after-open: true
+      lint-command: |-
+        swift format lint --configuration .config/swift-format.json \
+          --strict ${INPUT}
+      lint-formats: ["%f:%l:%c: %trror: %m", "%f:%l:%c: %tarning: %m"]
+      lint-ignore-exit-code: true
+      lint-on-save: true
+      lint-stdin: false
+    - lint-after-open: true
+      lint-command: |-
+        TOOLCHAIN_DIR="$(mise where swift)" swiftlint lint \
+          --config .config/swiftlint.yml --quiet ${INPUT}
+      lint-formats: ["%f:%l:%c: %trror: %m", "%f:%l:%c: %tarning: %m"]
+      lint-ignore-exit-code: true
+      lint-on-save: true
+      lint-stdin: false
+  yaml:
+    - lint-after-open: true
+      lint-command: yamllint -f parsable ${INPUT}
+      lint-formats: ["%f:%l:%c: [%trror] %m", "%f:%l:%c: [%tarning] %m"]
+      lint-ignore-exit-code: true
+      lint-on-save: true
+      lint-stdin: false
+# Run every command from the repository root, where the tools find their
+# configs (.config/* and .editorconfig).
+root-markers: [.git/]
+version: 2

@@ -1,0 +1,34 @@
+# xdg — XDG base directories everywhere, and a guard against $HOME clutter.
+# OS-neutral: the launchd section is ignored on Linux.
+
+[dotfiles]
+"~/.zshenv" = { source = "files/zshenv" }
+# The same file again inside ZDOTDIR: once ZDOTDIR is exported, a child zsh
+# reads $ZDOTDIR/.zshenv and never looks at ~/.zshenv.
+"~/.config/zsh/.zshenv" = { source = "files/zshenv" }
+"~/.config/zsh/environment.zsh" = { source = "files/environment.zsh" }
+# Session environment, one file per package (systemd reads this dir natively on Linux).
+"~/.config/environment.d/10-xdg.conf" = { source = "files/environment.d/10-xdg.conf" }
+
+# GUI apps don't read shell startup files: at login, load environment.d and
+# hand every variable to the user's launchd session.
+[bootstrap.macos.launchd.agents.xdg-env]
+program = "/bin/zsh"
+args = ["-f", "-c", 'source "$HOME/.config/zsh/environment.zsh" publish']
+run_at_load = true
+
+# This package's own entries in $HOME. Every package (and a device or user
+# app) lists the entries its tools leave there in a `home_allow_<name>` var,
+# and the commands something other than mise puts in ~/.local/bin in a
+# `bin_allow_<name>` var; the task below allows them all, with whatever a
+# `[dotfiles]` entry deploys.
+[vars]
+home_allow_xdg = ".zshenv .config .local .cache"
+
+# Runs at the end of every `mise bootstrap`: warn about anything in $HOME or
+# ~/.local/bin that nothing declares (scripts/guard.ts). Never deletes. Uses
+# vars.run_bun (from packages/runtimes).
+[tasks.bootstrap]
+description = "Warn about undeclared entries in $HOME and ~/.local/bin"
+dir = "{{env.HOME}}"  # not the package dir, which resolves into the repo and loads its project config
+run = "{{ vars.run_bun }} {{ config_root }}/scripts/guard.ts"

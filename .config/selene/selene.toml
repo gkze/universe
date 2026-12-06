@@ -1,0 +1,33 @@
+std = "lua51+rex+mise_plugin+vim"
+
+# Every lint is an error (selene already fails on warnings; this keeps it so
+# under --allow-warnings too). high_cyclomatic_complexity is off by default;
+# the roblox_* lints only apply to Roblox code, so they're left alone.
+[lints]
+almost_swapped = "deny"
+bad_string_escape = "deny"
+compare_nan = "deny"
+constant_table_comparison = "deny"
+deprecated = "deny"
+divide_by_zero = "deny"
+duplicate_keys = "deny"
+empty_if = "deny"
+empty_loop = "deny"
+global_usage = "deny"
+high_cyclomatic_complexity = "deny"
+if_same_then_else = "deny"
+ifs_same_cond = "deny"
+incorrect_standard_library_use = "deny"
+manual_table_clone = "deny"
+mismatched_arg_count = "deny"
+mixed_table = "deny"
+multiple_statements = "deny"
+must_use = "deny"
+parenthese_conditions = "deny"
+shadowing = "deny"
+suspicious_reverse_loop = "deny"
+type_check_inside_call = "deny"
+unbalanced_assignments = "deny"
+undefined_variable = "deny"
+unscoped_variables = "deny"
+unused_variable = "deny"

@@ -1,0 +1,35 @@
+# Zed reads this manifest (it must sit beside Cargo.toml at the extension's
+# root). The server is the efm-langserver mise installs; its configuration
+# comes from the project's settings (lsp.efm.binary in .zed/settings.json).
+id = "efm"
+name = "efm-langserver"
+description = "efm-langserver, a language server that runs command-line linters"
+version = "0.0.0"
+schema_version = 1
+
+# Zed's language names, each mapped to the LSP language id efm-langserver's
+# configuration is keyed by. Lua and EmmyLua are the same files: the EmmyLua
+# extension registers its own language for .lua. Git Config and SSH Config
+# come from the git-firefly and ssh-config extensions.
+[language_servers.efm]
+name = "efm-langserver"
+languages = [
+  "Lua",
+  "EmmyLua",
+  "Markdown",
+  "YAML",
+  "Swift",
+  "Shell Script",
+  "Git Config",
+  "SSH Config",
+]
+
+[language_servers.efm.language_ids]
+"Lua" = "lua"
+"EmmyLua" = "lua"
+"Markdown" = "markdown"
+"YAML" = "yaml"
+"Swift" = "swift"
+"Shell Script" = "shellscript"
+"Git Config" = "git-config"
+"SSH Config" = "ssh-config"
