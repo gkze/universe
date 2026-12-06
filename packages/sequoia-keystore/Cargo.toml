@@ -5,6 +5,7 @@ members = [
     "gpg-agent",
     "openpgp-card",
     "tpm",
+    "secure-enclave",
     "keystore",
     "server",
 ]

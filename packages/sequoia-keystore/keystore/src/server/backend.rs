@@ -18,6 +18,8 @@ use sequoia_keystore_softkeys as softkeys;
 use sequoia_keystore_openpgp_card as openpgp_card;
 #[cfg(feature = "tpm")]
 use sequoia_keystore_tpm as tpm;
+#[cfg(all(target_os = "macos", feature = "secure-enclave"))]
+use sequoia_keystore_secure_enclave as secure_enclave;
 #[cfg(feature = "gpg-agent")]
 use sequoia_keystore_gpg_agent as gpg_agent;
 use sequoia_keystore_backend::Backend;
@@ -157,6 +159,12 @@ impl Server {
         #[cfg(feature = "tpm")]
         add(tpm::Backend::init(home.clone().join("tpm"),
                                is_default_keystore).await
+            .map(|b| {
+                Box::new(b) as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
+            }));
+        #[cfg(all(target_os = "macos", feature = "secure-enclave"))]
+        add(secure_enclave::Backend::init(home.clone().join("secure-enclave"),
+                                          is_default_keystore).await
             .map(|b| {
                 Box::new(b) as Box<dyn sequoia_keystore_backend::Backend + Send + Sync>
             }));

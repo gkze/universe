@@ -1,0 +1,54 @@
+[package]
+name = "sequoia-keystore-secure-enclave"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "An Apple Secure Enclave backend for Sequoia's private key store."
+readme = "README.md"
+homepage = "https://sequoia-pgp.org/"
+repository = "https://gitlab.com/sequoia-pgp/sequoia-keystore"
+license = "LGPL-2.0-or-later"
+keywords = ["cryptography", "macos", "openpgp", "secure-enclave"]
+categories = ["cryptography"]
+
+[package.metadata.docs.rs]
+features = ["sequoia-openpgp/default"]
+
+[dependencies]
+anyhow = "1.0.18"
+async-trait = "0.1"
+futures = "0.3"
+log = "0.4.17"
+openpgp-cert-d = { version = "0.3.4", default-features = false }
+sequoia-ipc = { version = "0.36", default-features = false }
+sequoia-keystore-backend = { path = "../backend", version = "0.7" }
+sequoia-openpgp = { version = "2", default-features = false }
+tokio = { version = "1.19", features = ["rt-multi-thread"] }
+
+[target.'cfg(all(not(target_os = "macos"), not(windows)))'.dev-dependencies]
+sequoia-openpgp = {
+  version = "2",
+  default-features = false,
+  features = ["__implicit-crypto-backend-for-tests", "crypto-nettle"]
+}
+
+[target.'cfg(target_os = "macos")'.dependencies]
+sequoia-secure-enclave = {
+  path = "../../sequoia-secure-enclave",
+  version = "0.1"
+}
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+openssl = { version = "0.10", features = ["vendored"] }
+sequoia-openpgp = {
+  version = "2",
+  default-features = false,
+  features = ["__implicit-crypto-backend-for-tests", "crypto-openssl"]
+}
+
+[target."cfg(windows)".dev-dependencies]
+sequoia-openpgp = {
+  version = "2",
+  default-features = false,
+  features = ["__implicit-crypto-backend-for-tests", "crypto-cng"]
+}

@@ -17,7 +17,7 @@ rust-version = "1.85"
 maintenance = { status = "actively-developed" }
 
 [features]
-default = ["softkeys", "gpg-agent"]
+default = ["softkeys", "gpg-agent", "secure-enclave"]
 softkeys = ["dep:sequoia-keystore-softkeys"]
 # Note: openpgp-card is currently opt-in.  It will become the default
 # when it has seen more testing.
@@ -25,6 +25,7 @@ openpgp-card = ["dep:sequoia-keystore-openpgp-card"]
 # Note: tpm is currently opt-in.  It will become the default when it
 # has seen more testing.
 tpm = ["dep:sequoia-keystore-tpm"]
+secure-enclave = ["dep:sequoia-keystore-secure-enclave"]
 gpg-agent = ["dep:sequoia-keystore-gpg-agent"]
 
 [dependencies]
@@ -48,6 +49,9 @@ sequoia-openpgp = { version = "2", default-features = false }
 thiserror = ">=1, <3"
 tokio = { version = "1.21", features = ["rt", "net", "io-std", "macros"] }
 tokio-util = { version = "0.7", features = ["compat"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+sequoia-keystore-secure-enclave = { path = "../secure-enclave", version = "0.1", optional = true }
 
 [build-dependencies]
 capnpc = "0.25"
