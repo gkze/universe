@@ -1,6 +1,6 @@
 # xdg
 
-XDG base directories everywhere, and a guard against clutter in `$HOME`.
+[XDG](https://specifications.freedesktop.org/basedir-spec/latest/) base directories everywhere, and a guard against clutter in `$HOME`.
 OS-neutral.
 
 ## What it provides

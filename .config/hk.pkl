@@ -5,7 +5,32 @@ import "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Builtin
 // Generated lock material: mise.lock pins each of these directories by digest,
 // so no step may lint it and no fixer may rewrite it. .typos.toml repeats the
 // list, because typos' autofix is the one that silently changes content.
-exclude = List(".mise/locks/**", "apps/*/mise-config/locks/**")
+// Upstream files in the sequoia-keystore Josh soft-fork are also excluded so
+// reverse-filtering (`josh-filter ':/packages/sequoia-keystore'`) stays clean
+// for upstreaming; our own `secure-enclave/**` and `tangram.ts` remain checked.
+exclude =
+  List(
+    ".mise/locks/**",
+    "apps/*/mise-config/locks/**",
+    "packages/sequoia-keystore/.cargo/**",
+    "packages/sequoia-keystore/.ci/**",
+    "packages/sequoia-keystore/.gitignore",
+    "packages/sequoia-keystore/.gitlab-ci.yml",
+    "packages/sequoia-keystore/Cargo.toml",
+    "packages/sequoia-keystore/Cargo.lock",
+    "packages/sequoia-keystore/LICENSE.txt",
+    "packages/sequoia-keystore/README.md",
+    "packages/sequoia-keystore/openpgp-policy.toml",
+    "packages/sequoia-keystore/sequoia-keystore.service",
+    "packages/sequoia-keystore/backend/**",
+    "packages/sequoia-keystore/gpg-agent/**",
+    "packages/sequoia-keystore/keystore/**",
+    "packages/sequoia-keystore/openpgp-card/**",
+    "packages/sequoia-keystore/server/**",
+    "packages/sequoia-keystore/softkeys/**",
+    "packages/sequoia-keystore/spec/**",
+    "packages/sequoia-keystore/tpm/**",
+  )
 
 // Vendored upstream code, kept byte-identical to its pinned release by the
 // distilled-vendor step: style and lint steps leave it in upstream's form.
@@ -297,6 +322,34 @@ steps {
       #"out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; (cd packages/oxlint-effect && napi build --platform --release --esm --no-const-enum --output-dir "$out" --js native.js --dts native.d.ts >/dev/null && oxfmt "$out/native.js" "$out/native.d.ts" >/dev/null) && for f in native.js native.d.ts; do cmp -s "$out/$f" "packages/oxlint-effect/src/$f" || { echo "oxlint-effect-codegen: packages/oxlint-effect/src/$f is stale; run mise run oxlint-effect:build" >&2; exit 1; }; done"#
     fix = "mise run --force oxlint-effect:build"
   }
+  // packages/tangram's Node-API loader and TypeScript declarations are generated
+  // by napi-rs (wrapping upstream tangram_client): check builds into a temporary
+  // directory and compares them without mutating committed files.
+  ["tangram-native-codegen"] {
+    glob =
+      List(
+        "packages/tangram/src/native.rs",
+        "packages/tangram/src/native.js",
+        "packages/tangram/src/native.d.ts",
+        "packages/tangram/Cargo.toml",
+        "packages/tangram/build.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+      )
+    profiles = List("slow")
+    check =
+      #"out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; (cd packages/tangram && napi build --platform --release --esm --no-const-enum --output-dir "$out" --js native.js --dts native.d.ts >/dev/null && oxfmt "$out/native.js" "$out/native.d.ts" >/dev/null) && for f in native.js native.d.ts; do cmp -s "$out/$f" "packages/tangram/src/$f" || { echo "tangram-native-codegen: packages/tangram/src/$f is stale; run mise run tangram-native:build" >&2; exit 1; }; done"#
+    fix = "mise run --force tangram-native:build"
+  }
+  // Type-check and build packages/tangram#verify with Effect 4 inside Tangram.
+  // Builds the gitignored Effect runtime bundle first (11ms, skipped when fresh).
+  ["tangram-verify"] {
+    glob = List("packages/tangram/**", "**/tangram.ts", "mise.toml", "mise.lock", "bun.lock")
+    profiles = List("slow")
+    depends = List("tsrs-check", "tangram-native-codegen")
+    check =
+      "mise run --quiet tangram:build && mise run --quiet tangram-native:build && bun run packages/tangram/scripts/tg-verify.ts"
+  }
   // Tests run under `hk check --slow` (pre-push, `mise run check`). bun test
   // finds *.test.ts files and passes when there are none yet.
   ["bun-test"] {
@@ -307,15 +360,17 @@ steps {
     // temporary directory and copy only *.node so committed codegen files are
     // never mutated during check.
     check =
-      #"out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; (cd packages/oxlint-effect && napi build --platform --release --esm --no-const-enum --output-dir "$out" --js native.js --dts native.d.ts >/dev/null) && cp "$out"/*.node packages/oxlint-effect/src/ && bun test --pass-with-no-tests --path-ignore-patterns='packages/oxlint-plugin-universe/**'"#
+      #"out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; (cd packages/oxlint-effect && napi build --platform --release --esm --no-const-enum --output-dir "$out" --js native.js --dts native.d.ts >/dev/null) && cp "$out"/*.node packages/oxlint-effect/src/ && bun test --pass-with-no-tests --path-ignore-patterns='packages/oxlint-plugin-universe/**' --path-ignore-patterns='packages/skills/**'"#
   }
-  // Oxlint's RuleTester runs only on Node (it refuses Bun), so the plugin's
-  // rule tests use Node's test runner.
+  // Oxlint's RuleTester runs only on Node (it refuses Bun), and packages/skills
+  // scripts use only the Node.js standard library so skills stay independently
+  // deployable; both suites run under Node's test runner.
   ["node-test"] {
-    glob = List("packages/oxlint-plugin-universe/**")
+    glob = List("packages/oxlint-plugin-universe/**", "packages/skills/**")
     profiles = List("slow")
     depends = "tsrs-check"
-    check = "node --test 'packages/oxlint-plugin-universe/**/*.test.ts'"
+    check =
+      "node --test 'packages/oxlint-plugin-universe/**/*.test.ts' 'packages/skills/**/*.test.ts'"
   }
   // Dead code across the Bun workspace (.config/knip.json): unused files, exports,
   // types and dependencies, and import cycles; a configuration hint fails
@@ -367,6 +422,73 @@ steps {
     depends = "clippy-sq-secure-enclave"
     check = "cargo test --package sequoia-secure-enclave --locked --features tool,crypto-openssl"
   }
+  // packages/sequoia-keystore/secure-enclave lives in sequoia-keystore's own
+  // Cargo workspace (Josh soft-fork), so check it with its workspace manifest.
+  ["rustfmt-sequoia-keystore-secure-enclave"] {
+    glob = List("packages/sequoia-keystore/secure-enclave/**/*.rs")
+    check =
+      "cargo fmt --manifest-path packages/sequoia-keystore/Cargo.toml -p sequoia-keystore-secure-enclave --check"
+    fix =
+      "cargo fmt --manifest-path packages/sequoia-keystore/Cargo.toml -p sequoia-keystore-secure-enclave"
+  }
+  ["clippy-sequoia-keystore-secure-enclave"] {
+    glob =
+      List(
+        "packages/sequoia-keystore/secure-enclave/**",
+        "packages/sequoia-secure-enclave/**",
+      )
+    profiles = List("slow")
+    depends = "rustfmt-sequoia-keystore-secure-enclave"
+    check =
+      "cargo clippy --manifest-path packages/sequoia-keystore/Cargo.toml -p sequoia-keystore-secure-enclave --no-deps --locked --all-targets -- -D warnings"
+  }
+  ["cargo-test-sequoia-keystore-secure-enclave"] {
+    glob =
+      List(
+        "packages/sequoia-keystore/secure-enclave/**",
+        "packages/sequoia-secure-enclave/**",
+      )
+    profiles = List("slow")
+    depends = "clippy-sequoia-keystore-secure-enclave"
+    check =
+      "cargo test --manifest-path packages/sequoia-keystore/Cargo.toml -p sequoia-keystore-secure-enclave --locked"
+  }
+  // Miri (packages/sequoia-secure-enclave): dynamic UB check (Stacked/Tree
+  // Borrows) over the pure-Rust unit tests (excluding tests that call into
+  // Swift/CryptoKit or OpenSSL C FFI). Runs when a nightly toolchain with the
+  // miri component is installed; skipped otherwise since mise.toml pins stable.
+  ["miri-sq-secure-enclave"] {
+    glob = List("packages/sequoia-secure-enclave/**", "Cargo.lock")
+    profiles = List("slow")
+    depends = "cargo-test-sq-secure-enclave"
+    check =
+      #"cargo +nightly miri --version >/dev/null 2>&1 || { echo "miri-sq-secure-enclave: nightly miri not installed; skipping" >&2; exit 0; }; cargo +nightly miri test -p sequoia-secure-enclave --lib -- --skip ffi_rejects --skip signer_new_rejects --skip the_openpgp_key_depends_on_the_creation_time"#
+  }
+  // Kani bounded model checking (packages/sequoia-secure-enclave): bit-precise
+  // proofs over ffi::call_raw, leftmost_256, point validation and ECDSA
+  // signature splitting. macOS-only (the crate links CryptoKit/Secure Enclave).
+  ["kani-sq-secure-enclave"] {
+    glob = List("packages/sequoia-secure-enclave/**", "Cargo.lock")
+    profiles = List("slow")
+    depends = "cargo-test-sq-secure-enclave"
+    check =
+      #"[ "$(uname -s)" = Darwin ] || exit 0; cargo-kani -Z unstable-options --ignore-global-asm -p sequoia-secure-enclave --lib --features crypto-openssl"#
+  }
+  // Quint (*.qnt): formal state-machine specifications. No Quint formatter
+  // exists; editorconfig checks style, quint typecheck checks syntax and types
+  // on fast runs, and quint run checks allInvariants under --slow using the
+  // TypeScript backend so it never creates ~/.quint.
+  ["quint-typecheck"] {
+    glob = "**/*.qnt"
+    check = #"rc=0; for f in {{files}}; do quint typecheck "$f" || rc=1; done; exit $rc"#
+  }
+  ["quint-run"] {
+    glob = "**/*.qnt"
+    profiles = List("slow")
+    depends = "quint-typecheck"
+    check =
+      #"rc=0; for f in {{files}}; do quint run --backend=typescript --verbosity=1 --max-samples=2000 --invariant=allInvariants "$f" || rc=1; done; exit $rc"#
+  }
   ["cargo-test"] {
     glob = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "**/*.swift")
     profiles = List("slow")
@@ -374,8 +496,13 @@ steps {
     check = "cargo test --workspace --locked"
   }
   // Dependency policy (.config/deny.toml): advisories, licenses, bans, sources. It
-  // fetches the RustSec database, so under --slow.
-  ["cargo-deny"] = (Builtins.cargo_deny) { profiles = List("slow") }
+  // fetches the RustSec database, so under --slow. Covers universe's root Cargo
+  // workspace; packages/sequoia-keystore is a separate upstream Cargo workspace
+  // (Josh soft-fork) with its own lockfile.
+  ["cargo-deny"] = (Builtins.cargo_deny) {
+    profiles = List("slow")
+    exclude = List("packages/sequoia-keystore/**")
+  }
 
   // Swift (packages/sequoia-secure-enclave, display-notify, macos-tcc):
   // swift-format formats and lints (.config/swift-format.json: every rule on;
@@ -397,11 +524,16 @@ steps {
       #"TOOLCHAIN_DIR="$(mise where swift)" swiftlint lint --config .config/swiftlint.yml --fix --quiet {{files}}"#
   }
   ["swift-test"] {
-    glob = List("packages/display-notify/**/*.swift", "packages/macos-tcc/**/*.swift")
+    glob =
+      List(
+        "packages/display-notify/**/*.swift",
+        "packages/macos-tcc/**/*.swift",
+        "packages/sequoia-secure-enclave/**/*.swift",
+      )
     profiles = List("slow")
     depends = "swiftlint"
     check =
-      #"if [ "$(uname -s)" != "Darwin" ]; then echo "swift-test: macOS only; skipping" >&2; exit 0; fi; swift test --package-path packages/display-notify && swift test --package-path packages/macos-tcc"#
+      #"if [ "$(uname -s)" != "Darwin" ]; then echo "swift-test: macOS only; skipping" >&2; exit 0; fi; swift test --package-path packages/display-notify && swift test --package-path packages/macos-tcc && swift test --package-path packages/sequoia-secure-enclave"#
   }
 
   // Known vulnerabilities in every lockfile (bun.lock, Cargo.lock) from the

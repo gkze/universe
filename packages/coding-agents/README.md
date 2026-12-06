@@ -11,16 +11,18 @@ Coding-agent command-line tools and desktop apps.
   hosting at `origin.cursor.com`) (`http:` tools reading their newest version
   from each vendor's installer), and Omnigent (`omnigent` and `omni`, a
   meta-harness that drives the agent CLIs above; from PyPI, on its own Python
-  3.13). The npm ones install through mise's embedded aube, with npm
+  3.13). The npm ones install through [mise](https://mise.jdx.dev)'s embedded [aube](https://aube.sh), with npm
   provenance verified, on Node. Nanocode is built from Git at a pinned commit.
 - **Apps (macOS, in `~/Applications`):** ChatGPT, Antigravity, Grok Bot, Amp,
   Factory, Aside (which installs its own `aside` CLI), Devin, bb and Codync (from
   its vendor's tap; links its `codync-host` CLI) through casks;
-  Capy, T3 Code Nightly, Monocode Native, OpenCode (Rune), Pine (whose
+  Capy, [T3 Code Nightly](https://github.com/pingdotgg/t3code), Monocode Native,
+  [OpenCode (Rune)](https://github.com/anomalyco/opencode-rune),
+  [Pine](https://github.com/pmndre/pine) (whose
   cask lives in a tap mise can't name) and Omnigent hash-pinned as
   `macos-app:` entries. Each entry records its Team ID and how it updates.
 - **Environment** ([`files/environment.d/20-coding-agents.conf`](files/environment.d/20-coding-agents.conf)):
-  XDG locations where a tool supports them, and self-updaters off for
+  [XDG](https://specifications.freedesktop.org/basedir-spec/latest/) locations where a tool supports them, and self-updaters off for
   mise-installed CLIs.
 - **Zsh completions** for Codex, fx and Grok, in
   [`completions.toml`](completions.toml) (fx's is written for sourcing, so its
@@ -30,6 +32,6 @@ Coding-agent command-line tools and desktop apps.
 - **`bin_allow_coding_agents`:** the `aside` CLI Aside.app links into
   `~/.local/bin`, allowed for the same guard.
 
-Claude Code's native binary needs its `postinstall`, which aube skips, so Bun
+Claude Code's native binary needs its `postinstall`, which aube skips, so [Bun](https://bun.sh)
 (from [runtimes](../runtimes)) runs it; see the comment in
 [`mise.toml`](mise.toml).

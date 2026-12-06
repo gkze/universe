@@ -14,6 +14,14 @@ checksum = "sha256:e031634c3a928f9594eba868bc46ef5230d6571a364a0c63215b06c4563bf
 url = "https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_7.conda"
 checksum = "sha256:92a0bb350c7be6a4eedcb4e111c60aefd176018e6b1c009a6e025dbe9bbcd758"
 
+[conda-packages.linux-x64."liblzma-5.8.5-h7cc23a3_0@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/liblzma-5.8.5-h7cc23a3_0.conda"
+checksum = "sha256:1c8eed71afb44eb91bb021853327bf9ae32d42087cb099a2af129000b1cebabb"
+
+[conda-packages.macos-arm64."liblzma-5.8.5-hd9a3630_0@c1b73878875fcef502c3d18f6926f84c"]
+url = "https://conda.anaconda.org/conda-forge/osx-arm64/liblzma-5.8.5-hd9a3630_0.conda"
+checksum = "sha256:f56c8d1f6e7ec1bc37642a5c9d00f161320130f0f496d9a552d8b4d3a548d601"
+
 [[tools.agnix-lsp]]
 version = "0.62.0"
 backend = "github:agent-sh/agnix"
@@ -33,6 +41,11 @@ checksum = "sha256:fb4642d1865316774bfd65169d7a2e66a11723a5c7fbafd3945292332567f
 url = "https://github.com/agent-sh/agnix/releases/download/v0.62.0/agnix-lsp-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/agent-sh/agnix/releases/assets/796940763"
 provenance = "github-attestations"
+
+[[tools."apple-sdk:macos"]]
+version = "27.2"
+backend = "apple-sdk:macos"
+specifiers = ["latest"]
 
 [[tools."aqua:Kampfkarren/selene"]]
 version = "0.32.0"
@@ -90,6 +103,11 @@ version = "26.8.28"
 backend = "cargo:josh-cli"
 specifiers = ["latest"]
 
+[[tools."cargo:kani-verifier"]]
+version = "0.68.0"
+backend = "cargo:kani-verifier"
+specifiers = ["latest"]
+
 [[tools."conda:luajit"]]
 version = "2.1.1744318430"
 backend = "conda:luajit"
@@ -111,6 +129,29 @@ conda_deps = [
 checksum = "sha256:51cadbc5cc111fb0f8804c501603e22d03af38285f75f393c289b254408f47ed"
 url = "https://conda.anaconda.org/conda-forge/osx-arm64/luajit-2.1.1744318430-h1a92334_0.conda"
 conda_deps = []
+
+[[tools."conda:xz-tools"]]
+version = "5.8.5"
+backend = "conda:xz-tools"
+specifiers = ["latest"]
+
+[tools."conda:xz-tools".options]
+channel = "conda-forge"
+
+[tools."conda:xz-tools"."platforms.linux-x64"]
+checksum = "sha256:98b4d4fa88efdd2581f678069e22e24cafec9bf1c4e7c5afc9bfece036e8f0b5"
+url = "https://conda.anaconda.org/conda-forge/linux-64/xz-tools-5.8.5-h7cc23a3_0.conda"
+conda_deps = [
+    "liblzma-5.8.5-h7cc23a3_0@5ccb58a007fe5626d5765256a0c18b6f",
+    "libgcc-16.2.0-ha9f2e26_7@5ccb58a007fe5626d5765256a0c18b6f",
+    "_openmp_mutex-4.5-20_gnu@5ccb58a007fe5626d5765256a0c18b6f",
+    "libgomp-16.2.0-he0feb66_7@5ccb58a007fe5626d5765256a0c18b6f",
+]
+
+[tools."conda:xz-tools"."platforms.macos-arm64"]
+checksum = "sha256:4d96ca15c7eb4d073f911df3e92d4d030759c61c7ddff84e76346dbaf3638c6a"
+url = "https://conda.anaconda.org/conda-forge/osx-arm64/xz-tools-5.8.5-hd9a3630_0.conda"
+conda_deps = ["liblzma-5.8.5-hd9a3630_0@c1b73878875fcef502c3d18f6926f84c"]
 
 [[tools.editorconfig-checker]]
 version = "4.0.2"
@@ -220,16 +261,16 @@ backend = "github:oven-sh/bun"
 specifiers = ["canary"]
 
 [tools."github:oven-sh/bun"."platforms.linux-x64"]
-checksum = "sha256:2795e45fbcebb0ad281a16c74676358a8b6f6d2855e6c1e08b94aa0251afd7c8"
+checksum = "sha256:42700b93402aa7630dbaf01fda19291663ea4dd555664edcc157a0385b20488a"
 checksum_source = "mise-versions"
 url = "https://github.com/oven-sh/bun/releases/download/canary/bun-linux-x64.zip"
-url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/837262617"
+url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/839188825"
 
 [tools."github:oven-sh/bun"."platforms.macos-arm64"]
-checksum = "sha256:dacac59596b92bd7608d22f534911d0a75a45fdbb274e049468bf67bb802e0d9"
+checksum = "sha256:7542bbf5f9b694ee5f0d27e8c7de5fddb31eb3ae45ff487831dcfe93fa38f067"
 checksum_source = "mise-versions"
 url = "https://github.com/oven-sh/bun/releases/download/canary/bun-darwin-aarch64.zip"
-url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/837262421"
+url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/839188717"
 
 [[tools."github:ribru17/ts_query_ls"]]
 version = "3.16.0"
@@ -247,6 +288,34 @@ checksum = "sha256:5e033959dac52ee58efdf245aa694e60b13874fff614fc7b2ca4370661ed0
 checksum_source = "mise-versions"
 url = "https://github.com/ribru17/ts_query_ls/releases/download/v3.16.0/ts_query_ls-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/ribru17/ts_query_ls/releases/assets/364214822"
+
+[[tools."github:tangramdotdev/tangram"]]
+version = "0.0.0"
+backend = "github:tangramdotdev/tangram"
+specifiers = ["latest"]
+
+[tools."github:tangramdotdev/tangram".options]
+asset_pattern = "tangram_x86_64-linux-gnu.tar.gz"
+
+[tools."github:tangramdotdev/tangram"."platforms.linux-x64"]
+checksum = "sha256:0d999dbd919c698cf9dcb0b7435a6ed7e75a565e8e198b8a4891abe7b91383a3"
+checksum_source = "mise-versions"
+url = "https://github.com/tangramdotdev/tangram/releases/download/v0.0.0/tangram_x86_64-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/tangramdotdev/tangram/releases/assets/818296963"
+
+[[tools."github:tangramdotdev/tangram"]]
+version = "0.0.0"
+backend = "github:tangramdotdev/tangram"
+specifiers = ["latest"]
+
+[tools."github:tangramdotdev/tangram".options]
+asset_pattern = "tangram_aarch64-darwin.tar.gz"
+
+[tools."github:tangramdotdev/tangram"."platforms.macos-arm64"]
+checksum = "sha256:12de87be3162f9718cfd3c91aa93301484b330ef8158dd452dd6b2679233d89c"
+checksum_source = "mise-versions"
+url = "https://github.com/tangramdotdev/tangram/releases/download/v0.0.0/tangram_aarch64-darwin.tar.gz"
+url_api = "https://api.github.com/repos/tangramdotdev/tangram/releases/assets/818296964"
 
 [[tools."github:tekumara/typos-lsp"]]
 version = "0.1.58"
@@ -299,6 +368,19 @@ url = "https://github.com/jdx/hk/releases/download/v2.14.0/hk-aarch64-apple-darw
 signer = "sigstore-oidc:https://github.com/jdx/hk/.github/workflows/release.yml"
 repository_ids = { repository = "922514152" }
 
+[[tools."http:codex-config-schema"]]
+version = "645597510c0bb1b8190dcc04c8b1913ee3a3544d"
+backend = "http:codex-config-schema"
+specifiers = ["645597510c0bb1b8190dcc04c8b1913ee3a3544d"]
+
+[tools."http:codex-config-schema"."platforms.linux-x64"]
+checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3"
+url = "https://raw.githubusercontent.com/openai/codex/645597510c0bb1b8190dcc04c8b1913ee3a3544d/codex-rs/core/config.schema.json"
+
+[tools."http:codex-config-schema"."platforms.macos-arm64"]
+checksum = "blake3:17b21631772f03cc7a7e347846ea1aad06973ccc6eec7c2c6e75b6b072316e53"
+url = "https://raw.githubusercontent.com/openai/codex/645597510c0bb1b8190dcc04c8b1913ee3a3544d/codex-rs/core/config.schema.json"
+
 [[tools."http:distilled-lua"]]
 version = "0.1.0"
 backend = "http:distilled-lua"
@@ -337,6 +419,19 @@ url = "https://raw.githubusercontent.com/jdx/mise-tool-plugin-template/21aa0ffc6
 [tools."http:mise-plugin-types"."platforms.macos-arm64"]
 checksum = "sha256:ddb29290462bfe0e669153861af0dbc80d6848237370c149e02783c144fcd962"
 url = "https://raw.githubusercontent.com/jdx/mise-tool-plugin-template/21aa0ffc63287d4ef94193ea7082d5273da6d0b2/types/mise-plugin.lua"
+
+[[tools."http:schemastore-package-json"]]
+version = "6f40a5b98055aeea98db82989229fc35e35443b8"
+backend = "http:schemastore-package-json"
+specifiers = ["6f40a5b98055aeea98db82989229fc35e35443b8"]
+
+[tools."http:schemastore-package-json"."platforms.linux-x64"]
+checksum = "sha256:49b18d1292dff6b5ab88f083f6070ad9701deec69dacd2dee58571c6493c918c"
+url = "https://raw.githubusercontent.com/SchemaStore/schemastore/6f40a5b98055aeea98db82989229fc35e35443b8/src/schemas/json/package.json"
+
+[tools."http:schemastore-package-json"."platforms.macos-arm64"]
+checksum = "blake3:d404aeefe990a10b2705fa1fd5f6b7f5553b8b465c60d9abd0196c2a43691044"
+url = "https://raw.githubusercontent.com/SchemaStore/schemastore/6f40a5b98055aeea98db82989229fc35e35443b8/src/schemas/json/package.json"
 
 [[tools.java]]
 version = "27.0.1.1+4"
@@ -413,6 +508,18 @@ url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.gz"
 [tools.node."platforms.macos-arm64"]
 checksum = "sha256:aec2514ea1ceb2ba52455e9ec65986f6749a06dd759e5db2a72e6889668c9735"
 url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-darwin-arm64.tar.gz"
+
+[[tools."npm:@informalsystems/quint"]]
+version = "0.35.0"
+aube = { path = ".mise/locks/npm-informalsystems-quint/0.35.0", digest = "sha256:8325bd4d8df1d7739086a9208aeeedaf9cb6144f9e840cc3672d9634bc16a03b" }
+backend = "npm:@informalsystems/quint"
+specifiers = ["latest"]
+
+[[tools."npm:@informalsystems/quint-language-server"]]
+version = "0.21.0"
+aube = { path = ".mise/locks/npm-informalsystems-quint-language-server/0.21.0", digest = "sha256:962b12c2086fdc14593de0894d461cc85c009292f7670e04e245dc0af508290c" }
+backend = "npm:@informalsystems/quint-language-server"
+specifiers = ["latest"]
 
 [[tools."npm:@mermaid-js/mermaid-cli"]]
 version = "12.2.0"

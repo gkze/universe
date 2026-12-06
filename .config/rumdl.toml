@@ -25,6 +25,7 @@ ignore-words = [
   "macos-desktop",
   "macos-tcc",
   "mise",
+  "mise-apple-sdk",
   "mise-sparkle",
   "mise-zed",
   "mise-zoom",
@@ -49,6 +50,8 @@ ignore-words = [
   "zed",
   "zed-efm",
   # Proper nouns
+  "Apple",
+  "Apple's",
   "Bun",
   "Code",
   "Effect",
@@ -57,6 +60,9 @@ ignore-words = [
   "Infisical",
   "Nix",
   "Secure",
+  "Software",
+  "Update",
+  "Xcode",
 ]
 # Numbered headings ("1. Format the drives"): the sentence starts after "N.".
 sentence-case-restart-after = ["."]

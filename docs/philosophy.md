@@ -15,9 +15,9 @@ checked to one standard.
 Device configuration is where it starts. Each device is an app
 (`apps/device-<name>`) that composes reusable packages (`packages/`) into a
 complete, reproducible setup with a strong security baseline. The first
-device, Zeus, is a macOS laptop under MDM; the repository works alongside the
+device, [Zeus](../apps/device-zeus), is a macOS laptop under MDM; the repository works alongside the
 MDM rather than duplicating it. Configuration is declarative and applied by
-mise and `mise bootstrap`, and Linux devices are a future target.
+[mise](https://mise.jdx.dev) and `mise bootstrap`, and Linux devices are a future target.
 
 Existing projects are ported in as the repository matures.
 
@@ -45,27 +45,29 @@ never enters the repository at all.
   that use it.
 - **Shared building blocks.** Projects reuse each other's packages instead of
   re-creating them.
-- **Publish anywhere.** Any project can be released to its ecosystem (npm,
-  crates.io, LuaRocks, app distribution and so on) straight from here.
+- **Publish anywhere.** Any project can be released to its ecosystem
+  ([npm](https://docs.npmjs.com), [crates.io](https://crates.io),
+  [LuaRocks](https://luarocks.org), app distribution and so on) straight from
+  here.
 - **One command brings up a device.** Given injected credentials, a fresh
   machine reaches its declared state with a single `mise bootstrap`; every
   manual step is a gap to close.
 - **High, reasonable security.** A hardware-backed OpenPGP identity, verified
   downloads, pinned and attested tools, and no secrets in the repository.
 - **Minimal now, open to research.** The current shape deliberately stops at
-  mise. Bigger ideas, such as a typed build graph with Nix-grade provenance,
+  mise. Bigger ideas, such as a typed build graph with [Nix](https://nixos.org)-grade provenance,
   are kept ready in [research.md](research.md).
 
 ## Emerging principles
 
 Patterns applied consistently across changes but not yet standing rules in
-AGENTS.md. Promote one there when it should be enforced.
+[AGENTS.md](../AGENTS.md). Promote one there when it should be enforced.
 
 - **mise owns updates.** Tools that update themselves are told not to (an env
   var or setting), so the binary on disk always matches the lock. Where a tool
   can't be stopped, the gap is recorded in [gotchas.md](gotchas.md).
 - **Generate from schemas, don't handwrite.** Prefer a machine-readable API
-  description and generated bindings (the Rex client, mise's plugin types)
+  description and generated bindings (the [Rex](../packages/rex) client, mise's plugin types)
   over hand-written ones. When a vendor publishes no schema, say so.
 - **Talk to APIs directly.** Prefer a typed client over shelling out to a
   vendor CLI.
@@ -90,21 +92,22 @@ table gives only the reason for each.
 | **Self-contained** | Independence from whatever the OS ships, and the same tools on Linux later. |
 | **Bleeding edge, guarded** | Track upstream closely without taking a release in its first 24 hours. |
 | **Reproducible, not manual** | A hand-copied file has no recorded source or update path. |
-| **Best-in-class formatter & linter for every format** | Quality is enforced mechanically, in hk and every editor, not by memory. |
+| **Best-in-class formatter & linter for every format** | Quality is enforced mechanically, in [hk](https://hk.jdx.dev) and every editor, not by memory. |
 | **Maximum strictness** | Every rule category and schema check on by default; exceptions require an explicit reason beside them. |
 | **Reuse, don't reinvent** | Less code to own, and upstream fixes flow in. |
-| **No shell scripts unless absolutely necessary** | Typed, testable automation in Bun TypeScript. |
-| **TypeScript is Effect** | Typed errors, schema-decoded boundaries, testable service layers, and consistent CLI structure. |
-| **Declarative, data-oriented, factored once** | Tables of data and shared helpers in `packages/effect-bun` avoid duplicated imperative logic. |
+| **No shell scripts unless absolutely necessary** | Typed, testable automation in [Bun](https://bun.sh) TypeScript. |
+| **TypeScript is Effect** | Typed errors, schema-decoded boundaries, testable service layers, and consistent CLI structure via [Effect](https://effect.website). |
+| **Declarative, data-oriented, factored once** | Tables of data and shared helpers in [`packages/effect-bun`](../packages/effect-bun) avoid duplicated imperative logic. |
 | **No relative imports in TypeScript** | `#…` package imports name intent rather than file position and survive file moves. |
-| **Strict XDG** | Tools that ignore XDG scatter files across `$HOME` and `~/.local/bin`; allowlists force every exception to be intentional. |
+| **Strict XDG** | Tools that ignore [XDG](https://specifications.freedesktop.org/basedir-spec/latest/) scatter files across `$HOME` and `~/.local/bin`; allowlists force every exception to be intentional. |
 | **Git identity by forge path** | Wrong-identity commits become impossible rather than unlikely. |
 | **User-level apps** | Least privilege: the user owns their apps unless the OS requires `/Applications`. |
 | **Never declare MDM-owned apps** | Two owners for one app means fights over versions and updates. |
 | **Linux is a future target** | Keeping macOS pieces in macOS-only sections or packages lets Linux devices compose the rest cleanly. |
-| **Never commit private emails, secrets or credentials** | Enforced by the `private-emails` and `gitleaks` hooks; operational secrets flow through Infisical. |
+| **Never commit private emails, secrets or credentials** | Enforced by the `private-emails` and `gitleaks` hooks; operational secrets flow through [Infisical](https://infisical.com). |
 | **Verify downloaded apps** | Signature, notarization, and Team ID (or documented pin) are recorded next to each app entry. |
 | **Agents never handle secrets** | Written into the [identity policy](../apps/user-gkze/identity/POLICY.md). |
+| **Link named references to their sources** | Readers can jump straight from prose to the canonical file, section, or upstream project, and [lychee](https://lychee.cli.rs) catches broken paths and dead URLs. |
 
 ## Parked
 

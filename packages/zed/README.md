@@ -9,7 +9,7 @@ The [Zed](https://zed.dev) editor (macOS): Zed Nightly and its CLI.
   links alongside this package.
 - **`~/.local/bin/zed`**, a link to the CLI inside the app.
 - **A pre-dotfiles hook** that installs Zed then rather than after tools, where
-  mise puts plugin packages: the CLI link and a user's Dock both need the app
+  [mise](https://mise.jdx.dev) puts plugin packages: the CLI link and a user's Dock both need the app
   to exist.
 
 Zed's settings are a user app's choice (`files/zed/settings.json` in

@@ -1,0 +1,44 @@
+# OSV-Scanner configuration (`hk` step "osv-scanner").
+# Mirrors the transitive `tangram_client v0.0.0` advisory exceptions documented
+# in `.config/deny.toml` (local dev build client, publish = false; pinned to
+# match mise's `tg@0.0.0` daemon protocol).
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2023-0126"
+reason = "im::OrdSet transitive in tangram_client v0.0.0"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0320"
+reason = "yaml-rust transitive in tangram_client v0.0.0 (miette/syntect)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0449"
+reason = "unsafe-libyaml transitive in tangram_client v0.0.0 (serde_yaml)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0141"
+reason = "bincode transitive in tangram_client v0.0.0 (syntect)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0247"
+reason = "bitmaps transitive in tangram_client v0.0.0 (im)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0248"
+reason = "im transitive in tangram_client v0.0.0 (tangram_util)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0251"
+reason = "sized-chunks transitive in tangram_client v0.0.0 (im)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0255"
+reason = "sized-chunks transitive in tangram_client v0.0.0 (im)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0542"
+reason = "humantime transitive in tangram_client v0.0.0"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono transitive in tangram_client v0.0.0"

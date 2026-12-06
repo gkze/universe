@@ -49,8 +49,8 @@ Zoom updates itself.
 | [`metadata.lua`](metadata.lua), [`mise.plugin.toml`](mise.plugin.toml) | The plugin's name, and the macOS programs its hooks run |
 | [`hooks/`](hooks) | mise's package-manager hooks: report what is installed, install, and a no-op upgrade |
 | [`lib/zoom.lua`](lib/zoom.lua) | Packages as data, the download endpoint, verification, unpacking and the updater |
-| [`tests/`](tests) | LuaUnit tests (hk's `lua-test` step); the EmmyLua types for mise's package-manager API are [packages/mise-zed's](../mise-zed/types) |
+| [`tests/`](tests) | [LuaUnit](https://github.com/bluebird75/luaunit) tests ([hk](https://hk.jdx.dev)'s `lua-test` step); the [EmmyLua](https://github.com/EmmyLuaLs/emmylua-analyzer-rust) types for mise's package-manager API are [`packages/mise-zed/types`](../mise-zed/types) |
 
-The reasoning is in [decisions.md](../../docs/decisions.md), and the
+The reasoning is in [decisions.md](../../docs/decisions.md#apps-and-packaging), and the
 surprises, with how to remove Zoom again, in
 [gotchas.md](../../docs/gotchas.md#zoom).

@@ -1,7 +1,7 @@
 # gnu-userland
 
-The current GNU userland from conda-forge, in place of the copies macOS ships
-(BSD tools, GNU make 3.81, bash 3.2, openrsync). mise's `PATH` entries come
+The current GNU userland from [conda-forge](https://conda-forge.org), in place of the copies macOS ships
+(BSD tools, GNU make 3.81, bash 3.2, openrsync). [mise](https://mise.jdx.dev)'s `PATH` entries come
 before the system directories, so these answer to their usual names.
 
 ## What it provides

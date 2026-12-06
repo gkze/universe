@@ -22,8 +22,8 @@ the hard way. Add an entry when something surprising costs time.
 
 - **The conda backend can't choose a build variant.** Its only option is
   `channel`, and it solves `name==version`, so `conda:luarocks` gets the
-  default build (Lua 5.5), never the `lua51` or `luajit` one. packages/neovim
-  points LuaRocks at a separate `conda:luajit` with `--lua-dir` instead.
+  default build (Lua 5.5), never the `lua51` or `luajit` one. [`packages/neovim`](../packages/neovim)
+  points [LuaRocks](https://luarocks.org) at a separate `conda:luajit` with `--lua-dir` instead.
 - **LuaRocks reports Apple silicon as `macosx-x86_64`.** Its platform
   detection (`luarocks/core/sysdetect.lua`) reads the interpreter's path from
   `arg[-1]`, which a launcher that runs `lua -e …` (conda-forge's does) turns
@@ -46,18 +46,18 @@ the hard way. Add an entry when something surprising costs time.
   `[plugins]` resolves relative paths against its file first, but
   `[bootstrap.plugins]` doesn't, so the Zed plugin's `zed = "."` would be
   cloned as a git URL and fail. A plugin already installed is left alone, so
-  the README's first run links it by hand (`mise plugins link`) before
+  the [README](../README.md#first-run)'s first run links it by hand (`mise plugins link`) before
   bootstrap. A git URL with a subdirectory
   (`git::<repository URL>//packages/mise-zed?ref=main`) would work, but it
   installs from the remote rather than the checkout and puts a forge path in a
   package. Moving the plugin's directory breaks the link too: after the Zed
-  plugin moved into `packages/zed`, and again into `packages/mise-zed`, the
+  plugin moved into [`packages/zed`](../packages/zed), and again into [`packages/mise-zed`](../packages/mise-zed), the
   plan reports `zed:nightly` as "package plugin is not installed" until it is
   linked again.
 - **Plugin packages install after tools,** whatever they need. Bootstrap runs
   them in a phase of their own after `tools` (plugins may require tools), so
   an app a plugin installs is missing during dotfiles and macOS defaults.
-  packages/zed installs Zed from a pre-dotfiles hook
+  [`packages/zed`](../packages/zed) installs Zed from a pre-dotfiles hook
   (`mise bootstrap packages apply --manager zed`); `mise` run from a hook joins
   the running bootstrap's operation instead of taking its own lock.
 - **A missing dotfile source stops the whole dotfiles phase.** mise checks
@@ -86,7 +86,7 @@ the hard way. Add an entry when something surprising costs time.
 - **mise's templates reject Tera's `is starting_with(...)` test** ("Found
   string but expected identifier"). When iterating vars in Tera, compare a
   truncated prefix instead (`name | truncate(length=11, end="")`);
-  `packages/xdg`'s guard has since moved to `packages/xdg/scripts/guard.ts`.
+  [`packages/xdg`](../packages/xdg)'s guard has since moved to [`packages/xdg/scripts/guard.ts`](../packages/xdg/scripts/guard.ts).
 - **Identical `[dotfiles]` keys collide across packages.** mise merges every
   fragment into one table keyed by target path, so two packages can't both
   declare `"~"`.
@@ -114,7 +114,7 @@ the hard way. Add an entry when something surprising costs time.
 - **`{{ config_root }}` is `$HOME` in the global `~/.config/mise/config.toml`**,
   not `~/.config/mise`. In a `conf.d` package it is the package directory, so
   a hook that runs a package's script belongs in that package, taking
-  anything device-specific from a var (as packages/macos-desktop's hostname
+  anything device-specific from a var (as [`packages/macos-desktop`](../packages/macos-desktop)'s hostname
   hook takes `vars.hostname`).
 - **`[dotfiles]` `source` paths aren't templated** (unlike `[bootstrap.repos]`
   keys and hook commands, where `{{ vars.* }}` and `{{ config_root }}` work), so
@@ -160,9 +160,11 @@ the hard way. Add an entry when something surprising costs time.
   copy. Topgrade made one: its `node` step (`npm update --location=global`)
   refreshed a stray copy, then its `claude_code` step ran `claude update`
   through it and failed. It worked again whenever no stray copy existed.
-  Both steps are off in packages/cli-tools, Claude Code's auto-updater is off
-  in packages/coding-agents, and mise's aube install runs the `postinstall`
-  with Bun. Check with `which -a claude`: the only copies should be under
+  Both steps are off in [`packages/cli-tools`](../packages/cli-tools), Claude
+  Code's auto-updater is off in
+  [`packages/coding-agents`](../packages/coding-agents), and mise's
+  [aube](https://aube.sh) install runs the `postinstall` with Bun. Check with
+  `which -a claude`: the only copies should be under
   `installs/npm-anthropic-ai-claude-code` and the shim.
 - **`cursor-agent` self-updates escape mise.** Both `cursor-agent update`
   (which Topgrade's `cursor_agent` step ran) and `cursor-agent`'s own
@@ -172,8 +174,9 @@ the hard way. Add an entry when something surprising costs time.
   further down PATH, and Cursor.app (renamed Grok Build in 3.32) puts none
   there, so `cursor --version` failed and Topgrade's `cursor` (extensions)
   step reported FAILED. Topgrade's `cursor_agent` step is off in
-  packages/cli-tools, and `cursor-agent`'s `postinstall` in
-  packages/coding-agents runs `cursor-agent set-channel static` (it has no env
+  [`packages/cli-tools`](../packages/cli-tools), and `cursor-agent`'s
+  `postinstall` in [`packages/coding-agents`](../packages/coding-agents) runs
+  `cursor-agent set-channel static` (it has no env
   var switch; `"channel": "static"` in `~/.config/cursor/cli-config.json` is
   its built-in auto-update disable). Check with `which -a cursor-agent`: the
   only copies should be under `installs/cursor-agent` and the shim.
@@ -181,13 +184,14 @@ the hard way. Add an entry when something surprising costs time.
   from a tool or backend hook's `PATH`, so `openssl` there was macOS's
   LibreSSL, not mise's OpenSSL 3. A tool reaches a hook only through
   `PLUGIN.depends` (or the tool's `depends` option), and only when the config
-  declares it; packages/mise-sparkle lists `conda:openssl` and `openssl`.
+  declares it; [`packages/mise-sparkle`](../packages/mise-sparkle) lists `conda:openssl` and `openssl`.
 - **mise's plugin docs run ahead of the release.** They document
   `file.mkdir` and `file.remove`, which mise 2026.11.12 lacks (it has `stat`,
   `list`, `glob` and `move`); check `crates/vfox/src/lua_mod` at the release
-  tag. packages/mise-sparkle uses `mkdir -p` and `rm -rf` through `cmd.exec`.
+  tag. [`packages/mise-sparkle`](../packages/mise-sparkle) uses `mkdir -p` and
+  `rm -rf` through `cmd.exec`.
 - **A local `[plugins]` path in a `conf.d` package links itself.** `./` in
-  packages/mise-sparkle's `[plugins]` resolves to the package directory
+  [`packages/mise-sparkle`](../packages/mise-sparkle)'s `[plugins]` resolves to the package directory
   through the `conf.d` link, and mise links it on first use, unlike
   `[bootstrap.plugins]` (above). Renaming the link leaves the old one
   dangling: `mise plugins link --force <name> <new path>` repoints it.
@@ -197,13 +201,13 @@ the hard way. Add an entry when something surprising costs time.
   config loads ("unknown bootstrap package manager … ignoring"), and
   `mise bootstrap packages apply --manager zoom` fails with "no packages
   requested". That run links the plugin all the same, so the next one works:
-  a fresh machine would need two bootstraps. packages/mise-zoom declares
+  a fresh machine would need two bootstraps. [`packages/mise-zoom`](../packages/mise-zoom) declares
   `[bootstrap.plugins]` and takes the first-run link instead, like
-  packages/mise-zed.
+  [`packages/mise-zed`](../packages/mise-zed).
 - **mise's `file.exists` raises for a path under a regular file.** Asked about
   `<file>/Payload/…`, it fails with "Not a directory (os error 20)" rather
   than answering false, and `file.stat` returns nil only for a missing path.
-  Check that each parent is a directory first, as packages/mise-zoom's
+  Check that each parent is a directory first, as [`packages/mise-zoom`](../packages/mise-zoom)'s
   `is_dir` does.
 - **`mise install --force` on a backend plugin tool uninstalls first,**
   running `BackendUninstall`, so for a sparkle app the app is removed and
@@ -256,7 +260,7 @@ the hard way. Add an entry when something surprising costs time.
   app's own settings first, or unloading it needs root
   (`sudo launchctl bootout system/<label>`).
 - **A `cargo:` tool's `install_env` is baked into its build and its binary.**
-  Bumping the conda OpenSSL pin from 3.6.5 to 4.1.0 left packages/openpgp-card's
+  Bumping the conda OpenSSL pin from 3.6.5 to 4.1.0 left [`packages/openpgp-card`](../packages/openpgp-card)'s
   `OPENSSL_DIR` and rpath naming 3.6.5: the rebuild died in openssl-sys
   ("OpenSSL include directory does not exist"), and the already-installed `sq`
   died at launch ("Library not loaded: @rpath/libssl.3.dylib"). Nothing
@@ -287,7 +291,7 @@ the hard way. Add an entry when something surprising costs time.
 - **Tap to click needs a per-host flag** (`com.apple.mouse.tapBehavior`) as well
   as mise's `tap_to_click` key, matching what System Settings writes.
 - **Accessibility preferences need Full Disk Access to write.** macOS protects
-  `com.apple.universalaccess` (Control-scroll zoom in packages/macos-desktop).
+  `com.apple.universalaccess` (Control-scroll zoom in [`packages/macos-desktop`](../packages/macos-desktop)).
   Any app can read it, so `mise bootstrap macos defaults status` works
   everywhere, but a write from an app without Full Disk Access is refused, and
   mise says only "failed to synchronize macOS preference domain
@@ -312,7 +316,7 @@ the hard way. Add an entry when something surprising costs time.
   output is the device node followed by tabs.
 - **`spctl --verbose=2` is one level of verbosity, not two.** An assessment
   then prints only the `source=` line; the `origin=` line naming the signer
-  needs `-vv`. packages/mise-zoom reads an installer package's signer from
+  needs `-vv`. [`packages/mise-zoom`](../packages/mise-zoom) reads an installer package's signer from
   it.
 - **Fonts copied from a download keep the quarantine flag,** and `fontd` caches
   stale state. Remove the flag and restart `fontd` (`killall -u "$USER" fontd`).
@@ -330,20 +334,22 @@ the hard way. Add an entry when something surprising costs time.
   servers); no env var or setting moves it, so it's allowlisted. So is
   `~/.antigravity`, which the app's cask lists among its data paths.
 - **The Antigravity CLI (`agy`) updates itself** unless
-  `AGY_CLI_DISABLE_AUTO_UPDATE=true`, which `packages/coding-agents` sets so the
-  mise-locked version stays put.
+  `AGY_CLI_DISABLE_AUTO_UPDATE=true`, which
+  [`packages/coding-agents`](../packages/coding-agents) sets so the mise-locked
+  version stays put.
 - **The Grok Build CLI (`grok`) defaults to `~/.grok` and updates itself.**
-  `packages/coding-agents` sets `GROK_HOME` (under `$XDG_DATA_HOME`) and
-  `GROK_DISABLE_AUTOUPDATER=1`. x.ai publishes no checksums or signatures for
-  it, so the sha256 in `mise.lock` is the only pin.
+  [`packages/coding-agents`](../packages/coding-agents) sets `GROK_HOME` (under
+  `$XDG_DATA_HOME`) and `GROK_DISABLE_AUTOUPDATER=1`. x.ai publishes no
+  checksums or signatures for it, so the sha256 in `mise.lock` is the only pin.
 - **Pi (`pi`) defaults to `~/.pi/agent` and checks pi.dev for updates.**
-  `packages/coding-agents` sets `PI_CODING_AGENT_DIR` (under `$XDG_CONFIG_HOME`),
-  `PI_SKIP_VERSION_CHECK=1` and `PI_SELF_UPDATE_COMMAND` (so `pi update` runs
-  `mise upgrade`). Its npm package moved from `@mariozechner/pi-coding-agent`
+  [`packages/coding-agents`](../packages/coding-agents) sets
+  `PI_CODING_AGENT_DIR` (under `$XDG_CONFIG_HOME`), `PI_SKIP_VERSION_CHECK=1`
+  and `PI_SELF_UPDATE_COMMAND` (so `pi update` runs `mise upgrade`). Its npm
+  package moved from `@mariozechner/pi-coding-agent`
   (deprecated) to `@earendil-works/pi-coding-agent`.
-- **The Infisical CLI hardcodes `~/.infisical`** (`os.UserHomeDir()` plus a
+- **The [Infisical](https://infisical.com) CLI hardcodes `~/.infisical`** (`os.UserHomeDir()` plus a
   constant; no env var moves it), so it's allowlisted. It checks GitHub for
-  new releases and sends telemetry by default; `packages/secrets` sets
+  new releases and sends telemetry by default; [`packages/secrets`](../packages/secrets) sets
   `INFISICAL_DISABLE_UPDATE_CHECK=1` and `INFISICAL_DISABLE_TELEMETRY=1`. Its
   login goes in the OS keyring (Keychain, Secret Service). If the keyring
   fails, it silently switches to a file vault whose passphrase is stored
@@ -356,12 +362,12 @@ the hard way. Add an entry when something surprising costs time.
 ## Git
 
 - **git skips a missing `[include]` silently,** which is what lets
-  `packages/git` include `~/.config/git/user` unconditionally. It also means a
+  [`packages/git`](../packages/git) include `~/.config/git/user` unconditionally. It also means a
   device without a user app gets no error, only `useConfigOnly` refusing to
   commit.
 - **`origin auth login` (Cursor's Origin CLI) writes HTTPS credential
   helpers into the global Git config,** which is the tracked
-  `packages/git/files/git/config`, pinning the versioned mise install path.
+  [`packages/git/files/git/config`](../packages/git/files/git/config), pinning the versioned mise install path.
   Git over SSH (`git@origin.cursor.com`, key added with
   `origin ssh-key add`) needs none of it: drop those lines after logging in.
 
@@ -369,15 +375,15 @@ the hard way. Add an entry when something surprising costs time.
 
 - **The card's KDF mode broke the stock tools:** `openpgp-card-ssh-agent` and
   `oct-git` sent PINs unhashed, so every check failed and burned a retry. Both
-  run from patched forks (upstream issue 5 on
-  codeberg.org/openpgp-card/ssh-agent). `oct` itself was always fine.
+  run from patched forks ([upstream issue 5](https://codeberg.org/openpgp-card/ssh-agent/issues/5) on
+  `codeberg.org/openpgp-card/ssh-agent`). `oct` itself was always fine.
 - **`ssh-add -s` asks for "passphrase for PKCS#11"** but wants the card's user
   PIN.
 - **Touches time out after about 15 seconds;** a missed touch looks like
   "agent refused operation" or "signing failed".
 - **The SSH agent's LaunchAgent runs the agent binary directly,** not through
   mise, so macOS attributes the background item to the agent.
-- **keys.openpgp.org links each email to one key:** verifying an address on a
+- **[keys.openpgp.org](https://keys.openpgp.org) links each email to one key:** verifying an address on a
   new key removes it from the older key there.
 - **`sq --home` needs an absolute path,** and `--name` plus `--email` create two
   separate identities; use `--userid "Name <address>"`.
@@ -389,7 +395,7 @@ the hard way. Add an entry when something surprising costs time.
   and has no flag to skip the question; with no input it fails with
   "Operation canceled". The plugin pipes `y` into it.
 - **Zed's CLI has no link without the cask.** The app bundles it at
-  `Contents/MacOS/cli`; packages/zed links it to `~/.local/bin/zed`.
+  `Contents/MacOS/cli`; [`packages/zed`](../packages/zed) links it to `~/.local/bin/zed`.
 - **Zed's update feed has no schema.** The plugin validates the
   `ReleaseAsset { version, url }` shape taken from Zed's open-source updater.
 - **`lsp.<id>.binary.path` drops the adapter's arguments.** Repeat them in
@@ -397,13 +403,13 @@ the hard way. Add an entry when something surprising costs time.
   Oxlint and Oxfmt, `--stdio` for yaml-language-server, `--lsp --stdio` for
   `tsrs`).
 - **`auto_install_extensions` works only in user settings;** a project's
-  `.zed/settings.json` ignores it.
+  [`.zed/settings.json`](../.zed/settings.json) ignores it.
 - **Extensions ignore `ignore_system_version`,** and some (tsgo,
   typescript-language-server) never look on `PATH`. Only `binary.path`
   reliably selects mise's copy.
 - **Zed shows diagnostics only from language servers.** A linter without
-  one (selene, yamllint, SwiftLint) needs a server around it: packages/zed-efm
-  runs efm-langserver.
+  one (selene, yamllint, SwiftLint) needs a server around it: [`packages/zed-efm`](../packages/zed-efm)
+  runs [efm-langserver](https://github.com/mattn/efm-langserver).
 - **An external formatter's exit code must be 0.** `pkl format -` exits 11
   whenever it changes something, which Zed reports as a failed format; Pkl
   formats through pkl-lsp instead, which uses the same formatter.
@@ -422,7 +428,7 @@ the hard way. Add an entry when something surprising costs time.
   add a root update helper (`us.zoom.ZoomDaemon`, a LaunchDaemon) and launch
   Zoom. The package also allows a per-user install (`installer -dominfo`
   lists `CurrentUserHomeDirectory`), but the app bundle in its payload is
-  complete and notarized on its own, so packages/mise-zoom's plugin installs
+  complete and notarized on its own, so [`packages/mise-zoom`](../packages/mise-zoom)'s plugin installs
   that and never runs the installer.
 - **The app alone doesn't register Zoom's background updater.** Only the
   installer's postinstall script does, by running
@@ -486,7 +492,7 @@ the hard way. Add an entry when something surprising costs time.
   and pruning then removed the 5.1.5 install, so LuaRocks found no
   interpreter. packages/neovim uses `conda:luajit` at `latest` instead: every
   LuaJIT release keeps the Lua 5.1 ABI, so there's nothing to bump. The
-  failure never showed inside the checkout, whose `mise.toml` puts LuaJIT on
+  failure never showed inside the checkout, whose [`mise.toml`](../mise.toml) puts LuaJIT on
   `PATH` for LuaRocks to fall back on: check Neovim's startup from `~`.
 - **Neovim isn't always started with mise on `PATH`.** A GUI or launchd
   launcher, or an absolute path from a bare shell, leaves `exepath("luarocks")`
@@ -553,7 +559,7 @@ the hard way. Add an entry when something surprising costs time.
 ## TypeScript
 
 - **Oxlint follows the device's `conf.d` symlinks** into the packages and
-  lints those files twice; `.oxlintrc.json` ignores
+  lints those files twice; [`.oxlintrc.json`](../.oxlintrc.json) ignores
   `apps/*/mise-config/conf.d/**`.
 - **Oxfmt, like Prettier, keeps some line breaks from its input,** so
   formatting another formatter's output isn't byte-identical to formatting
@@ -603,7 +609,7 @@ the hard way. Add an entry when something surprising costs time.
 - **swift-rs can't find a library SwiftPM built.** SwiftPM's build system
   (the default since Swift 6.3) writes `out/Products/<Configuration>`, and
   swift-rs 1.0.9 looks there only when `xcodebuild` reports Xcode 27, which
-  the Command Line Tools can't. `sequoia-secure-enclave`'s `build.rs` adds
+  the Command Line Tools can't. [`sequoia-secure-enclave`](../packages/sequoia-secure-enclave)'s [`build.rs`](../packages/sequoia-secure-enclave/build.rs) adds
   the directory itself.
 - **CryptoKit signs only digests it computed itself,** having no public
   initializer for its digest types. A type of your own that conforms to
@@ -613,14 +619,14 @@ the hard way. Add an entry when something surprising costs time.
 ## Linters and formatters
 
 - **v8r ignores `# yaml-language-server: $schema=` comments;** a YAML file
-  SchemaStore doesn't match needs an entry in `.config/v8rrc.yml`'s catalog.
+  SchemaStore doesn't match needs an entry in [`.config/v8rrc.yml`](../.config/v8rrc.yml)'s catalog.
 - **efm-langserver lints nothing on open unless `lint-after-open` is set,**
   and logs only "lint for LanguageID not supported".
 - **osv-scanner flags crates that are never built.** It reads `Cargo.lock`,
   which lists every target's dependencies, so a `wasm32`-only dependency
   shows up; cargo-deny checks only the targets in `deny.toml`.
-- **EmmyLua reads `.emmyrc.json`,** not `.emmyrc.lua` (the old file was silently
-  ignored).
+- **EmmyLua reads [`.emmyrc.json`](../.emmyrc.json),** not `.emmyrc.lua` (the
+  old file was silently ignored).
 - **EmmyLua's `ignoreGlobs` match files, relative to their workspace root.**
   `packages/mise-sparkle/lib/distilled/**` and `ignoreDir` both had no effect;
   `**/distilled/**/*.lua` works, because `packages/mise-sparkle/lib` is itself a
@@ -629,21 +635,22 @@ the hard way. Add an entry when something surprising costs time.
   (`pkeyutl` has no `-rawin`); Sparkle signatures need OpenSSL 3.
 - **selene breaks on a std file named `mise`,** hence `mise_plugin.yml`.
 - **yamlfmt strips `---` by default** while strict yamllint requires it;
-  `.config/yamlfmt.yaml` keeps it.
+  [`.config/yamlfmt.yaml`](../.config/yamlfmt.yaml) keeps it.
 - **tombi reorders whole TOML sections** into the schema's order, moving their
   comments with them.
 - **editorconfig-checker wants indentation in multiples of 2,** which Markdown
   list continuations (3 spaces under `1.`) break; it's turned off for `*.md`.
 - **typos reads hex groups as words.** It took the first of the fingerprint
   groups `6AFE 3D52` for a misspelling of "SAFE", and its autofix (`hk fix`,
-  pre-commit) rewrites the fingerprint and exits 0. `.typos.toml` ignores runs
+  pre-commit) rewrites the fingerprint and exits 0. [`.typos.toml`](../.typos.toml) ignores runs
   of two or more four-digit hex groups; a group quoted alone is still checked.
-- **Fixers must not touch generated lock directories.** `mise.lock` pins
-  `.mise/locks/` and a device's `locks/` by digest, so `.config/hk.pkl` excludes
-  them from every step; `.typos.toml` repeats the list.
+- **Fixers must not touch generated lock directories.**
+  [`mise.lock`](../mise.lock) pins `.mise/locks/` and a device's `locks/` by
+  digest, so [`.config/hk.pkl`](../.config/hk.pkl) excludes them from every
+  step; [`.typos.toml`](../.typos.toml) repeats the list.
 - **Oxc's linter crate isn't on crates.io.** `oxc_linter` is
   `publish = false`, while `oxc_napi`, `oxc_parser` and the other core crates
-  are published. packages/oxlint-effect takes every Oxc crate from the
+  are published. [`packages/oxlint-effect`](../packages/oxlint-effect) takes every Oxc crate from the
   repository at one commit so their types agree.
 - **selene silently ignores lint names it doesn't know** in `selene.toml`'s
   `[lints]`, so a typo there turns nothing on. Check a new name against
@@ -660,7 +667,8 @@ the hard way. Add an entry when something surprising costs time.
   `jsonschema lint --fix` leaves Oxfmt's layout alone.
 - **Clippy's `multiple_crate_versions` counts every target,** while cargo-deny
   checks only the one this crate is built for. Duplicates are cargo-deny's job
-  (`deny.toml`, a reason per skip), so that lint is allowed in `Cargo.toml`.
+  ([`.config/deny.toml`](../.config/deny.toml), a reason per skip), so that lint
+  is allowed in [`Cargo.toml`](../Cargo.toml).
 - **A git dependency without a `version` is a wildcard to cargo-deny.** Each
   Oxc crate states its exact version next to its `rev`; Cargo checks the two
   agree.
@@ -810,3 +818,37 @@ the hard way. Add an entry when something surprising costs time.
   quits. Claude Code then re-exports that `PATH` before every command, after
   `.zshenv` has run. Sessions from an app that predates a `PATH` change find no
   mise tools: restart the app.
+
+## Tangram
+
+- **`tg server start` dynamically loads `liblzma.5` at runtime on macOS.** Root
+  [`mise.toml`](../mise.toml) pins `conda:xz-tools`, and
+  [`packages/tangram/src/client.ts`](../packages/tangram/src/client.ts) passes
+  `DYLD_LIBRARY_PATH` (or `LD_LIBRARY_PATH` on Linux) pointing at its `lib/`
+  when starting the daemon.
+- **`tg check` executes any `export const check` target with zero arguments,**
+  so every boundary `tangram.ts` defaults `check(tools = {})` (keeping
+  `tg check --locked .` hermetic even on an empty ephemeral `/tmp` server) while
+  `export default` runs `check(defaultCheckTools)` for zero-arg
+  `tg --no-remotes build --no-lock .`.
+- **`tg.File.withId` inside a module fails verification search without a
+  token.** Local tool injection uses relative `import ... with { type: "file" }`
+  from gitignored `packages/tangram/src/generated/bin/` (staged by
+  [`packages/tangram/scripts/build-tools.ts`](../packages/tangram/scripts/build-tools.ts)),
+  and `checkPackage` calls `checkFilesEffect` directly rather than nesting a
+  second `tg.build` hop.
+- **Tangram's JS isolate lacks Web APIs `Effect` assumes** (`TextEncoder`,
+  `TextDecoder`, `queueMicrotask`), which
+  [`packages/tangram/src/tangram-shim.ts`](../packages/tangram/src/tangram-shim.ts)
+  shims over `tg.encoding.utf8` and `Promise.resolve().then`.
+- **Headless Chromium (`mmdc`) times out inside Tangram's macOS Seatbelt
+  sandbox** (even with `--no-sandbox`, macOS Seatbelt blocks Chromium's
+  DevTools WebSocket bootstrap). Mermaid diagram checks run on the host via
+  [`.config/hk.pkl`](../.config/hk.pkl); `checkMermaidMarkdown` remains
+  available for Linux sandboxes.
+- **Tangram's macOS Seatbelt sandbox blocks arbitrary host binaries** (such as
+  `/bin/echo`, `/usr/bin/true`, `tar`/`zip`, and host `mise` lookups). Pure
+  `bun test` and `node --test` suites run sandboxed in Tangram, while the small
+  explicit allowlist of host-tool tests stays on the host in
+  [`packages/tangram/scripts/tg-graph.ts`](../packages/tangram/scripts/tg-graph.ts)
+  rather than smuggling host toolchains into the sandbox.

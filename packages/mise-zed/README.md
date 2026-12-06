@@ -10,7 +10,7 @@ The `zed` [mise](https://mise.jdx.dev) package-manager plugin: it installs
 
 Packages are Zed's release channels: `zed:stable` (`Zed.app`), `zed:preview`
 (`Zed Preview.app`) and `zed:nightly` (`Zed Nightly.app`).
-[packages/zed](../zed) declares Nightly. Linking this package into a device's
+[`packages/zed`](../zed) declares Nightly. Linking this package into a device's
 `conf.d` declares the plugin, through its [`mise.toml`](mise.toml)'s
 `[bootstrap.plugins]`; on a fresh machine the plugin must also be linked by
 hand first (the repository's [first run](../../README.md#first-run)).
@@ -40,8 +40,8 @@ a no-op.
 | [`metadata.lua`](metadata.lua), [`mise.plugin.toml`](mise.plugin.toml) | The plugin's name, and the macOS programs its hooks run |
 | [`hooks/`](hooks) | mise's package-manager hooks: report what is installed, install, and a no-op upgrade |
 | [`lib/zed.lua`](lib/zed.lua) | Channels as data, the release feed and verification |
-| [`tests/`](tests) | LuaUnit tests (hk's `lua-test` step) |
-| [`types/`](types) | EmmyLua types for mise's package-manager API, which [mise-zoom](../mise-zoom) uses too |
+| [`tests/`](tests) | [LuaUnit](https://github.com/bluebird75/luaunit) tests ([hk](https://hk.jdx.dev)'s `lua-test` step) |
+| [`types/`](types) | [EmmyLua](https://github.com/EmmyLuaLs/emmylua-analyzer-rust) types for mise's package-manager API, which [mise-zoom](../mise-zoom) uses too |
 
-The reasoning is in [decisions.md](../../docs/decisions.md), and the
+The reasoning is in [decisions.md](../../docs/decisions.md#apps-and-packaging), and the
 surprises in [gotchas.md](../../docs/gotchas.md#zed).

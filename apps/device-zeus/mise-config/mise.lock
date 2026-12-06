@@ -531,21 +531,26 @@ url = "https://conda.anaconda.org/conda-forge/osx-arm64/zstd-1.6.0-hc9dc16f_0.co
 checksum = "sha256:b16003e36dbfc224fc06e0e789e70a8d17e97872d5b0f2dae9092d3a5394a875"
 
 [[tools.agy]]
-version = "1.5.24"
+version = "1.5.25"
 backend = "aqua:google-antigravity/antigravity-cli"
 specifiers = ["latest"]
 
 [tools.agy."platforms.linux-x64"]
-checksum = "sha256:65bbc9ed7e880eece4a7ff8a81c16fd7f469010384080708a531cf3f1fe1520e"
+checksum = "sha256:1b46028b579c9e14ddff352caa5d921a4e9c6bd81cdfa936ab4c48ec5c217210"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.24/agy_cli_linux_x64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/830736828"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.25/agy_cli_linux_x64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/835521324"
 
 [tools.agy."platforms.macos-arm64"]
-checksum = "sha256:a0b8efcf888738fb0abc9d6f011a9c105e8b301d45f9132717e712741414b0ab"
+checksum = "sha256:e9ed99d5c5fda4dd3e426382e1b4d89965f52bfedea5883f9539225cb3f408c7"
 checksum_source = "mise-versions"
-url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.24/agy_cli_mac_arm64.tar.gz"
-url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/830737297"
+url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.5.25/agy_cli_mac_arm64.tar.gz"
+url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/835521685"
+
+[[tools."apple-sdk:macos"]]
+version = "27.2"
+backend = "apple-sdk:macos"
+specifiers = ["latest"]
 
 [[tools."aqua:1password/cli"]]
 version = "2.42.0"
@@ -650,15 +655,6 @@ crate = "nanocode-cli"
 version = "0.11.16"
 backend = "cargo:openpgp-card-tools"
 specifiers = ["latest"]
-
-[[tools."cargo:sequoia-sq"]]
-version = "1.5.1"
-backend = "cargo:sequoia-sq"
-specifiers = ["latest"]
-
-[tools."cargo:sequoia-sq".options]
-default-features = "false"
-features = "crypto-openssl"
 
 [[tools."conda:bash"]]
 version = "5.3"
@@ -1983,6 +1979,28 @@ checksum = "sha256:937701e69f4c391a07b02177dc3769345ba085685a571ead251a93cbf7d33
 url = "https://conda.anaconda.org/conda-forge/osx-arm64/tidy-html5-5.9.14-h248ca61_2.conda"
 conda_deps = ["libcxx-23.1.7-hc645fd0_0@c1b73878875fcef502c3d18f6926f84c"]
 
+[[tools."conda:tokei"]]
+version = "15.0.0"
+backend = "conda:tokei"
+specifiers = ["latest"]
+
+[tools."conda:tokei".options]
+channel = "conda-forge"
+
+[tools."conda:tokei"."platforms.linux-x64"]
+checksum = "sha256:dd187ab3863fe859bb648e316a8caf466a07df4b2a98c870dd3959fc2a9b7672"
+url = "https://conda.anaconda.org/conda-forge/linux-64/tokei-15.0.0-hf19af3b_0.conda"
+conda_deps = [
+    "libgcc-16.2.0-ha9f2e26_7@5ccb58a007fe5626d5765256a0c18b6f",
+    "_openmp_mutex-4.5-20_gnu@5ccb58a007fe5626d5765256a0c18b6f",
+    "libgomp-16.2.0-he0feb66_7@5ccb58a007fe5626d5765256a0c18b6f",
+]
+
+[tools."conda:tokei"."platforms.macos-arm64"]
+checksum = "sha256:669521a0e07d88a2d82b46dc54c1093a9d84bece837593687d712245a964e14e"
+url = "https://conda.anaconda.org/conda-forge/osx-arm64/tokei-15.0.0-hc2d82ec_0.conda"
+conda_deps = []
+
 [[tools."conda:universal-ctags"]]
 version = "6.2.20261129.0"
 backend = "conda:universal-ctags"
@@ -2131,7 +2149,7 @@ url = "https://github.com/github/copilot-cli/releases/download/v1.0.121/copilot-
 url_api = "https://api.github.com/repos/github/copilot-cli/releases/assets/833166670"
 
 [[tools.cursor-agent]]
-version = "2026.12.02-8b70b6c"
+version = "2026.12.04-3564be9"
 backend = "http:cursor-agent"
 specifiers = ["latest"]
 
@@ -2139,12 +2157,12 @@ specifiers = ["latest"]
 strip_components = "0"
 
 [tools.cursor-agent."platforms.linux-x64"]
-checksum = "sha256:bdc477a892e6547e905cf4b3bbaca5fcd2c5883f60bff15af97eeb7a740d3553"
-url = "https://downloads.cursor.com/lab/2026.12.02-8b70b6c/linux/x64/agent-cli-package.tar.gz"
+checksum = "sha256:49a6a2d2c1aa87ad1156d1e639bdefc679c698e90191f7ef591803824063bc68"
+url = "https://downloads.cursor.com/lab/2026.12.04-3564be9/linux/x64/agent-cli-package.tar.gz"
 
 [tools.cursor-agent."platforms.macos-arm64"]
-checksum = "sha256:3f97cc775aa5547f37fcab37e80c8ca76c6db729c9df278c10ef351227f26547"
-url = "https://downloads.cursor.com/lab/2026.12.02-8b70b6c/darwin/arm64/agent-cli-package.tar.gz"
+checksum = "sha256:9a4e9409f1c7505827289229a8c8327c2ab5796226402f094e1a8cc8e9c5d91d"
+url = "https://downloads.cursor.com/lab/2026.12.04-3564be9/darwin/arm64/agent-cli-package.tar.gz"
 
 [[tools.delta]]
 version = "0.23.0"
@@ -2295,17 +2313,6 @@ checksum_source = "mise-versions"
 url = "https://github.com/basetenlabs/baseten-cli/releases/download/v1.10.0/baseten_1.10.0_darwin_arm64.tar.gz"
 url_api = "https://api.github.com/repos/basetenlabs/baseten-cli/releases/assets/827760423"
 
-[[tools."github:cormacrelf/dark-notify"]]
-version = "0.1.3"
-backend = "github:cormacrelf/dark-notify"
-specifiers = ["latest"]
-
-[tools."github:cormacrelf/dark-notify"."platforms.macos-arm64"]
-checksum = "sha256:ace93ad3ef074a4b9d56bfe2d075bbae5cfb54cb45c6f0cb4e4fa0bb27b8d9ff"
-checksum_source = "mise-versions"
-url = "https://github.com/cormacrelf/dark-notify/releases/download/v0.1.3/dark-notify.tar.gz"
-url_api = "https://api.github.com/repos/cormacrelf/dark-notify/releases/assets/296384779"
-
 [[tools."github:datenoio/undatum"]]
 version = "2.0.1"
 backend = "github:datenoio/undatum"
@@ -2344,7 +2351,7 @@ url = "https://github.com/eza-community/eza/releases/download/v0.23.5/man-0.23.5
 url_api = "https://api.github.com/repos/eza-community/eza/releases/assets/471228894"
 
 [[tools."github:gkze/opencode"]]
-version = "2.4.4-gkze.nightly.20261203.78"
+version = "2.4.5-gkze.nightly.20261205.80"
 backend = "github:gkze/opencode"
 specifiers = ["latest"]
 
@@ -2353,16 +2360,32 @@ matching_regex = "^opencode-(darwin|linux|windows)-"
 version_prefix = "fork-v"
 
 [tools."github:gkze/opencode"."platforms.linux-x64"]
-checksum = "sha256:f76f40ec873d3c597185daef1bbe47a61af48a0ef820d2285b98a4be078bb0dc"
+checksum = "sha256:b8e4f5b1a202d0d5f971e30582681d977510c0359ce4e31ba09b77c6762c80eb"
 checksum_source = "mise-versions"
-url = "https://github.com/gkze/opencode/releases/download/fork-v2.4.4-gkze.nightly.20261203.78/opencode-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/gkze/opencode/releases/assets/827033666"
+url = "https://github.com/gkze/opencode/releases/download/fork-v2.4.5-gkze.nightly.20261205.80/opencode-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/gkze/opencode/releases/assets/836491960"
 
 [tools."github:gkze/opencode"."platforms.macos-arm64"]
-checksum = "sha256:8e4a7ddab2739f3740b42eef7dd6179df8e1d701842522b2e17ddf0334d1818d"
+checksum = "sha256:2e2d73f272bc6f0bef2c995a5b1a9f11d9f3a1fba847bef484983456f22cdb02"
 checksum_source = "mise-versions"
-url = "https://github.com/gkze/opencode/releases/download/fork-v2.4.4-gkze.nightly.20261203.78/opencode-darwin-arm64.zip"
-url_api = "https://api.github.com/repos/gkze/opencode/releases/assets/827032243"
+url = "https://github.com/gkze/opencode/releases/download/fork-v2.4.5-gkze.nightly.20261205.80/opencode-darwin-arm64.zip"
+url_api = "https://api.github.com/repos/gkze/opencode/releases/assets/836490174"
+
+[[tools."github:justrach/codegraff"]]
+version = "0.302.74.92"
+backend = "github:justrach/codegraff"
+specifiers = ["latest"]
+
+[tools."github:justrach/codegraff"."platforms.linux-x64"]
+checksum = "sha256:e75fc07542db7e622ad7533e771fa7cbd6cd6a0b2bb992afeb1ee641026b28cd"
+checksum_source = "mise-versions"
+url = "https://github.com/justrach/codegraff/releases/download/v0.302.74.92/graff-x86_64-linux.tar.gz"
+url_api = "https://api.github.com/repos/justrach/codegraff/releases/assets/830263635"
+
+[tools."github:justrach/codegraff"."platforms.macos-arm64"]
+checksum = "sha256:8a3c73c6ba39a48b003af1c47a1c4489bfe0a6bac547aad93dce2c23bc4c3789"
+url = "https://github.com/justrach/codegraff/releases/download/v0.302.74.92/graff-aarch64-macos.tar.gz"
+url_api = "https://api.github.com/repos/justrach/codegraff/releases/assets/830263639"
 
 [[tools."github:oven-sh/bun"]]
 version = "canary"
@@ -2370,16 +2393,16 @@ backend = "github:oven-sh/bun"
 specifiers = ["canary"]
 
 [tools."github:oven-sh/bun"."platforms.linux-x64"]
-checksum = "sha256:2795e45fbcebb0ad281a16c74676358a8b6f6d2855e6c1e08b94aa0251afd7c8"
+checksum = "sha256:efb420be18cb8557ef8044b209584cf63eb785b552e06efb590a24d269241b5b"
 checksum_source = "mise-versions"
 url = "https://github.com/oven-sh/bun/releases/download/canary/bun-linux-x64.zip"
-url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/837262617"
+url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/839959102"
 
 [tools."github:oven-sh/bun"."platforms.macos-arm64"]
-checksum = "sha256:dacac59596b92bd7608d22f534911d0a75a45fdbb274e049468bf67bb802e0d9"
+checksum = "sha256:60a82f7409d175de14a783bd5ca1772b8184ef0b465eca34c993d972679a16e7"
 checksum_source = "mise-versions"
 url = "https://github.com/oven-sh/bun/releases/download/canary/bun-darwin-aarch64.zip"
-url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/837262421"
+url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/839958898"
 
 [[tools."github:vercel-labs/fx"]]
 version = "0.0.18"
@@ -2412,17 +2435,30 @@ checksum = "sha256:54a4d1ca3325da3c19cdd8628ee9eae42ba6fe0f66245cec9402c0237d6fb
 url = "https://storage.googleapis.com/grok-build-public-artifacts/cli/unified/agent-host-2.0.13-macos-aarch64.zst"
 
 [[tools."http:amp"]]
-version = "0.0.1796500835-g20916d"
+version = "0.0.1796587248-g270894"
 backend = "http:amp"
 specifiers = ["latest"]
 
 [tools."http:amp"."platforms.linux-x64"]
-checksum = "sha256:b9e4dcd869701e5427a42c1e04e004e6d7919463c8091f4e460bb487b7012920"
-url = "https://static.ampcode.com/cli/0.0.1796500835-g20916d/amp-linux-x64"
+checksum = "sha256:31c1c501a42e0953e2bdce2cca74654eede8f2430af57757f186b5a7815581a7"
+url = "https://static.ampcode.com/cli/0.0.1796587248-g270894/amp-linux-x64"
 
 [tools."http:amp"."platforms.macos-arm64"]
-checksum = "blake3:6fc1623dcaac462e9b72fbee725aea4f46fed791e7cbfe874b01b215f6f8a52f"
-url = "https://static.ampcode.com/cli/0.0.1796500835-g20916d/amp-darwin-arm64"
+checksum = "sha256:985369249ed1be62a683ccd7859a7a1b8468b9f66814e3970e786227e450fc91"
+url = "https://static.ampcode.com/cli/0.0.1796587248-g270894/amp-darwin-arm64"
+
+[[tools."http:codex-config-schema"]]
+version = "645597510c0bb1b8190dcc04c8b1913ee3a3544d"
+backend = "http:codex-config-schema"
+specifiers = ["645597510c0bb1b8190dcc04c8b1913ee3a3544d"]
+
+[tools."http:codex-config-schema"."platforms.linux-x64"]
+checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3"
+url = "https://raw.githubusercontent.com/openai/codex/645597510c0bb1b8190dcc04c8b1913ee3a3544d/codex-rs/core/config.schema.json"
+
+[tools."http:codex-config-schema"."platforms.macos-arm64"]
+checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3"
+url = "https://raw.githubusercontent.com/openai/codex/645597510c0bb1b8190dcc04c8b1913ee3a3544d/codex-rs/core/config.schema.json"
 
 [[tools."http:droid"]]
 version = "1.28.0"
@@ -2580,8 +2616,8 @@ specifiers = ["latest"]
 repository = "github.com/openai/codex"
 
 [[tools."npm:@pmndre/pine"]]
-version = "0.75.0"
-aube = { path = "locks/npm-pmndre-pine/0.75.0~3279cc72", digest = "sha256:7597f535bc6d821ed90875980aeca420a8ab649b8d4eadbbb3de8edcd11dc84e" }
+version = "0.78.0"
+aube = { path = "locks/npm-pmndre-pine/0.78.0~3279cc72", digest = "sha256:dc0a0845a0ec38d5d8993b47ff73585eab1a09ef883e82273e2c94ab32a5c388" }
 backend = "npm:@pmndre/pine"
 specifiers = ["latest"]
 
@@ -2729,7 +2765,7 @@ backend = "core:rust"
 specifiers = ["latest"]
 
 [[tools.rust]]
-version = "nightly-2026-12-05"
+version = "nightly-2026-12-06"
 backend = "core:rust"
 specifiers = ["nightly"]
 
@@ -2766,7 +2802,7 @@ backend = "sparkle:nimbus"
 specifiers = ["latest"]
 
 [[tools."sparkle:town"]]
-version = "1.63-159"
+version = "1.64-169"
 backend = "sparkle:town"
 specifiers = ["latest"]
 

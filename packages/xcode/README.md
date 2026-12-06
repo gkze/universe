@@ -6,13 +6,13 @@ apps from the command line (`xcodebuild`, a build agent over SSH). macOS only.
 ## What it provides
 
 - **Xcode**, from the Mac App Store (`mas:497799835`), in `/Applications`,
-  where the App Store always installs. It updates through the App Store. mas
+  where the App Store always installs. It updates through the App Store. [mas](https://github.com/mas-cli/mas)
   comes from [macos-desktop](../macos-desktop), which every Mac links.
 - **A `post-packages` hook** that runs
   [`scripts/xcode.ts`](scripts/xcode.ts), which finishes what the App Store
   leaves undone. It does nothing until Xcode is installed.
-- **Catppuccin themes:** `Catppuccin Latte.xccolortheme` and
-  `Catppuccin Frappé.xccolortheme` from `catppuccin/xcode`, linked into
+- **[Catppuccin](https://catppuccin.com) themes:** `Catppuccin Latte.xccolortheme` and
+  `Catppuccin Frappé.xccolortheme` from [`catppuccin/xcode`](https://github.com/catppuccin/xcode), linked into
   `~/Library/Developer/Xcode/UserData/FontAndColorThemes/` and selected as
   Xcode's light and dark themes via `com.apple.dt.Xcode` defaults.
 
@@ -29,9 +29,9 @@ needed:
 Linking this package counts as accepting Xcode's license, as declaring a
 `zed:` package accepts Zed's terms.
 
-mise can't install Xcode the first time: it runs `mas install` without root,
+[mise](https://mise.jdx.dev) can't install Xcode the first time: it runs `mas install` without root,
 and mas 7 needs root. Get it once by hand, then bootstrap
-(see [gotchas.md](../../docs/gotchas.md)):
+(see [gotchas.md](../../docs/gotchas.md#mise)):
 
 ```bash
 sudo "$(mise which mas)" get 497799835 && mise bootstrap

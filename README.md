@@ -10,19 +10,20 @@ packages/   reusable building blocks that apps compose
 ```
 
 Both stay flat: one level of directories rather than nested category
-folders. Apps are named `<kind>-<name>` (`device-zeus`, `user-gkze`);
-packages take their feature's name (`shell`, `rex`). Packages
-are organized by feature: everything one feature needs (tools, dotfiles,
-apps, agents, scripts) lives in one package.
+folders. Apps are named `<kind>-<name>` ([`device-zeus`](apps/device-zeus),
+[`user-gkze`](apps/user-gkze)); packages take their feature's name
+([`shell`](packages/shell), [`rex`](packages/rex)). Packages are organized by
+feature: everything one feature needs (tools, dotfiles, apps, agents, scripts)
+lives in one package.
 
 ## Devices
 
 A device is an app named `device-<name>` whose `mise-config/` directory becomes
 `~/.config/mise`. Its `conf.d/` holds relative symlinks to the packages it uses;
-mise merges them natively and `mise bootstrap` applies tools, dotfiles, macOS
+[mise](https://mise.jdx.dev) merges them natively and `mise bootstrap` applies tools, dotfiles, macOS
 defaults, launchd agents and apps.
 
-- [`apps/device-zeus`](apps/device-zeus) — work MacBook Pro: user `user-gkze`;
+- [`apps/device-zeus`](apps/device-zeus) — work MacBook Pro: user [user-gkze](apps/user-gkze);
   its packages are the links in
   [`mise-config/conf.d`](apps/device-zeus/mise-config/conf.d)
 
@@ -54,8 +55,11 @@ A fresh Mac has nothing to read the repository with. These steps get it to
 `mise bootstrap`, which does the rest (using `device-zeus` as the concrete
 example). Run each one in order.
 
-1. Install Apple's Command Line Tools, for `git` and the linker that mise's
-   source builds (cargo tools) need:
+1. Install Apple's Command Line Tools, for the bootstrap `git` and linker
+   (after bootstrap, [`packages/mise-apple-sdk`](packages/mise-apple-sdk) can
+   provision pinned macOS SDKs via `SDKROOT` without `sudo`, independent of the
+   host SDK; full Xcode in [`packages/xcode`](packages/xcode) is still required
+   for GUI asset compilers such as `actool` and `ibtoold`):
 
    ```bash
    xcode-select --install
@@ -86,9 +90,9 @@ example). Run each one in order.
      ~/.config/mise
    ```
 
-5. Link the package-manager plugins (Zed's and Zoom's). `[bootstrap.plugins]`
-   can't install a plugin from a local directory yet (see
-   [gotchas.md](docs/gotchas.md)):
+5. Link the package-manager plugins ([Zed](https://zed.dev)'s and
+   [Zoom](https://www.zoom.com/)'s). `[bootstrap.plugins]` can't install a
+   plugin from a local directory yet (see [gotchas.md](docs/gotchas.md#mise)):
 
    ```bash
    ~/.local/bin/mise plugins link zed ~/.config/mise/conf.d/mise-zed
@@ -98,7 +102,7 @@ example). Run each one in order.
    ~/.local/bin/mise plugins link zoom ~/.config/mise/conf.d/mise-zoom
    ```
 
-6. Install gh and log in. mise gets its GitHub token from gh; without one,
+6. Install [gh](https://cli.github.com) and log in. mise gets its GitHub token from gh; without one,
    bootstrap's many GitHub release lookups hit the anonymous rate limit:
 
    ```bash
@@ -129,8 +133,8 @@ mise run setup
 
 This is idempotent and prepares every ecosystem declared in
 [`mise.toml`](mise.toml): installs the repo toolchain (`mise install --locked`),
-fetches project dependencies (`mise deps`: the Bun workspace and SwiftPM
-packages), builds `packages/oxlint-effect`'s native module, and wires
+fetches project dependencies (`mise deps`: the [Bun](https://bun.sh) workspace and SwiftPM
+packages), builds [`packages/oxlint-effect`](packages/oxlint-effect)'s native module, and wires
 [hk](https://hk.jdx.dev) git hooks (`hk install`).
 
 ## Documentation
@@ -148,8 +152,9 @@ packages), builds `packages/oxlint-effect`'s native module, and wires
 
 All standing rules live in [AGENTS.md](AGENTS.md). Highlights:
 
-- **Strict XDG & person-neutral packages:** `packages/xdg` guards `$HOME` and
-  `~/.local/bin`; personal identity and preferences live only in
+- **Strict [XDG](https://specifications.freedesktop.org/basedir-spec/latest/)
+  & person-neutral packages:** [`packages/xdg`](packages/xdg) guards `$HOME`
+  and `~/.local/bin`; personal identity and preferences live only in
   `apps/user-<name>`.
 - **Git identity by forge path:** `~/Development/github.com/<org>/` selects the
   profile through `includeIf`; there is no fallback identity.

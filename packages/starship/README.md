@@ -1,16 +1,16 @@
 # starship
 
-The [Starship](https://starship.rs) prompt, with one config per Catppuccin
+The [Starship](https://starship.rs) prompt, with one config per [Catppuccin](https://catppuccin.com)
 flavor.
 
 ## What it provides
 
 - **Starship.**
-- **Two configs**, rendered by mise from templates:
+- **Two configs**, rendered by [mise](https://mise.jdx.dev) from templates:
   [`latte.toml.tera`](files/starship/latte.toml.tera) and
   [`frappe.toml.tera`](files/starship/frappe.toml.tera) each join the shared
   [`settings.toml`](files/starship/settings.toml) with that flavor's palette
-  from Catppuccin's official repository, pinned to a commit and cloned before
+  from Catppuccin's [official repository](https://github.com/catppuccin/starship), pinned to a commit and cloned before
   dotfiles apply.
 - **Zsh completions**, in [`completions.toml`](completions.toml).
 

@@ -56,13 +56,13 @@ Purple nodes are managed by this repository; gray nodes belong to macOS.
 
 ## Where each piece lives
 
-| File                                                | Package | Role                                                                                  |
-| --------------------------------------------------- | ------- | ------------------------------------------------------------------------------------- |
-| `~/.config/zsh/path.zsh`                            | `shell` | The list. Idempotent: it rebuilds PATH into the same order however often it runs.     |
-| `~/.zshenv`, also linked as `~/.config/zsh/.zshenv` | `xdg`   | Sources `path.zsh` in every zsh. A zsh that inherits `ZDOTDIR` reads the second link. |
-| `~/.config/zsh/.zprofile`                           | `shell` | Sources `path.zsh` again after `path_helper` in login shells.                         |
-| `~/.config/zsh/.zshrc`                              | `shell` | Interactive only: `mise activate zsh`, then Rex's own CLI first.                      |
-| `dev.mise.path-env` LaunchAgent                     | `shell` | Exports a login shell's PATH to launchd for GUI apps.                                 |
+| File                                                | Package          | Role                                                                                  |
+| --------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------- |
+| `~/.config/zsh/path.zsh`                            | [shell](..)      | The list. Idempotent: it rebuilds PATH into the same order however often it runs.     |
+| `~/.zshenv`, also linked as `~/.config/zsh/.zshenv` | [xdg](../../xdg) | Sources `path.zsh` in every zsh. A zsh that inherits `ZDOTDIR` reads the second link. |
+| `~/.config/zsh/.zprofile`                           | [shell](..)      | Sources `path.zsh` again after `path_helper` in login shells.                         |
+| `~/.config/zsh/.zshrc`                              | [shell](..)      | Interactive only: `mise activate zsh`, then Rex's own CLI first.                      |
+| `dev.mise.path-env` LaunchAgent                     | [shell](..)      | Exports a login shell's PATH to launchd for GUI apps.                                 |
 
 ## Not covered
 

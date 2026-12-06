@@ -1,9 +1,9 @@
 # secrets
 
 Where secrets live: [Infisical](https://infisical.com), whose `infisical run`
-injects them into one command at a time, and 1Password. Secrets are never
+injects them into one command at a time, and [1Password](https://1password.com). Secrets are never
 exported from shell startup or written to files; see
-[decisions.md](../../docs/decisions.md).
+[decisions.md](../../docs/decisions.md#secrets-paper-roots-infisical-for-operational-secrets-2026-11).
 
 ## What it provides
 

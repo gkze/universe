@@ -17,7 +17,21 @@ experimental = true
 CLIPPY_CONF_DIR = "{{ config_root }}/.config"
 GITLEAKS_CONFIG = "{{ config_root }}/.config/gitleaks.toml"
 HK_MISE = "1"
+KANI_HOME = "{{ env.XDG_DATA_HOME | default(value=env.HOME ~ '/.local/share') }}/kani"
 YAMLLINT_CONFIG_FILE = "{{ config_root }}/.config/yamllint.yaml"
+# Expose the current workspace package's exported executables (`package.json`
+# "bin") when `cwd` is inside that package, and expose `apps/cli-universe`'s
+# executable (`universe`) everywhere inside the repository. Symlinks are
+# generated into `.mise/bin/<workspace-dir>/` by `[deps.workspace-bins]`.
+_.path = [
+  "{% set rel = cwd | trim_start(pat=config_root) | trim_start(pat='/') %}{% set parts = rel | split(pat='/') %}{% set cli_bin = config_root ~ '/.mise/bin/apps/cli-universe' %}{% if parts | length >= 2 and (parts[0] == 'packages' or parts[0] == 'apps') %}{% set pkg_bin = config_root ~ '/.mise/bin/' ~ parts[0] ~ '/' ~ parts[1] %}{% if pkg_bin is dir %}{{ pkg_bin }}{% else %}{{ cli_bin }}{% endif %}{% else %}{{ cli_bin }}{% endif %}",
+  "{{ config_root }}/.mise/bin/apps/cli-universe",
+]
+
+# Local backend plugins used by this repository's tooling (also linked by
+# devices via conf.d/mise-apple-sdk).
+[plugins]
+apple-sdk = "./packages/mise-apple-sdk"
 
 # A second name for a tool whose repository publishes several binaries as
 # separate assets: one tool key installs one asset.
@@ -81,6 +95,11 @@ neovim = "latest"
 # ship inside the plugin, so hk's distilled-vendor step keeps that copy
 # byte-identical to this pinned release (its fixer copies it from here).
 "http:distilled-lua" = { version = "0.1.0", url = "https://github.com/dmmulroy/distilled-lua/releases/download/v{{ version }}/distilled-{{ version }}.tar.gz", checksum = "sha256:4fce6b5f2f7563fcaa21bd8c64a6c1575c4be0201c729393129bc4927fa68d09" }
+# Official JSON Schemas loaded at runtime by Effect Schema (`@universe/effect-bun/JsonSchema`):
+# SchemaStore's package.json schema (used by packages/tangram) and OpenAI Codex's
+# config.schema.json (used by packages/catppuccin), pinned by commit SHA and checksum.
+"http:schemastore-package-json" = { version = "6f40a5b98055aeea98db82989229fc35e35443b8", url = "https://raw.githubusercontent.com/SchemaStore/schemastore/{{ version }}/src/schemas/json/package.json", checksum = "sha256:49b18d1292dff6b5ab88f083f6070ad9701deec69dacd2dee58571c6493c918c" }
+"http:codex-config-schema" = { version = "645597510c0bb1b8190dcc04c8b1913ee3a3544d", url = "https://raw.githubusercontent.com/openai/codex/{{ version }}/codex-rs/core/config.schema.json", checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3" }
 # Tree-sitter queries (packages/neovim's queries/*/*.scm): ts_query_ls formats
 # them, lints them and checks every node, field and capture against the real
 # parsers (.tsqueryrc.json), and is their language server (Neovim, Zed).
@@ -149,13 +168,28 @@ cargo-deny = "latest"
 # reproduces upstream's own commits). Built from crates.io: the GitHub
 # release has no Linux binary and no checksum for its macOS one.
 "cargo:josh-cli" = "latest"
+# Tangram: TypeScript-defined, content-addressed build system (`tg`, `tg check`,
+# `tg lsp`). Release v0.0.0 publishes macOS arm64 and Linux x64 tarballs; `tg`
+# dynamically loads `liblzma.5` at runtime (from `conda:xz-tools` below).
+"conda:xz-tools" = "latest"
+"github:tangramdotdev/tangram" = { version = "latest", platforms = { macos-arm64 = { asset_pattern = "tangram_aarch64-darwin.tar.gz" }, linux-x64 = { asset_pattern = "tangram_x86_64-linux-gnu.tar.gz" } } }
 # Swift (packages/sequoia-secure-enclave, display-notify, macos-tcc): the
 # swift.org toolchain, which carries the compiler (Swift 6 mode, warnings as
 # errors), swift-format (`swift format`, .config/swift-format.json) and sourcekit-lsp.
-# SwiftLint (.config/swiftlint.yml) lints. CryptoKit and the macOS SDK still come
-# from the Command Line Tools: Apple ships the SDK only with them or Xcode.
+# SwiftLint (.config/swiftlint.yml) lints. On macOS, apple-sdk:macos
+# (packages/mise-apple-sdk) provisions the pinned MacOSX*.sdk from Apple's
+# Software Update catalog without sudo and exports SDKROOT.
 swift = "latest"
+"apple-sdk:macos" = { version = "latest", os = ["macos"] }
 swiftlint = "latest"
+# Formal verification: Kani (Rust bounded model checker via CBMC, used by
+# sequoia-secure-enclave) and Quint (executable state-machine specification
+# language, used by sequoia-secure-enclave and mise-sparkle) with its language
+# server. KANI_HOME keeps Kani's toolchain bundle under XDG_DATA_HOME; Quint
+# runs with --backend=typescript in hk so it never creates ~/.quint.
+"cargo:kani-verifier" = "latest"
+"npm:@informalsystems/quint" = "latest"
+"npm:@informalsystems/quint-language-server" = "latest"
 
 # The Bun workspace's npm packages (node_modules), installed whenever an input
 # changes or node_modules goes missing: the one place Bun installs. auto:
@@ -167,8 +201,24 @@ swiftlint = "latest"
 # bun-lockfile step makes sure that update is committed.
 [deps.bun]
 auto = true
-sources = ["package.json", "bun.lock", "packages/*/package.json"]
+sources = [
+  "package.json",
+  "bun.lock",
+  "apps/*/package.json",
+  "packages/*/package.json"
+]
 run = "bun install"
+
+[deps.workspace-bins]
+auto = true
+sources = [
+  "package.json",
+  "apps/*/package.json",
+  "packages/*/package.json",
+  "apps/cli-universe/src/WorkspaceBins.ts",
+]
+outputs = [".mise/bin/apps/cli-universe/universe"]
+run = "bun run apps/cli-universe/src/Bin.ts sync-bins"
 
 # SwiftPM packages with external dependencies (Package.resolved). `auto` stays
 # false so `packages/runtimes`'s `mise -C ../.. exec github:oven-sh/bun` hook
@@ -193,6 +243,8 @@ run = [
   "mise install --locked",
   "mise deps",
   "mise run oxlint-effect:build",
+  "mise run tangram-native:build",
+  "mise run tangram:build",
   "hk install",
 ]
 
@@ -207,6 +259,10 @@ run = "hk fix --all"
 [tasks.check]
 description = "Everything: lint, typecheck, test (what pre-push runs)"
 run = "hk check --all --slow"
+
+[tasks.graph]
+description = "Fine-grained content-addressed Tangram + Effect check graph"
+run = "mise run --quiet tangram:build && mise run --quiet tangram-native:build && bun run packages/tangram/scripts/tg-graph.ts"
 
 [tasks."oxlint-effect:build"]
 description = "Build oxlint-effect's Node-API module; napi-rs regenerates its loader and types"
@@ -225,3 +281,46 @@ run = [
   "napi build --platform --release --esm --no-const-enum --output-dir src --js native.js --dts native.d.ts",
   "oxfmt src/native.js src/native.d.ts",
 ]
+
+[tasks."tangram-native:build"]
+description = "Build tangram-effect's Node-API module wrapping upstream tangram_client"
+dir = "packages/tangram"
+sources = [
+  "../../Cargo.lock",
+  "../../Cargo.toml",
+  "Cargo.toml",
+  "build.rs",
+  "src/native.rs",
+]
+outputs = ["src/*.node", "src/native.d.ts", "src/native.js"]
+run = [
+  "napi build --platform --release --esm --no-const-enum --output-dir src --js native.js --dts native.d.ts",
+  "oxfmt src/native.js src/native.d.ts",
+]
+
+[tasks."tangram:build"]
+description = "Generate the Effect 4 runtime bundle and full upstream type mirror for Tangram"
+dir = "packages/tangram"
+sources = [
+  "../../bun.lock",
+  "package.json",
+  "scripts/build-runtime.ts",
+  "src/effect-bundle.ts",
+  "src/surface.ts",
+  "src/tangram-shim.ts",
+]
+outputs = ["src/generated/effect.tg.js", "src/generated/effect.tg.ts"]
+run = "bun run scripts/build-runtime.ts"
+
+[tasks."tangram:tools"]
+description = "Check in mise-pinned tools into local Tangram for zero-arg direct `tg build`"
+dir = "packages/tangram"
+sources = [
+  "../../.editorconfig",
+  "../../.config/stylua.toml",
+  "../../.config/tombi.toml",
+  "../../mise.lock",
+  "scripts/build-tools.ts",
+]
+outputs = ["src/generated/tools.tg.ts"]
+run = "bun run scripts/build-tools.ts"

@@ -7,7 +7,17 @@ useDefault = true
 
 [[allowlists]]
 description = "Cargo and SwiftPM build output (gitignored)"
-paths = ['''^target/''', '''(^|/)\.build/''']
+paths = ['''(^|/)target/''', '''(^|/)\.build/''']
+
+[[allowlists]]
+description = "Upstream sequoia-keystore test fixtures and README examples (Josh soft-fork)"
+paths = [
+  '''^packages/sequoia-keystore/(backend|keystore|softkeys)/tests/data/''',
+  '''^packages/sequoia-keystore/backend/src/test_framework\.rs$''',
+  '''^packages/sequoia-keystore/softkeys/src/lib\.rs$''',
+  '''^packages/sequoia-keystore/openpgp-card/src/privkey\.rs$''',
+  '''^packages/sequoia-keystore/tpm/(README\.md|examples/)''',
+]
 
 # A Sparkle EdDSA public key (a sparkle: tool's ed_key) is public by design:
 # every app ships it as SUPublicEDKey in its Info.plist.

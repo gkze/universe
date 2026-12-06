@@ -27,10 +27,10 @@ Primary key [C]  Ed25519, certification only, OFFLINE
 
 | Parameter | Value | Reason |
 | --- | --- | --- |
-| Implementation | Sequoia (`sq`) and openpgp-card-tools (`oct`), no GnuPG | Modern, memory-safe; GnuPG's `scdaemon` would also take exclusive control of the card |
+| Implementation | [Sequoia](https://sequoia-pgp.org) (`sq`) and [openpgp-card-tools](https://codeberg.org/openpgp-card/openpgp-card) (`oct`), no GnuPG | Modern, memory-safe; GnuPG's `scdaemon` would also take exclusive control of the card |
 | Profile | `rfc4880` (v4 keys) | The YubiKey OpenPGP application (3.4) and GitHub expect v4 |
 | Algorithms | Ed25519 (C, S, A), X25519 (E) on YubiKeys; NIST P-256 (S, A) in Secure Enclave | Ed25519/X25519 are fast, constant-time, and supported on YubiKey firmware 5.2.3+; Apple's Secure Enclave supports NIST P-256 only |
-| `sq` crypto backend | `crypto-openssl` | Sequoia's well-supported backend (as in Homebrew's `sq`). `sq` needs OpenSSL anyway for its DNS library, so it is built against mise's pinned conda-forge OpenSSL |
+| `sq` crypto backend | `crypto-openssl` | Sequoia's well-supported backend (as in [Homebrew](https://brew.sh)'s `sq`). `sq` needs [OpenSSL](https://www.openssl.org) anyway for its DNS library, so it is built against [mise](https://mise.jdx.dev)'s pinned [conda-forge](https://conda-forge.org) OpenSSL |
 | Primary expiry | None | It is offline; revocation, not expiry, is its safety valve |
 | Subkey expiry | 2 years | Extended yearly from the offline primary, so a lost card's keys age out |
 
@@ -42,7 +42,7 @@ commit's author email is on the certificate and verified on the GitHub
 account, so both addresses must be on both.
 
 Email addresses are private: they never appear in this repository, including
-in documentation and in the certificate (see Publication).
+in documentation and in the certificate (see [Publication](#publication)).
 
 ## YubiKey (OpenPGP application) policy
 
@@ -68,7 +68,7 @@ Multiple YubiKeys provide hardware redundancy and dock convenience (see
 | Subkey secrets | YubiKeys (also inside the backed-up key file); Mac Secure Enclave keys exist only inside that Mac's enclave as CryptoKit blobs |
 | Key passphrase, backup passphrase, PINs, reset code | Personal password manager, plus a sealed paper copy stored apart from the USB drives |
 | Revocation certificate | Inside the backup archive, plus a printed copy stored apart from the drives |
-| Public certificate | GitHub (GPG keys), keys.openpgp.org; the fingerprint in this repo |
+| Public certificate | GitHub (GPG keys), [keys.openpgp.org](https://keys.openpgp.org); the fingerprint in this repo |
 
 ### Backup format
 
@@ -85,7 +85,7 @@ own.
 The certificate contains the email identities, so it is **not committed**.
 This repository records only the primary key's fingerprint, the means of
 checking any copy of the certificate. The certificate itself is published to
-GitHub (signing) and keys.openpgp.org (discovery), and the authentication
+GitHub (signing) and [keys.openpgp.org](https://keys.openpgp.org) (discovery), and the authentication
 subkey to GitHub as an SSH authentication key.
 
 ## Threat model and accepted risks
@@ -96,7 +96,7 @@ subkey to GitHub as an SSH authentication key.
   use needs the PIN (cached per session) and a physical touch.
 - **Loss or theft of the card:** the PIN and KDF protect it; subkeys expire;
   revocation and restoring from backup are documented.
-- **Accepted:** the ceremony runs on Zeus, an MDM- and EDR-managed work Mac.
+- **Accepted:** the ceremony runs on [Zeus](../../device-zeus), an MDM- and EDR-managed work Mac.
   Networking is off during generation, but root-level endpoint agents run
   locally. Accepted because the key holder also administers those agents and
   their policies.

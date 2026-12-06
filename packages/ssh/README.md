@@ -1,6 +1,6 @@
 # ssh
 
-OpenSSH from conda-forge (upstream, with libfido2, not the OS copy) and the
+[OpenSSH](https://www.openssh.com) from [conda-forge](https://conda-forge.org) (upstream, with libfido2, not the OS copy) and the
 person-neutral client config.
 
 ## What it provides

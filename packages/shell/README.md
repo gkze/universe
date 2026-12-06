@@ -15,12 +15,16 @@ man pages of mise's tools.
   editing keys kept in insert mode. There, `Ctrl-W` deletes one path
   component (or the value after `--flag=`) and `Alt-Backspace` the whole
   path, back to the last space.
-- **Tools:** Sheldon for plugins ([`plugins.toml`](files/sheldon/plugins.toml)),
-  Atuin for history (local only, [`config.toml`](files/atuin/config.toml)),
-  zoxide and fzf, with Atuin, fzf and `fast-syntax-highlighting` Catppuccin
-  colors per flavor (see [catppuccin](../catppuccin)). `.zshrc` also points
+- **Tools:** [Sheldon](https://sheldon.cli.rs) for plugins
+  ([`plugins.toml`](files/sheldon/plugins.toml)), [Atuin](https://atuin.sh) for
+  history (local only, [`config.toml`](files/atuin/config.toml)),
+  [zoxide](https://github.com/ajeetdsouza/zoxide) and
+  [fzf](https://github.com/junegunn/fzf), with Atuin, fzf and
+  `fast-syntax-highlighting` [Catppuccin](https://catppuccin.com) colors per
+  flavor (see [catppuccin](../catppuccin)). `.zshrc` also points
   `EZA_CONFIG_DIR`, `PGCLIRC` and `OPENCODE_CLI_CONFIG_CONTENT` at the active
-  flavor when those files exist, and caches `LS_COLORS` per flavor via `vivid`.
+  flavor when those files exist, and caches `LS_COLORS` per flavor via
+  [vivid](https://github.com/sharkdp/vivid).
 - **Completions:** each package lists its commands' zsh completions in a
   `completions.toml` beside its `mise.toml` (the format is in this package's
   [`completions.toml`](completions.toml)).
@@ -36,7 +40,7 @@ man pages of mise's tools.
   [`20-shell.conf`](files/environment.d/20-shell.conf) puts first on
   `MANPATH`. macOS's `man` would otherwise find only the pages beside `PATH`
   directories named `bin`, and show the system's older pages for the
-  conda-forge tools. A command gets, in order: the page its tool ships (in a
+  [conda-forge](https://conda-forge.org) tools. A command gets, in order: the page its tool ships (in a
   man tree or loose), one another tool supplies (eza's man archive), the
   page of another name for the same file (`awk`), one
   [help2man](https://www.gnu.org/software/help2man/) writes from its

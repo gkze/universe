@@ -60,6 +60,7 @@ tombi = "latest"
 "github:JFryy/qq" = "latest"
 "github:datenoio/undatum" = "latest"
 "pypi:litecli" = "latest"
+"github:justrach/codegraff" = "latest"
 
 # Town desktop (work): no cask; installed from its Sparkle appcast by
 # packages/mise-sparkle. arm64 only, macOS 15+. Notarized.

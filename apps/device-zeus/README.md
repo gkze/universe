@@ -13,13 +13,16 @@ Summary by area:
 
 - **Apps:**
   - User-level (`~/Applications`): desktop and agent apps via `brew-cask:`,
-    hash-pinned `macos-app:` DMGs/zips, `sparkle:` appcasts (Town, 1git,
-    Clearly, Nimbus), `zed:nightly` (`packages/mise-zed`), and `zoom:workplace`
-    (`packages/mise-zoom`).
-  - System-level (`/Applications`): 1Password and Tailscale (required by their
-    system extensions), plus Amphetamine and Xcode from the App Store (with
-    Xcode CLI tools and the iOS platform).
-  - MDM-owned apps are listed in `mise-config/config.toml` and never declared
+    hash-pinned `macos-app:` DMGs/zips, `sparkle:` appcasts (Town,
+    [1git](https://git.1bye.dev), [Clearly](https://clearly.md),
+    [Nimbus](https://github.com/Dearonski/Nimbus)), `zed:nightly`
+    ([`packages/mise-zed`](../../packages/mise-zed)), and `zoom:workplace`
+    ([`packages/mise-zoom`](../../packages/mise-zoom)).
+  - System-level (`/Applications`): [1Password](https://1password.com) and
+    [Tailscale](https://tailscale.com) (required by their system extensions),
+    plus Amphetamine and Xcode from the App Store (with Xcode CLI tools and the
+    iOS platform).
+  - MDM-owned apps are listed in [`mise-config/config.toml`](mise-config/config.toml) and never declared
     here.
 - **Dock & personal tuning:** Managed by [`apps/user-gkze`](../user-gkze)
   (pinned apps, tile size, trackpad speed, Berkeley Mono font, Zed/Devin
@@ -27,23 +30,30 @@ Summary by area:
 - **macOS settings:** Dock auto-hide and minimize-to-application, Finder path
   bar, keyboard repeat and full keyboard navigation, Caps Lock remapped to
   Escape, Control-scroll zoom, native window tiling disabled, tap-to-click, and
-  `pmset` power management (`packages/macos-desktop`).
+  `pmset` power management ([`packages/macos-desktop`](../../packages/macos-desktop)).
 - **LaunchAgents (`dev.mise.<name>`):** `xdg-env`, `path-env`,
   `capslock-escape`, `catppuccin-flavor`, `flashspace-power`,
   `betterdisplay-external`, and `openpgp-card-ssh-agent`.
-- **Shell & themes:** Zsh with XDG layout, Sheldon plugins, fzf, Atuin (local
-  only), Starship prompt, and automatic Catppuccin Latte/Frappé switching via
-  `packages/catppuccin`.
-- **Editors:** Zed Nightly (`packages/zed`, `packages/zed-efm`) and Neovim
-  (`packages/neovim`).
-- **Languages & runtimes:** Bun canary with Effect, Python, uv, Rust (stable
-  and nightly), Perl, Ruby, and Tcl (`packages/runtimes`).
+- **Shell & themes:** Zsh with
+  [XDG](https://specifications.freedesktop.org/basedir-spec/latest/) layout,
+  [Sheldon](https://sheldon.cli.rs) plugins, [fzf](https://github.com/junegunn/fzf),
+  [Atuin](https://atuin.sh) (local only), [Starship](https://starship.rs)
+  prompt, and automatic [Catppuccin](https://catppuccin.com) Latte/Frappé
+  switching via [`packages/catppuccin`](../../packages/catppuccin).
+- **Editors:** [Zed](https://zed.dev) Nightly
+  ([`packages/zed`](../../packages/zed),
+  [`packages/zed-efm`](../../packages/zed-efm)) and [Neovim](https://neovim.io)
+  ([`packages/neovim`](../../packages/neovim)).
+- **Languages & runtimes:** [Bun](https://bun.sh) canary with
+  [Effect](https://effect.website), Python, [uv](https://docs.astral.sh/uv/),
+  [Rust](https://www.rust-lang.org) (stable and nightly), Perl, Ruby, and Tcl
+  ([`packages/runtimes`](../../packages/runtimes)).
 - **Identity:** Three YubiKeys (with `card-order` preference) plus Mac Secure
   Enclave Touch ID signing fallback from [user-gkze](../user-gkze/identity).
 
 ## Device-wide settings
 
-`mise-config/config.toml` holds the settings mise only reads globally:
+[`mise-config/config.toml`](mise-config/config.toml) holds the settings [mise](https://mise.jdx.dev) only reads globally:
 paranoid mode, trusted config paths, the 24-hour minimum release age and its
 exceptions, the GitHub token command, Rust's XDG homes and source-only cargo
 builds.
@@ -57,17 +67,17 @@ Follow the repository's [first run](../../README.md#first-run). Before
   Rippling installs during enrollment, and mise refuses a Dock that names a
   missing app (macOS defaults would fail).
 - **Give the terminal Full Disk Access** (System Settings > Privacy &
-  Security; Terminal on a fresh Mac). macos-desktop sets Control-scroll zoom,
+  Security; Terminal on a fresh Mac). [macos-desktop](../../packages/macos-desktop) sets Control-scroll zoom,
   an accessibility preference macOS lets only such an app write; without the
   access, macOS defaults fails and bootstrap stops there (see
-  [gotchas.md](../../docs/gotchas.md)).
+  [gotchas.md](../../docs/gotchas.md#macos)).
 - **App Store apps need one install by hand.** The first bootstrap skips
   them, since mas arrives with the tools, and mise can't install them with
-  mas 7 (see [gotchas.md](../../docs/gotchas.md)). Before bootstrapping
+  mas 7 (see [gotchas.md](../../docs/gotchas.md#mise)). Before bootstrapping
   again, run `sudo "$(mise which mas)" get 937984704 497799835`.
 - **If `sparkle:town` fails with "no longer lists version",** Town shipped a
-  newer build than `mise.lock` records; run `mise upgrade sparkle:town`, then
-  bootstrap again (see [gotchas.md](../../docs/gotchas.md)).
+  newer build than [`mise.lock`](mise-config/mise.lock) records; run `mise upgrade sparkle:town`, then
+  bootstrap again (see [gotchas.md](../../docs/gotchas.md#mise)).
 
-See [docs/architecture.md](../../docs/architecture.md) for how bootstrap
+See [architecture.md](../../docs/architecture.md) for how bootstrap
 applies all of this.
