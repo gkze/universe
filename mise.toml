@@ -173,7 +173,7 @@ cargo-deny = "latest"
 # dynamically loads `liblzma.5` at runtime (from `conda:xz-tools` below).
 "conda:xz-tools" = "latest"
 "github:tangramdotdev/tangram" = { version = "latest", platforms = { macos-arm64 = { asset_pattern = "tangram_aarch64-darwin.tar.gz" }, linux-x64 = { asset_pattern = "tangram_x86_64-linux-gnu.tar.gz" } } }
-# Swift (packages/sequoia-secure-enclave, display-notify, macos-tcc): the
+# Swift (packages/sequoia-secure-enclave, macos-tcc, meerkat): the
 # swift.org toolchain, which carries the compiler (Swift 6 mode, warnings as
 # errors), swift-format (`swift format`, .config/swift-format.json) and sourcekit-lsp.
 # SwiftLint (.config/swiftlint.yml) lints. On macOS, apple-sdk:macos
@@ -225,8 +225,8 @@ run = "bun run apps/cli-universe/src/Bin.ts sync-bins"
 # doesn't pull Swift checkouts during device bootstrap; `mise deps` and
 # `mise run setup` resolve them when inputs change or `.build/workspace-state.json`
 # is missing.
-[deps.swift-display-notify]
-dir = "packages/display-notify"
+[deps.swift-meerkat]
+dir = "packages/meerkat"
 sources = ["Package.swift", "Package.resolved"]
 outputs = [".build/workspace-state.json"]
 run = "swift package resolve"
@@ -263,6 +263,18 @@ run = "hk check --all --slow"
 [tasks.graph]
 description = "Fine-grained content-addressed Tangram + Effect check graph"
 run = "mise run --quiet tangram:build && mise run --quiet tangram-native:build && bun run packages/tangram/scripts/tg-graph.ts"
+
+[tasks."meerkat:build"]
+description = "Build and assemble Meerkat.app via Cargo + SwiftPM + Effect CLI"
+run = "bun run packages/meerkat/src/Bin.ts build"
+
+[tasks."meerkat:install"]
+description = "Build, sign, and install Meerkat.app into ~/Applications and register the agent"
+run = "bun run packages/meerkat/src/Bin.ts build --install --install-destination ~/Applications/Meerkat.app"
+
+[tasks."meerkat:test"]
+description = "Run Meerkat's Rust clippy/tests and Swift test suites"
+run = "bun run packages/meerkat/src/Bin.ts test"
 
 [tasks."oxlint-effect:build"]
 description = "Build oxlint-effect's Node-API module; napi-rs regenerates its loader and types"

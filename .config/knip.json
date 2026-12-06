@@ -25,6 +25,10 @@
       "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
       "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
     },
+    "packages/meerkat": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+    },
     "packages/xcode": {
       "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
       "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]

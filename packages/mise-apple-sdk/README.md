@@ -1,4 +1,4 @@
-# Mise-apple-sdk
+# mise-apple-sdk
 
 The `apple-sdk` [mise](https://mise.jdx.dev) backend plugin: it provisions
 pinned Apple macOS SDKs (`MacOSX*.sdk`) directly from Apple's public Software
@@ -44,7 +44,7 @@ Linking this package into a device's `conf.d` registers the plugin through its
 5. Exports `SDKROOT` pointing at the installed `MacOSX*.sdk` directory via
    `BackendExecEnv`.
 
-## Environment and remaining xcode boundary
+## Environment and remaining Xcode boundary
 
 `BackendExecEnv` exports `SDKROOT` only and intentionally leaves `DEVELOPER_DIR`
 unset:
@@ -56,8 +56,9 @@ unset:
 - Leaving `DEVELOPER_DIR` unset avoids breaking `xcrun` lookups for tools that
   only ship inside full Xcode.
 - **Remaining boundary:** `actool` and `ibtoold` (required to compile
-  `.xcassets` / `.icon` bundles in GUI apps) still only ship inside full
-  `Xcode.app` ([xcode](../xcode)).
+  `.xcassets` / `.icon` bundles in GUI apps such as
+  [meerkat](../meerkat)'s `MeerkatApp`) still only ship inside full `Xcode.app`
+  ([xcode](../xcode)).
 
 ## How it fits together
 

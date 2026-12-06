@@ -32,8 +32,10 @@ Summary by area:
   Escape, Control-scroll zoom, native window tiling disabled, tap-to-click, and
   `pmset` power management ([`packages/macos-desktop`](../../packages/macos-desktop)).
 - **LaunchAgents (`dev.mise.<name>`):** `xdg-env`, `path-env`,
-  `capslock-escape`, `catppuccin-flavor`, `flashspace-power`,
-  `betterdisplay-external`, and `openpgp-card-ssh-agent`.
+  `capslock-escape`, and `openpgp-card-ssh-agent` (plus `meerkatd` registered
+  via `SMAppService` by [`packages/meerkat`](../../packages/meerkat), which runs
+  the `catppuccin-flavor`, `flashspace-power`, and `betterdisplay-external`
+  rules).
 - **Shell & themes:** Zsh with
   [XDG](https://specifications.freedesktop.org/basedir-spec/latest/) layout,
   [Sheldon](https://sheldon.cli.rs) plugins, [fzf](https://github.com/junegunn/fzf),

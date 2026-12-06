@@ -30,6 +30,21 @@ exclude =
     "packages/sequoia-keystore/softkeys/**",
     "packages/sequoia-keystore/spec/**",
     "packages/sequoia-keystore/tpm/**",
+    // Meerkat carries its own standalone Cargo workspace (Deno/V8 + oxc),
+    // Swift 6.4 package + UniFFI generated bindings, and rule-type fixtures.
+    // Its universe-owned wrapper files (README.md, mise.toml, tangram.ts,
+    // package.json, tsconfig.json, scripts/**, files/**) remain checked.
+    "packages/meerkat/.cargo/**",
+    "packages/meerkat/Cargo.toml",
+    "packages/meerkat/Cargo.lock",
+    "packages/meerkat/LICENSE",
+    "packages/meerkat/Package.swift",
+    "packages/meerkat/Package.resolved",
+    "packages/meerkat/rustfmt.toml",
+    "packages/meerkat/Sources/**",
+    "packages/meerkat/Tests/**",
+    "packages/meerkat/Tools/**",
+    "packages/meerkat/build/**",
   )
 
 // Vendored upstream code, kept byte-identical to its pinned release by the
@@ -287,6 +302,7 @@ steps {
   }
   ["oxlint"] {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.cjs")
+    exclude = List("packages/*/files/meerkat/rules/**")
     depends = "oxfmt"
     check = "oxlint --max-warnings 0 {{files}}"
     fix = "oxlint --fix {{files}}"
@@ -360,7 +376,7 @@ steps {
     // temporary directory and copy only *.node so committed codegen files are
     // never mutated during check.
     check =
-      #"out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; (cd packages/oxlint-effect && napi build --platform --release --esm --no-const-enum --output-dir "$out" --js native.js --dts native.d.ts >/dev/null) && cp "$out"/*.node packages/oxlint-effect/src/ && bun test --pass-with-no-tests --path-ignore-patterns='packages/oxlint-plugin-universe/**' --path-ignore-patterns='packages/skills/**'"#
+      #"out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; (cd packages/oxlint-effect && napi build --platform --release --esm --no-const-enum --output-dir "$out" --js native.js --dts native.d.ts >/dev/null) && cp "$out"/*.node packages/oxlint-effect/src/ && bun test --pass-with-no-tests --path-ignore-patterns='packages/oxlint-plugin-universe/**' --path-ignore-patterns='packages/skills/**' --path-ignore-patterns='**/target/**' --path-ignore-patterns='packages/zed-tangram/grammars/**'"#
   }
   // Oxlint's RuleTester runs only on Node (it refuses Bun), and packages/skills
   // scripts use only the Node.js standard library so skills stay independently
@@ -501,10 +517,10 @@ steps {
   // (Josh soft-fork) with its own lockfile.
   ["cargo-deny"] = (Builtins.cargo_deny) {
     profiles = List("slow")
-    exclude = List("packages/sequoia-keystore/**")
+    exclude = List("packages/sequoia-keystore/**", "packages/meerkat/**")
   }
 
-  // Swift (packages/sequoia-secure-enclave, display-notify, macos-tcc):
+  // Swift (packages/sequoia-secure-enclave, macos-tcc):
   // swift-format formats and lints (.config/swift-format.json: every rule on;
   // --strict fails on warnings), SwiftLint lints (.config/swiftlint.yml: every
   // rule, strict). SwiftLint loads SourceKit from a toolchain; with only the
@@ -526,14 +542,13 @@ steps {
   ["swift-test"] {
     glob =
       List(
-        "packages/display-notify/**/*.swift",
         "packages/macos-tcc/**/*.swift",
         "packages/sequoia-secure-enclave/**/*.swift",
       )
     profiles = List("slow")
     depends = "swiftlint"
     check =
-      #"if [ "$(uname -s)" != "Darwin" ]; then echo "swift-test: macOS only; skipping" >&2; exit 0; fi; swift test --package-path packages/display-notify && swift test --package-path packages/macos-tcc && swift test --package-path packages/sequoia-secure-enclave"#
+      #"if [ "$(uname -s)" != "Darwin" ]; then echo "swift-test: macOS only; skipping" >&2; exit 0; fi; swift test --package-path packages/macos-tcc && swift test --package-path packages/sequoia-secure-enclave"#
   }
 
   // Known vulnerabilities in every lockfile (bun.lock, Cargo.lock) from the

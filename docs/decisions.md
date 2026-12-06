@@ -405,8 +405,8 @@ reversed.
 
 - **No Swift in this repository** *(reversed: Swift returned with
   [`packages/sequoia-secure-enclave`](../packages/sequoia-secure-enclave),
-  [`packages/display-notify`](../packages/display-notify), and
-  [`packages/macos-tcc`](../packages/macos-tcc), along with `swift-format`,
+  [`packages/macos-tcc`](../packages/macos-tcc), and
+  [`packages/meerkat`](../packages/meerkat), along with `swift-format`,
   `swiftlint`, and `swift-test` in [`.config/hk.pkl`](../.config/hk.pkl))*.
   Initially, the Swift moved with the device
   library, so universe's Swift tooling went with it until the first Swift
@@ -589,8 +589,9 @@ absolute rpath, so the pin and the build paths must agree.
   SDK-only prefix would break `xcrun` lookups for Xcode-only tools when full
   Xcode is also installed.
 - **Remaining boundary:** `actool` and `ibtoold` (needed to compile `.xcassets`
-  and `.icon` bundles in GUI apps) still only ship inside full `Xcode.app`
-  ([`packages/xcode`](../packages/xcode)).
+  and `.icon` bundles in GUI apps such as
+  [`packages/meerkat`](../packages/meerkat)'s `MeerkatApp`) still only ship
+  inside full `Xcode.app` ([`packages/xcode`](../packages/xcode)).
 - **Not taken:**
   - Relying on the host's `/Library/Developer/CommandLineTools`: drifts with
     macOS Software Updates, is not version-pinned per repo or lockfile, and

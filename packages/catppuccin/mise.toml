@@ -5,24 +5,14 @@
 # which (on macOS) the agent below links to the flavor for the appearance.
 
 [tools]
-# Reports the light/dark appearance as apps see it; the catppuccin-flavor
-# agent below runs it. Prebuilt universal binary, ad hoc signed (no Team ID).
-"github:cormacrelf/dark-notify" = { version = "latest", os = ["macos"] }
 # OpenAI Codex's official config.schema.json (pinned by commit SHA and checksum),
 # loaded by scripts/catppuccin-flavor.ts to validate ~/.codex/config.toml.
 "http:codex-config-schema" = { version = "645597510c0bb1b8190dcc04c8b1913ee3a3544d", url = "https://raw.githubusercontent.com/openai/codex/{{ version }}/codex-rs/core/config.schema.json", checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3" }
 
-# dark-notify stays running, and at login and on every light/dark switch it
-# runs scripts/catppuccin-flavor.ts, which points ~/.config/catppuccin/current
-# at the matching flavor's directory and updates ~/.codex/config.toml and
-# ~/.claude.json when present. `defaults read -g AppleInterfaceStyle`
-# can't replace it: with Appearance set to Auto, macOS never writes that key.
-# A login zsh supplies PATH (mise shims), as for packages/shell's path-env.
-[bootstrap.macos.launchd.agents.catppuccin-flavor]
-program = "/bin/zsh"
-args = [
-  "-lc",
-  'exec dark-notify -c "bun $XDG_CONFIG_HOME/mise/conf.d/catppuccin/scripts/catppuccin-flavor.ts $XDG_CONFIG_HOME/catppuccin"',
-]
-run_at_load = true
-keep_alive = true
+# Meerkat rule (packages/meerkat): subscribes to `appearance.theme` (backed by
+# NSApplication.shared.effectiveAppearance, so Auto appearance works) and runs
+# scripts/catppuccin-flavor.ts at login and on every light/dark switch to point
+# ~/.config/catppuccin/current at the matching flavor and update
+# ~/.codex/config.toml and ~/.claude.json when present.
+[dotfiles]
+"~/.config/meerkat/rules/catppuccin-flavor.ts" = { source = "files/meerkat/rules/catppuccin-flavor.ts" }

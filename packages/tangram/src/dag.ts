@@ -44,6 +44,7 @@ export const effectBunConsumers: ReadonlySet<string> = new Set([
   "build-volume",
   "catppuccin",
   "macos-desktop",
+  "meerkat",
   "rex",
   "shell",
   "tangram",

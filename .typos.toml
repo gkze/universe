@@ -17,6 +17,10 @@ extend-exclude = [
   "packages/sequoia-keystore/softkeys/",
   "packages/sequoia-keystore/spec/",
   "packages/sequoia-keystore/tpm/",
+  # Meerkat Swift/Rust/generated sources (checked by Meerkat's own tests/lint).
+  "packages/meerkat/Sources/",
+  "packages/meerkat/Tests/",
+  "packages/meerkat/Tools/",
 ]
 
 [default]

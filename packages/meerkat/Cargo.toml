@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = [
+  "Sources/meerkat-lint",
+  "Sources/meerkat-runtime",
+  "Sources/meerkat-runtime/bindgen",
+]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+needless_pass_by_value = "allow"
+default_trait_access = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

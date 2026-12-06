@@ -9,7 +9,9 @@ mas = "latest"  # must be installed before mas: entries can apply
 # homebrew/cask has none. The appcast says macOS 14+. Team ID W33JZPPPFN;
 # bundle ID com.sabotage.clearly; ed_key is the app's SUPublicEDKey (from
 # its Info.plist upstream), pinned so the first install is checked too.
-"sparkle:clearly" = { version = "latest", os = ["macos"], appcast = "https://clearly.md/appcast.xml", team_id = "W33JZPPPFN", bundle_id = "com.sabotage.clearly", app = "Clearly.app", ed_key = "I1gi82QlV84mZZXMzxJyVMFKpDCmcatBYVSGcq1nJgE=" }
+"sparkle:clearly" = { version = "latest", os = [
+  "macos",
+], appcast = "https://clearly.md/appcast.xml", team_id = "W33JZPPPFN", bundle_id = "com.sabotage.clearly", app = "Clearly.app", ed_key = "I1gi82QlV84mZZXMzxJyVMFKpDCmcatBYVSGcq1nJgE=" }
 # Nimbus (github.com/Dearonski/Nimbus), a native SoundCloud client, from its
 # Sparkle appcast; homebrew/cask has none (only the author's own tap). The
 # appcast says macOS 26+ on arm64. Not notarized: the author signs with a
@@ -17,7 +19,9 @@ mas = "latest"  # must be installed before mas: entries can apply
 # ID yet, so it is pinned by that certificate's SHA-256 instead of a Team ID,
 # with bundle ID io.github.dearonski.Nimbus and ed_key its SUPublicEDKey (from
 # Nimbus-Info.plist upstream). Switch to team_id once it is notarized.
-"sparkle:nimbus" = { version = "latest", os = ["macos"], appcast = "https://github.com/Dearonski/Nimbus/releases/latest/download/appcast.xml", certificate = "55e7eda4aad191b52eb676b84e796685d3496d37745d7952546240743da8f2de", bundle_id = "io.github.dearonski.Nimbus", app = "Nimbus.app", ed_key = "TXVqUZjQVgz1P8CwOvIJOoDZp8zt2NZdEadRiJWedXg=" }
+"sparkle:nimbus" = { version = "latest", os = [
+  "macos",
+], appcast = "https://github.com/Dearonski/Nimbus/releases/latest/download/appcast.xml", certificate = "55e7eda4aad191b52eb676b84e796685d3496d37745d7952546240743da8f2de", bundle_id = "io.github.dearonski.Nimbus", app = "Nimbus.app", ed_key = "TXVqUZjQVgz1P8CwOvIJOoDZp8zt2NZdEadRiJWedXg=" }
 
 [bootstrap.settings.macos.finder]
 show_pathbar = true
@@ -129,33 +133,6 @@ args = [
 ]
 run_at_load = true
 
-# Run FlashSpace only on battery power: listens to `pmset -g pslog` (event-driven
-# via IOPSNotificationCreateRunLoopSource, no polling) to launch FlashSpace when
-# unplugged and quit it + unhide all apps when plugged into AC power. A login zsh
-# supplies PATH (mise shims), as for packages/catppuccin's catppuccin-flavor.
-[bootstrap.macos.launchd.agents.flashspace-power]
-program = "/bin/zsh"
-args = [
-  "-lc",
-  'exec bun "$XDG_CONFIG_HOME/mise/conf.d/macos-desktop/scripts/flashspace-power.ts"',
-]
-run_at_load = true
-keep_alive = true
-
-# Run BetterDisplay only when an external display is attached: display-notify
-# (packages/display-notify) listens to CoreGraphics display reconfigurations
-# (event-driven, no polling) and invokes betterdisplay-external.ts at login and
-# on each builtin/external transition. A login zsh supplies PATH (mise shims and
-# ~/.local/bin), as for packages/catppuccin's catppuccin-flavor.
-[bootstrap.macos.launchd.agents.betterdisplay-external]
-program = "/bin/zsh"
-args = [
-  "-lc",
-  'exec display-notify -c "bun $XDG_CONFIG_HOME/mise/conf.d/macos-desktop/scripts/betterdisplay-external.ts"',
-]
-run_at_load = true
-keep_alive = true
-
 # Apps install user-level (~/Applications) by default. Set appdir on every cask:
 # mise has no default-appdir setting. System-level only when required, with a reason.
 # "brew-cask:<name>" = { appdir = "~/Applications" }
@@ -207,6 +184,8 @@ os = "macos"
 
 [dotfiles]
 "~/.config/environment.d/50-macos-desktop.conf" = { source = "files/environment.d/50-macos-desktop.conf" }  # loaded with packages/xdg's environment.d
+"~/.config/meerkat/rules/betterdisplay-external.ts" = { source = "files/meerkat/rules/betterdisplay-external.ts" }  # Meerkat rule: BetterDisplay on external displays
+"~/.config/meerkat/rules/flashspace-power.ts" = { source = "files/meerkat/rules/flashspace-power.ts" }  # Meerkat rule: FlashSpace on battery power
 
 # Entries macOS itself keeps in $HOME; allowed there (see packages/xdg).
 [vars]

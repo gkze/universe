@@ -7,6 +7,7 @@
     "packages/catppuccin",
     "packages/effect-bun",
     "packages/macos-desktop",
+    "packages/meerkat",
     "packages/oxlint-effect",
     "packages/oxlint-plugin-universe",
     "packages/rex",

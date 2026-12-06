@@ -32,6 +32,7 @@ packages/zed-tangram/grammars/
 
 # SwiftPM builds (sourcekit-lsp indexes a package by building it in place)
 .build/
+packages/meerkat/build/
 
 # Generated Effect 4 runtime bundle and mirrored declarations for Tangram
 packages/tangram/src/generated/

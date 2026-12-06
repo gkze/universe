@@ -17,6 +17,7 @@ import * as git from "./packages/git/tangram.ts";
 import * as gnuUserland from "./packages/gnu-userland/tangram.ts";
 import * as macosDesktop from "./packages/macos-desktop/tangram.ts";
 import * as macosTcc from "./packages/macos-tcc/tangram.ts";
+import * as meerkat from "./packages/meerkat/tangram.ts";
 import * as miseAppleSdk from "./packages/mise-apple-sdk/tangram.ts";
 import * as miseSparkle from "./packages/mise-sparkle/tangram.ts";
 import * as miseZed from "./packages/mise-zed/tangram.ts";
@@ -67,6 +68,7 @@ const units: ReadonlyArray<CheckableUnit> = [
   gnuUserland,
   macosDesktop,
   macosTcc,
+  meerkat,
   miseAppleSdk,
   miseSparkle,
   miseZed,

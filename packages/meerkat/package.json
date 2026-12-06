@@ -1,0 +1,19 @@
+{
+  "name": "@universe/meerkat",
+  "private": true,
+  "description": "Effect CLI for building, installing, and testing the meerkat macOS package",
+  "bin": {
+    "universe-meerkat": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@universe/effect-bun": "workspace:*",
+    "effect": "4.1.5"
+  }
+}

@@ -1,0 +1,32 @@
+[package]
+name = "meerkat-runtime"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "meerkat_runtime"
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+deno_core = "=0.413.0"
+deno_error = "=0.7.1"
+deno_resolver = { version = "=0.91.0", features = ["sync"] }
+deno_runtime = "=0.268.0"
+deno_snapshots = "=0.75.0"
+percent-encoding = "2.3.2"
+rustix = { version = "1.1.6", features = ["fs"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+sys_traits = "=0.1.29"
+tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
+uniffi = { version = "=0.32.2", default-features = false }
+
+[build-dependencies]
+deno_ast = { version = "=0.53.3", features = ["visit"] }
+# Enables deno_core's default `v8` feature in the build-dependency graph so
+# deno_snapshots' build-time deno_runtime/deno_v8 compiles with V8 enabled.
+deno_core = "=0.413.0"
+
+[lints]
+workspace = true

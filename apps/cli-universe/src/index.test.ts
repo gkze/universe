@@ -7,6 +7,6 @@ describe("universe cli compositor", () => {
     const mounted = command.subcommands.flatMap((group) =>
       group.commands.map((subcommand) => subcommand.name),
     );
-    expect(mounted).toEqual(["build-volume", "sync-bins"]);
+    expect(mounted).toEqual(["build-volume", "meerkat", "sync-bins"]);
   });
 });

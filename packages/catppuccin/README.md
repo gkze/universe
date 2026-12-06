@@ -1,6 +1,6 @@
 # catppuccin
 
-One switch for every tool's Catppuccin flavor: Latte in light mode, Frappé in
+One switch for every tool's [Catppuccin](https://catppuccin.com) flavor: Latte in light mode, Frappé in
 dark. Packages deploy a file per flavor into `~/.config/catppuccin/latte`
 and `~/.config/catppuccin/frappe` and read it through
 `~/.config/catppuccin/current`, which this package points at the flavor for
@@ -8,10 +8,10 @@ the macOS appearance.
 
 ## What it provides
 
-- **dark-notify**, which reports the light/dark appearance as apps see it
-  (macOS only).
-- **The `catppuccin-flavor` LaunchAgent:** dark-notify stays running and, at
-  login and on every appearance change, runs
+- **The `catppuccin-flavor` Meerkat rule**
+  ([`files/meerkat/rules/catppuccin-flavor.ts`](files/meerkat/rules/catppuccin-flavor.ts)):
+  subscribes to `appearance.theme` via [`packages/meerkat`](../meerkat) and, at
+  login and on every light/dark transition (including Auto appearance), runs
   [`scripts/catppuccin-flavor.ts`](scripts/catppuccin-flavor.ts), which
   relinks `current` in one atomic step and updates the theme key in
   `~/.codex/config.toml` and `~/.claude.json` when present.

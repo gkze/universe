@@ -16,6 +16,7 @@
   "dependencies": {
     "@universe/build-volume": "workspace:*",
     "@universe/effect-bun": "workspace:*",
+    "@universe/meerkat": "workspace:*",
     "effect": "4.1.5"
   }
 }

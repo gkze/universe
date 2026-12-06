@@ -1,0 +1,22 @@
+# meerkat — unprivileged macOS system telemetry, system events, and TypeScript
+# rules daemon (meerkatd), CLI (meerkat), and SwiftUI dashboard (Meerkat.app).
+# Replaces ad-hoc LaunchAgent watchers (dark-notify, display-notify,
+# flashspace-power) with declarative rules in ~/.config/meerkat/rules. macOS only.
+
+[tools]
+swift = { version = "latest", os = ["macos"] }
+"apple-sdk:macos" = { version = "latest", os = ["macos"] }
+
+# Build and assemble Meerkat.app (Cargo + SwiftPM + Bundler, orchestrated via
+# @universe/meerkat), install into ~/Applications/Meerkat.app, register the
+# LaunchAgent via SMAppService, and expose the bundled CLI in ~/.local/bin/meerkat.
+[bootstrap.hooks]
+post-tools = """
+{{ vars.run_bun }} {{ config_root }}/src/Bin.ts build --install --install-destination "$HOME/Applications/Meerkat.app"
+/usr/bin/install -d "$HOME/.local/bin"
+ln -sf "$HOME/Applications/Meerkat.app/Contents/MacOS/meerkat" "$HOME/.local/bin/meerkat"
+"""
+
+# Allow the bundled CLI symlink in ~/.local/bin (checked by packages/xdg).
+[vars]
+bin_allow_meerkat = "meerkat"
