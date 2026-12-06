@@ -48,7 +48,17 @@ const succeeded = (argv: Argv, stderr?: string) => (exitCode: number) => {
 export const run = Effect.fn("Subprocess.run")(function* (argv: Argv, options?: Options) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   yield* spawner
-    .exitCode(command(argv, { ...options, stdin: "inherit", stdout: "inherit", stderr: "inherit" }))
+    .exitCode(
+      command(argv, {
+        ...options,
+        // Effect's Node spawner defaults `detached: true` on POSIX (setsid),
+        // which strips `/dev/tty` and breaks interactive `sudo` prompts.
+        detached: false,
+        stdin: "inherit",
+        stdout: "inherit",
+        stderr: "inherit",
+      }),
+    )
     .pipe(Effect.flatMap(succeeded(argv)));
 });
 

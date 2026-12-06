@@ -1,19 +1,21 @@
 # runtimes
 
-Language runtimes and toolchains: Bun (which runs this repository's
-TypeScript), Python with uv, Rust, and Perl, Ruby and Tcl in place of the
+Language runtimes and toolchains: [Bun](https://bun.sh) (which runs this repository's
+TypeScript), Python with [uv](https://docs.astral.sh/uv/), [Rust](https://www.rust-lang.org), and Perl, Ruby and Tcl in place of the
 OS's old copies.
 
 ## What it provides
 
 - **Tools:** Bun canary (the rolling, attestation-verified release), Python,
-  uv, Rust stable with nightly beside it, Perl (relocatable-perl), Ruby
-  (mise's precompiled builds) and Tcl (conda-forge). Rust carries mise's
+  uv, Rust stable with nightly beside it, Perl (`relocatable-perl`), Ruby
+  ([mise](https://mise.jdx.dev)'s precompiled builds) and Tcl ([conda-forge](https://conda-forge.org)). Rust carries mise's
   `mr_boxington` option, so plain `cargo` builds restore compiler outputs
-  from mbx's shared store; `mr-boxington` is its own independently versioned
+  from [mbx](https://crates.io/crates/mbx)'s shared store; `mr-boxington` is its own independently versioned
   tool beside it.
 - **Environment** ([`files/environment.d/20-runtimes.conf`](files/environment.d/20-runtimes.conf)):
-  the runtimes' homes and caches under XDG.
+  the runtimes' homes and caches under [XDG](https://specifications.freedesktop.org/basedir-spec/latest/),
+  placing `RUSTUP_HOME` and `CARGO_HOME` on [`build-volume`](../build-volume)'s
+  `BUILD_VOLUME` when present.
 - **Global Bun config** ([`files/bunfig.toml`](files/bunfig.toml), linked
   as `~/.config/.bunfig.toml`): the isolated linker for every install, so no
   project resolves an undeclared dependency through hoisting. A project's own
@@ -21,9 +23,10 @@ OS's old copies.
   `linker = "hoisted"` does.
 - **Zsh completions** for bun, uv, rustup, cargo and pip, in
   [`completions.toml`](completions.toml).
-- **Shared `vars.run_bun` helper** (`mise.toml`): runs a package's Bun
+- **Shared `vars.run_bun` helper** ([`mise.toml`](mise.toml)): runs a package's Bun
   TypeScript script in the repository context with mise's Bun canary, used by
-  hooks across `macos-desktop`, `rex`, `shell`, `xcode`, and `xdg`.
+  hooks across [build-volume](../build-volume), [macos-desktop](../macos-desktop),
+  [rex](../rex), [shell](../shell), [xcode](../xcode), and [xdg](../xdg).
 - **A `post-tools` hook** that installs the repository's Bun workspace once,
   since every package's bootstrap scripts need it. It runs the workspace's
   `[deps.bun]` provider through `mise exec github:oven-sh/bun` rather than

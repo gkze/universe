@@ -10,6 +10,27 @@
         "eslint-plugin-no-relative-import-paths": "1.7.3",
       },
     },
+    "apps/cli-universe": {
+      "name": "@universe/cli",
+      "bin": {
+        "universe": "./src/Bin.ts",
+      },
+      "dependencies": {
+        "@universe/build-volume": "workspace:*",
+        "@universe/effect-bun": "workspace:*",
+        "effect": "4.1.5",
+      },
+    },
+    "packages/build-volume": {
+      "name": "@universe/build-volume",
+      "bin": {
+        "universe-build-volume": "./src/Bin.ts",
+      },
+      "dependencies": {
+        "@universe/effect-bun": "workspace:*",
+        "effect": "4.1.5",
+      },
+    },
     "packages/catppuccin": {
       "name": "@universe/catppuccin",
       "dependencies": {
@@ -20,6 +41,7 @@
     "packages/effect-bun": {
       "name": "@universe/effect-bun",
       "dependencies": {
+        "@cfworker/json-schema": "4.1.8",
         "@effect/platform-bun": "4.1.5",
         "effect": "4.1.5",
       },
@@ -67,10 +89,6 @@
     },
     "packages/skills": {
       "name": "@universe/skills",
-      "dependencies": {
-        "@universe/effect-bun": "workspace:*",
-        "effect": "4.1.5",
-      },
     },
     "packages/xcode": {
       "name": "@universe/xcode",
@@ -88,6 +106,8 @@
     },
   },
   "packages": {
+    "@cfworker/json-schema": ["@cfworker/json-schema@4.1.8", "", {}, "sha512-VwbbNDbsYFimYnp9xSdm37HwWj8EAomlWWdPB37wzxUF6CREMB5jXvJB2+/EwLiOVmbyotefzWekLWCwVhMM8Q=="],
+
     "@effect/platform-bun": ["@effect/platform-bun@4.1.5", "", { "dependencies": { "@effect/platform-node-shared": "4.1.5" }, "peerDependencies": { "effect": "^4.1.5" } }, "sha512-VzUugWhIKQSWp/xtFrYIrCISDcUXWrCFfxSkqg8ul0DZgo23WRqfz+38Y3mJ2NenUv5kUj14FnjLohm2t8ZGCw=="],
 
     "@effect/platform-node-shared": ["@effect/platform-node-shared@4.1.5", "", { "dependencies": { "@types/ws": "^8.18.2", "ws": "^8.23.0" }, "peerDependencies": { "effect": "^4.1.5" } }, "sha512-JzlrYe4uKaBFTWihBRXo2pDjkUVB39kQpKdGfXdbp7Co5sKT8hbcjOmdB5pg/WOYESdGTddd3fxD4lwlZELbZQ=="],
@@ -138,7 +158,11 @@
 
     "@types/ws": ["@types/ws@8.18.2", "", { "dependencies": { "@types/node": "*" } }, "sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w=="],
 
+    "@universe/build-volume": ["@universe/build-volume@workspace:packages/build-volume"],
+
     "@universe/catppuccin": ["@universe/catppuccin@workspace:packages/catppuccin"],
+
+    "@universe/cli": ["@universe/cli@workspace:apps/cli-universe"],
 
     "@universe/effect-bun": ["@universe/effect-bun@workspace:packages/effect-bun"],
 

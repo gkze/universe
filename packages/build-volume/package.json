@@ -1,0 +1,19 @@
+{
+  "name": "@universe/build-volume",
+  "private": true,
+  "description": "Declarative macOS non-indexed Case-Sensitive APFS build volume manager",
+  "bin": {
+    "universe-build-volume": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@universe/effect-bun": "workspace:*",
+    "effect": "4.1.5"
+  }
+}

@@ -14,6 +14,10 @@
       // Loaded by name from .oxlintrc.json "jsPlugins", which Knip doesn't read.
       "ignoreDependencies": ["@universe/oxlint-plugin", "eslint-plugin-no-relative-import-paths"]
     },
+    "apps/cli-universe": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+    },
     // Scripts mise runs directly (bootstrap hooks, tasks, launchd agents).
     "packages/macos-desktop": {
       "entry": ["scripts/*.ts!", "scripts/*.test.ts"],

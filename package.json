@@ -2,6 +2,8 @@
   "name": "universe",
   "private": true,
   "workspaces": [
+    "apps/cli-universe",
+    "packages/build-volume",
     "packages/catppuccin",
     "packages/effect-bun",
     "packages/macos-desktop",

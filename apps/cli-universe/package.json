@@ -1,0 +1,21 @@
+{
+  "name": "@universe/cli",
+  "private": true,
+  "description": "Top-level Effect CLI compositor mounting workspace package CLIs under `universe`",
+  "bin": {
+    "universe": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./WorkspaceBins": "./src/WorkspaceBins.ts"
+  },
+  "dependencies": {
+    "@universe/build-volume": "workspace:*",
+    "@universe/effect-bun": "workspace:*",
+    "effect": "4.1.5"
+  }
+}
