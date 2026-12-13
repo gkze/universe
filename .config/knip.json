@@ -9,11 +9,13 @@
   "rules": {
     "cycles": "error"
   },
-  // Tangram build modules use Tangram's ambient `tg` runtime and are checked by `tg check`.
+  // Tangram build modules use Tangram's ambient `tg` runtime and are checked by
+  // `tg check`.
   "ignore": ["**/tangram.ts"],
   "workspaces": {
     ".": {
-      // Loaded by name from .oxlintrc.json "jsPlugins", which Knip doesn't read.
+      // Loaded by name from .oxlintrc.json "jsPlugins", which Knip doesn't
+      // read.
       "ignoreDependencies": ["@universe/oxlint-plugin", "eslint-plugin-no-relative-import-paths"]
     },
     "apps/cli-universe": {

@@ -100,7 +100,8 @@ skip = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# oxc_linter and tangram_client aren't on crates.io (Cargo.toml explains each pin).
+# oxc_linter and tangram_client aren't on crates.io (Cargo.toml explains each
+# pin).
 allow-git = [
   "https://github.com/oxc-project/oxc",
   "https://github.com/tangramdotdev/tangram",

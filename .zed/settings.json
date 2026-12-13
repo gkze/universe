@@ -11,6 +11,7 @@
 // does the same through its own plugins (.nvim.lua).
 {
   "format_on_save": "on",
+  "wrap_guides": [80, 100],
   // Extensionless config files whose names don't say what they are. The
   // languages come from the git-firefly and ssh-config extensions.
   "file_types": {

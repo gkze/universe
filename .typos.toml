@@ -30,7 +30,7 @@ extend-ignore-re = ['\b[0-9A-F]{4}(?: +[0-9A-F]{4})+\b']
 
 [default.extend-words]
 gkze = "gkze"
-# Effect's Array.getSomes (the values of the Some options in an array).
+# Effect's Array.getSomes (the values of `Some` options in an array).
 Somes = "Somes"
 # selene's lint is named parenthese_conditions (selene.toml).
 parenthese = "parenthese"

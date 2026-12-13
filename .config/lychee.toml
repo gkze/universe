@@ -2,7 +2,7 @@
 # --slow because every check goes over the network).
 
 # Fail on anything but a 2xx: redirects are followed, but a link that ends in
-# an error, a timeout or a non-2xx status fails.
+# an error, a timeout, or a non-2xx status fails.
 accept = ["200..=299"]
 
 # Check that #fragments exist in the target page or file, not just the page:
@@ -15,12 +15,13 @@ include_verbatim = true
 # Report http:// links whose https:// version works.
 require_https = true
 
-# Loopback URLs (127.0.0.1 / localhost) are local-daemon examples in docs and
+# Localhost URLs (127.0.0.1 / localhost) are local-daemon examples in docs and
 # aren't reachable when checking links.
 exclude_loopback = true
 
 # Authenticated endpoints referenced in docs that return 401 without a token:
-# - https://mcp.executor.sh/mcp (packages/skills/files/skills/executor/references/admin.md)
+# - https://mcp.executor.sh/mcp
+#   (packages/skills/files/skills/executor/references/admin.md)
 exclude = ["^https://mcp\\.executor\\.sh/mcp$"]
 
 max_retries = 3

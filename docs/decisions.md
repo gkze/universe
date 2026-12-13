@@ -1171,3 +1171,9 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   declare both a short and a long option, enforced by
   `universe/cli-flag-short-and-long` in
   [`packages/oxlint-plugin-universe`](../packages/oxlint-plugin-universe).
+- Aim for 80 columns when wrapping comments (2026-12-12).
+  [Zed](../.zed/settings.json) and
+  [Neovim](../packages/neovim/files/nvim/init.lua) mark that boundary alongside
+  the 100-column guide. [yamllint](../.config/yamllint.yaml)
+  checks YAML lines at 80 with its native exceptions for unbreakable values.
+  Other formats keep their own width rules.
