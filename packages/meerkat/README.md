@@ -34,6 +34,13 @@ TypeScript rules (`meerkatd`, `meerkat`, and `Meerkat.app`), ported from
   `~/Applications/Meerkat.app`, registers the LaunchAgent via `SMAppService`,
   and links `~/.local/bin/meerkat`.
 
+## Archive safety
+
+The [bundler](Tools/Bundler/Bundler.swift) writes `--archive PATH` to a
+temporary file beside the destination and publishes the ZIP atomically.
+Use `--overwrite-archive` to replace an existing regular file. Directories
+and symbolic links are always refused.
+
 ## How it fits in
 
 Devices on macOS link this package into `mise-config/conf.d/` (for example

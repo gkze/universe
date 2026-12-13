@@ -107,6 +107,9 @@ struct Bundle: ParsableCommand {
     @Option(help: "Also write the finished bundle, zipped as Finder would (ditto), to this path.")
     var archive: String?
 
+    @Flag(help: "Allow --archive to atomically replace an existing regular file.")
+    var overwriteArchive = false
+
     @Flag(help: "Copy the bundle to --install-destination (default: \(DaemonService.installedApp)) and install the agent from there.")
     var install = false
 
@@ -120,6 +123,9 @@ struct Bundle: ParsableCommand {
     var preview = false
 
     func validate() throws {
+        if overwriteArchive && archive == nil {
+            throw ValidationError("--overwrite-archive requires --archive")
+        }
         if preview && install {
             throw ValidationError("--preview cannot be combined with --install")
         }
@@ -143,6 +149,11 @@ struct Bundle: ParsableCommand {
         // xcrun, and so every Xcode tool run below, takes the Xcode from
         // DEVELOPER_DIR before xcode-select's: the one Buck built with.
         setenv("DEVELOPER_DIR", developerDir, 1)
+        let publication = archive.map {
+            let url = URL(fileURLWithPath: $0, isDirectory: false, relativeTo: root)
+            return Archive(destination: url.absoluteURL, overwrite: overwriteArchive)
+        }
+        try publication?.validate()
         let identity = try resolveIdentity()
         if notarize && !identity.hasPrefix("Developer ID Application:") {
             throw ValidationError("--notarize needs a Developer ID Application identity, not \"\(identity)\"")
@@ -223,11 +234,9 @@ struct Bundle: ParsableCommand {
         print("built \(app.path)")
 
         if notarize { try notarizeAndStaple(app) }
-        if let archive {
-            let destination = URL(fileURLWithPath: archive, relativeTo: root).standardizedFileURL
-            try? fileManager.removeItem(at: destination)
-            try zip(app, to: destination)
-            print("archived \(destination.path)")
+        if let publication {
+            try publication.publish { try zip(app, to: $0) }
+            print("archived \(publication.destination.path)")
         }
         if install { try installBundle(app) }
     }

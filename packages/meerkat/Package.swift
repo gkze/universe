@@ -171,6 +171,7 @@ let package = Package(
             ],
             path: "Tools/Release"
         ),
+        .testTarget(name: "BundleTests", dependencies: ["bundle"]),
         .testTarget(name: "ReleaseVersionTests", dependencies: ["ReleaseVersion"]),
         .testTarget(
             name: "MeerkatDaemonTests",
