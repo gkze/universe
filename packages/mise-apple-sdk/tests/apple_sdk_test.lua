@@ -1,7 +1,7 @@
 --- Unit tests for lib/catalog.lua and lib/apple_sdk.lua. mise's `cmd`, `file`,
 --- `http`, and `json` modules and the RUNTIME global are replaced with fakes,
 --- so nothing touches the network or the host system. Run by hk's lua-test step
---- under LuaJIT (Lua 5.1, like mise) and by Tangram's sandboxed LuaUnit target.
+--- under LuaJIT (Lua 5.1, like mise).
 
 local lu = require("luaunit")
 
@@ -740,10 +740,12 @@ function TestExecEnv.testErrorsWhenReceiptIsCorruptOrInvalid()
     lu.assertErrorMsgContains("does not exist", apple_sdk.exec_env, base)
 end
 
-os.exit(lu.LuaUnit.new():runSuiteByInstances({
+local runner = lu.LuaUnit.new()
+runner:runSuiteByInstances({
     { "TestCatalogParsing", TestCatalogParsing },
     { "TestOptionsAndTool", TestOptionsAndTool },
     { "TestSignatureVerification", TestSignatureVerification },
     { "TestReleasesAndInstall", TestReleasesAndInstall },
     { "TestExecEnv", TestExecEnv },
-}))
+})
+os.exit(runner.result.notSuccessCount == 0 and 0 or 1)

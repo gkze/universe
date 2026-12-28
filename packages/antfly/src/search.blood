@@ -1,0 +1,83 @@
+namespace antfly
+
+/// What a search looks for, and what it is narrowed to.
+pub struct Query { pub words: str, pub field: str, pub filters: Vec<Filter>, pub limit: u64 }
+
+/// The best matches for `words` in a column of text.
+pub fn matching(words: str, c: sql.Col<str>, limit: u64) -> Query { Query { words: words.clone(), field: c.name(), filters: [], limit } }
+
+/// Keeps rows without changing how they rank. Only the functions below make one,
+/// since Antfly wants one test in each.
+@derive(std.Json)
+pub struct Filter {
+    @std.Json(omit_empty: true) priv field: Option<str> = .None
+    @std.Json(omit_empty: true) priv term: Option<str> = .None
+    @std.Json(omit_empty: true) priv prefix: Option<str> = .None
+    @std.Json(omit_empty: true) priv min: Option<str> = .None
+    @std.Json(omit_empty: true) priv disjuncts: Option<Vec<Filter>> = .None
+    @std.Json(omit_empty: true) priv conjuncts: Option<Vec<Filter>> = .None
+}
+
+pub fn equals(c: sql.Col<str>, value: str) -> Filter { Filter { field: .Some(c.name()), term: .Some(value.clone()) } }
+
+pub fn begins(c: sql.Col<str>, value: str) -> Filter { Filter { field: .Some(c.name()), prefix: .Some(value.clone()) } }
+
+/// In text order, which for ISO 8601 times is time order.
+pub fn at_least(c: sql.Col<str>, value: str) -> Filter { Filter { field: .Some(c.name()), min: .Some(value.clone()) } }
+
+pub fn any_of(filters: Vec<Filter>) -> Filter { Filter { disjuncts: .Some(filters.clone()) } }
+
+pub fn all_of(filters: Vec<Filter>) -> Filter { Filter { conjuncts: .Some(filters.clone()) } }
+
+@derive(std.Json)
+struct Words { @std.Json(rename: "match") words: str, field: str }
+
+@derive(std.Json, Copy)
+struct Highlight {}
+
+@derive(std.Json)
+struct Search {
+    full_text_search: Words
+    @std.Json(omit_empty: true) filter_query: Option<Filter>
+    limit: u64
+    fields: Vec<str>
+    highlight: Highlight
+}
+
+/// A row that matched, and the part of the text that did, if Antfly marked one.
+pub struct Hit<V> { pub row: V, pub excerpt: Option<str> }
+
+/// As many hits as Antfly returns for one query. Asking for more is an error.
+pub const MOST_HITS: u64 = 10_000
+
+/// The rows that match best, first, as the columns `V` names. Fewer than
+/// `q.limit` means that there are no more to be had. A row can be found a moment
+/// after it is stored.
+pub fn search<T: Stored, V: sql.Row + std.Json>(q: Query) -> Vec<Hit<V>>
+    needs { Api }
+    fails { Error }
+{
+    if q.limit > MOST_HITS { fail Error.Unexpected { detail: "a search gives at most $MOST_HITS hits, not ${q.limit}" } }
+    let wanted = Search {
+        full_text_search: Words { words: q.words.clone(), field: q.field.clone() },
+        filter_query: if q.filters.len() == 0 { .None } else { .Some(all_of(q.filters)) },
+        limit: q.limit, fields: columns_of<V>(), highlight: Highlight {}
+    }
+    let reply = call(.Post, "/db/v1/tables/${name_of<T>()}/query", std.json.encode(wanted), .Safe)?
+    try { hits_in<V>(reply, q.field)? } catch { std.json.Bad { .. } => fail unreadable("the reply to a search") }
+}
+
+fn hits_in<V: std.Json>(reply: str, field: str) -> Vec<Hit<V>>
+    fails { std.json.Bad }
+{
+    let found: Vec<Hit<V>> = []
+    let hits = std.json.Cursor.new(reply).field("responses")?.index(0)?.field("hits")?.field("hits")?
+    while hits.next_elem()? is .Some(hit) {
+        let excerpt: Option<str> = .None
+        if hit.get_field("_highlights")? is .Some(marks) && marks.get_field(field)? is .Some(parts) {
+            excerpt = .Some(parts.index(0)?.str_or("text", "")?)
+        }
+        found.push(Hit { row: hit.field("_source")?.decode<V>()?, excerpt })
+    }
+    found
+}

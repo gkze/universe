@@ -1,0 +1,6 @@
+Package {
+    name: "httpserialization"
+    version: "0.1.0"
+    src: "src"
+    deps: [Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+}

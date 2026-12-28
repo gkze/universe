@@ -1,0 +1,81 @@
+namespace httpserialization
+
+test "only permitted schemes are eligible and credentials cannot override input" {
+    let choices = Schemes { basic: true, header: "X-Api-Key" }
+    let basic = Auth.Basic { user: "x", password: "y" }
+    assert permitted(basic, choices)
+    assert permitted(.Header { name: "x-api-key", value: "x" }, choices)
+    assert !permitted(.Header { name: "x-api-key-2", value: "x" }, choices)
+    assert !permitted(.None, choices)
+    assert !permitted(.Bearer("x"), choices)
+    let req = request(.Get, "https://example.org", "/", [], .Absent, basic)?
+    assert req.headers.get("Authorization") == .Some("Basic eDp5")
+    let header = Parameter { name: "AUTHORIZATION", place: .Header, value: .Scalar("x") }
+    assert (try request(.Get, "https://example.org", "/", [header], .Absent, .Bearer("y"))) is .Err(.BadHeader)
+    assert (try request(.Get, "https://example.org", "/", [], .Absent, .Basic { user: "x:", password: "y" })) is .Err(.BadCredential)
+}
+
+test "absent JSON null and binary bodies are distinct" {
+    let uri = "https://example.org"
+    let absent = request(.Post, uri, "/", [], .Absent, .None)?
+    assert absent.body is .Empty && !absent.headers.contains("Content-Type")
+    let present = request(.Post, uri, "/", [], .Json("null"), .Bearer("testing"))?
+    assert present.body is .Json { data } && data == "null"
+    assert present.headers.get("Content-Type") == .Some("application/json")
+    assert present.headers.get("Authorization") == .Some("Bearer testing")
+    let bytes = request(.Post, uri, "/", [], .Bytes { media: "application/octet-stream", data: [0, 255] }, .None)?
+    assert bytes.body is .Bytes { data: contents } && contents.len() == 2 && contents[1] == 255
+    assert (try request(.Post, uri, "/", [], .Json("{"), .None)) is .Err(.BadJson)
+}
+
+test "response matching strips parameters and compares complete tokens" {
+    assert matches_media("application/json", "Application/JSON; charset=UTF-8")
+    assert matches_media("audio/*", "AUDIO/wav")
+    assert matches_media("*/*", "audio/mpeg")
+    assert matches_media("application/*+json", "application/problem+json")
+    assert !matches_media("application/json", "application/problem+json")
+    assert !matches_media("*/*", "")
+    assert !matches_media("*/*", "application/invalid value")
+}
+
+test "declared media parameters match distinct profiles without splitting quoted values" {
+    let profile = r#"application/json; profile="a;b=c"; charset=utf-8"#
+    assert matches_media(profile, r#"APPLICATION/JSON;extra=v;CHARSET="UTF-8"; PROFILE="a;b=c""#)
+    assert !matches_media(profile, "application/json; charset=UTF-8")
+    assert !matches_media(profile, r#"application/json; profile="A;b=c"; charset=utf-8"#)
+    assert matches_media("application/*;v=2", "application/json; v=\"2\"")
+    assert !matches_media("application/*", "application/json; v=2; V=3")
+    assert !matches_media("*/*", "application/json; v=\"unterminated")
+    assert !matches_media("*/*", "application/json; charset=utf-8, text/plain")
+}
+
+test "ambiguous content type is left undecoded while retaining raw headers" {
+    provide { http.Client.Stub(.empty()), http.Call.FromClient } {
+        let headers = http.ClientHeaders.new()
+        headers.append("Content-Type", "text/plain")?
+        headers.append("content-type", "application/json")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: "/" }, 200, move headers, std.bytes.of_str("{}")))
+        let response = execute(request(.Get, "https://example.org", "/", [], .Absent, .None)?)?
+        assert response_content_type(response).is_empty()
+        assert response_media(response).is_empty()
+        assert response.headers.get_all("Content-Type") == ["text/plain", "application/json"]
+    }
+}
+
+test "buffered replies preserve statuses headers bytes and enforce the caller limit" {
+    provide { http.Client.Stub(.empty()), http.Call.FromClient } {
+        let headers = http.ClientHeaders.new()
+        headers.set("Content-Type", "text/plain; charset=UTF-8")?
+        headers.append("X-Reason", "first")?
+        headers.append("X-Reason", "second")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, .Exact { path: "/items" }, 422, move headers, std.bytes.of_str("detail")))
+        let req = request(.Get, "https://example.org", "/items", [], .Absent, .None)?
+        let response = execute(req)?
+        assert response.status == 422 && response.text()? == "detail"
+        assert response.headers.get_all("X-Reason") == ["first", "second"]
+        assert response_media(response) == "text/plain"
+        let limited = req.with_max_response_bytes(5)
+        assert (try execute(limited)) is .Err(.Response { kind: .BodyTooLarge { .. }, .. })
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

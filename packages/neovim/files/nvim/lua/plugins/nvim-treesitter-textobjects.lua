@@ -2,9 +2,20 @@
 -- Tree-sitter text objects, motions and swaps. Captures come from upstream's
 -- queries plus ../queries/<lang>/textobjects.scm (coverage checked by
 -- tests/textobjects_nvim_test.lua).
+-- Neovim 0.13 stores #offset! as metadata.offset, but the pinned plugin
+-- reads metadata.range. Skip the one-byte shell or LaTeX comment marker.
+vim.treesitter.query.add_directive("strip-comment-marker!", function(match, _, _, predicate, metadata)
+    local id = predicate[2]
+    local row, col, end_row, end_col = assert(match[id][1], "missing comment capture"):range()
+    local capture = metadata[id] or {} ---@type vim.treesitter.query.TSMetadata
+    capture.range = { row, col + 1, end_row, end_col }
+    metadata[id] = capture
+end, { force = true })
+
 require("nvim-treesitter-textobjects").setup({
     select = {
-        lookahead = true, -- from anywhere on the line, jump forward to the next one
+        -- from anywhere on the line, jump forward to the next one
+        lookahead = true,
         selection_modes = {
             ["@function.outer"] = "V",
             ["@class.outer"] = "V",
@@ -18,9 +29,10 @@ local move = require("nvim-treesitter-textobjects.move")
 local swap = require("nvim-treesitter-textobjects.swap")
 local repeat_move = require("nvim-treesitter-textobjects.repeatable_move")
 
---- Text objects: a<key> selects @<group>.outer, i<key> @<group>.inner. A
---- group with one capture (`only`) maps both keys to it. Keys avoid Vim's own
---- (aw, as, ap, ab, aB, at, a(, a", …) and Neovim 0.12's an/in.
+--- Text objects: `a<key>` selects `@<group>.outer`, `i<key>` `@<group>.inner`.
+--- A group with one capture (`only`) maps both keys to it. Keys avoid Vim's own
+--- (`aw`, `as`, `ap`, `ab`, `aB`, `at`, `a(`, `a"`, …) and Neovim 0.12's
+--- `an`/`in`.
 ---@type { key: string, group: string, only?: "inner"|"outer" }[]
 local OBJECTS = {
     { key = "f", group = "function" },

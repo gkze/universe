@@ -7,7 +7,8 @@
 # reads $ZDOTDIR/.zshenv and never looks at ~/.zshenv.
 "~/.config/zsh/.zshenv" = { source = "files/zshenv" }
 "~/.config/zsh/environment.zsh" = { source = "files/environment.zsh" }
-# Session environment, one file per package (systemd reads this dir natively on Linux).
+# Session environment, one file per package (systemd reads this dir natively on
+# Linux).
 "~/.config/environment.d/10-xdg.conf" = { source = "files/environment.d/10-xdg.conf" }
 
 # GUI apps don't read shell startup files: at login, load environment.d and
@@ -26,9 +27,10 @@ run_at_load = true
 home_allow_xdg = ".zshenv .config .local .cache"
 
 # Runs at the end of every `mise bootstrap`: warn about anything in $HOME or
-# ~/.local/bin that nothing declares (scripts/guard.ts). Never deletes. Uses
+# ~/.local/bin that nothing declares (src/Guard.ts). Never deletes. Uses
 # vars.run_bun (from packages/runtimes).
 [tasks.bootstrap]
 description = "Warn about undeclared entries in $HOME and ~/.local/bin"
-dir = "{{env.HOME}}"  # not the package dir, which resolves into the repo and loads its project config
-run = "{{ vars.run_bun }} {{ config_root }}/scripts/guard.ts"
+# not the package dir, which resolves into the repo and loads its project config
+dir = "{{env.HOME}}"
+run = '{{ vars.run_bun }} "{{ config_root }}/src/Bin.ts" guard'

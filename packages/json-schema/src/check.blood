@@ -1,0 +1,97 @@
+/// Check keyword structure before evaluating a schema. Full metaschema
+/// validation (including third-party vocabularies) remains a separate policy.
+namespace jsonschema
+
+priv fn names_list(value: std.json.Value, types: bool) -> bool {
+    let .List { items } = value else { return false }
+    if types && items.len() == 0 { return false }
+    let seen: Set<str> = Set.new()
+    for i in 0..items.len() {
+        let name = items.get(i).as_str() ?? return false
+        if types && (try type_matches(name, .Null)) is .Err(_) { return false }
+        if !seen.insert(name) { return false }
+    }
+    true
+}
+
+priv fn valid_keyword(node: std.json.Value, key: str, v: std.json.Value, oas: bool) -> bool
+    fails { Error }
+{
+    match key {
+        "type" => {
+            if v.is_array() { return !oas && names_list(v, true) }
+            let name = v.as_str() ?? return false
+            (!oas || name != "null") && (try type_matches(name, .Null)) is .Ok(_)
+        }
+        "required" => names_list(v, false)
+        "dependencies" => {
+            let .Object { values, .. } = v else { return false }
+            for i in 0..values.len() {
+                let dep = values.get(i)
+                if dep.is_array() && !names_list(dep, false) { return false }
+            }
+            true
+        }
+        "dependentRequired" => {
+            let .Object { values, .. } = v else { return false }
+            for i in 0..values.len() { if !names_list(values.get(i), false) { return false } }
+            true
+        }
+        "enum" => v.is_array()
+        "prefixItems" | "allOf" | "anyOf" | "oneOf" => v.is_array() && v.len() != 0
+        "properties" | "patternProperties" | "dependentSchemas" | "$$defs" | "definitions" => v.is_object()
+        "pattern" => {
+            let source = v.as_str() ?? return false
+            let _ = ecma_pattern(source)?
+            true
+        }
+        "minLength" | "maxLength" | "minItems" | "maxItems" | "minContains" | "maxContains" |
+            "minProperties" | "maxProperties" => (try count_bound(node, key, 0)) is .Ok(_)
+        "minimum" | "maximum" => v.is_number()
+        "multipleOf" => {
+            let .Number { value } = v else { return false }
+            let n = decimal(value.text)?
+            !n.negative && n.digits != "0"
+        }
+        "exclusiveMinimum" | "exclusiveMaximum" => if oas { v.is_bool() } else { v.is_number() }
+        "nullable" => !oas || v.is_bool()
+        "uniqueItems" | "readOnly" | "writeOnly" | "deprecated" => v.is_bool()
+        "description" | "title" | "format" | "$$comment" | "contentEncoding" | "contentMediaType" => v.is_str()
+        "$$anchor" | "$$dynamicAnchor" => pattern_matches(r"^[A-Za-z_][-A-Za-z0-9._]*$", v.as_str() ?? "")?
+        "$$id" | "$$ref" | "$$dynamicRef" => {
+            let uri = v.as_str() ?? return false
+            if key == "$$id" && uri.contains("#") && !uri.ends_with("#") { return false }
+            valid_uri(uri, false, true)
+        }
+        _ => true
+    }
+}
+
+priv fn check_document(doc: Document) -> Report
+    fails { Error }
+{
+    let checked: Set<str> = Set.new()
+    for uri in doc.index.locations.fixed.keys_view() {
+        let loc = doc.index.locations.fixed.get_view(uri) ?? fail Error.Invalid { detail: "missing location" }
+        if !checked.insert(loc.pointer.clone()) { continue }
+        let node = doc.index.lookup(doc.schema, uri)?
+        let p = Position { pointer: loc.pointer.clone() }
+        if node.is_bool() { continue }
+        let .Object { keys, values } = node else { return verdict_report(invalid(p, "", "expected schema")) }
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if !accepts(doc.rules, key) { continue }
+            if doc.rules.draft7 && key != "$$ref" && node.get_view("$$ref").is_some() { continue }
+            if doc.rules.tuples && !doc.rules.draft7 && (key == "$$recursiveRef" || key == "$$recursiveAnchor") {
+                fail Error.Unsupported { detail: "recursive references require a Draft 2019-09 provider" }
+            }
+            if key == "items" && doc.rules.tuples && values.get(i).is_array() && values.get(i).len() == 0 {
+                return verdict_report(invalid(p, key, "empty tuple"))
+            }
+            if !valid_keyword(node, key, values.get(i), doc.schema.dialect == OPENAPI_30)? {
+                return verdict_report(invalid(p, key, "invalid keyword value"))
+            }
+        }
+    }
+    Report { valid: true }
+}

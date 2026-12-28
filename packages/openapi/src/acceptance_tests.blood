@@ -1,0 +1,277 @@
+namespace openapi
+
+test "published Antfly contract" {
+    provide { std.sys.Host } {
+        let .Some(path) = std.sys.Env.var_non_empty("ANTFLY_OPENAPI_SUITE") else {
+            assert std.sys.Env.var_non_empty("REQUIRE_ANTFLY_OPENAPI_SUITE") is .None
+            return
+        }
+        let data = std.sys.Fs.read_text(path)?
+        let api = try { parse(data)? } catch {
+            Invalid { at, reason } => {
+                std.sys.Stdio.eprintln("$at: $reason")
+                assert false
+                return
+            }
+        }
+        std.sys.Stdio.eprintln("Parsed ${api.operations.len()} operations and ${api.schemas.len()} schemas")
+        assert api.operations.len() == 372
+        assert api.schemas.len() == 1258
+        let memory = [op.id.clone() for op in api.operations if op.path.starts_with("/memory/")]
+        assert memory.len() == 61
+        assert memory.contains("recallMemory")
+    }
+}
+
+priv fn add_roots(mut roots: Set<str>, choices: Vec<Media>) {
+    for choice in choices {
+        if choice.name == "application/json" || choice.name.ends_with("+json") {
+            let _ = roots.insert(choice.schema.clone())
+        }
+    }
+}
+
+priv fn sweep(api: Api, roots: Set<str>, direction: Direction) -> u64
+    needs { std.sys.Stdio }
+{
+    let failed: u64 = 0
+    for at in roots.items_view() {
+        if (try api.prepare(at, direction)) is .Err(error) {
+            failed += 1
+            let reason = match error {
+                .Invalid { detail } => "invalid: $detail"
+                .Unsupported { detail } => "unsupported: $detail"
+                .Tool { detail } => "engine: $detail"
+            }
+            std.sys.Stdio.eprintln("$at: $reason")
+        }
+    }
+    failed
+}
+
+test "published Antfly validation readiness" {
+    provide { std.sys.Host } {
+        let .Some(path) = std.sys.Env.var_non_empty("ANTFLY_VALIDATION_SUITE") else {
+            assert std.sys.Env.var_non_empty("REQUIRE_ANTFLY_VALIDATION_SUITE") is .None
+            return
+        }
+        let api = parse(std.sys.Fs.read_text(path)?)?
+        assert api.operations.len() == 372
+        let requests: Set<str> = Set.new()
+        let responses: Set<str> = Set.new()
+        for op in api.operations {
+            for p in op.parameters { let _ = requests.insert(p.schema.clone()) }
+            add_roots(mut requests, op.body)
+            for r in op.responses { add_roots(mut responses, r.media) }
+        }
+        let request_failures = sweep(api, requests, .Request)
+        let response_failures = sweep(api, responses, .Response)
+        std.sys.Stdio.eprintln("Request and parameter failures: $request_failures of ${requests.len()}. Response failures: $response_failures of ${responses.len()}.")
+        assert requests.len() == 926 && responses.len() == 261
+        assert request_failures == 0 && response_failures == 0
+    }
+}
+
+/// Check the parent and both members independently. A first-match
+/// decoder could otherwise disguise an overlap when the contract changes.
+priv fn overlap(api: Api, at: str, direction: Direction, wire: str, first: u64, second: u64, keyword: str) -> bool
+    fails { jsonschema.Error, std.json.Bad }
+{
+    let value = std.json.Value.parse(wire)?
+    for pointer in ["$at/$keyword/$first", "$at/$keyword/$second"] {
+        let validator = api.prepare(pointer, direction)?
+        if !validator.validate(value)?.valid { return false }
+    }
+    let parent = api.prepare(at, direction)?
+    parent.validate(value)?.valid == (keyword == "anyOf")
+}
+
+test "published Antfly anyOf values with two valid interpretations" {
+    provide { std.sys.Host } {
+        let .Some(path) = std.sys.Env.var_non_empty("ANTFLY_VALIDATION_SUITE") else {
+            assert std.sys.Env.var_non_empty("REQUIRE_ANTFLY_VALIDATION_SUITE") is .None
+            return
+        }
+        let api = parse(std.sys.Fs.read_text(path)?)?
+        let suffix = "/content/application~1json/schema"
+        let pending = r#"{"error":"index_capability_upgrade_pending","message":"pending","retryable":true}"#
+        for component in ["RestoreAdmissionUnavailable", "IndexMutationServiceUnavailable"] {
+            assert overlap(api, "/components/responses/$component$suffix", .Response, pending, 0, 1, "anyOf")?
+        }
+        let unsupported = r#"{"error":"unsupported_index_capability","message":"artifact-backed index sources are not supported by this deployment","retryable":false}"#
+        assert overlap(api, "/components/responses/IndexMutationBadRequest$suffix", .Response, unsupported, 0, 1, "anyOf")?
+        let labels = r#"{"labels":[{"label":"example"}]}"#
+        assert overlap(api, "/components/schemas/EnrichmentProducerConfig/properties/config", .Request, labels, 2, 3, "anyOf")?
+        assert overlap(api, "/components/schemas/InferenceEmbedRequest/properties/input", .Request, "[]", 1, 2, "anyOf")?
+    }
+}
+
+/// A oneOf rejects a value accepted by two branches. Data from an open
+/// object may satisfy two alternatives even when the required keys differ.
+test "published Antfly oneOf collisions rejected by the parent" {
+    provide { std.sys.Host } {
+        let .Some(path) = std.sys.Env.var_non_empty("ANTFLY_VALIDATION_SUITE") else {
+            assert std.sys.Env.var_non_empty("REQUIRE_ANTFLY_VALIDATION_SUITE") is .None
+            return
+        }
+        let api = parse(std.sys.Fs.read_text(path)?)?
+        let restore = r#"{"job_id":"1","attempt_id":1,"scope":"table","backup_id":"a","phase":"queued","cancel_requested":false,"durability_pending_table_count":0,"published_table_count":0,"completed_table_count":0,"created_at_ms":1,"updated_at_ms":1,"status":"committed_superseded"}"#
+        for verb in ["put", "patch"] {
+            let at = "/paths/~1db~1v1~1tables~1{tableName}~1schema/$verb/responses/202/content/application~1json/schema"
+            assert overlap(api, at, .Response, restore, 0, 1, "oneOf")?
+        }
+        let embedding = r#"{"indices":[],"values":[],"packed_indices":"","packed_values":""}"#
+        assert overlap(api, "/components/schemas/Embedding", .Response, embedding, 1, 3, "oneOf")?
+        assert overlap(api, "/components/schemas/STTConfig/allOf/0", .Request, r#"{"provider":"openai"}"#, 1, 2, "oneOf")?
+        assert overlap(api, "/components/schemas/Query", .Request, r#"{"term":"a","match":"a"}"#, 4, 5, "oneOf")?
+        let chunk = r#"{"id":1,"mime_type":"text/plain","text":"a","start_char":0,"end_char":1}"#
+        assert overlap(api, "/components/schemas/InferenceChunk/allOf/0", .Response, chunk, 0, 1, "oneOf")?
+        let unreadable = r#"{"code":"table_storage_unreadable","error":"offline","message":"offline","retryable":false}"#
+        assert overlap(api, "/components/responses/QueryInternalServerError/content/application~1json/schema", .Response, unreadable, 0, 1, "oneOf")?
+    }
+}
+
+/// Conservative sufficient conditions for disjointness in the pinned 3.0
+/// contract. Unknown constraints are ignored. A failed proof is never a
+/// witness: the tests above exercise the remaining pairs with actual data.
+priv struct UnionFacts {
+    kind: str = "",
+    required: Set<str> = Set.new(),
+    parts: Vec<str> = [],
+}
+
+priv fn union_facts(root: std.json.Value, at: str, mut facts: UnionFacts)
+    fails { Invalid }
+{
+    let path = target(root, at)?
+    let node = lookup(root, path)?
+    facts.parts.push(path.clone())
+    let kind = field(node, "type")
+    let nullable = node.get_view("nullable") is .Some(flag) && flag.as_bool() == .Some(true)
+    if !kind.is_empty() && !nullable { facts.kind = if kind == "integer" { "number" } else { kind.clone() } }
+    if node.get_view("enum") is .Some(values) && values.encode() == "[null]" { facts.kind = "null" }
+    if node.get_view("required") is .Some(.List(names)) {
+        for i in 0..names.len() { let _ = facts.required.insert(names.get(i).as_str() ?? fail invalid(path, "expected name")) }
+    }
+    if node.get_view("allOf") is .Some(.List(parts)) {
+        for i in 0..parts.len() { union_facts(root, "$path/allOf/$i", mut facts)? }
+    }
+}
+
+/// A string enum must either miss every permitted value on the other
+/// side or consist entirely of values forbidden by its negated enum.
+priv fn separate_enum(a: std.json.Value, b: std.json.Value) -> bool {
+    let .Some(.List(values)) = a.get_view("enum") else { return false }
+    let excluded = b.get("not") ?? std.json.Value.Null
+    // A sibling constraint inside not could permit the enum value again.
+    if excluded is .Object { keys, .. } && keys.len() != 1 { return false }
+    let opposite = b.get_view("enum")
+    let forbidden = excluded.get_view("enum")
+    for i in 0..values.len() {
+        let entry = values.get(i).as_str() ?? return false
+        let possible = opposite.is_none()
+        if opposite is .Some(.List(choices)) {
+            for j in 0..choices.len() {
+                if choices.get(j).as_str() == .Some(entry.clone()) { possible = true }
+            }
+        }
+        if forbidden is .Some(.List(choices)) {
+            for j in 0..choices.len() {
+                if choices.get(j).as_str() == .Some(entry.clone()) { possible = false }
+            }
+        }
+        if possible { return false }
+    }
+    true
+}
+
+priv fn excludes_key(root: std.json.Value, a: UnionFacts, b: UnionFacts) -> bool
+    fails { Invalid }
+{
+    for key in a.required.items_view() {
+        let token = child("/properties", key)
+        for right in b.parts {
+            let node = lookup(root, right)?
+            if (try lookup(root, "$right$token")) is .Err(_) {
+                if node.get_view("additionalProperties") is .Some(v) && v.as_bool() == .Some(false) && node.get_view("patternProperties").is_none() { return true }
+                continue
+            }
+            let y = lookup(root, target(root, "$right$token")?)?
+            for left in a.parts {
+                if (try lookup(root, "$left$token")) is .Err(_) { continue }
+                let x = lookup(root, target(root, "$left$token")?)?
+                if separate_enum(x, y) || separate_enum(y, x) { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn disjoint(root: std.json.Value, left: str, right: str) -> bool
+    fails { Invalid }
+{
+    for path in [left.clone(), right.clone()] {
+        let at = target(root, path)?
+        let schema = lookup(root, at)?
+        if schema.get_view("oneOf") is .Some(.List(parts)) {
+            let other = if path == left { right.clone() } else { left.clone() }
+            for i in 0..parts.len() {
+                if !disjoint(root, "$at/oneOf/$i", other)? { return false }
+            }
+            return true
+        }
+    }
+    let a = UnionFacts {}
+    let b = UnionFacts {}
+    union_facts(root, left, mut a)?
+    union_facts(root, right, mut b)?
+    if a.kind.is_empty() || b.kind.is_empty() { return false }
+    if a.kind != b.kind { return true }
+    a.kind == "object" && (excludes_key(root, a, b)? || excludes_key(root, b, a)?)
+}
+
+/// Count generated union models. Negations constrain existing values, the
+/// NDJSON stream has no JSON model, RawQuery has only one alternative and
+/// IndexConfig declares its own object properties.
+priv fn union_sites(node: std.json.Value, at: str, mut sites: Vec<str>) {
+    if node is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if key == "not" || key == "application/x-ndjson" { continue }
+            let item = values.get(i)
+            if (key == "oneOf" || key == "anyOf") && item is .List(parts) && parts.len() > 1 && node.get_view("properties").is_none() {
+                sites.push(child(at, key))
+            }
+            union_sites(item, child(at, key), mut sites)
+        }
+    } else if node is .List(parts) {
+        for i in 0..parts.len() { union_sites(parts.get(i), "$at/$i", mut sites) }
+    }
+}
+
+test "published Antfly disjoint union proofs" {
+    provide { std.sys.Host } {
+        let .Some(path) = std.sys.Env.var_non_empty("ANTFLY_VALIDATION_SUITE") else {
+            assert std.sys.Env.var_non_empty("REQUIRE_ANTFLY_VALIDATION_SUITE") is .None
+            return
+        }
+        let api = parse(std.sys.Fs.read_text(path)?)?
+        let sites: Vec<str> = []
+        union_sites(api.root, "", mut sites)
+        assert sites.len() == 71
+        let proven: u64 = 0
+        for at in sites {
+            let .List(parts) = lookup(api.root, at)? else { fail invalid(at, "expected branches") }
+            let ok = true
+            for i in 1..parts.len() {
+                for j in 0..i {
+                    if !disjoint(api.root, "$at/$j", "$at/$i")? { ok = false; break }
+                }
+                if !ok { break }
+            }
+            if ok { proven += 1 } else { std.sys.Stdio.eprintln("Requires witness: $at") }
+        }
+        std.sys.Stdio.eprintln("Disjoint: $proven of ${sites.len()}")
+        assert proven == 59
+    }
+}

@@ -2,7 +2,8 @@ import Foundation
 import TCCAuditCore
 import Testing
 
-/// Unit tests for `TCCPolicy` validation failures and `LaunchServices` error paths.
+/// Unit tests for `TCCPolicy` validation failures and `LaunchServices` error
+/// paths.
 internal struct TCCPolicyTests {
   private static func makeTempDirectory() throws -> URL {
     let directory = FileManager.default.temporaryDirectory

@@ -1,0 +1,139 @@
+namespace autobrain
+
+/// The coding agents whose transcripts are indexed.
+@derive(Copy, Eq)
+pub enum Agent { Claude, Codex }
+
+pub fn Agent.name(a: Agent) -> str {
+    match a {
+        .Claude => "claude"
+        .Codex => "codex"
+    }
+}
+
+/// One transcript file and the session it holds. `session` is stable across
+/// machines and copies: `<agent>/<id>`, or `claude/<id>/<subagent>`.
+pub struct TranscriptFile {
+    pub agent: Agent
+    pub session: str
+    /// The session that started this one, when the path says so.
+    pub parent: Option<str>
+    pub path: str
+    pub revision: str
+}
+
+/// Bump to make every session be read again after a change to what is kept.
+const FORMAT: u64 = 7
+
+/// Identifies the exact file content (and format) a session was read from.
+pub fn revision_of(len: u64, modified_ns: i64) -> str { "$FORMAT-$len-$modified_ns" }
+
+/// Everything read from one transcript, before redaction.
+pub struct Transcript {
+    pub file: TranscriptFile
+    pub parent: Option<str>
+    pub project: str
+    /// `repo_at(project)`, or empty until that is known.
+    pub repo: str
+    pub title: str
+    pub started: str
+    pub ended: str
+    pub messages: Vec<Said>
+    pub tools: Vec<ToolCall>
+    pub bad_lines: u64
+}
+
+pub fn Transcript.new(file: TranscriptFile) -> Transcript {
+    Transcript {
+        file: file.clone(), parent: file.parent.clone(), project: "", repo: "", title: "", started: "", ended: "",
+        messages: [], tools: [], bad_lines: 0
+    }
+}
+
+/// Widens the session's time span to include `at`.
+pub fn Transcript.saw(mut t: Transcript, at: str) {
+    if at.len() == 0 { return }
+    if t.started.len() == 0 { t.started = at.clone() }
+    t.ended = at.clone()
+}
+
+/// Reads one transcript line into `t`.
+pub fn Transcript.feed(mut t: Transcript, line: [u8], number: u64)
+    fails { std.json.Bad }
+{
+    match t.file.agent {
+        .Claude => feed_claude(mut t, line, number)?
+        .Codex => feed_codex(mut t, line, number)?
+    }
+}
+
+/// Adds a message unless nothing but injected context is in it.
+pub fn Transcript.say(mut t: Transcript, line: u64, block: u64, at: str, role: str, raw: str) {
+    let text = if role == "user" { spoken(raw) } else { raw.trim() }
+    if text.len() > 0 {
+        t.messages.push(Said { line, block, at: at.clone(), author: role.clone(), text })
+    }
+}
+
+/// Blocks that apps put at the start of a user turn. The person typed only what
+/// follows them.
+const INJECTED: [str; 22] = [
+    "system-reminder", "environment_context", "user_instructions", "recommended_plugins", "task-notification",
+    "ci-monitor-event", "side-sessions-event", "in-app-browser-context", "ambient-suggestions", "skill",
+    "codex_internal_context", "turn_aborted", "local-command-caveat", "local-command-stdout",
+    "heartbeat", "external_codex_apps_open_page", "subagent_notification", "artifact-view-context", "fork-boilerplate",
+    "bash-input", "bash-stdout", "bash-stderr"
+]
+
+/// The part of a user turn that a person wrote.
+pub fn spoken(raw: str) -> str {
+    let rest = raw.trim()
+    if rest.starts_with("# AGENTS.md instructions") { return "" }
+    while injected_tag(rest) is .Some(tag) {
+        let close = "</$tag>"
+        let halves = try { rest.split_once(close)? } catch { std.NotFound { .. } => { return "" } }
+        rest = halves.after.trim()
+    }
+    rest
+}
+
+fn injected_tag(text: str) -> Option<str> {
+    if !text.starts_with("<") { return .None }
+    for tag in INJECTED {
+        if text.starts_with("<$tag>") || text.starts_with("<$tag ") { return .Some(tag.clone()) }
+    }
+    .None
+}
+
+/// The session as an item. What its subagents changed is theirs.
+pub fn item_of(t: Transcript) -> Item {
+    let paths = [main_path(c.path) for c in t.tools if c.edits]
+    paths.sort()
+    let agent = t.file.agent.name()
+    Item {
+        id: t.file.session.clone(), source: agent, kind: "session", title: title_of(t), author: "", parent: t.parent.clone(),
+        project: t.project.clone(), repo: t.repo.clone(), created: t.started.clone(), updated: t.ended.clone(), origin: t.file.path.clone(),
+        revision: t.file.revision.clone(), texts: t.messages.clone(), tools: t.tools.clone(),
+        changed: [paths[i].clone() for i in 0..paths.len() if i == 0 || paths[i] != paths[i - 1]]
+    }
+}
+
+/// The title its agent gave it, or the start of the first prompt.
+pub fn title_of(t: Transcript) -> str {
+    if t.title.len() > 0 { return t.title.clone() }
+    // A thread another agent started has no user turn.
+    for role in ["user", "assistant"] {
+        for m in t.messages {
+            if m.author == role { return opening(m.text) }
+        }
+    }
+    ""
+}
+
+/// The first line that says something: apps put a person's words under headings.
+fn opening(text: str) -> str {
+    for line in text.lines() {
+        if line.trim().len() > 0 && !line.starts_with("#") { return line.clone() }
+    }
+    text.lines()[0].clone()
+}

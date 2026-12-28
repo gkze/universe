@@ -1,0 +1,55 @@
+/// Assemble the client and its HTTP runtime from explicit inputs. The compiler,
+/// schema reader and contract fixtures are not dependencies of the result.
+namespace openapiblood
+
+priv const WORKSPACE: str = r#"Workspace {
+    members: ["sdk", "http-serialization"]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+"#
+
+priv fn write_workspace(dir: str, name: str, result: Output, runtime: str, digest: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, Problem }
+{
+    if std.sys.Fs.exists(dir)? { fail Problem { at: dir.clone(), reason: "workspace destination already exists" } }
+    let files: Map<str, str> = Map.new()
+    runtime_sources(mut files, runtime, "http-serialization")?
+    let workspace = WORKSPACE.clone()
+    if validators(result) {
+        let packages = std.path.parent(std.sys.Fs.resolve(runtime)?) ?? fail Problem { at: runtime.clone(), reason: "missing runtime parent" }
+        for dep in ["json-schema", "json-pointer"] {
+            runtime_sources(mut files, "$packages/$dep", dep)?
+        }
+        workspace = workspace.replace("\"http-serialization\"", "\"http-serialization\", \"json-schema\", \"json-pointer\"")
+    }
+    write_package("$dir/sdk", name, result)?
+    for file in files.keys() {
+        let path = "$dir/$file"
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? dir)?
+        std.sys.write_text(path, files.lookup(file) ?? fail Problem { at: file.clone(), reason: "missing runtime source" })?
+    }
+    std.sys.write_text("$dir/inventory.json", std.json.encode(result.inventory()))?
+    std.sys.write_text("$dir/spec.sha256", "$digest\n")?
+    std.sys.write_text("$dir/workspace.blood", workspace)?
+}
+
+priv fn runtime_sources(mut files: Map<str, str>, runtime: str, target: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, Problem }
+{
+    let manifest = std.sys.Fs.read_text("$runtime/package.blood") ?? fail Problem { at: runtime.clone(), reason: "cannot read runtime manifest" }
+    files.insert("$target/package.blood", manifest)
+    let start = files.len()
+    for entry in std.sys.Fs.list("$runtime/src")? {
+        if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") {
+            let path = "$runtime/src/${entry.name}"
+            files.insert("$target/src/${entry.name}", std.sys.Fs.read_text(path) ?? fail Problem { at: path.clone(), reason: "cannot read runtime module" })
+        }
+    }
+    if files.len() == start { fail Problem { at: runtime.clone(), reason: "no runtime sources" } }
+}

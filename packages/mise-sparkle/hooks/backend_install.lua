@@ -7,6 +7,8 @@ local sparkle = require("sparkle")
 ---@diagnostic disable-next-line: unused
 function PLUGIN:BackendInstall(ctx)
     local target = sparkle.install(ctx.version, ctx.install_path, ctx.download_path, sparkle.options(ctx.options))
-    print(string.format("installed sparkle:%s %s to %s", ctx.tool, ctx.version, target))
+    if target ~= nil then
+        print(string.format("installed sparkle:%s %s to %s", ctx.tool, ctx.version, target))
+    end
     return {}
 end

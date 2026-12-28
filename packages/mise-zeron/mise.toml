@@ -1,0 +1,14 @@
+# mise-zeron — the "zeron" mise package-manager plugin (this directory's
+# metadata.lua, hooks/ and lib/): the package is Zeron's macOS app. It installs
+# the app once, after checking the release manifest's SHA-256 and verifying its
+# signature, Team ID (5XY3M483YQ), notarization and bundle ID; its upgrade is a
+# no-op, so Zeron's own updater keeps the app current. Declare the app as a
+# package (packages/zeron does):
+#   "zeron:app" = "latest"
+
+# This entry declares the plugin; it can't install it (docs/gotchas.md:
+# [bootstrap.plugins] links only absolute paths). The first run links the
+# plugin by hand instead (README.md, "First run"); afterwards this phase sees
+# it installed.
+[bootstrap.plugins]
+zeron = "."

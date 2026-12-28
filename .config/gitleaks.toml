@@ -7,7 +7,17 @@ useDefault = true
 
 [[allowlists]]
 description = "Cargo and SwiftPM build output (gitignored)"
-paths = ['''^target/''', '''(^|/)\.build/''']
+paths = ['''(^|/)target/''', '''(^|/)\.build/''']
+
+[[allowlists]]
+description = "Upstream sequoia-keystore test fixtures and README examples (Josh soft-fork)"
+paths = [
+  '''^packages/sequoia-keystore/(backend|keystore|softkeys)/tests/data/''',
+  '''^packages/sequoia-keystore/backend/src/test_framework\.rs$''',
+  '''^packages/sequoia-keystore/softkeys/src/lib\.rs$''',
+  '''^packages/sequoia-keystore/openpgp-card/src/privkey\.rs$''',
+  '''^packages/sequoia-keystore/tpm/(README\.md|examples/)''',
+]
 
 # A Sparkle EdDSA public key (a sparkle: tool's ed_key) is public by design:
 # every app ships it as SUPublicEDKey in its Info.plist.
@@ -15,3 +25,20 @@ paths = ['''^target/''', '''(^|/)\.build/''']
 description = "Sparkle EdDSA public keys (ed_key on sparkle: tools)"
 regexTarget = "line"
 regexes = ['''\bed_key = "[A-Za-z0-9+/]{43}="''']
+
+# Only these two literal lines in Effect's generated TypeScript declarations.
+[[allowlists]]
+description = "Effect API documentation example and service class declaration"
+condition = "AND"
+paths = [
+  '''^packages/meerkat/(Sources/meerkat-rules|build/Meerkat\.app/Contents/Resources/typescript)/effect\.d\.ts$''',
+]
+regexTarget = "line"
+regexes = [
+  '''^ \*     API_KEY: "sk-1234567890abcdef"$''',
+  '''^const KeyAgreement_base: Context\.ServiceClass<KeyAgreement, "effect/crypto/KeyAgreement", \{$''',
+]
+
+[[allowlists]]
+description = "Ignored Blood dependency downloads, named by their content digest"
+paths = ['''^(packages/[^/]+/)?\.blood/pkgs/[0-9a-f]{64}/''']

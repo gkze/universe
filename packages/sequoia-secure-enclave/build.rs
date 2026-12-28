@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     SwiftLinker::new("13.0").with_package(PACKAGE, ".").link();
 
     // SwiftPM's build system (the default since Swift 6.3) writes products to
-    // out/Products/<Configuration>. swift-rs looks there only when it detects
+    // `out/Products/<Configuration>`. swift-rs looks there only when it detects
     // Xcode 27 through xcodebuild, which the Command Line Tools lack, so add
     // the directory here; swift-rs picks the configuration from DEBUG too.
     let configuration = if env::var("DEBUG")? == "true" {

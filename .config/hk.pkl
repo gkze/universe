@@ -5,13 +5,80 @@ import "package://github.com/jdx/hk/releases/download/v2.13.0/hk@2.13.0#/Builtin
 // Generated lock material: mise.lock pins each of these directories by digest,
 // so no step may lint it and no fixer may rewrite it. .typos.toml repeats the
 // list, because typos' autofix is the one that silently changes content.
-exclude = List(".mise/locks/**", "apps/*/mise-config/locks/**")
+// Upstream files in the sequoia-keystore Josh soft-fork are also excluded so
+// reverse-filtering (`josh-filter ':/packages/sequoia-keystore'`) stays clean
+// for upstreaming; our own `secure-enclave/**` remains checked.
+exclude =
+  List(
+    ".mise/locks/**",
+    "apps/*/mise-config/locks/**",
+    "packages/sequoia-keystore/.cargo/**",
+    "packages/sequoia-keystore/.ci/**",
+    "packages/sequoia-keystore/.gitignore",
+    "packages/sequoia-keystore/.gitlab-ci.yml",
+    "packages/sequoia-keystore/Cargo.toml",
+    "packages/sequoia-keystore/Cargo.lock",
+    "packages/sequoia-keystore/LICENSE.txt",
+    "packages/sequoia-keystore/README.md",
+    "packages/sequoia-keystore/openpgp-policy.toml",
+    "packages/sequoia-keystore/sequoia-keystore.service",
+    "packages/sequoia-keystore/backend/**",
+    "packages/sequoia-keystore/gpg-agent/**",
+    "packages/sequoia-keystore/keystore/**",
+    "packages/sequoia-keystore/openpgp-card/**",
+    "packages/sequoia-keystore/server/**",
+    "packages/sequoia-keystore/softkeys/**",
+    "packages/sequoia-keystore/spec/**",
+    "packages/sequoia-keystore/tpm/**",
+    // Meerkat carries its own standalone Cargo workspace (Deno/V8 + oxc),
+    // Swift 6.4 package + UniFFI generated bindings, and rule-type fixtures.
+    // Its universe-owned wrapper files (README.md, mise.toml,
+    // package.json, tsconfig.json, src/**, files/**) remain checked.
+    "packages/meerkat/.cargo/**",
+    "packages/meerkat/Cargo.toml",
+    "packages/meerkat/Cargo.lock",
+    "packages/meerkat/LICENSE",
+    "packages/meerkat/Package.swift",
+    "packages/meerkat/Package.resolved",
+    "packages/meerkat/rustfmt.toml",
+    "packages/meerkat/Sources/**",
+    "packages/meerkat/Tests/**",
+    "packages/meerkat/Tools/**",
+    "packages/meerkat/build/**",
+  )
 
 // Vendored upstream code, kept byte-identical to its pinned release by the
 // distilled-vendor step: style and lint steps leave it in upstream's form.
 // .emmyrc.json repeats it for EmmyLua (as **/distilled/**/*.lua: its globs
 // match paths relative to the workspace root that holds the file).
 local vendored = List("packages/mise-sparkle/lib/distilled/**")
+
+// Model paths and their implementation triggers, relative to packages/.
+local quintRunner = "quint test --backend=typescript --seed=42 --max-samples=2000"
+local contracts =
+  List(
+    Pair("sequoia-secure-enclave/src/save_blob", "sequoia-secure-enclave/src/**"),
+    Pair(
+      "sequoia-keystore/secure-enclave/src/backend_state",
+      "sequoia-keystore/secure-enclave/src/**",
+    ),
+    Pair("mise-sparkle/lib/sparkle_trust", "mise-sparkle/**"),
+    Pair("mise-sparkle/lib/publication", "mise-sparkle/**"),
+    Pair("meerkat/src/invocation", "meerkat/**"),
+  )
+
+// The test suite consumes the native module from the code generation check.
+local bunTestInputs = List("**/*.ts", "**/*.tsx", "packages/oxlint-effect/src/**/*.rs")
+local oxlintNativeInputs =
+  bunTestInputs
+    + List(
+      "packages/oxlint-effect/src/native.js",
+      "packages/oxlint-effect/package.json",
+      "packages/oxlint-effect/Cargo.toml",
+      "packages/oxlint-effect/build.rs",
+      "Cargo.toml",
+      "Cargo.lock",
+    )
 
 // Shared by `check`, `fix`, and `pre-commit` (which runs fast steps in `fix`
 // mode on staged files, with `gitleaks` scanning staged content; `pre-push`
@@ -34,34 +101,54 @@ steps {
 
   // Secrets, private data, spelling
   ["gitleaks"] = Builtins.gitleaks
-  ["private-emails"] {
-    // Emails come from the uncommitted git profile .local files, so nothing
-    // private is ever written into this repo, including this rule.
-    check =
-      #"""
-      list="${TMPDIR:-/tmp}/hk-private-emails.$$"
-      for f in "${XDG_CONFIG_HOME:-$HOME/.config}"/git/profiles/*.local; do
-        [ -f "$f" ] && git config -f "$f" --get user.email
-      done > "$list"
-      if [ ! -s "$list" ]; then
-        echo "private-emails: no git profile .local files found; skipping" >&2
-        rm -f "$list"; exit 0
-      fi
-      if grep -F -i -l -f "$list" {{files}}; then
-        echo "private-emails: the files above contain a private email address" >&2
-        rm -f "$list"; exit 1
-      fi
-      rm -f "$list"
-      """#
+  ["repository-policy"] {
+    check = "bun --no-install packages/repository-policy/src/Bin.ts check -- {{files}}"
   }
   ["typos"] = Builtins.typos
+  // Cross-language comment prose linter (Tree-sitter comment extraction). Only
+  // file types Harper natively parses are globbed; unsupported formats fall
+  // back to PlainEnglish and would lint code. Rules that duplicate typos or
+  // conflict with technical identifiers, CLI flags, or dotfiles are ignored:
+  // - SpellCheck / SplitWords: duplicates typos; splits identifiers (`stdout`).
+  // - SentenceCapitalization / OrthographicConsistency: comments open with
+  //   lowercase tool names (`mise`, `hk`); Oxlint covers TS capitalization.
+  // - Expand*: standard technical terms (`config`, `dir`, `stdin`, `deps`,
+  //   `arg`).
+  // - Dashes / UseEllipsisCharacter / EllipsisLength / NumericRangeEnDash:
+  //   CLI `--flags`, ASCII `...`, and `0-9` / `2026-11` ranges.
+  // - DisjointPrefixes: hyphenated terms (`non-zero`, `pre-packages`,
+  //   `re-enter`).
+  // - Spaces: misfires on dotfiles (` .zshrc`, ` .config/hk.pkl`).
+  ["harper"] {
+    glob =
+      List(
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.js",
+        "**/*.rs",
+        "**/*.swift",
+        "**/*.lua",
+        "**/*.toml",
+        "**/*.sh",
+      )
+    exclude =
+      List(
+        "packages/mise-sparkle/lib/distilled/**",
+        "apps/*/mise-config/conf.d/**",
+        "packages/oxlint-effect/src/native.js",
+        "packages/oxlint-effect/src/native.d.ts",
+      )
+    check =
+      "harper-cli lint -u /dev/null --format compact --quiet --ignore SpellCheck --ignore SplitWords --ignore SentenceCapitalization --ignore OrthographicConsistency --ignore ExpandConfiguration --ignore ExpandDirectory --ignore ExpandStandardInputAndOutput --ignore ExpandDependencies --ignore ExpandArgument --ignore Dashes --ignore UseEllipsisCharacter --ignore EllipsisLength --ignore NumericRangeEnDash --ignore DisjointPrefixes --ignore Spaces {{files}}"
+  }
 
   // TOML
   ["tombi"] = Builtins.tombi
   ["tombi-format"] = (Builtins.tombi_format) { depends = "tombi" }
 
   // Shell
-  ["shellcheck"] = Builtins.shellcheck // sh/bash only; ShellCheck has no zsh support
+  // Sh/bash only; ShellCheck has no zsh support
+  ["shellcheck"] = Builtins.shellcheck
   ["shfmt"] = Builtins.shfmt // includes zsh (shfmt >= 3.13)
   ["zsh-syntax"] {
     types = List("zsh")
@@ -81,7 +168,13 @@ steps {
   // error or a missing input (such as an unpinned palette) fails. Renders the
   // device config at ~/.config/mise, which links into the main checkout.
   ["mise-templates"] {
-    glob = List("**/*.tera", "packages/*/files/starship/*.toml", "packages/*/files/atuin/*.toml")
+    glob =
+      List(
+        "**/*.tera",
+        "apps/*/files/t3-code/*.json",
+        "packages/*/files/starship/*.toml",
+        "packages/*/files/atuin/*.toml",
+      )
     check = "mise dot diff >/dev/null"
   }
 
@@ -102,8 +195,12 @@ steps {
     check =
       #"out=$(mktemp -d); cache="$(mise where npm:@mermaid-js/mermaid-cli)/puppeteer"; rc=0; for f in $(grep -l '^```mermaid' {{files}}); do PUPPETEER_CACHE_DIR="$cache" mmdc --quiet --input "$f" --output "$out/out.md" >/dev/null || rc=1; done; rm -rf "$out"; exit $rc"#
   }
-  // Links (.config/lychee.toml: 2xx only, fragments, links in code too). Every check
-  // goes over the network, so under --slow only.
+  // Check all guides even when only a link target changed. Local validation
+  // is cheap. Keep network requests in the slow profile.
+  ["lychee-local"] {
+    check =
+      "git ls-files --cached --others --exclude-standard -- '*.md' | lychee --offline --no-progress -c .config/lychee.toml --files-from -"
+  }
   ["lychee"] {
     glob = "**/*.md"
     profiles = List("slow")
@@ -117,7 +214,8 @@ steps {
   }
   ["pkl-format"] = (Builtins.pkl_format) { depends = "pkl-eval" }
 
-  // Lua (5.1): format, lint, type-check; Rex config also gets Rex's own validator
+  // Lua (5.1): format, lint, type-check; Rex config also gets Rex's own
+  // validator
   ["stylua"] {
     glob = List("**/*.lua")
     exclude = vendored
@@ -130,6 +228,26 @@ steps {
     exclude = vendored
     check = "selene --config .config/selene/selene.toml {{files}}"
   }
+  // Each mise plugin ships alone. Project shared Lua into each consumer
+  // after formatting its owner.
+  for (
+    pair in
+      List(
+        Pair("zed", "zeron"),
+        Pair("zed", "zoom"),
+        Pair("apple-sdk", "sparkle"),
+      )
+  ) {
+    ["plugin-vendor-\(pair.second)"] {
+      local moduleName = if (pair.first == "zed") "publish" else "atomic_file"
+      local sourcePath = "packages/mise-\(pair.first)/lib/\(moduleName).lua"
+      local targetPath = "packages/mise-\(pair.second)/lib/\(moduleName).lua"
+      glob = List(sourcePath, targetPath)
+      depends = "stylua"
+      check = "cmp \(sourcePath) \(targetPath)"
+      fix = "cp \(sourcePath) \(targetPath)"
+    }
+  }
   // packages/mise-sparkle vendors distilled-lua's XML parser and base64 (a mise
   // plugin's code must ship inside it): each file must equal its copy in the
   // pinned http:distilled-lua release, and the fixer copies them from there.
@@ -141,16 +259,34 @@ steps {
       #"src=$(mise where http:distilled-lua) && cd packages/mise-sparkle/lib/distilled && for f in $(find . -type f); do case $f in ./LICENSE|./NOTICE) s=$src/$f;; *) s=$src/lua/distilled/$f;; esac; cp "$s" "$f"; done"#
   }
   // EmmyLua type check (.emmyrc.json is strict JSON so exceptions live here):
-  // ignores vendored distilled-lua and plenary's upstream _luassert.lua stubs,
+  // ignores device conf.d symlinks (which duplicate packages/), vendored
+  // distilled-lua, generated Lua, and plenary's upstream _luassert.lua stubs,
   // and relaxes docBaseConstMatchBaseType for Lua 5.1 / Neovim meta stubs.
   ["emmylua-check"] {
-    glob = List("**/*.lua")
+    glob = List("**/*.lua", ".emmyrc.json")
     check = "emmylua_check --warnings-as-errors ."
   }
+  ["rex-types"] {
+    glob = List("packages/rex/types/*", "packages/rex/src/Types.ts")
+    check = "bun packages/rex/src/Bin.ts types"
+    fix = "bun packages/rex/src/Bin.ts types --write"
+  }
   ["rex-config-check"] {
-    glob = "packages/*/files/rex/init.lua"
+    glob = List("packages/*/files/rex/init.lua", "apps/*/files/rex/init.lua")
     check =
       #"command -v rex >/dev/null 2>&1 || { echo "rex-config-check: rex CLI not installed; skipping" >&2; exit 0; }; rc=0; for f in {{files}}; do rex config check "$f" >/dev/null || rc=1; done; exit $rc"#
+  }
+  // Fast owner feedback complements the full slow suites below.
+  ["affected-lua"] {
+    glob =
+      List(
+        "packages/**/*.lua",
+        "apps/**/*.lua",
+        "packages/**/*.scm",
+        "packages/neovim/files/nvim/rocks.toml",
+      )
+    depends = List("emmylua-check", "ts-query-check")
+    check = "bun --no-install packages/repository-policy/src/Bin.ts lua -- {{files}}"
   }
   // Every package's tests/*_test.lua runs under LuaJIT with LuaUnit, with the
   // package's lib/ on the module path (as in mise). Under --slow only.
@@ -174,9 +310,6 @@ steps {
       #"lu=$(mise where http:luaunit); rc=0; for t in packages/*/tests/*_nvim_test.lua; do LUA_PATH="$lu/?.lua;;" nvim --clean -l "$t" || rc=1; done; exit $rc"#
   }
 
-  // Tree-sitter queries (packages/neovim's queries/<lang>/*.scm): ts_query_ls
-  // formats them, lints them and checks every node, field, capture, predicate
-  // and directive against the installed parsers (.tsqueryrc.json).
   ["ts-query-format"] {
     glob = "**/*.scm"
     check = "ts_query_ls format --check {{files}}"
@@ -185,7 +318,7 @@ steps {
   ["ts-query-check"] {
     glob = List("**/*.scm", ".tsqueryrc.json")
     depends = "ts-query-format"
-    check = "ts_query_ls check packages/neovim/files/nvim/queries"
+    check = "ts_query_ls check packages/neovim/files/nvim/queries packages/zed-blood/languages"
   }
 
   // YAML
@@ -198,8 +331,8 @@ steps {
   }
 
   // Schemas for JSON, JSONC and YAML (TOML's are tombi's): v8r finds each
-  // file's schema in SchemaStore or the repo catalog (.config/v8rrc.yml); a file
-  // with no schema fails. The excluded files have no schema anywhere.
+  // file's schema in SchemaStore or the repo catalog (.config/v8rrc.yml); a
+  // file with no schema fails. The excluded files have no schema anywhere.
   ["v8r"] {
     glob = List("**/*.json", "**/*.jsonc", "**/*.json5", "**/*.yml", "**/*.yaml")
     exclude =
@@ -208,12 +341,25 @@ steps {
         // and publishes no copy; Zed validates the file when it loads it.
         ".zed/settings.json",
         "apps/*/files/zed/settings.json",
-        // Devin (Windsurf/VS Code) publishes no standalone settings JSON Schema.
+        // Devin (Windsurf/VS Code) publishes no standalone settings JSON
+        // Schema.
         "apps/*/files/devin/settings.json",
+        // T3 Code uses runtime schemas for its palette and settings and
+        // publishes no JSON Schema for these fragments.
+        "apps/*/files/t3-code/*.json",
         // OpenCode v2's cli.json schema (https://opencode.ai/v2/cli.json) is
         // not published yet; OpenCode validates cli.json with Effect Schema on
         // load.
         "apps/*/files/opencode/*.json",
+        // Zeron publishes no JSON Schema for its theme-library.json or
+        // theme-choice.json files; Zeron validates them when loading themes.
+        "packages/zeron/files/zeron/*.json",
+        // Claude Code publishes no JSON Schema for custom theme files under
+        // ~/.claude/themes/*.json; Claude Code validates them on load.
+        "packages/coding-agents/files/claude/themes/*.json",
+        // CodeGraff publishes no JSON Schema for its theme-library.json or
+        // nano-ui-settings.json files; CodeGraff validates them on load.
+        "packages/coding-agents/files/codegraff/*.json",
         // The repo's own schemas: v8r's validator refuses to check a schema
         // against a metaschema; jsonschema-metaschema does that below.
         "**/*.schema.json",
@@ -222,9 +368,11 @@ steps {
         // "swiftlint"), but only as a warning.
         ".config/swiftlint.yml",
         // swift-format publishes no schema for its config; swift-format
-        // ignores unknown keys, so the file is `swift format dump-configuration`
-        // with every rule turned on.
+        // ignores unknown keys, so the file is `swift format
+        // dump-configuration` with every rule turned on.
         ".config/swift-format.json",
+        // ov publishes no JSON Schema for its config.yaml.
+        "packages/cli-tools/files/ov/config.yaml",
       )
     check = "v8r {{files}}"
   }
@@ -262,6 +410,7 @@ steps {
   }
   ["oxlint"] {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.cjs")
+    exclude = List("packages/*/files/meerkat/rules/**")
     depends = "oxfmt"
     check = "oxlint --max-warnings 0 {{files}}"
     fix = "oxlint --fix {{files}}"
@@ -269,59 +418,114 @@ steps {
   // bun.lock must match every workspace package.json, so a dependency change
   // is committed with its lockfile. A dry run: checks without installing.
   ["bun-lockfile"] {
-    glob = List("package.json", "bun.lock", "packages/*/package.json")
+    glob =
+      List(
+        "package.json",
+        "bun.lock",
+        "packages/*/package.json",
+        "apps/*/package.json",
+        "apps/user-*/executor-app/package.json",
+        "packages/rex/rex-sdk.patch",
+      )
     check = "bun install --frozen-lockfile --dry-run"
   }
-  // Types cross file boundaries, so check the whole project, not just the files.
+  ["executor-check"] {
+    glob = "apps/user-*/executor-app/**/*.ts"
+    check =
+      "tsrs --ignoreConfig --noEmit --strict --skipLibCheck --module nodenext --moduleResolution nodenext --target es2022 --lib es2022,dom {{files}}"
+  }
+
+  ["meerkat-effect"] {
+    glob =
+      List(
+        "bun.lock",
+        "packages/meerkat/package.json",
+        "packages/meerkat/src/EffectBundle.ts",
+        "packages/meerkat/src/Cli.ts",
+      )
+    check = "universe meerkat bundle-effect --check"
+  }
+
+  ["repository-policy-grammars"] {
+    glob =
+      List(
+        "packages/repository-policy/package.json",
+        "packages/repository-policy/src/Grammars*.ts",
+        "packages/neovim/files/nvim/rocks.toml",
+        "packages/zed-blood/{extension.toml,languages/blood/*.scm}",
+        "mise.toml",
+        "bun.lock",
+      )
+    depends = List("ts-query-format", "tombi-format")
+    check = "mise run repository-policy:grammars"
+    fix = "mise run repository-policy:grammars -- --write"
+  }
+  ["affected-bun"] {
+    depends = "repository-policy-grammars"
+    glob = List("packages/*/src/**/*.ts", "apps/*/src/**/*.ts")
+    check = "bun --no-install packages/repository-policy/src/Bin.ts affected -- {{files}}"
+  }
+  // Types cross file boundaries, so check the whole project, not just the
+  // files.
   ["tsrs-check"] {
     glob = List("**/*.ts", "**/*.tsx")
     depends = "oxlint"
-    check = "tsrs --noEmit --fast"
+    check = "tsrs --noEmit --fast && tsrs --noEmit -p packages/meerkat/Sources/meerkat-rules"
   }
   // oxlint-effect's Node-API loader and TypeScript declarations are generated
   // by napi-rs: check builds into a temporary directory and compares them
-  // without mutating committed files; fix regenerates them in place.
+  // and copies only the ignored binary for bun-test. Fix regenerates in place.
   ["oxlint-effect-codegen"] {
-    glob =
-      List(
-        "packages/oxlint-effect/src/**/*.rs",
-        "packages/oxlint-effect/src/native.js",
-        "packages/oxlint-effect/src/native.d.ts",
-        "packages/oxlint-effect/Cargo.toml",
-        "packages/oxlint-effect/build.rs",
-        "Cargo.toml",
-        "Cargo.lock",
-      )
+    glob = oxlintNativeInputs
     profiles = List("slow")
-    check =
-      #"out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; (cd packages/oxlint-effect && napi build --platform --release --esm --no-const-enum --output-dir "$out" --js native.js --dts native.d.ts >/dev/null && oxfmt "$out/native.js" "$out/native.d.ts" >/dev/null) && for f in native.js native.d.ts; do cmp -s "$out/$f" "packages/oxlint-effect/src/$f" || { echo "oxlint-effect-codegen: packages/oxlint-effect/src/$f is stale; run mise run oxlint-effect:build" >&2; exit 1; }; done"#
+    check = "bun --no-install packages/oxlint-effect/src/Bin.ts verify"
     fix = "mise run --force oxlint-effect:build"
   }
   // Tests run under `hk check --slow` (pre-push, `mise run check`). bun test
   // finds *.test.ts files and passes when there are none yet.
   ["bun-test"] {
-    glob = List("**/*.ts", "**/*.tsx", "packages/oxlint-effect/src/**/*.rs")
+    glob = bunTestInputs
     profiles = List("slow")
-    depends = List("tsrs-check", "oxlint-effect-codegen")
-    // oxlint-effect's tests load its gitignored Node-API binary: build into a
-    // temporary directory and copy only *.node so committed codegen files are
-    // never mutated during check.
+    depends = List("tsrs-check", "oxlint-effect-codegen", "repository-policy-grammars")
     check =
-      #"out=$(mktemp -d); trap 'rm -rf "$out"' EXIT; (cd packages/oxlint-effect && napi build --platform --release --esm --no-const-enum --output-dir "$out" --js native.js --dts native.d.ts >/dev/null) && cp "$out"/*.node packages/oxlint-effect/src/ && bun test --pass-with-no-tests --path-ignore-patterns='packages/oxlint-plugin-universe/**'"#
+      #"bun test --pass-with-no-tests --path-ignore-patterns='packages/oxlint-plugin-universe/**' --path-ignore-patterns='packages/skills/**' --path-ignore-patterns='**/target/**' --path-ignore-patterns='packages/zed-*/grammars/**'"#
   }
-  // Oxlint's RuleTester runs only on Node (it refuses Bun), so the plugin's
-  // rule tests use Node's test runner.
+  // Always run the full assurance request.
+  for (request in List("coverage-check", "mutations", "autobrain-mutation")) {
+    ["assurance-\(request)"] {
+      profiles = List("slow")
+      glob =
+        List(
+          "packages/repository-policy/**",
+          "packages/build-volume/src/**",
+          "packages/xdg/src/**",
+          "packages/xcode/src/**",
+          "packages/macos-desktop/src/**",
+          "packages/mise-*/**",
+          "**/*.blood",
+          "package.lock",
+          "bun.lock",
+          "mise.lock",
+          ".config/hk.pkl",
+        )
+      check = "bun --no-install packages/repository-policy/src/Bin.ts \(request)"
+    }
+  }
+  // Oxlint's RuleTester runs only on Node (it refuses Bun), and packages/skills
+  // scripts use only the Node.js standard library so skills stay independently
+  // deployable; both suites run under Node's test runner.
   ["node-test"] {
-    glob = List("packages/oxlint-plugin-universe/**")
+    glob = List("packages/oxlint-plugin-universe/**", "packages/skills/**")
     profiles = List("slow")
     depends = "tsrs-check"
-    check = "node --test 'packages/oxlint-plugin-universe/**/*.test.ts'"
+    check =
+      "node --test 'packages/oxlint-plugin-universe/**/*.test.ts' 'packages/skills/**/*.test.ts'"
   }
-  // Dead code across the Bun workspace (.config/knip.json): unused files, exports,
-  // types and dependencies, and import cycles; a configuration hint fails
-  // too. Twice: everything (tests included), then only shipped code with each
-  // workspace's own dependencies (--production --strict). Whole-project, like
-  // tsrs.
+  // Dead code across the Bun workspace (.config/knip.json): unused files,
+  // exports, types and dependencies, and import cycles; a configuration hint
+  // fails too. Twice: everything (tests included), then only shipped code with
+  // each workspace's own dependencies (--production --strict). Whole-project,
+  // like tsrs.
   ["knip"] {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/package.json", ".config/knip.json")
     depends = "tsrs-check"
@@ -350,7 +554,7 @@ steps {
     glob = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", ".config/clippy.toml", "**/*.swift")
     profiles = List("slow")
     depends = "rustfmt"
-    check = "cargo clippy --workspace --locked --all-targets -- -D warnings"
+    check = "cargo clippy --locked --all-targets --workspace -- -D warnings"
   }
   // sq-secure-enclave builds only with its tool feature and a crypto
   // backend, so the workspace step above skips it.
@@ -359,25 +563,174 @@ steps {
     profiles = List("slow")
     depends = "clippy"
     check =
-      "cargo clippy --package sequoia-secure-enclave --locked --all-targets --features tool,crypto-openssl -- -D warnings"
+      "cargo clippy --locked --all-targets --package sequoia-secure-enclave --features tool,crypto-openssl -- -D warnings"
   }
   ["cargo-test-sq-secure-enclave"] {
     glob = List("packages/sequoia-secure-enclave/**", "Cargo.lock")
     profiles = List("slow")
     depends = "clippy-sq-secure-enclave"
-    check = "cargo test --package sequoia-secure-enclave --locked --features tool,crypto-openssl"
+    check = "cargo test --locked --package sequoia-secure-enclave --features tool,crypto-openssl"
+  }
+  // packages/sequoia-keystore/secure-enclave lives in sequoia-keystore's own
+  // Cargo workspace (Josh soft-fork), so check it with its workspace manifest.
+  ["rustfmt-sequoia-keystore-secure-enclave"] {
+    glob = List("packages/sequoia-keystore/secure-enclave/**/*.rs")
+    check =
+      "cargo fmt --manifest-path packages/sequoia-keystore/Cargo.toml -p sequoia-keystore-secure-enclave --check"
+    fix =
+      "cargo fmt --manifest-path packages/sequoia-keystore/Cargo.toml -p sequoia-keystore-secure-enclave"
+  }
+  ["clippy-sequoia-keystore-secure-enclave"] {
+    glob =
+      List(
+        "packages/sequoia-keystore/secure-enclave/**",
+        "packages/sequoia-secure-enclave/**",
+      )
+    profiles = List("slow")
+    depends = "rustfmt-sequoia-keystore-secure-enclave"
+    check =
+      "cargo clippy --locked --all-targets --manifest-path packages/sequoia-keystore/Cargo.toml -p sequoia-keystore-secure-enclave --no-deps -- -D warnings"
+  }
+  ["cargo-test-sequoia-keystore-secure-enclave"] {
+    glob =
+      List(
+        "packages/sequoia-keystore/secure-enclave/**",
+        "packages/sequoia-secure-enclave/**",
+      )
+    profiles = List("slow")
+    depends = "clippy-sequoia-keystore-secure-enclave"
+    check =
+      "cargo test --locked --manifest-path packages/sequoia-keystore/Cargo.toml -p sequoia-keystore-secure-enclave"
+  }
+  // Meerkat (packages/meerkat) is its own Cargo workspace and Swift package,
+  // which the root steps exclude. Its Swift tests need the release runtime and
+  // the lint tools staged first, which `universe meerkat test` does. The
+  // top-level exclude hides its Rust and Swift sources from every glob, so
+  // these whole-workspace steps match any file of the package instead.
+  ["clippy-meerkat"] {
+    glob = "packages/meerkat/**"
+    profiles = List("slow")
+    check = "cd packages/meerkat && cargo clippy --locked --all-targets --workspace -- -D warnings"
+  }
+  ["cargo-test-meerkat"] {
+    glob = "packages/meerkat/**"
+    profiles = List("slow")
+    depends = "clippy-meerkat"
+    // Each runtime test can create multiple V8 isolates. Bound contention
+    // during parallel verification without changing the watchdog deadline.
+    check = "cd packages/meerkat && cargo test --locked --workspace -- --test-threads=2"
+  }
+  ["swift-test-meerkat"] {
+    glob = "packages/meerkat/**"
+    profiles = List("slow")
+    depends = "cargo-test-meerkat"
+    check = "universe meerkat test"
+  }
+  // Miri (packages/sequoia-secure-enclave): dynamic UB check (Stacked/Tree
+  // Borrows) over the pure-Rust unit tests (excluding tests that call into
+  // Swift/CryptoKit or OpenSSL C FFI). Runs when a nightly toolchain with the
+  // miri component is installed; skipped otherwise since mise.toml pins stable.
+  ["miri-sq-secure-enclave"] {
+    glob = List("packages/sequoia-secure-enclave/**", "Cargo.lock")
+    profiles = List("slow")
+    depends = "cargo-test-sq-secure-enclave"
+    check =
+      #"cargo +nightly miri --version >/dev/null 2>&1 || { echo "miri-sq-secure-enclave: nightly miri not installed; skipping" >&2; exit 0; }; cargo +nightly miri test -p sequoia-secure-enclave --lib -- --skip ffi_rejects --skip signer_new_rejects --skip the_openpgp_key_depends_on_the_creation_time"#
+  }
+  // Kani bounded model checking (packages/sequoia-secure-enclave): bit-precise
+  // proofs over ffi::call_raw, leftmost_256, point validation and ECDSA
+  // signature splitting. macOS-only (the crate links CryptoKit/Secure Enclave).
+  ["kani-sq-secure-enclave"] {
+    glob = List("packages/sequoia-secure-enclave/**", "Cargo.lock")
+    profiles = List("slow")
+    depends = "cargo-test-sq-secure-enclave"
+    check =
+      #"[ "$(uname -s)" = Darwin ] || exit 0; cargo-kani -Z unstable-options --ignore-global-asm -p sequoia-secure-enclave --lib --features crypto-openssl"#
+  }
+  ["kani-agent-route"] {
+    glob = List("packages/openpgp-card/src/**", "mise.lock")
+    profiles = List("slow")
+    check = "kani packages/openpgp-card/src/route.rs"
+  }
+  // Blood (*.blood, one workspace: workspace.blood): `blood check` checks types
+  // and ownership, `blood lint` soundness and style, and `blood test` runs the
+  // tests. Use bloodfmt for source and manifests. Lint names
+  // files because without any it also lints downloaded dependencies; its
+  // warnings fail, its advice doesn't.
+  ["bloodfmt"] {
+    glob = "**/*.blood"
+    check = "bloodfmt --check {{files}}"
+    fix = "bloodfmt {{files}}"
+  }
+  ["blood-check"] {
+    depends = "bloodfmt"
+    glob = List("**/*.blood", "package.lock")
+    check = "blood check"
+  }
+  ["blood-lint"] {
+    glob = "packages/*/src/**/*.blood"
+    depends = "blood-check"
+    check = "blood lint {{files}}"
+  }
+  // Blood's verdict cache cannot see a change to the Antfly executable.
+  ["blood-test"] {
+    glob =
+      List(
+        "**/*.blood",
+        "package.lock",
+        "mise.toml",
+        "packages/antfly/mise.toml",
+        "packages/autobrain/mise.toml",
+      )
+    profiles = List("slow")
+    depends = "blood-check"
+    check = "BLOOD_NO_VERDICT_CACHE=1 blood test"
+  }
+  // Quint (*.qnt): formal state-machine specifications. No Quint formatter
+  // exists; editorconfig checks style, quint typecheck checks syntax and types
+  // on fast runs, and quint test checks finite cases and seeded traces with the
+  // TypeScript backend so it never creates ~/.quint.
+  ["quint-typecheck"] {
+    glob = "**/*.qnt"
+    check = #"rc=0; for f in {{files}}; do quint typecheck "$f" || rc=1; done; exit $rc"#
+  }
+  // Replay contracts when implementations change, even without a spec edit.
+  // Standalone specs still run until they acquire an implementation owner.
+  for (contract in contracts) {
+    ["quint-\(contract.first.split("/").last)"] {
+      glob = List("packages/\(contract.second)", "mise.lock")
+      profiles = List("slow")
+      depends = "quint-typecheck"
+      check = "\(quintRunner) packages/\(contract.first).qnt"
+    }
+  }
+  ["quint-test"] {
+    glob = "**/*.qnt"
+    exclude = contracts.map((contract) -> "packages/\(contract.first).qnt")
+    profiles = List("slow")
+    depends = "quint-typecheck"
+    check = #"rc=0; for f in {{files}}; do \#(quintRunner) "$f" || rc=1; done; exit $rc"#
   }
   ["cargo-test"] {
     glob = List("**/*.rs", "**/Cargo.toml", "Cargo.lock", "**/*.swift")
     profiles = List("slow")
     depends = "clippy"
-    check = "cargo test --workspace --locked"
+    check = "cargo test --locked --workspace"
   }
-  // Dependency policy (.config/deny.toml): advisories, licenses, bans, sources. It
-  // fetches the RustSec database, so under --slow.
-  ["cargo-deny"] = (Builtins.cargo_deny) { profiles = List("slow") }
+  // Dependency policy (.config/deny.toml): advisories, licenses, bans, sources.
+  // It fetches the RustSec database, so under --slow. Covers universe's root
+  // Cargo workspace; packages/sequoia-keystore is a separate upstream Cargo
+  // workspace (Josh soft-fork) with its own lockfile.
+  // Run once at the root. A process per manifest competes for the same
+  // advisory database lock and repeats the same workspace scan.
+  ["cargo-deny"] {
+    glob = List("**/Cargo.toml", "**/Cargo.lock", ".config/deny.toml")
+    check = "cargo-deny --locked --workspace check"
+    profiles = List("slow")
+    exclude = List("packages/sequoia-keystore/**", "packages/meerkat/**")
+  }
 
-  // Swift (packages/sequoia-secure-enclave, display-notify, macos-tcc):
+  // Swift (build-volume, sequoia-secure-enclave, macos-tcc):
   // swift-format formats and lints (.config/swift-format.json: every rule on;
   // --strict fails on warnings), SwiftLint lints (.config/swiftlint.yml: every
   // rule, strict). SwiftLint loads SourceKit from a toolchain; with only the
@@ -396,19 +749,29 @@ steps {
     fix =
       #"TOOLCHAIN_DIR="$(mise where swift)" swiftlint lint --config .config/swiftlint.yml --fix --quiet {{files}}"#
   }
+  ["swift-test-build-volume"] {
+    glob = "packages/build-volume/**/*.swift"
+    depends = "swiftlint"
+    check = #"[ "$(uname -s)" != Darwin ] || swift test --package-path packages/build-volume"#
+  }
   ["swift-test"] {
-    glob = List("packages/display-notify/**/*.swift", "packages/macos-tcc/**/*.swift")
+    glob =
+      List(
+        "packages/macos-tcc/**/*.swift",
+        "packages/sequoia-secure-enclave/**/*.swift",
+      )
     profiles = List("slow")
     depends = "swiftlint"
     check =
-      #"if [ "$(uname -s)" != "Darwin" ]; then echo "swift-test: macOS only; skipping" >&2; exit 0; fi; swift test --package-path packages/display-notify && swift test --package-path packages/macos-tcc"#
+      #"if [ "$(uname -s)" != "Darwin" ]; then echo "swift-test: macOS only; skipping" >&2; exit 0; fi; swift test --package-path packages/macos-tcc && swift test --package-path packages/sequoia-secure-enclave"#
   }
 
   // Known vulnerabilities in every lockfile (bun.lock, Cargo.lock) from the
   // OSV database. Network-bound, so under --slow.
   ["osv-scanner"] = (Builtins.osv_scanner) { profiles = List("slow") }
 
-  // git config (INI): no formatter exists; parse-check, editorconfig enforces style
+  // git config (INI): no formatter exists; parse-check, editorconfig enforces
+  // style
   ["git-config"] {
     glob = List("packages/*/files/git/**", "apps/*/files/git/**")
     check =
@@ -456,10 +819,13 @@ hooks {
   }
   ["pre-push"] {
     steps {
-      // Full-history scan: hk 2.13's gitleaks builtin has no commit-range mode,
-      // and a full scan also covers a branch's first push.
-      ["gitleaks-history"] {
-        check = "gitleaks git --redact --verbose --no-banner"
+      // Pass every update as data, never as part of a shell command.
+      ["gitleaks-outgoing"] {
+        env {
+          ["GIT_NO_REPLACE_OBJECTS"] = "1"
+          ["UNIVERSE_PUSH_REFS"] = "{{hook_stdin}}"
+        }
+        check = "bun --no-install apps/cli-universe/src/PushScan.ts"
       }
       ["check-all"] {
         exclusive = true

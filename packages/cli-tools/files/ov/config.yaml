@@ -1,0 +1,11 @@
+---
+# Managed by universe/packages/cli-tools — edit there, not here.
+# ov configuration (https://noborus.github.io/ov/).
+
+# Keep mouse wheel scrolling and selection enabled.
+DisableMouse: false
+# Exit without entering the alternate screen when output fits on one screen
+# (equivalent to `ov -F` / `less -F`), so short outputs stay in scrollback.
+QuitSmall: true
+# Case-insensitive search unless the query contains uppercase letters.
+SmartCaseSensitive: true

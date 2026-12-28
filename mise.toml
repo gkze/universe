@@ -5,19 +5,35 @@
 # Lock this repo's tooling in ./mise.lock. The device's tools have their own
 # lockfile, apps/device-zeus/mise-config/mise.lock (`mise lock --global`).
 lockfile = true
-# Lock for the platforms this repository targets: Apple silicon now, x64
-# Linux later. Not every tool publishes every platform (pkl and cargo-deny
-# have no Intel macOS build; selene and Temurin no arm64 Linux one), which a
-# lock covering all of them reports as a failure.
+# lockfile_platforms targets Apple silicon now and x64 Linux later. Some tools
+# omit other platforms (pkl and cargo-deny omit Intel macOS; selene and Temurin
+# omit arm64 Linux), which a broader lock reports as a failure.
 lockfile_platforms = ["linux-x64", "macos-arm64"]
-# For [deps] (mise deps is experimental).
+# Required for `[deps]` (`mise deps` is experimental).
 experimental = true
 
 [env]
+# Oxlint names its backend override after the original implementation.
+# Resolve Oxc's Rust linter after mise selects tools, before PATH discovery.
+OXLINT_TSGOLINT_PATH = { value = "{% if os() == 'macos' %}{{ tools['cargo:tsrs_lint'].path }}/bin/tsrs-lint{% else %}{{ tools['npm:tsrs'].path }}/node_modules/.bin/tsrs-lint{% endif %}", tools = true }
 CLIPPY_CONF_DIR = "{{ config_root }}/.config"
 GITLEAKS_CONFIG = "{{ config_root }}/.config/gitleaks.toml"
 HK_MISE = "1"
+KANI_HOME = "{{ env.XDG_DATA_HOME | default(value=env.HOME ~ '/.local/share') }}/kani"
 YAMLLINT_CONFIG_FILE = "{{ config_root }}/.config/yamllint.yaml"
+# Expose the current workspace package's exported executables (`package.json`
+# "bin") when `cwd` is inside that package. Expose `universe`
+# everywhere inside the repository. Symlinks are
+# generated into `.mise/bin/<workspace-dir>/` by `[deps.workspace-bins]`.
+_.path = [
+  "{% set rel = cwd | trim_start(pat=config_root) | trim_start(pat='/') %}{% set parts = rel | split(pat='/') %}{% set cli_bin = config_root ~ '/.mise/bin/apps/cli-universe' %}{% if parts | length >= 2 and (parts[0] == 'packages' or parts[0] == 'apps') %}{% set pkg_bin = config_root ~ '/.mise/bin/' ~ parts[0] ~ '/' ~ parts[1] %}{% if pkg_bin is dir %}{{ pkg_bin }}{% else %}{{ cli_bin }}{% endif %}{% else %}{{ cli_bin }}{% endif %}",
+  "{{ config_root }}/.mise/bin/apps/cli-universe",
+]
+
+# Local backend plugins used by this repository's tooling (also linked by
+# devices via conf.d/mise-apple-sdk).
+[plugins]
+apple-sdk = "./packages/mise-apple-sdk"
 
 # A second name for a tool whose repository publishes several binaries as
 # separate assets: one tool key installs one asset.
@@ -38,20 +54,25 @@ agnix-lsp = { version = "latest", matching = "agnix-lsp" }
 # Mermaid (in Markdown): the official CLI renders with Mermaid's own parser via
 # Puppeteer. aube skips install scripts, so postinstall fetches the
 # chrome-headless-shell Puppeteer pins inside $MISE_TOOL_INSTALL_PATH/puppeteer
-# (rather than volatile ~/.cache/puppeteer), keeping it tied to the tool install.
-# Verification exception (AGENTS.md): Google ships chrome-headless-shell
-# ad-hoc signed only (no Team ID, not notarized); accepted because it comes
-# from Google's Chrome for Testing storage and only runs headless under mmdc.
-# chromium-bidi 157.x is published by Chromium's release pipeline without the
-# npm provenance its 10.4.0-17.0.2 releases had, so aube's no-downgrade trust
-# policy rejects it. Exempt only the exact version puppeteer-core pins; renew
-# when that pin moves. Tracked upstream: https://issues.chromium.org/issues/575161903
+# (rather than volatile ~/.cache/puppeteer), keeping it tied to the tool
+# install. Verification exception (AGENTS.md): Google ships
+# chrome-headless-shell ad-hoc signed only (no Team ID, not notarized); accepted
+# because it comes from Google's Chrome for Testing storage and only runs
+# headless under mmdc. chromium-bidi 157.x is published by Chromium's release
+# pipeline without the npm provenance its 10.4.0-17.0.2 releases had, so aube's
+# no-downgrade trust policy rejects it. Exempt only the exact version
+# puppeteer-core pins; renew when that pin moves. Tracked upstream:
+# https://issues.chromium.org/issues/575161903
 node = "latest"
 "npm:@mermaid-js/mermaid-cli" = { version = "latest", trust_policy_excludes = [
   "chromium-bidi@157.0.8090-0",
 ], postinstall = "PATH=\"$(dirname \"$(command -v node)\"):/usr/bin:/bin:$PATH\" PUPPETEER_CACHE_DIR=\"$MISE_TOOL_INSTALL_PATH/puppeteer\" node \"$MISE_TOOL_INSTALL_PATH\"/node_modules/.mise/puppeteer@*/node_modules/puppeteer/lib/puppeteer/node/cli.js browsers install chrome-headless-shell" }
 typos = "latest"
 "github:tekumara/typos-lsp" = "latest"  # typos as a language server
+# Grammar and prose linter for code comments and Markdown (harper-cli in hk,
+# harper-ls in Zed and Neovim).
+harper-cli = "latest"
+harper-ls = "latest"
 gitleaks = "latest"
 editorconfig-checker = "latest"
 pkl = "latest"  # Pkl formatter (pkl format) + evaluator/type checker
@@ -77,12 +98,13 @@ emmylua-ls = { version = "latest", matching = "emmylua_ls" }  # language server
 neovim = "latest"
 "http:luaunit" = { version = "9678c933e71cb26adcdfa6cf1baceb926398eb48", url = "https://raw.githubusercontent.com/bluebird75/luaunit/{{ version }}/luaunit.lua", checksum = "sha256:150ed14606ea66c6a02b3142dde02bdf6d48764fcd2af6bf85bfecd7d98a7d0b" }
 # distilled-lua's runtime (Apache-2.0), the source of the XML parser and base64
-# that packages/mise-sparkle vendors into its lib/distilled: a plugin's code must
-# ship inside the plugin, so hk's distilled-vendor step keeps that copy
+# that packages/mise-sparkle vendors into its lib/distilled. A plugin's code
+# must ship inside the plugin, so hk's distilled-vendor step keeps that copy
 # byte-identical to this pinned release (its fixer copies it from here).
 "http:distilled-lua" = { version = "0.1.0", url = "https://github.com/dmmulroy/distilled-lua/releases/download/v{{ version }}/distilled-{{ version }}.tar.gz", checksum = "sha256:4fce6b5f2f7563fcaa21bd8c64a6c1575c4be0201c729393129bc4927fa68d09" }
+"http:codex-config-schema" = { version = "645597510c0bb1b8190dcc04c8b1913ee3a3544d", url = "https://raw.githubusercontent.com/openai/codex/{{ version }}/codex-rs/core/config.schema.json", checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3" }
 # Tree-sitter queries (packages/neovim's queries/*/*.scm): ts_query_ls formats
-# them, lints them and checks every node, field and capture against the real
+# them, lints them, and checks every node, field, and capture against the real
 # parsers (.tsqueryrc.json), and is their language server (Neovim, Zed).
 "github:ribru17/ts_query_ls" = "latest"
 # YAML (linter/formatter configs and selene std definitions)
@@ -97,27 +119,38 @@ yamllint = "latest"
 "npm:bash-language-server" = "latest"
 # Language server for linters that have none of their own (agnix, selene,
 # yamllint, SwiftLint, zsh -n, editorconfig-checker), configured in
-# .config/efm-langserver.yaml. Zed runs it through packages/zed-efm; Neovim runs the
-# same linters through nvim-lint (except Markdown, which uses agnix-lsp).
+# .config/efm-langserver.yaml. Zed runs it through packages/zed-efm; Neovim runs
+# the same linters through nvim-lint (except Markdown, which uses agnix-lsp).
 "aqua:mattn/efm-langserver" = "latest"
-# TypeScript / JavaScript runtime, formatting and linting, JSON / JSONC
+# TypeScript / JavaScript runtime, formatting, and linting, JSON / JSONC
 # formatting: Bun installs packages, runs code and tests (declared here as well
 # as packages/runtimes so a fresh checkout is self-contained without a
 # bootstrapped device). Oxc formats and lints; the npm builds run on the node
 # above, because Oxlint's JS plugins (.oxlintrc.json "jsPlugins") need its
 # JavaScript runtime.
-"github:oven-sh/bun" = "canary"
+"github:oven-sh/bun" = "bun-v1.5.0"
 "npm:oxfmt" = "latest"
 "npm:oxlint" = "latest"
-# tsrs, Oxc's Rust port of the TypeScript 7 compiler: the type checker
-# (`tsrs --noEmit`, hk), Oxlint's type-aware backend (tsrs-lint, found
-# automatically in place of oxlint-tsgolint) and the TypeScript language
-# server (`tsrs --lsp --stdio`, .zed/settings.json). Every tsrs release is a
-# semver prerelease (<TypeScript version>.tsrsN), which `latest` skips, so it is
-# pinned exactly; an exact pin bypasses the 24-hour release age, so bump it
-# only to releases at least a day old. Oxlint (`latest`) tells tsrs-lint which
-# type-aware rules to run, so a new Oxlint can name a rule this tsrs doesn't
-# know yet ("unknown rule" from tsgolint); bump tsrs with it (docs/gotchas.md).
+# Standalone executables for Meerkat.app. Keep the npm tools first for JS
+# plugins.
+"http:meerkat-oxfmt" = { version = "0.80.0", os = [
+  "macos",
+], url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v{{ version }}/oxfmt-aarch64-apple-darwin.tar.gz", checksum = "sha256:32a03838f50d2417b55eae71226c940da9d7964b77e49648a51957795527b479" }
+"http:meerkat-oxlint" = { version = "1.95.0", os = [
+  "macos",
+], url = "https://github.com/oxc-project/oxc/releases/download/oxlint_v{{ version }}/oxlint-aarch64-apple-darwin.tar.gz", checksum = "sha256:a08b6a75a95ef77ee6d7bd9e74f903539fb78e856ce58f4f39b6ea2353a4599f" }
+# Native tsrs lint backend for Meerkat. Keep it aligned with npm:tsrs.
+cmake = { version = "4.4.3", os = ["macos"] }
+# Cargo builds in a scratch directory where mise cannot see this project.
+# Carry the same version into any shim invoked by mimalloc.
+"cargo:tsrs_lint" = { version = "7.1.0-beta.tsrs5", os = [
+  "macos",
+], depends = [
+  "cmake",
+], install_env = { MISE_CMAKE_VERSION = "4.4.3" } }
+# tsrs provides the compiler, type-aware lint engine and language server.
+# Keep both Rust tools on the same release. Test Oxlint's rules against
+# that version before changing any of the three pins.
 "npm:tsrs" = "7.1.0-beta.tsrs5"
 # Rust (the Cargo workspace in Cargo.toml: oxlint-effect,
 # sequoia-secure-enclave, zed-efm): rustfmt formats, Clippy lints, cargo test
@@ -133,13 +166,14 @@ rust = { version = "latest", profile = "minimal", components = "rustfmt,clippy,r
 # The repo's own JSON Schemas (*.schema.json): Sourcemeta's jsonschema checks
 # each against its metaschema and lints it (Oxfmt formats them like any JSON).
 jsonschema = "latest"
-# TypeScript dead code: unused files, exports, types and dependencies across
+# TypeScript dead code: unused files, exports, types, and dependencies across
 # the Bun workspace (.config/knip.json).
 "npm:knip" = "latest"
-# Markdown link checking (.config/lychee.toml). Network-bound, so under --slow only.
+# Markdown link checking (.config/lychee.toml). Network-bound, so under --slow
+# only.
 lychee = "latest"
 # Known-vulnerability scan of every lockfile (bun.lock, Cargo.lock) against
-# OSV. Rust dependencies also get license, source and ban policy: cargo-deny
+# OSV. Rust dependencies also get license, source, and ban policy: cargo-deny
 # (.config/deny.toml).
 osv-scanner = "latest"
 cargo-deny = "latest"
@@ -149,13 +183,31 @@ cargo-deny = "latest"
 # reproduces upstream's own commits). Built from crates.io: the GitHub
 # release has no Linux binary and no checksum for its macOS one.
 "cargo:josh-cli" = "latest"
-# Swift (packages/sequoia-secure-enclave, display-notify, macos-tcc): the
+# Swift (packages/sequoia-secure-enclave, macos-tcc, meerkat): the
 # swift.org toolchain, which carries the compiler (Swift 6 mode, warnings as
-# errors), swift-format (`swift format`, .config/swift-format.json) and sourcekit-lsp.
-# SwiftLint (.config/swiftlint.yml) lints. CryptoKit and the macOS SDK still come
-# from the Command Line Tools: Apple ships the SDK only with them or Xcode.
+# errors), swift-format (`swift format`, .config/swift-format.json) and
+# sourcekit-lsp. SwiftLint (.config/swiftlint.yml) lints. On macOS,
+# apple-sdk:macos (packages/mise-apple-sdk) provisions the pinned MacOSX*.sdk
+# from Apple's Software Update catalog without sudo and exports SDKROOT.
 swift = "latest"
+"apple-sdk:macos" = { version = "latest", os = ["macos"] }
 swiftlint = "latest"
+# Formal verification: Kani (Rust bounded model checker via CBMC, used by
+# sequoia-secure-enclave) and Quint (executable state-machine specification
+# language, used by sequoia-secure-enclave and mise-sparkle) with its language
+# server. KANI_HOME keeps Kani's toolchain bundle under XDG_DATA_HOME; Quint
+# runs with --backend=typescript in hk so it never creates ~/.quint.
+"cargo:kani-verifier" = "latest"
+"npm:@informalsystems/quint" = "latest"
+"npm:@informalsystems/quint-language-server" = "latest"
+# Blood (https://blood-lang.org): compiler, linter, and language server
+# (`blood lsp`) in one binary. Keep the exact version used by
+# packages/autobrain, which builds with it.
+"github:anomalyco/blood" = "0.0.20"
+"github:devalade/bloodfmt" = "0.1.0"
+# The database that the contract tests of packages/antfly and packages/autobrain run
+# against; the same version as in packages/antfly.
+"github:antflydb/antfly" = "0.3.12"
 
 # The Bun workspace's npm packages (node_modules), installed whenever an input
 # changes or node_modules goes missing: the one place Bun installs. auto:
@@ -167,34 +219,60 @@ swiftlint = "latest"
 # bun-lockfile step makes sure that update is committed.
 [deps.bun]
 auto = true
-sources = ["package.json", "bun.lock", "packages/*/package.json"]
+sources = [
+  "bunfig.toml",
+  "package.json",
+  "bun.lock",
+  "apps/*/package.json",
+  "packages/*/package.json",
+  "packages/rex/rex-sdk.patch",
+]
 run = "bun install"
 
-# SwiftPM packages with external dependencies (Package.resolved). `auto` stays
-# false so `packages/runtimes`'s `mise -C ../.. exec github:oven-sh/bun` hook
-# doesn't pull Swift checkouts during device bootstrap; `mise deps` and
-# `mise run setup` resolve them when inputs change or `.build/workspace-state.json`
-# is missing.
-[deps.swift-display-notify]
-dir = "packages/display-notify"
-sources = ["Package.swift", "Package.resolved"]
-outputs = [".build/workspace-state.json"]
-run = "swift package resolve"
+[deps.workspace-bins]
+# The CLI imports Effect during startup, including on a fresh checkout.
+depends = ["bun"]
+auto = true
+sources = [
+  "package.json",
+  "apps/*/package.json",
+  "packages/*/package.json",
+  "apps/cli-universe/src/WorkspaceBins.ts",
+]
+outputs = [".mise/bin/apps/cli-universe/universe"]
+run = "bun run apps/cli-universe/src/Bin.ts sync-bins"
 
-[deps.swift-macos-tcc]
-dir = "packages/macos-tcc"
-sources = ["Package.swift", "Package.resolved"]
-outputs = [".build/workspace-state.json"]
-run = "swift package resolve"
+# Keep the Git launcher independent of shell activation and provisioning.
+[vars]
+# Double dollars leave expansion to Git's shell at hook execution.
+hook = 'test "$${HK:-1}" = "0" || PATH="$$PATH:$$HOME/.local/bin" MISE_AUTO_INSTALL=false MISE_EXEC_AUTO_INSTALL=false MISE_TASK_RUN_AUTO_INSTALL=false ~/.local/bin/mise x --no-deps -- hk run'
 
 [tasks.setup]
 description = "Prepare a fresh checkout: tools, dependencies, native build, git hooks"
 run = [
   "mise install --locked",
   "mise deps",
+  "mise run repository-policy:grammars",
+  "universe meerkat bundle-effect",
   "mise run oxlint-effect:build",
-  "hk install",
+  "swift package --package-path packages/macos-tcc resolve",
+  "swift package --package-path packages/meerkat resolve",
+  "mise run hooks:install",
 ]
+
+[tasks."hooks:install"]
+description = "Install repository hooks without automatic tool or dependency setup"
+run = [
+  "hk install",
+  "git config --local --get hook.hk-pre-push.event pre-push",
+  "git config --local hook.hk-pre-commit.command '{{vars.hook}} pre-commit --from-hook'",
+  "git config --local hook.hk-commit-msg.command '{{vars.hook}} commit-msg --from-hook'",
+  "git config --local hook.hk-pre-push.command '{{vars.hook}} pre-push --from-hook'",
+]
+
+[tasks."audit:history"]
+description = "Scan local branch and tag history for secrets"
+run = "GIT_NO_REPLACE_OBJECTS=1 gitleaks git --redact --no-banner --log-opts='--root --branches --tags --diff-merges=first-parent'"
 
 [tasks.lint]
 description = "Fast checks on all files"
@@ -208,20 +286,15 @@ run = "hk fix --all"
 description = "Everything: lint, typecheck, test (what pre-push runs)"
 run = "hk check --all --slow"
 
+[tasks."test:conformance"]
+description = "Require both published JSON validation and pointer suites"
+env = { BLOOD_NO_VERDICT_CACHE = "1", REQUIRE_JSON_SUITES = "1" }
+run = "blood test jsonschema jsonpointer -k published --show-output --timeout 300"
+
+[tasks."repository-policy:grammars"]
+description = "Check the generated editor grammar inputs"
+run = "bun packages/repository-policy/src/Bin.ts grammars"
+
 [tasks."oxlint-effect:build"]
 description = "Build oxlint-effect's Node-API module; napi-rs regenerates its loader and types"
-dir = "packages/oxlint-effect"
-# Skipped while the built module is newer than its Rust sources, so hk's
-# bun-test step can run it first: a fresh clone builds once, later runs don't.
-sources = [
-  "../../Cargo.lock",
-  "../../Cargo.toml",
-  "Cargo.toml",
-  "build.rs",
-  "src/**/*.rs",
-]
-outputs = ["src/*.node", "src/native.d.ts", "src/native.js"]
-run = [
-  "napi build --platform --release --esm --no-const-enum --output-dir src --js native.js --dts native.d.ts",
-  "oxfmt src/native.js src/native.d.ts",
-]
+run = "bun --no-install packages/oxlint-effect/src/Bin.ts build"

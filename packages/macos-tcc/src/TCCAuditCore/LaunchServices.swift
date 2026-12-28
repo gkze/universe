@@ -12,9 +12,9 @@ public enum LaunchServices {
 
   /// Queries live LaunchServices registrations via `lsregister -dump`.
   ///
-  /// - Parameter executablePath: Override path to `lsregister` (primarily for testing).
+  /// - Parameter executablePath: Override path to `lsregister` (for testing).
   /// - Returns: The exact set of registered bundle identifiers.
-  /// - Throws: `LaunchServicesError` if `lsregister` fails or returns no identifiers.
+  /// - Throws: `LaunchServicesError` on failure or if no IDs are parsed.
   public static func registeredBundleIDs(
     executablePath: String = lsregisterPath
   ) throws -> Set<String> {
@@ -36,7 +36,7 @@ public enum LaunchServices {
       )
     }
 
-    // Drain stderr concurrently so large LaunchServices dumps never block pipe buffers.
+    // Drain stderr concurrently so large dumps never block pipe buffers.
     let stderrBox = LockedDataBox()
     let stderrGroup = DispatchGroup()
     stderrGroup.enter()
@@ -49,7 +49,7 @@ public enum LaunchServices {
     process.waitUntilExit()
     stderrGroup.wait()
 
-    // Lossy UTF-8 decoding preserves diagnostics even if legacy bundle metadata has non-UTF-8 bytes.
+    // Lossy UTF-8 decoding preserves diagnostics on invalid bundle metadata.
     // swiftlint:disable:next optional_data_string_conversion
     let stderrText = String(decoding: stderrBox.read(), as: UTF8.self)
       .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -57,7 +57,7 @@ public enum LaunchServices {
       throw LaunchServicesError.nonZeroExit(status: process.terminationStatus, stderr: stderrText)
     }
 
-    // Lossy UTF-8 decoding prevents isolated non-UTF-8 bytes in legacy metadata from collapsing the dump.
+    // Lossy UTF-8 decoding keeps invalid legacy metadata from failing the dump.
     // swiftlint:disable:next optional_data_string_conversion
     let stdoutText = String(decoding: stdoutData, as: UTF8.self)
     let identifiers = parseRegisteredBundleIDs(from: stdoutText)
@@ -83,7 +83,7 @@ public enum LaunchServices {
       guard !remainder.isEmpty else {
         return
       }
-      // `lsregister -dump` sometimes appends a parenthetical code after the identifier;
+      // `lsregister -dump` can append a parenthetical code after the ID;
       // match only the exact identifier token itself.
       if let token = remainder.split(whereSeparator: \.isWhitespace).first, !token.isEmpty {
         identifiers.insert(String(token))

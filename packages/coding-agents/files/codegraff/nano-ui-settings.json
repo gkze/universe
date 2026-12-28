@@ -1,0 +1,7 @@
+{
+  "appearance": "system",
+  "themeSelection": {
+    "dark": "catppuccin-frappe",
+    "light": "catppuccin-latte"
+  }
+}

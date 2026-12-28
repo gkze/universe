@@ -1,0 +1,140 @@
+namespace openapi
+
+priv fn fixture() -> str {
+    r##"
+openapi: 3.0.3
+info: {title: Example, version: '1'}
+security:
+  - Basic: []
+  - Token: []
+  - Key: []
+components:
+  securitySchemes:
+    Basic: {type: http, scheme: basic}
+    Token: {type: http, scheme: Bearer}
+    Key: {type: apiKey, in: header, name: X-Token}
+  parameters:
+    Id: {name: id, in: path, required: true, schema: {type: string}}
+  requestBodies:
+    Update:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Alias'}
+        application/octet-stream: {}
+  responses:
+    Read:
+      description: OK
+      headers:
+        ETag: {schema: {type: string}}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Item'}
+  schemas:
+    Alias: {$ref: '#/components/schemas/Item'}
+    Item:
+      type: object
+      properties:
+        children: {type: array, items: {$ref: '#/components/schemas/Item'}}
+paths:
+  /items/{id}:
+    parameters:
+      - {$ref: '#/components/parameters/Id'}
+      - {name: filter, in: query, schema: {type: string}}
+    get:
+      operationId: readItem
+      parameters:
+        - {name: filter, in: query, style: deepObject, explode: true, schema: {type: object}}
+        - {name: id, in: header, schema: {type: string}}
+      responses:
+        '200': {$ref: '#/components/responses/Read'}
+        '4XX': {description: Invalid}
+        default: {description: Unknown}
+    put:
+      operationId: putItem
+      requestBody: {$ref: '#/components/requestBodies/Update'}
+      security: []
+      responses:
+        '204': {description: Updated}
+"##
+}
+
+test "path parameters inherit by location and name with operation overrides" {
+    let api = parse(fixture())?
+    assert api.operations.len() == 2
+    let read = api.operations[0]
+    let put = api.operations[1]
+    assert read.id == "readItem" && read.method == "get" && read.path == "/items/{id}"
+    assert read.parameters.len() == 3 && put.parameters.len() == 2
+    assert read.parameters[0].schema == "/components/parameters/Id/schema"
+    assert read.parameters[0].required && read.parameters[0].kind == "string"
+    assert read.parameters[1].style == "deepObject" && read.parameters[1].explode == .Some(true)
+    assert read.parameters[1].schema == "/paths/~1items~1{id}/get/parameters/0/schema"
+    assert read.parameters[2].place == "header"
+    assert put.parameters[1].style.is_empty() && put.parameters[1].explode.is_none()
+    assert read.basic && read.bearer && read.header == "X-Token" && !read.anonymous
+    assert put.anonymous && !put.basic && !put.bearer && put.header.is_empty()
+}
+
+test "retain all response statuses headers representations and component names" {
+    let api = parse(fixture())?
+    let read = api.operations[0]
+    let put = api.operations[1]
+    assert api.schemas.get("/components/schemas/Alias")? == "Alias"
+    assert read.responses.len() == 3 && read.responses[1].status == "4XX"
+    assert read.responses[0].headers == ["ETag"]
+    assert read.responses[0].media[0].schema == "/components/schemas/Item"
+    assert read.responses[2].status == "default"
+    assert put.body.len() == 2 && put.required_body && read.body.is_empty()
+    assert put.body[0].schema == "/components/schemas/Item"
+    assert put.body[1].name == "application/octet-stream" && put.body[1].schema.is_empty()
+    assert lookup(api.root, "/components/schemas/Item/properties/children/items/$$ref")?.as_str() == .Some("#/components/schemas/Item")
+}
+
+test "local references decode fragments and fail on cycles and external references" {
+    let root = document(r##"{"a/b~":{"value":2},"alias":{"$ref":"#/a~1b~0"},"cycle":{"$ref":"#/cycle"},"remote":{"$ref":"other.yaml"},"pointer":{"$ref":"#/b%20c"},"b c":true}"##)?
+    assert target(root, "/alias")? == "/a~1b~0"
+    assert target(root, "/pointer")? == "/b c"
+    assert (try target(root, "/cycle")) is .Err(Invalid { at: "/cycle", .. })
+    assert (try target(root, "/remote")) is .Err(Invalid { at: "/remote", .. })
+    assert (try target(root, "/missing")) is .Err(_)
+}
+
+test "invalid effective contracts fail at their document location" {
+    let api = fixture()
+    assert (try parse(api.replace("putItem", "readItem"))) is .Err(Invalid { at: "/paths/~1items~1{id}/put", .. })
+    assert (try parse(api.replace("required: true", "required: false"))) is .Err(Invalid { at: "/components/parameters/Id", .. })
+    assert (try parse(api.replace("{id}", "{unknown}"))) is .Err(_)
+    assert (try parse(api.replace("4XX", "4180"))) is .Err(_)
+    assert (try parse(api.replace("explode: true", "explode: false"))) is .Err(_)
+    assert (try parse(api.replace("3.0.3", "2.0.0"))) is .Err(_)
+    assert (try parse(api.replace("scheme: Bearer", "scheme: digest"))) is .Err(_)
+    assert (try parse(api.replace("security: []", "security: [{Token: [], Basic: []}]"))) is .Err(_)
+    assert (try parse(api.replace("name: id, in: header", "name: filter, in: query"))) is .Err(_)
+}
+
+test "one JSON-compatible document with unambiguous object keys" {
+    assert (try document("{a: 1, a: 2}")) is .Err(Invalid { at: "/a", .. })
+    assert (try document("---\na: true\n---\nb: false")) is .Err(_)
+    assert (try document("a: &anchor value\nb: *anchor")) is .Err(_)
+    assert (try document("a: !special tagged")) is .Err(_)
+    let api = parse(r#"{"openapi":"3.1.1","info":{"title":"example","version":"1"},"paths":{},"components":{"schemas":{"Never":false}}}"#)?
+    assert api.schemas.len() == 1
+    assert lookup(api.root, "/components/schemas/Never")?.as_bool() == .Some(false)
+}
+
+test "compound paths bind two variables and reject equivalent templates" {
+    let compound = fixture().replace("{id}", "{id}:{action}").replace("    get:", "      - {name: action, in: path, required: true, schema: {type: string}}\n    get:")
+    let api = parse(compound)?
+    assert api.operations[0].parameters[2].name == "action"
+    assert (try parse(compound.replace("paths:", "paths:\n  /items/{left}:{right}: {}"))) is .Err(_)
+    assert (try parse(compound.replace("{action}", "{action"))) is .Err(_)
+}
+
+test "reject unsupported semantics instead of losing constraints" {
+    let modern = fixture().replace("3.0.3", "3.1.0")
+    assert (try parse(modern.replace("Alias: {", "Alias: {maxLength: 1, "))) is .Err(_)
+    assert (try parse(fixture().replace("paths:", "webhooks: {}\npaths:"))) is .Err(_)
+    assert (try parse(fixture().replace("application/octet-stream: {}", "application/octet-stream: {encoding: {}}"))) is .Err(_)
+    assert (try parse(fixture().replace("style: deepObject", "style: matrix"))) is .Err(_)
+}

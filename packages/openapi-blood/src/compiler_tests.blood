@@ -1,0 +1,105 @@
+namespace openapiblood
+
+test "nullable enum members keep typed choices in either order" {
+    for values in ["type: string, enum: [null, red, blue]", "type: string, enum: [red, blue, null]", "type: integer, enum: [1, null]", "type: boolean, enum: [null, true]"] {
+        let spec = FIXTURE.replace("{type: integer}", "{nullable: true, $values}")
+        let result = generate(openapi.parse(spec)?, "sample")?
+        assert result.inventory().dynamic.is_empty()
+        assert result.source.contains("pub value: Option<")
+        assert result.source.contains("Unrecognized {")
+    }
+}
+
+priv const FIXTURE: str = r##"
+openapi: 3.0.3
+info: {title: Example, version: '1'}
+paths:
+  /records:
+    post:
+      operationId: writeItem
+      requestBody:
+        content:
+          application/octet-stream: {}
+          application/json:
+            schema: {type: integer}
+      responses:
+        default: {description: Unexpected}
+        '2XX': {description: Success}
+        '201':
+          description: Created
+          content:
+            '*/*': {}
+            application/example+json:
+              schema: {type: string}
+    get:
+      operationId: write_item
+      responses:
+        '200': {description: Success}
+"##
+
+test "explicit nullable false keeps the same typed query enum as the default" {
+    let spec = FIXTURE.replace("    get:", "    get:\n      parameters:\n        - {name: color, in: query, schema: {type: string, enum: [red, blue]}}")
+    let implicit = generate(openapi.parse(spec)?, "sample")?
+    let explicit = generate(openapi.parse(spec.replace("enum:", "nullable: false, enum:"))?, "sample")?
+    assert implicit.source.contains("QueryColor")
+    assert implicit.source == explicit.source
+}
+
+test "emission is deterministic and keeps colliding operations distinct" {
+    let result = generate(openapi.parse(FIXTURE)?, "sample")?
+    assert result.operations == 2
+    let report = std.json.decode<Inventory>(std.json.encode(result.inventory()))?
+    assert report.endpoints.len() == 2
+    assert report.endpoints[0].operation_id == "writeItem"
+    assert report.endpoints[1].key == "write_item2"
+    assert report.models.len() == 2 && report.dynamic.is_empty()
+    assert result.source.contains("duplex_write_item(")
+    assert !result.source.contains("duplex_write_item2(")
+    assert result.source.contains("raw_write_item(")
+    assert result.source.contains("raw: http.ClientResponse")
+    assert result.source == generate(openapi.parse(FIXTURE)?, "sample")?.source
+    assert result.source.contains("prepare_write_item(")
+    assert result.source.contains("prepare_write_item2(")
+    assert result.source.contains("pub body: Option<")
+    assert result.source.contains("ApplicationOctetStream(Vec<u8>)")
+    assert result.source.contains("Status201ApplicationExampleJson")
+    assert result.source.contains("Unexpected(http.ClientResponse)")
+    let exact = result.source.find("response.status == 201") ?? 999999
+    let range = result.source.find("response.status / 100 == 2") ?? 999999
+    let fallback = result.source.find("if true {") ?? 999999
+    assert exact < range && range < fallback && fallback < 999999
+}
+
+test "content selection prefers concrete profiles over suffix and type wildcards" {
+    let spec = FIXTURE.replace("application/example+json:", r#"application/*: {}
+            application/*+json: {}
+            application/example+json: {}
+            'Application/Example+JSON; profile=compact':"#)
+    let code = generate(openapi.parse(spec)?, "sample")?.source
+    let specific = code.find("matches_media(\"Application/Example+JSON; profile=compact\"")?
+    let exact = code.find("matches_media(\"application/example+json\"")?
+    let suffix = code.find("matches_media(\"application/*+json\"")?
+    let wildcard = code.find("matches_media(\"application/*\"")?
+    assert specific < exact && exact < suffix && suffix < wildcard
+    assert code.contains("httpserialization.response_content_type(response)")
+    assert is_json("Application/Example+JSON; profile=compact")
+    assert is_json("APPLICATION/JSON; charset=UTF-8")
+    assert !is_json("application/octet-stream; name=x+json")
+}
+
+test "large vendor responses support streaming and configured transport bounds" {
+    let spec = FIXTURE.replace("application/example+json", "application/vnd.antfly.attachments.v1")
+    let code = generate(openapi.parse(spec)?, "sample")?.source
+    assert code.contains("ApiGenClient.open_write_item(")
+    assert !code.contains("ApiGenClient.open_write_item2(")
+    assert code.contains("req.timeout = timeout")
+    assert code.contains("req.max_response_bytes = limit")
+}
+
+test "refuse a namespace that would inject source" {
+    let api = openapi.parse(FIXTURE)?
+    let rejected = try { let _ = generate(api, "bad namespace")?; false } catch {
+        Problem { .. } => true
+    }
+    assert rejected
+}

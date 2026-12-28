@@ -3,12 +3,17 @@
   "private": true,
   "workspaces": [
     "apps/cli-universe",
+    "apps/user-*/executor-app",
+    "packages/antfly",
+    "packages/blood-effect",
     "packages/build-volume",
     "packages/catppuccin",
-    "packages/effect-bun",
     "packages/macos-desktop",
+    "packages/meerkat",
+    "packages/openapi-blood",
     "packages/oxlint-effect",
     "packages/oxlint-plugin-universe",
+    "packages/repository-policy",
     "packages/rex",
     "packages/shell",
     "packages/skills",
@@ -16,9 +21,28 @@
     "packages/xdg"
   ],
   "type": "module",
+  "dependencies": {
+    "@effect/platform-bun": "4.2.1",
+    "@effected/schemastore": "0.38.2",
+    "ajv": "8.20.0",
+    "ajv-draft-04": "1.0.0",
+    "ajv-formats": "3.0.1",
+    "effect": "4.2.1"
+  },
   "devDependencies": {
     "@types/bun": "1.4.5",
     "@universe/oxlint-plugin": "workspace:*",
     "eslint-plugin-no-relative-import-paths": "1.7.3"
+  },
+  "overrides": {
+    "effect": "4.2.1",
+    "rex-sdk": "github:gkze/rex-sdk#a942cac6c8a2d6a78927fbbf01c24033773725fd"
+  },
+  "catalog": {
+    "tsrs": "7.1.0",
+    "effected": "github:gkze/effected#44c1912778b1c60ead884c49edb27f8e407d9cd2"
+  },
+  "patchedDependencies": {
+    "rex-sdk@github:gkze/rex-sdk#a942cac": "packages/rex/rex-sdk.patch"
   }
 }

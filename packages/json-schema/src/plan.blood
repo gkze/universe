@@ -1,0 +1,193 @@
+namespace jsonschema
+
+/// Keep compiled regex data separate so ordinary instructions stay small.
+pub struct PlanPattern {
+    priv source: str,
+    priv matcher: Option<regex.Matcher>,
+}
+
+pub fn plan_pattern(source: str) -> PlanPattern {
+    let matcher: Option<regex.Matcher> = match (try ecma_pattern(source)) {
+        .Ok(m) => .Some(m)
+        .Err(_) => .None
+    }
+    PlanPattern { source: source.clone(), matcher }
+}
+
+priv fn plan_pattern_matches(patterns: [PlanPattern], source: str, text: str) -> bool
+    fails { Error }
+{
+    for pattern in patterns {
+        if pattern.source == source {
+            let .Some(matcher) = pattern.matcher else { fail Error.Unsupported { detail: "invalid compiled pattern" } }
+            return regex.is_match(matcher, text)
+        }
+    }
+    schema_matches(source, text)?
+}
+
+/// Run a trusted branch_plan table without rebuilding the schema or its
+/// reference index. Check addresses and operands as they are visited. The
+/// result contains every matching zero-based branch in declaration order.
+pub fn match_plan(steps: [Step], value: std.json.Value) -> Vec<u64>
+    fails { Error }
+{
+    let empty: Vec<PlanPattern> = []
+    match_plan_with_patterns(steps, empty.view_of(), value)?
+}
+
+pub fn match_plan_with_patterns(steps: [Step], patterns: [PlanPattern], value: std.json.Value) -> Vec<u64>
+    fails { Error }
+{
+    if steps.is_empty() || steps[0].op != "branches" { fail Error.Invalid { detail: "missing plan header" } }
+    let count = steps[0].arg
+    if count == 0 || count > steps.len() - 1 { fail Error.Invalid { detail: "invalid branch count" } }
+    let budget: u64 = 1000000
+    let matches: Vec<u64> = []
+    for i in 0..count {
+        let target = plan_branch(steps[i + 1])?
+        // A normalized bundle reaches its root via one reference, then
+        // descends into the union keyword and the branch index.
+        if plan_accepts(steps, patterns, target, value, 3, mut budget)? { matches.push(i) }
+    }
+    matches
+}
+
+priv fn plan_branch(step: Step) -> u64
+    fails { Error }
+{
+    if step.op != "branch" { fail Error.Invalid { detail: "missing branch address" } }
+    step.arg
+}
+
+priv fn plan_literal(step: Step, value: std.json.Value) -> bool
+    fails { Error }
+{
+    match step.op {
+        "string" => value.as_str() is .Some(text) && text == step.text
+        "number" => if value is .Number { value: n } {
+            compare_decimal(decimal(n.text)?, decimal(step.text)?) == 0
+        } else { false }
+        "boolean" => {
+            if step.text != "true" && step.text != "false" { fail Error.Invalid { detail: "invalid boolean literal" } }
+            value.as_bool() == .Some(step.text == "true")
+        }
+        "null" => value.is_null()
+        _ => fail Error.Invalid { detail: "invalid plan literal" }
+    }
+}
+
+priv fn plan_accepts(steps: [Step], patterns: [PlanPattern], start: u64, value: std.json.Value, depth: u64, mut budget: u64) -> bool
+    fails { Error }
+{
+    if budget == 0 { fail Error.Unsupported { detail: "evaluation budget exceeded" } }
+    budget -= 1
+    if depth > 128 { fail Error.Unsupported { detail: "reference cycle or schema depth limit" } }
+    if start >= steps.len() || steps[start].op != "node" { fail Error.Invalid { detail: "invalid plan address" } }
+    let end = steps[start].arg
+    if end <= start || end > steps.len() { fail Error.Invalid { detail: "invalid plan node length" } }
+    let ip = start + 1
+    if ip < end && steps[ip].op == "true" { return true }
+    if ip < end && steps[ip].op == "false" { return false }
+    if ip < end && (steps[ip].op == "ref" || steps[ip].op == "alias") {
+        let accepts = plan_accepts(steps, patterns, steps[ip].arg, value, depth + 1, mut budget)?
+        if !accepts || steps[ip].op == "alias" { return accepts }
+        ip += 1
+    }
+    if ip < end && steps[ip].op == "type" {
+        let nullable = steps[ip].arg == 1 && value.is_null()
+        if !nullable && !type_matches(steps[ip].text, value)? { return false }
+        ip += 1
+    }
+    if ip < end && steps[ip].op == "enum" {
+        let count = steps[ip].arg
+        ip += 1
+        if count > end - ip { fail Error.Invalid { detail: "truncated plan enum" } }
+        let hit = for i in 0..count {
+            if plan_literal(steps[ip + i], value)? { break true }
+        } else { false }
+        if !hit { return false }
+        ip += count
+    }
+    if value is .Number { value: n } {
+        let actual = decimal(n.text)?
+        while ip < end && (steps[ip].op == "minimum" || steps[ip].op == "maximum") {
+            let cmp = compare_decimal(actual, decimal(steps[ip].text)?)
+            if cmp == 0 && steps[ip].arg == 1 { return false }
+            if steps[ip].op == "minimum" && cmp < 0 { return false }
+            if steps[ip].op == "maximum" && cmp > 0 { return false }
+            ip += 1
+        }
+    }
+    let properties = end
+    let fallback = end
+    while ip < end {
+        let step: view Step = steps[ip]
+        ip += 1
+        match step.op {
+            "minimum" | "maximum" => ()
+            "minLength" | "maxLength" => {
+                if value.as_str() is .Some(text) {
+                    let length = std.text.char_count(text)
+                    if step.op == "minLength" && length < step.arg { return false }
+                    if step.op == "maxLength" && length > step.arg { return false }
+                }
+            }
+            "pattern" => {
+                if value.as_str() is .Some(text) && !plan_pattern_matches(patterns, step.text, text)? { return false }
+            }
+            "minItems" | "maxItems" => {
+                if value is .List { items } {
+                    if step.op == "minItems" && items.len() < step.arg { return false }
+                    if step.op == "maxItems" && items.len() > step.arg { return false }
+                }
+            }
+            "minProperties" | "maxProperties" => {
+                if value is .Object { keys, .. } {
+                    if step.op == "minProperties" && keys.len() < step.arg { return false }
+                    if step.op == "maxProperties" && keys.len() > step.arg { return false }
+                }
+            }
+            "allOf" | "anyOf" | "oneOf" => {
+                if step.arg > end - ip { fail Error.Invalid { detail: "truncated plan alternatives" } }
+                let matched: u64 = 0
+                for i in 0..step.arg {
+                    let target = plan_branch(steps[ip + i])?
+                    if plan_accepts(steps, patterns, target, value, depth + 2, mut budget)? {
+                        matched += 1
+                    } else if step.op == "allOf" { return false }
+                }
+                if matched == 0 || (step.op == "oneOf" && matched != 1) { return false }
+                ip += step.arg
+            }
+            "not" => {
+                if plan_accepts(steps, patterns, step.arg, value, depth + 1, mut budget)? { return false }
+            }
+            "required" => {
+                if value.is_object() && value.get_view(step.text).is_none() { return false }
+            }
+            "property" => { if properties == end { properties = ip - 1 } }
+            "additionalProperties" => { fallback = ip - 1 }
+            "items" => {
+                if value is .List { items } {
+                    for i in 0..items.len() {
+                        if !plan_accepts(steps, patterns, step.arg, items.get(i), depth + 1, mut budget)? { return false }
+                    }
+                }
+            }
+            _ => fail Error.Invalid { detail: "unknown plan instruction" }
+        }
+    }
+    // Visit keys in instance order, just as the native evaluator does.
+    if value is .Object { keys, values } && (properties < end || fallback < end) {
+        for i in 0..keys.len() {
+            let slot = for j in properties..end {
+                if steps[j].op == "property" && steps[j].text == keys.get(i) { break j }
+            } else { fallback }
+            if slot == end { continue }
+            let next = if slot == fallback { depth + 1 } else { depth + 2 }
+            if !plan_accepts(steps, patterns, steps[slot].arg, values.get(i), next, mut budget)? { return false }
+        }
+    }
+    true
+}

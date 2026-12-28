@@ -1,8 +1,17 @@
 # Zsh completions for this package's tools; see packages/shell/completions.toml.
-# Not covered: sq builds its completions at compile time and `cargo install`
-# drops them; oct, oct-git and openpgp-card-ssh-agent have none.
+# Cargo drops the completions sq builds at compile time. The other card
+# tools use --help for option completion.
 
 # Click prints its completion when this variable is set.
 [commands.ykman]
 run = ["ykman"]
 env = { _YKMAN_COMPLETE = "zsh_source" }
+
+[bindings]
+_gnu_generic = [
+  "capnp",
+  "enclave-ssh-agent",
+  "oct",
+  "oct-git",
+  "openpgp-card-ssh-agent"
+]

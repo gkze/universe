@@ -1,6 +1,7 @@
 local cmd = require("cmd")
 local file = require("file")
 local http = require("http")
+local publish = require("publish")
 local zoom = require("zoom")
 
 --- Downloads the latest installer package into a scratch directory, verifies
@@ -13,7 +14,6 @@ local function install_app(pkg, target)
     local url = zoom.installer_url(pkg)
     local work = zoom.trim(cmd.exec("mktemp -d"))
     local installer = work .. "/" .. pkg.installer
-    local staging = zoom.app_dir() .. "/." .. pkg.app .. ".partial"
 
     -- Everything after the scratch directory exists runs protected, so the
     -- directory and a half-copied app are always removed.
@@ -25,14 +25,11 @@ local function install_app(pkg, target)
         local app = zoom.unpack(installer, work .. "/expanded", pkg)
         zoom.verify_app(app, pkg)
 
-        local env = { DIR = zoom.app_dir(), APP = app, STAGING = staging, TARGET = target }
-        cmd.exec('mkdir -p "$DIR" && rm -rf "$STAGING" && ditto "$APP" "$STAGING"', { env = env })
-        cmd.exec('codesign --verify --deep --strict "$STAGING"', { env = env })
-        cmd.exec('mv "$STAGING" "$TARGET"', { env = env })
+        publish(app, target)
     end)
 
     local stderr = io.stderr
-    local rm_ok, rm_err = pcall(cmd.exec, 'rm -rf "$WORK" "$STAGING"', { env = { WORK = work, STAGING = staging } })
+    local rm_ok, rm_err = pcall(cmd.exec, 'rm -rf "$WORK"', { env = { WORK = work } })
     if not rm_ok then
         stderr:write(string.format("warning: failed to remove scratch files: %s\n", tostring(rm_err)))
     end

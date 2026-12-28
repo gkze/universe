@@ -1,0 +1,90 @@
+namespace autobrain
+
+/// Answers questions about the archive's items. It holds nothing that the
+/// archive does not, so it can be deleted and filled again, or replaced.
+pub service Index {
+    /// Makes it ready, and says which revision of each item it holds.
+    fn open() -> std.Map<str, str>
+        fails { IndexError }
+    /// Replaces whatever it holds of these items. An item that was cut short is not
+    /// one that it holds.
+    fn store(items: Vec<autobrain.clean.Clean>)
+        fails { IndexError }
+    /// Waits until searches see everything stored.
+    fn settle()
+        fails { IndexError }
+    /// The best matches first, as they are stored. Fewer than `s.limit` means
+    /// that there are no more to be had.
+    fn search(s: Search) -> Vec<Hit>
+        fails { IndexError }
+    /// The items linked to a file or an item: see `related` on the command line.
+    fn related(node: str) -> Vec<str>
+        fails { IndexError }
+}
+
+pub enum IndexError { Failed { detail: str } }
+
+/// What a search looks for, and what it is narrowed to.
+pub struct Search {
+    pub words: str
+    pub limit: u64
+    pub source: Option<str>
+    pub kind: Option<str>
+    pub project: Option<str>
+    pub author: Option<str>
+    pub since: Option<str>
+}
+
+/// A passage that matched. A forked session repeats its parent's passages, so
+/// `others` holds the other items where the same words were found.
+pub struct Hit { pub item: str, pub at: str, pub author: str, pub project: str, pub text: str, pub snippet: str, pub others: Vec<str> }
+
+/// The most results of one search. Repeats take several hits each.
+const MOST_RESULTS: u64 = 1000
+
+/// Searches until there are enough results that differ, or `antfly.MOST_HITS`
+/// hold no more.
+pub fn search(s: Search) -> Vec<Hit>
+    needs { Index }
+    fails { IndexError }
+{
+    if s.limit == 0 || s.limit > MOST_RESULTS { fail IndexError.Failed { detail: "a search gives 1 to $MOST_RESULTS results, not ${s.limit}" } }
+    let asked = s.limit
+    loop {
+        asked = std.num.min(asked * 4, antfly.MOST_HITS)
+        let hits = Index.search(Search { limit: asked, ..s.clone() })?
+        let distinct = collapse(hits)
+        if hits.len() < asked || asked == antfly.MOST_HITS || distinct.len() >= s.limit { return distinct[..std.num.min(s.limit, distinct.len())].to_vec() }
+    }
+}
+
+/// Keeps the first of the hits where the same author said the same words.
+pub fn collapse(hits: Vec<Hit>) -> Vec<Hit> {
+    let kept: Vec<Hit> = []
+    let seen: std.Map<str, u64> = std.Map.new()
+    for h in hits {
+        let words = "${h.author.len()}:${h.author}${h.text}"
+        let i = seen.get(words) ?? kept.len()
+        if i < kept.len() {
+            if kept[i].item != h.item && !kept[i].others.contains(h.item) { kept[i].others.push(h.item.clone()) }
+        } else {
+            seen.insert(words, kept.len())
+            kept.push(h.clone())
+        }
+    }
+    kept
+}
+
+/// The items linked to a node, latest first and at most `limit`, and how many
+/// there are in all.
+pub fn related(node: str, kind: Option<str>, limit: u64) -> (Vec<Head>, u64)
+    needs { Archive, Index }
+    fails { ArchiveError, IndexError }
+{
+    let heads: Vec<Head> = []
+    for id in Index.related(node)? { if Archive.get(id)? is .Some(found) { heads.push(found.item().head()) } }
+    if kind is .Some(only) { heads = [h.clone() for h in heads if h.kind == only] }
+    heads.sort_by(|a, b| b.created.cmp(a.created))
+    let all = heads.len()
+    (heads[..std.num.min(limit, all)].to_vec(), all)
+}

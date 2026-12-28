@@ -14,6 +14,20 @@ setopt AUTO_CD INTERACTIVE_COMMENTS NO_BEEP
 # Vim mode, from zsh's own widgets (docs/decisions.md). Set before the
 # deferred tasks, so fzf and Atuin bind their keys into the vi keymaps.
 bindkey -v
+
+# Replacements for the useful parts of macOS /etc/zshrc (skipped via
+# NO_GLOBAL_RCS in ~/.zshenv to avoid its `locale` fork and redundant setup).
+if [[ $OSTYPE == darwin* && ! -o GLOBAL_RCS ]]; then
+  [[ ${(U)${LC_ALL:-${LC_CTYPE:-$LANG}}} == *UTF(-|)8* ]] && setopt COMBINING_CHARS
+  ((${+builtins[log]})) && disable log
+  [[ $TERM_PROGRAM == Apple_Terminal && -r /etc/zshrc_Apple_Terminal ]] && source /etc/zshrc_Apple_Terminal
+  [[ -n $terminfo[kdch1] ]] && bindkey "$terminfo[kdch1]" delete-char
+  [[ -n $terminfo[khome] ]] && bindkey "$terminfo[khome]" beginning-of-line
+  [[ -n $terminfo[kend] ]] && bindkey "$terminfo[kend]" end-of-line
+  [[ -n $terminfo[kcuu1] ]] && bindkey "$terminfo[kcuu1]" up-line-or-search
+  [[ -n $terminfo[kcud1] ]] && bindkey "$terminfo[kcud1]" down-line-or-search
+fi
+
 # Words in insert mode are names, filenames, flags and globs. Slashes, `=`,
 # operators and expansions end them (zsh's default WORDCHARS counts all of
 # those as part of a word), so Ctrl-W takes one path component, or the
@@ -106,10 +120,13 @@ _cached_source() {
     # a half-written cache.
     if { print -r -- "$stamp" && "${cmd[@]}"; } >|"$cache.$$"; then
       mv -f "$cache.$$" "$cache"
+      zcompile "$cache" 2>/dev/null
     else
       rm -f "$cache.$$"
       return 1
     fi
+  elif [[ ! $cache.zwc -nt $cache ]]; then
+    zcompile "$cache" 2>/dev/null
   fi
   source "$cache"
 }
@@ -130,7 +147,7 @@ FAST_WORK_DIR=$XDG_CACHE_HOME/fsh/$_universe_flavor_name
 # plugins (see ~/.config/sheldon/plugins.toml); without it, load inline.
 # Tool completions come first on fpath, so a tool's own wins over the copies
 # zsh and zsh-completions ship: each package declares its tools' in a
-# completions.toml, and packages/shell/scripts/zsh-completions.ts writes them
+# completions.toml, and packages/shell/src/ZshCompletions.ts writes them
 # here (at bootstrap, and when stale; see _universe_regenerate).
 # Sheldon's fpath plugins prepend themselves, so it's prepended again after
 # them; typeset -U keeps each entry's first occurrence.
@@ -238,12 +255,17 @@ _universe_mise_cache_names() {
 # (~3 ms), in the queue, or the highlighter does it at the first key typed.
 _universe_mise_activate() {
   local _universe_mise_changed _universe_mise_bin=${${:-mise}:c}
-  [[ -n $_universe_mise_key ]] || _universe_mise_cache_names
-  if [[ -n $__MISE_SESSION$__MISE_DIFF ]] ||
-    ! _cached_source mise-activate-$_universe_mise_key "$_universe_mise_bin" -- _universe_mise_init; then
+  if [[ -n $__MISE_SESSION$__MISE_DIFF ]]; then
     eval "$(mise activate zsh)"
-  elif [[ -n $_universe_mise_changed ]]; then
-    rm -f "$_universe_mise_env"
+  else
+    [[ -n $_universe_mise_key ]] || _universe_mise_cache_names
+    if ! _cached_source mise-activate-$_universe_mise_key "$_universe_mise_bin" -- _universe_mise_init; then
+      eval "$(mise activate zsh)"
+      typeset -g _universe_mise_prompt_stale=1
+    elif [[ -n $_universe_mise_changed ]]; then
+      rm -f "$_universe_mise_env"
+      typeset -g _universe_mise_prompt_stale=1
+    fi
   fi
   hash -f
 }
@@ -261,6 +283,7 @@ _universe_mise_path_borrow() {
   local _universe_mise_path=$PATH
   [[ -r $_universe_mise_env ]] && source "$_universe_mise_env" || return 0
   typeset -g _universe_mise_path_lent=$_universe_mise_path
+  typeset -g _universe_mise_borrowed=1
 }
 _universe_mise_path_return() {
   [[ -n $_universe_mise_path_lent ]] && PATH=$_universe_mise_path_lent
@@ -268,14 +291,28 @@ _universe_mise_path_return() {
 }
 
 # History search: Atuin (after fzf, so its Ctrl-R and Up bindings win, and
-# after mise: its init runs `atuin uuid`, which through a shim costs ~45 ms).
-_has atuin && _defer _cached_source atuin -- atuin init zsh
+# after mise). Pre-populate ATUIN_SESSION with a pure-zsh RFC 9562 UUIDv7 so
+# atuin.zsh skips its `atuin uuid` fork (~11-27 ms per shell).
+_universe_atuin_init() {
+  if [[ -z ${ATUIN_SESSION:-} || ${ATUIN_SHLVL:-} != "$SHLVL" ]]; then
+    zmodload -F zsh/datetime p:EPOCHREALTIME
+    local -i ms=$((${EPOCHREALTIME%.*} * 1000 + 10#${${EPOCHREALTIME#*.}:0:3}))
+    printf -v ATUIN_SESSION '%012x7%03x%x%03x%03x%03x%03x%03x' \
+      $ms $((RANDOM & 0xfff)) $((8 | (RANDOM & 3))) \
+      $((RANDOM & 0xfff)) $((RANDOM & 0xfff)) $((RANDOM & 0xfff)) \
+      $((RANDOM & 0xfff)) $((RANDOM & 0xfff))
+    export ATUIN_SESSION
+    export ATUIN_SHLVL=$SHLVL
+  fi
+  _cached_source atuin -- atuin init zsh
+}
+_has atuin && _defer _universe_atuin_init
 
 # zsh-autosuggestions bound its widgets before the highlighter loaded and no
-# longer rebinds on precmd (plugins.toml). Bind the widgets defined since
-# (fzf's, Atuin's), or a suggestion stays on screen after one replaces the
-# buffer. Those the highlighter wrapped are bound underneath it already;
-# binding them again would add a second layer.
+# longer rebinds on precmd (plugins.toml). Bind only the user widgets defined
+# since (fzf's, Atuin's) instead of re-scanning every ZLE widget (~4 ms), so
+# a suggestion clears after one replaces the buffer without wrapping
+# highlighter-wrapped widgets a second time.
 #
 # Suggestions come from zsh's own history, which SHARE_HISTORY keeps in step
 # across shells: a lookup in memory takes under 0.1 ms. Atuin's init puts its
@@ -284,25 +321,42 @@ _has atuin && _defer _cached_source atuin -- atuin init zsh
 # dropped. With nothing slow left to wait on, fetch synchronously: async mode,
 # which the plugin turns on as it loads, forks a subshell per key.
 _universe_autosuggest_rebind() {
-  (($+functions[_zsh_autosuggest_bind_widgets])) || return 0
+  (($+functions[_zsh_autosuggest_bind_widget])) || return 0
   ZSH_AUTOSUGGEST_STRATEGY=(history)
   unset ZSH_AUTOSUGGEST_USE_ASYNC
-  local -a ZSH_AUTOSUGGEST_IGNORE_WIDGETS=(
+  local -a ignore=(
+    '.*' '_*'
+    ${_ZSH_AUTOSUGGEST_BUILTIN_ACTIONS/#/autosuggest-}
+    "${ZSH_AUTOSUGGEST_ORIGINAL_WIDGET_PREFIX}*"
     $ZSH_AUTOSUGGEST_IGNORE_WIDGETS
-    ${(bk)widgets[(R)user:_zsh_highlight_widget_*]}
   )
-  _zsh_autosuggest_bind_widgets
+  local w
+  for w in ${${(k)widgets[(R)user:*]}:#${(j:|:)~ignore}}; do
+    case ${widgets[$w]} in
+    user:_zsh_highlight_widget_* | user:_zsh_autosuggest_bound_*) continue ;;
+    esac
+    if [[ -n ${ZSH_AUTOSUGGEST_CLEAR_WIDGETS[(r)$w]} ]]; then
+      _zsh_autosuggest_bind_widget "$w" clear
+    elif [[ -n ${ZSH_AUTOSUGGEST_ACCEPT_WIDGETS[(r)$w]} ]]; then
+      _zsh_autosuggest_bind_widget "$w" accept
+    elif [[ -n ${ZSH_AUTOSUGGEST_EXECUTE_WIDGETS[(r)$w]} ]]; then
+      _zsh_autosuggest_bind_widget "$w" execute
+    elif [[ -n ${ZSH_AUTOSUGGEST_PARTIAL_ACCEPT_WIDGETS[(r)$w]} ]]; then
+      _zsh_autosuggest_bind_widget "$w" partial_accept
+    else
+      _zsh_autosuggest_bind_widget "$w" modify
+    fi
+  done
 }
 _defer _universe_autosuggest_rebind
 
-# Regenerate what a generator in conf.d/shell/scripts derives from mise's
+# Regenerate what a generator in conf.d/shell/src derives from mise's
 # tools, in the background, when a file its last run listed in .inputs (a
 # completions.toml, a mise.lock, conf.d) is newer than it, as after `mise up`:
 # the tool completions (the next shell loads them; compinit rescans when the
-# directory is newer than its dump) and the man pages on MANPATH. Touching
-# .inputs first keeps other shells from starting a second run. Costs a few
-# stats per shell.
-# _universe_regenerate SCRIPT OUTPUT-DIR
+# directory is newer than its dump) and the man pages on MANPATH. Only successful
+# generators own the freshness stamp. The kernel releases the lock on exit.
+# _universe_regenerate SUBCOMMAND OUTPUT-DIR
 _universe_regenerate() {
   local script=$1 out=$2 f
   local inputs=$out/.inputs
@@ -317,9 +371,14 @@ _universe_regenerate() {
     done
   fi
   ((stale)) && _has bun || return 0
-  mkdir -p "$out" "$XDG_STATE_HOME/zsh" && command touch "$inputs"
-  bun "${MISE_CONFIG_DIR:-$XDG_CONFIG_HOME/mise}/conf.d/shell/scripts/$script.ts" \
-    "$out" >|"$XDG_STATE_HOME/zsh/$script.log" 2>&1 &|
+  (
+    local state=$XDG_STATE_HOME/zsh fd
+    mkdir -p "$state" || exit 1
+    zmodload zsh/system || exit 1
+    : >>"$state/$script.lock"
+    zsystem flock -t 0 -f fd "$state/$script.lock" 2>/dev/null || exit 0
+    bun "${MISE_CONFIG_DIR:-$XDG_CONFIG_HOME/mise}/conf.d/shell/src/Bin.ts" "$script" "$out" >|"$state/$script.log" 2>&1
+  ) &|
 }
 _defer _universe_regenerate zsh-completions "$_universe_completions"
 _defer _universe_regenerate man-pages "$XDG_CACHE_HOME/man"
@@ -334,8 +393,9 @@ _defer _universe_regenerate man-pages "$XDG_CACHE_HOME/man"
 [[ -e $_universe_flavor/pgclirc ]] && export PGCLIRC=$_universe_flavor/pgclirc
 [[ -r $_universe_flavor/opencode-cli.json ]] && export OPENCODE_CLI_CONFIG_CONTENT="$(<$_universe_flavor/opencode-cli.json)"
 
-# LS_COLORS for fd, GNU ls and zsh completion menus, cached per flavor via vivid.
-if _has vivid; then
+# LS_COLORS for fd, GNU ls and zsh completion menus, cached per flavor via
+# vivid. Deferred: Starship does not use LS_COLORS.
+_universe_ls_colors() {
   _universe_vivid_init() {
     local colors
     colors=$(vivid generate "catppuccin-$_universe_flavor_name") || return
@@ -344,7 +404,8 @@ if _has vivid; then
   }
   _cached_source "ls-colors-$_universe_flavor_name" -- _universe_vivid_init
   unfunction _universe_vivid_init
-fi
+}
+_has vivid && _defer _universe_ls_colors
 
 # Compile fast-syntax-highlighting's Catppuccin theme once per flavor into
 # FAST_WORK_DIR (when missing or older than the .ini file).
@@ -386,16 +447,21 @@ unset _universe_flavor
 # Machine-local, uncommitted overrides
 [[ -f $ZDOTDIR/.zshrc.local ]] && source "$ZDOTDIR/.zshrc.local"
 
-# Last in the queue: restore Rex's PATH entry, drop the helpers, then let
-# zsh-defer run precmd hooks and redraw the prompt once (its defaults).
+# Last in the queue: restore Rex's PATH entry, redraw the prompt only if mise
+# did not have a warm unchanged cache for the first prompt (skipping redundant
+# precmd hooks and Starship forks), and drop the helpers.
 _universe_startup_done() {
   [[ -n $REX_BIN_DIR ]] && path=("$REX_BIN_DIR" $path)
+  if ((${+_universe_mise_prompt_stale})) ||
+    [[ -z $_universe_mise_borrowed && -z $__MISE_SESSION$__MISE_DIFF ]]; then
+    zle && zle reset-prompt
+  fi
   unfunction _has _cached_source _defer _universe_mise_init _universe_mise_hook_env _universe_mise_cache_names _universe_mise_activate \
-    _universe_mise_path_borrow _universe_mise_path_return _universe_autosuggest_rebind _universe_regenerate _universe_fsh_theme _universe_startup_done
-  unset _universe_completions _universe_mise_key _universe_mise_env _universe_flavor_name
+    _universe_mise_path_borrow _universe_mise_path_return _universe_atuin_init _universe_autosuggest_rebind _universe_regenerate _universe_ls_colors _universe_fsh_theme _universe_startup_done
+  unset _universe_completions _universe_mise_key _universe_mise_env _universe_mise_borrowed _universe_mise_prompt_stale _universe_flavor_name
 }
 if typeset -f zsh-defer >/dev/null; then
-  zsh-defer _universe_startup_done
+  zsh-defer -mp _universe_startup_done
   _has mise && _universe_mise_path_borrow
 else
   _universe_startup_done

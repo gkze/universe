@@ -1,0 +1,155 @@
+namespace openapiblood
+
+priv const PRELUDE: str = r###"
+/// Retain exact response bytes independently of the projected body.
+pub struct ApiGenWith<T> {
+    pub body: T
+    pub raw: http.ClientResponse
+    pub status: u16
+    pub headers: http.ClientHeaders
+}
+
+pub struct ApiGenClient {
+    pub base: str
+    pub auth: httpserialization.Auth = .None
+    pub timeout: Option<http.ClientTimeout> = .None
+    pub max_response_bytes: Option<u64> = .None
+}
+"###
+
+priv fn model(m: openapi.Media, names: Map<str, str>) -> str
+    fails { Problem }
+{
+    if !is_json(m.name) { return "Vec<u8>" }
+    if m.schema.is_empty() { return "std.json.Value" }
+    names.lookup(m.schema) ?? fail Problem { at: m.schema.clone(), reason: "missing generated model" }
+}
+
+priv fn encode(m: openapi.Media, expr: str) -> str
+    fails { Problem }
+{
+    if m.name == "application/json" { return ".Json(std.json.encode($expr))" }
+    let data = if is_json(m.name) { "std.bytes.of_str(std.json.encode($expr))" } else { "$expr.clone()" }
+    ".Bytes { media: ${quote(m.name)?}, data: $data }"
+}
+
+priv fn body_type(mut out: str, op: openapi.Operation, prefix: str, names: Map<str, str>) -> str
+    fails { Problem }
+{
+    if op.body.is_empty() { return "" }
+    if op.body.len() == 1 { return model(op.body[0], names)? }
+    let name = "${prefix}Body"
+    let seen: Set<str> = Set.new()
+    let arms = ""
+    out.push("\npub enum $name {\n")
+    for m in op.body {
+        let v = bloodsource.allocate(mut seen, bloodsource.pascal(m.name))
+        out.push("    $v(${model(m,names)?}),\n")
+        arms.push("        .$v(value) => ${encode(m,"value")?}\n")
+    }
+    out.push("}\n\npub fn $name.encode(input: $name) -> httpserialization.Body {\n    match input {\n$arms    }\n}\n")
+    name
+}
+
+priv fn parameter_type(api: openapi.Parameter) -> str {
+    match api.kind {
+        "integer" | "number" => "std.json.Number"
+        "boolean" => "bool"
+        "array" => "Vec<str>"
+        "object" => "Vec<httpserialization.Pair>"
+        _ => "str"
+    }
+}
+
+priv fn parameter_value(kind: str, expr: str) -> str {
+    match kind {
+        "array" => ".List($expr.clone())"
+        "object" => ".Object($expr.clone())"
+        "integer" | "boolean" | "number" => ".Scalar(std.json.encode($expr))"
+        _ => ".Scalar($expr.clone())"
+    }
+}
+
+priv fn add_parameter(mut out: str, mut lines: str, p: openapi.Parameter, key: str)
+    fails { Problem }
+{
+    let ty = parameter_type(p)
+    let expr = if p.required { "input.$key" } else { "value" }
+    let value = parameter_value(p.kind, expr)
+    let style = if p.style.is_empty() { "Default" } else { bloodsource.pascal(p.style) }
+    let explode = match p.explode { .Some(v) => ".Some($v)", .None => ".None" }
+    let place = bloodsource.pascal(p.place)
+    let indent = if p.required { "    " } else { "        " }
+    if p.required { out.push("    pub $key: $ty,\n") } else {
+        out.push("    pub $key: Option<${ty}> = .None,\n")
+        lines.push("    if input.$key is .Some(value) {\n")
+    }
+    lines.push("${indent}params.push(httpserialization.Parameter { name: ${quote(p.name)?}, place: .$place, value: $value, style: .$style, explode: $explode, allow_reserved: ${p.reserved} })\n")
+    if !p.required { lines.push("    }\n") }
+}
+
+priv fn emit_request(mut out: str, op: openapi.Operation, key: str, prefix: str, names: Map<str, str>, enums: Set<str>)
+    fails { Problem }
+{
+    let ty = body_type(mut out, op, prefix, names)?
+    let used: Set<str> = Set.new()
+    let lines = ""
+    let fields = ""
+    let typed = ""
+    let args = ""
+    for p in op.parameters {
+        let label = bloodsource.allocate(mut used, "${p.place}_${bloodsource.snake(p.name)}")
+        let field = ""
+        add_parameter(mut field, mut lines, p, label)?
+        fields.push(field)
+        if enums.contains(p.schema) {
+            let choice = names.lookup(p.schema) ?? fail Problem { at: p.schema.clone(), reason: "missing parameter enum" }
+            if p.required {
+                typed.push("    pub $label: $choice,\n")
+                args.push("$label: input.$label.to_wire(), ")
+            } else {
+                typed.push("    pub $label: Option<${choice}> = .None,\n")
+                args.push("$label: match input.$label { .Some(v) => .Some(v.to_wire()), .None => .None }, ")
+            }
+        } else {
+            typed.push(field)
+            args.push("$label: input.$label.clone(), ")
+        }
+    }
+    out.push("\npub struct ${prefix}Parameters {\n$fields}\n")
+    out.push("\npub struct ${prefix}Input {\n$typed")
+    let payload = ".Absent"
+    if !op.body.is_empty() {
+        let expr = if op.required_body { "input.body" } else { "body" }
+        let encoded = if op.body.len() == 1 { encode(op.body[0], expr)? } else { "$expr.encode()" }
+        if op.required_body {
+            out.push("    pub body: $ty,\n")
+            payload = encoded
+        } else {
+            out.push("    pub body: Option<${ty}> = .None,\n")
+            payload = "match input.body { .Some(body) => $encoded, .None => .Absent }"
+        }
+    }
+    out.push("}\n\npub fn ApiGenClient.prepare_${key}(client: ApiGenClient, input: ${prefix}Input) -> http.ClientRequest fails { httpserialization.Error } {\n")
+    if op.parameters.is_empty() && op.body.is_empty() { out.push("    let _ = input\n") }
+    out.push("    let body: httpserialization.Body = $payload\n")
+    out.push("    client.raw_${key}(${prefix}Parameters { $args}, body)?\n}\n")
+    out.push("\npub fn ApiGenClient.raw_${key}(client: ApiGenClient, input: ${prefix}Parameters, body: httpserialization.Body) -> http.ClientRequest fails { httpserialization.Error } {\n")
+    out.push("    let schemes = httpserialization.Schemes { basic: ${op.basic}, bearer: ${op.bearer}, header: ${quote(op.header)?}, anonymous: ${op.anonymous} }\n")
+    out.push("    if !httpserialization.permitted(client.auth, schemes) { fail httpserialization.Error.BadCredential }\n")
+    if op.parameters.is_empty() { out.push("    let _ = input\n") }
+    out.push("    let params: Vec<httpserialization.Parameter> = []\n$lines")
+    out.push("    let req = httpserialization.request(.${bloodsource.pascal(op.method)}, client.base, ${quote(op.path)?}, params, body, client.auth)?\n")
+    out.push("    if client.timeout is .Some(timeout) { req.timeout = timeout }\n")
+    out.push("    if client.max_response_bytes is .Some(limit) { req.max_response_bytes = limit }\n")
+    out.push("    req\n}\n")
+    if op.method == "post" && op.body.any(|m| m.name == "application/octet-stream") {
+        out.push("\npub struct ${prefix}Upload {\n$typed}\n")
+        out.push("\npub fn ApiGenClient.duplex_${key}(client: ApiGenClient, input: ${prefix}Upload, move socket: http.H2Socket, deadline: u64) -> httpserialization.Duplex\n")
+        out.push("    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { httpserialization.Error, httpserialization.DuplexError }\n{\n")
+        if op.parameters.is_empty() { out.push("    let _ = input\n") }
+        out.push("    let req = try { client.raw_${key}(${prefix}Parameters { $args}, .Absent)? } catch {\n")
+        out.push("        e => { http.H2Socket.close(move socket); fail e }\n    }\n")
+        out.push("    httpserialization.duplex_post(move req, move socket, deadline)?\n}\n")
+    }
+}

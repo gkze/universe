@@ -11,5 +11,44 @@ run = ["codex", "completion", "zsh"]
 run = ["fx", "completion", "zsh"]
 sourced = true
 
+[commands.opencode]
+run = ["opencode", "--completions", "zsh"]
+
 [commands.grok]
 run = ["grok", "completions", "zsh"]
+
+[commands.amp]
+run = ["amp", "completions", "zsh"]
+sourced = true
+
+[commands.copilot]
+run = ["copilot", "completion", "zsh"]
+
+[commands.origin]
+run = ["origin", "completion"]
+sourced = true
+
+[commands.omni]
+run = ["omni"]
+env = { _OMNI_COMPLETE = "zsh_source" }
+
+[commands.omnigent]
+run = ["omnigent"]
+env = { _OMNIGENT_COMPLETE = "zsh_source" }
+
+[bindings]
+# Origin also installs co (otherwise RCS). Pine accepts a workspace directory.
+_origin = ["co"]
+_precommand = ["npx"]
+_directories = ["pine"]
+_gnu_generic = [
+  "agy",
+  "antigravity",
+  "claude",
+  "droid",
+  "graff",
+  "muse",
+  "nanocode",
+  "pi",
+  "tembo",
+]

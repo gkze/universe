@@ -40,7 +40,8 @@ const visibleText = (text: string): string =>
   text.replaceAll(markdownLink, "$<label>").replaceAll("`", "");
 
 /**
- * Grammar view: immutable quotes and inline code excluded, parentheses retained.
+ * Grammar view: immutable quotes and inline code excluded, parentheses
+ * retained.
  * @param text - Raw sentence text.
  * @returns Text suitable for grammar regex checks.
  */
@@ -51,7 +52,8 @@ export const protectedText = (text: string): string =>
     .replaceAll(inlineCode, " TOKEN ");
 
 /**
- * Word-counting view: link labels and inline-code text retained, quotes collapsed.
+ * Word-counting view: link labels and inline-code text retained, quotes
+ * collapsed.
  * @param text - Raw sentence text.
  * @returns Text suitable for STE word counting.
  */
@@ -181,7 +183,8 @@ const stepSourceLine = (state: SourceState, lineNumber: number, rawLine: string)
 };
 
 /**
- * Remove YAML frontmatter and fenced code blocks, preserving 1-based line numbers.
+ * Remove YAML frontmatter and fenced code blocks, preserving 1-based line
+ * numbers.
  * @param text - Raw Markdown or plain text.
  * @returns Remaining source lines with 1-based line numbers.
  */
@@ -235,7 +238,8 @@ const buildMask = (text: string): string => {
 };
 
 /**
- * Join soft-wrapped prose lines and split into sentences while preserving start line numbers.
+ * Join soft-wrapped prose lines and split into sentences while preserving start
+ * line numbers.
  * @param lines - Consecutive prose lines.
  * @returns Sentence candidates paired with their starting line number.
  */

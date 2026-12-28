@@ -1,153 +1,99 @@
-// Formal state-machine model of packages/sequoia-keystore/secure-enclave:
-// Backend::scan_internal, CertD::rescan tag-based cache invalidation,
-// key discovery, and key deletion invariants.
+// Backend::scan_internal and CertDCache::refresh. Tags advance on imports.
+// A corrupt .key and a non-key file can each claim a real key identifier.
 module backend_state {
-  type KeyId = str
-
-  pure val ALL_KEYS: Set[KeyId] = Set("K1", "K2", "K3")
-
-  // On-disk state: valid `.key` blobs in `<keystore>/secure-enclave/` and
-  // certificates imported into `cert-d`.
-  var diskBlobs: Set[KeyId]
-  var corruptFiles: Set[str]
-  var certdKeys: Set[KeyId]
-  var certdTag: int
-
-  // In-memory `CertD` cache state (src/certd.rs).
-  var cacheValid: bool
-  var cachedTag: int
-  var cachedKeys: Set[KeyId]
-
-  // In-memory `Backend` discovered keys and whether the last action was a scan.
-  var backendKeys: Set[KeyId]
-  var justScanned: bool
-  var exposedCorrupt: bool
-
-  action init = all {
-    diskBlobs' = Set(),
-    corruptFiles' = Set(),
-    certdKeys' = Set(),
-    certdTag' = 0,
-    cacheValid' = false,
-    cachedTag' = -1,
-    cachedKeys' = Set(),
-    backendKeys' = Set(),
-    justScanned' = true,
-    exposedCorrupt' = false,
+  type Key = str
+  type File = { id: Key, keyExtension: bool, decodes: bool }
+  type State = {
+    files: Set[File], certs: Set[Key], tag: int,
+    cache: Set[Key], cachedTag: int, keys: Set[Key], sources: Set[File],
+    scanned: bool, failed: bool,
+  }
+  pure val ids = Set("K1", "K2", "K3")
+  pure def blob(k: Key): File = { id: k, keyExtension: true, decodes: true }
+  pure val corrupt = { ...blob("K1"), decodes: false }
+  pure val unrelated = { ...blob("K2"), keyExtension: false }
+  pure val files = ids.map(k => blob(k)).union(Set(corrupt, unrelated))
+  pure val empty = {
+    files: Set(), certs: Set(), tag: 0, cache: Set(), cachedTag: -1,
+    keys: Set(), sources: Set(), scanned: false, failed: false,
   }
 
-  // A new valid `.key` blob is written to the backend directory.
-  action stepAddBlob = {
-    nondet k = oneOf(ALL_KEYS)
-    all {
-      diskBlobs' = diskBlobs.union(Set(k)),
-      corruptFiles' = corruptFiles,
-      certdKeys' = certdKeys,
-      certdTag' = certdTag,
-      cacheValid' = cacheValid,
-      cachedTag' = cachedTag,
-      cachedKeys' = cachedKeys,
-      backendKeys' = backendKeys,
-      justScanned' = false,
-      exposedCorrupt' = exposedCorrupt,
+  pure def changeFiles(s: State, entries: Set[File]): State =
+    { ...s, files: entries, scanned: false, failed: false }
+  pure def addCert(s: State, k: Key): State = {
+    ...s, certs: s.certs.union(Set(k)), tag: if (s.certs.contains(k)) s.tag else s.tag + 1,
+    scanned: false, failed: false,
+  }
+
+  pure def scan(s: State, readError: bool): State = {
+    val candidates = s.files.filter(f => f.keyExtension and f.decodes)
+    val refresh = candidates != Set() and s.cachedTag != s.tag
+    val certs = if (refresh) s.certs else s.cache
+    val found = candidates.filter(f => certs.contains(f.id))
+    if (refresh and readError) { ...s, failed: true, scanned: false }
+    else {
+      ...s, keys: found.map(f => f.id), sources: found, cache: certs,
+      cachedTag: if (refresh) s.tag else s.cachedTag, failed: false, scanned: true,
     }
   }
 
-  // A corrupt or non-`.key` file appears in the backend directory.
-  action stepAddCorruptFile = {
-    nondet f = oneOf(Set("notes.txt", "partial.key.tmp", "corrupt.key"))
+  // Derive expected discoveries from the authoritative certificates and
+  // exact valid input records, independently of scan's candidate predicate.
+  pure def safe(before: State, after: State): bool = all {
+    after.cachedTag == after.tag implies after.cache == after.certs,
+    after.scanned implies after.keys == after.certs.filter(k => after.files.contains(blob(k))),
+    after.scanned implies after.sources == after.keys.map(k => blob(k)),
+    after.failed implies (after.cachedTag == before.cachedTag and after.cache == before.cache and
+      after.keys == before.keys and after.sources == before.sources and not(after.scanned)),
+  }
+
+  var state: State
+  var previous: State
+  action init = all { state' = empty, previous' = empty }
+  action step = all {
+    previous' = state,
+    any {
+      { nondet f = files.oneOf() state' = changeFiles(state, state.files.union(Set(f))) },
+      { nondet f = files.oneOf() state' = changeFiles(state, state.files.exclude(Set(f))) },
+      { nondet k = ids.oneOf() state' = addCert(state, k) },
+      { nondet err = Bool.oneOf() state' = scan(state, err) },
+    },
+  }
+  val allInvariants = safe(previous, state)
+
+  // All file/certificate subsets, for cold, warm and stale caches. A failed
+  // refresh must preserve the snapshot and allow a retry at the same tag.
+  pure def scanCases(s: State): bool = {
+    val ok = scan(s, false)
+    val attempt = scan(s, true)
     all {
-      diskBlobs' = diskBlobs,
-      corruptFiles' = corruptFiles.union(Set(f)),
-      certdKeys' = certdKeys,
-      certdTag' = certdTag,
-      cacheValid' = cacheValid,
-      cachedTag' = cachedTag,
-      cachedKeys' = cachedKeys,
-      backendKeys' = backendKeys,
-      justScanned' = false,
-      exposedCorrupt' = exposedCorrupt,
+      ok.scanned, safe(s, ok), safe(s, attempt),
+      scan(attempt, false) == ok,
+      attempt.failed == (s.cachedTag != s.tag and ids.exists(k => s.files.contains(blob(k)))),
     }
   }
+  run exhaustiveTest = assert(files.powerset().forall(entries => ids.powerset().forall(certs => {
+    val cold = { ...empty, files: entries, certs: certs, tag: certs.size() }
+    scanCases(cold) and certs.powerset().forall(old =>
+      scanCases({ ...cold, cache: old, cachedTag: old.size() }))
+  })))
 
-  // A `.key` blob is deleted from the backend directory.
-  action stepRemoveBlob = {
-    nondet k = oneOf(ALL_KEYS)
-    all {
-      diskBlobs' = diskBlobs.exclude(Set(k)),
-      corruptFiles' = corruptFiles,
-      certdKeys' = certdKeys,
-      certdTag' = certdTag,
-      cacheValid' = cacheValid,
-      cachedTag' = cachedTag,
-      cachedKeys' = cachedKeys,
-      backendKeys' = backendKeys,
-      justScanned' = false,
-      exposedCorrupt' = exposedCorrupt,
-    }
-  }
+  pure val loaded = scan(addCert(changeFiles(empty, Set(blob("K1"))), "K1"), false)
+  pure val pending = addCert(changeFiles(loaded, Set(blob("K2"), corrupt, unrelated)), "K2")
+  pure val interrupted = scan(pending, true)
+  pure val retried = scan(interrupted, false)
+  run coverageTest = assert(all {
+    loaded.keys == Set("K1"), interrupted.failed, safe(pending, interrupted),
+    retried.scanned, retried.keys == Set("K2"), safe(interrupted, retried),
+    scan(changeFiles(retried, Set(corrupt, unrelated)), false).keys == Set(),
+  })
+  run mutationTest = assert(all {
+    not(safe(pending, { ...interrupted, cachedTag: pending.tag, cache: pending.certs })),
+    not(safe(interrupted, { ...retried, cache: loaded.cache })),
+    not(safe(interrupted, { ...retried, sources: Set(unrelated) })),
+    not(safe(interrupted, { ...retried, sources: Set(corrupt), keys: Set("K1") })),
+    not(safe(interrupted, { ...retried, keys: loaded.keys, sources: loaded.sources })),
+  })
 
-  // A certificate is imported into `cert-d`, advancing its monotonic tag.
-  action stepImportCert = {
-    nondet k = oneOf(ALL_KEYS)
-    val changed = not(certdKeys.contains(k))
-    all {
-      diskBlobs' = diskBlobs,
-      corruptFiles' = corruptFiles,
-      certdKeys' = certdKeys.union(Set(k)),
-      certdTag' = if (changed) certdTag + 1 else certdTag,
-      cacheValid' = cacheValid,
-      cachedTag' = cachedTag,
-      cachedKeys' = cachedKeys,
-      backendKeys' = backendKeys,
-      justScanned' = false,
-      exposedCorrupt' = exposedCorrupt,
-    }
-  }
-
-  // `BackendInternal::scan_internal` + `CertD::rescan`:
-  // If `certdTag` matches `cachedTag`, reuses `cachedKeys`; otherwise rebuilds
-  // the cache from `certdKeys` and updates `cachedTag`. Discovered keys are
-  // exactly valid on-disk blobs whose keygrip exists in `cert-d`.
-  action stepScan = {
-    val refreshedKeys = if (cacheValid and cachedTag == certdTag) cachedKeys else certdKeys
-    val discovered = diskBlobs.intersect(refreshedKeys)
-    all {
-      diskBlobs' = diskBlobs,
-      corruptFiles' = corruptFiles,
-      certdKeys' = certdKeys,
-      certdTag' = certdTag,
-      cacheValid' = true,
-      cachedTag' = certdTag,
-      cachedKeys' = refreshedKeys,
-      backendKeys' = discovered,
-      justScanned' = true,
-      exposedCorrupt' = (exposedCorrupt or not(discovered.subseteq(ALL_KEYS))),
-    }
-  }
-
-  action step = any {
-    stepAddBlob,
-    stepAddCorruptFile,
-    stepRemoveBlob,
-    stepImportCert,
-    stepScan,
-  }
-
-  // Whenever the CertD cache tag matches cert-d's current tag, the cached keys
-  // are identical to cert-d's keys (no stale cache entries).
-  val cacheConsistentWithTag =
-    (cacheValid and cachedTag == certdTag) implies (cachedKeys == certdKeys)
-
-  // Immediately after a scan, backendKeys is the exact intersection of valid
-  // on-disk blobs and cert-d certificates (deleted blobs removed, missing certs skipped).
-  val scanMatchesAuthoritativeState =
-    justScanned implies (backendKeys == diskBlobs.intersect(certdKeys))
-
-  // Corrupt or non-key files never produce discovered keys.
-  val neverExposesCorruptFile = not(exposedCorrupt)
-
-  // Combined invariant checked by `quint run --invariant=allInvariants`.
-  val allInvariants =
-    cacheConsistentWithTag and scanMatchesAuthoritativeState and neverExposesCorruptFile
+  run simulationTest = init.expect(allInvariants).then(20.reps(_ => step.expect(allInvariants)))
 }

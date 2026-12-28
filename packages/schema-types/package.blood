@@ -1,0 +1,13 @@
+Package {
+    name: "schematypes"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    test_caps: [.Fs, .Process, .Env, .Stdio]
+    deps: [
+        Dep { name: "jsonschema", caps: [] }
+        Dep { name: "jsonpointer", caps: [] }
+        Dep { name: "openapi", caps: [] }
+        Dep { name: "bloodsource", caps: [] }
+    ]
+}

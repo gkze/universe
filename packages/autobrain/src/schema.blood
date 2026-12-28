@@ -1,0 +1,88 @@
+namespace autobrain
+
+/// An item without its texts and links: what every kind of thing has in common.
+@derive(std.Json, sql.Table)
+@sql.Table(name: "items")
+pub struct Entry {
+    id: str
+    source: str
+    kind: str
+    @sql.Table(sql_type: "TSVECTOR") title: str
+    author: str
+    /// The item it belongs to, or empty.
+    parent: str
+    project: str
+    repo: str
+    created: str
+    updated: str
+    origin: str
+    revision: str
+}
+
+/// An entry with what the graph links it to. SQL cannot read a list, and Antfly
+/// makes an edge of every value, even an empty one.
+@derive(std.Json)
+pub struct LinkedEntry {
+    @std.Json(flatten: true) entry: Entry
+    part_of: Vec<str>
+    changed: Vec<str>
+}
+
+impl antfly.Stored for LinkedEntry {
+    fn stored_as() -> antfly.Table { antfly.table_of<Entry>([antfly.Edge { name: "part_of", field: "part_of" }, antfly.Edge { name: "changed", field: "changed" }]) }
+    fn row_key(row: LinkedEntry) -> str { row.entry.id.clone() }
+}
+
+/// What someone said in an item, in pieces short enough to rank and to embed.
+/// It repeats what searches are narrowed by, since a search reads one table.
+@derive(std.Json, sql.Table)
+@sql.Table(name: "texts")
+pub struct Passage {
+    id: str
+    item: str
+    source: str
+    kind: str
+    author: str
+    project: str
+    repo: str
+    at: str
+    line: u64
+    @sql.Table(sql_type: "TSVECTOR") text: str
+    revision: str
+}
+
+impl antfly.Stored for Passage {
+    fn stored_as() -> antfly.Table { antfly.table_of<Passage>([]) }
+    fn row_key(row: Passage) -> str { row.id.clone() }
+}
+
+/// Only sessions have these.
+@derive(std.Json, sql.Table)
+@sql.Table(name: "tool_calls")
+pub struct ToolUse {
+    id: str
+    session: str
+    agent: str
+    project: str
+    repo: str
+    tool: str
+    at: str
+    line: u64
+    path: str
+    edits: bool
+    revision: str
+}
+
+impl antfly.Stored for ToolUse {
+    fn stored_as() -> antfly.Table { antfly.table_of<ToolUse>([]) }
+    fn row_key(row: ToolUse) -> str { row.id.clone() }
+}
+
+pub fn tables() -> Vec<antfly.Table> { [LinkedEntry.stored_as(), Passage.stored_as(), ToolUse.stored_as()] }
+
+/// Which revision of its original stored a row.
+@derive(std.Json, sql.Row)
+pub struct Mark { id: str, revision: str }
+
+/// The keys of one item's rows. `$` follows `#`, and neither is in an item's ID.
+pub fn rows_of(item: str) -> (str, str) { ("$item#", "$item$$") }

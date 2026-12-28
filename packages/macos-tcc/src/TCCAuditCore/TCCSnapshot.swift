@@ -2,7 +2,8 @@
 public struct TCCSnapshot: Equatable, Sendable {
   /// Decoded entries known to this model.
   public let entries: [TCCEntry]
-  /// Rows kept observable because their column types or enum values were unknown.
+  /// Rows kept observable because their column types or enum values were
+  /// unknown.
   public let unrecognized: [TCCUnrecognizedEntry]
 
   /// Creates a TCC snapshot.

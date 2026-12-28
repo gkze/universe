@@ -1,39 +1,46 @@
 # universe
 
-One polyglot monorepo for everything: the machines its users work on and every
-piece of software they write, in any language, published to any ecosystem.
-Open source, built to be forked, recombined or joined.
+Universe brings machine configuration and software development into one
+repository. Each device combines reusable packages with one user's settings.
+The same repository builds, tests and distributes software such as
+[Meerkat](packages/meerkat).
 
-```text
-apps/       executable entrypoints: devices, users and applications
-packages/   reusable building blocks that apps compose
+- **Contributing?** Start with [development setup](#development-setup).
+  You can run checks without applying any device settings.
+- **Setting up your own Mac?** [Create a user and device](#using-this-for-yourself)
+  before following the [first run](#first-run).
+- **Exploring the design?** Read the [architecture](docs/architecture.md)
+  and [philosophy](docs/philosophy.md).
+
+## Development setup
+
+Install [mise](https://mise.jdx.dev), then run this in a fresh checkout
+or worktree.
+
+```bash
+mise run setup
 ```
 
-Both stay flat: one level of directories rather than nested category
-folders. Apps are named `<kind>-<name>` (`device-zeus`, `user-gkze`);
-packages take their feature's name (`shell`, `rex`). Packages
-are organized by feature: everything one feature needs (tools, dotfiles,
-apps, agents, scripts) lives in one package.
+The [setup task](mise.toml) provisions locked tools and the
+[Bun](https://bun.sh) workspace, builds the
+[`oxlint-effect`](packages/oxlint-effect) native module, resolves the Swift packages and
+installs [hk](https://hk.jdx.dev) Git hooks.
+
+Run `mise run lint` for fast feedback and `mise run check` for the full
+[pre-push checks](docs/architecture.md#quality-gates).
 
 ## Devices
 
-A device is an app named `device-<name>` whose `mise-config/` directory becomes
-`~/.config/mise`. Its `conf.d/` holds relative symlinks to the packages it uses;
-mise merges them natively and `mise bootstrap` applies tools, dotfiles, macOS
-defaults, launchd agents and apps.
-
-- [`apps/device-zeus`](apps/device-zeus) — work MacBook Pro: user `user-gkze`;
-  its packages are the links in
-  [`mise-config/conf.d`](apps/device-zeus/mise-config/conf.d)
+A device selects its [packages](packages) through symlinks in
+[`mise-config/conf.d`](apps/device-zeus/mise-config/conf.d).
+For example, [device-zeus](apps/device-zeus) links [user-gkze](apps/user-gkze)
+as `conf.d/user`. [mise](https://mise.jdx.dev) merges those settings and
+`mise bootstrap` applies them to the machine.
 
 ## Users
 
-A user is an app named `user-<name>` holding everything about one person
-(identity, git profiles, preferences); a device links it as `conf.d/user`.
-Packages stay person-neutral, so anyone can fork the repository and add their
-own user.
-
-- [`apps/user-gkze`](apps/user-gkze)
+A [user app](apps/user-gkze) holds one person's identity, Git profiles and
+preferences. You can reuse the same feature packages across users and devices.
 
 ## Using this for yourself
 
@@ -50,12 +57,10 @@ To fork or join `universe` on your own machine:
 
 ## First run
 
-A fresh Mac has nothing to read the repository with. These steps get it to
-`mise bootstrap`, which does the rest (using `device-zeus` as the concrete
-example). Run each one in order.
+These commands set up [device-zeus](apps/device-zeus) on a fresh Mac.
+Substitute your own checkout path and device name throughout.
 
-1. Install Apple's Command Line Tools, for `git` and the linker that mise's
-   source builds (cargo tools) need:
+1. Install Apple's Command Line Tools for Git and the linker.
 
    ```bash
    xcode-select --install
@@ -67,9 +72,9 @@ example). Run each one in order.
    curl https://mise.run | sh
    ```
 
-3. Clone the repository to its forge path. The device trusts configuration only
-   under that path (`paranoid` mode: mise refuses untrusted configs and
-   unverified checksums), and git chooses its identity by forge path:
+3. Clone the repository to its forge path. Check the [device's trusted paths](apps/device-zeus/mise-config/config.toml)
+   before using a different forge or organization. Git also selects its
+   identity by forge path.
 
    ```bash
    git clone https://github.com/gkze/universe ~/Development/github.com/gkze/universe
@@ -86,27 +91,31 @@ example). Run each one in order.
      ~/.config/mise
    ```
 
-5. Link the package-manager plugins (Zed's and Zoom's). `[bootstrap.plugins]`
-   can't install a plugin from a local directory yet (see
-   [gotchas.md](docs/gotchas.md)):
+5. Link the package-manager plugins for [Zed](https://zed.dev),
+   [Zeron](https://zeron.sh) and [Zoom](https://www.zoom.com/).
+   `[bootstrap.plugins]` can't install a
+   plugin from a relative path (see [local plugin troubleshooting](docs/gotchas.md#local-plugins-fail-to-load)):
 
    ```bash
    ~/.local/bin/mise plugins link zed ~/.config/mise/conf.d/mise-zed
    ```
 
    ```bash
+   ~/.local/bin/mise plugins link zeron ~/.config/mise/conf.d/mise-zeron
+   ```
+
+   ```bash
    ~/.local/bin/mise plugins link zoom ~/.config/mise/conf.d/mise-zoom
    ```
 
-6. Install gh and log in. mise gets its GitHub token from gh; without one,
+6. Install [gh](https://cli.github.com) and log in. mise gets its GitHub token from gh; without one,
    bootstrap's many GitHub release lookups hit the anonymous rate limit:
 
    ```bash
    ~/.local/bin/mise exec gh -- gh auth login
    ```
 
-7. Do whatever the device's and its user's READMEs list before the first
-   bootstrap ([device-zeus](apps/device-zeus/README.md#first-run),
+7. Complete the prerequisites for your device and user ([device-zeus](apps/device-zeus/README.md#first-run),
    [user-gkze](apps/user-gkze/README.md#first-run)).
 
 8. Bootstrap. It asks for your password when it renames the Mac:
@@ -117,21 +126,6 @@ example). Run each one in order.
 
 Then log out and back in, so the LaunchAgents and the trackpad settings take
 effect.
-
-## Development setup
-
-To work on the repository from a fresh checkout or worktree (without
-bootstrapping a device), install [mise](https://mise.jdx.dev) and run:
-
-```bash
-mise run setup
-```
-
-This is idempotent and prepares every ecosystem declared in
-[`mise.toml`](mise.toml): installs the repo toolchain (`mise install --locked`),
-fetches project dependencies (`mise deps`: the Bun workspace and SwiftPM
-packages), builds `packages/oxlint-effect`'s native module, and wires
-[hk](https://hk.jdx.dev) git hooks (`hk install`).
 
 ## Documentation
 
@@ -148,8 +142,9 @@ packages), builds `packages/oxlint-effect`'s native module, and wires
 
 All standing rules live in [AGENTS.md](AGENTS.md). Highlights:
 
-- **Strict XDG & person-neutral packages:** `packages/xdg` guards `$HOME` and
-  `~/.local/bin`; personal identity and preferences live only in
+- **Strict [XDG](https://specifications.freedesktop.org/basedir-spec/latest/)
+  & person-neutral packages:** [`packages/xdg`](packages/xdg) guards `$HOME`
+  and `~/.local/bin`; personal identity and preferences live only in
   `apps/user-<name>`.
 - **Git identity by forge path:** `~/Development/github.com/<org>/` selects the
   profile through `includeIf`; there is no fallback identity.

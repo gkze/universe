@@ -2,3 +2,6 @@
 
 [commands.mas]
 run = ["mas", "--generate-completion-script", "zsh"]
+
+[commands.security]
+local = "files/security.zsh"

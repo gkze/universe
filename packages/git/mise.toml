@@ -2,9 +2,18 @@
 # config (a user app links ~/.config/git/user for identity and signing).
 
 [tools]
-"conda:git" = { version = "latest", os = ["macos", "linux"] }  # current git, not the OS copy
-delta = "latest"  # syntax-highlighting pager for git diffs (aqua:dandavison/delta, checksums in the lock)
+# current git, not the OS copy
+"conda:git" = { version = "latest", os = ["macos", "linux"] }
+# syntax-highlighting pager for git diffs (aqua:dandavison/delta, checksums in
+# the lock)
+delta = "latest"
 gh = "latest"
+# Jujutsu (https://github.com/jj-vcs/jj), a Git-compatible VCS (aqua:jj-vcs/jj,
+# checksums in the lock). It reads and writes the same repositories as git.
+jujutsu = "latest"
+# git-twig (https://github.com/leostera/git-twig), lightweight copy-on-write
+# git worktrees (`git twig`). Checksums in the lock.
+"github:leostera/git-twig" = "latest"
 # Git LFS (aqua:git-lfs/git-lfs). Short name and exact pin on purpose:
 # `git lfs install` writes this install's absolute path
 # (~/.local/share/mise/installs/git-lfs/3.8.1/git-lfs-3.8.1/git-lfs) into each
@@ -17,7 +26,9 @@ git-lfs = "3.8.1"
 # bundle ID dev.1git.gpuix; ed_key is the app's SUPublicEDKey, pinned so the
 # first install is checked too. Its `1git` terminal launcher is opt-in, from
 # the app's Settings > Application > Install.
-"sparkle:1git" = { version = "latest", os = ["macos"], appcast = "https://git.1bye.dev/appcast.xml", team_id = "ZY7Z29Y97G", bundle_id = "dev.1git.gpuix", app = "1git.app", ed_key = "ueKaIrOc9pPXDV/ljn6XvhbNBynA+Sw3/6JV8/cipYM=" }
+"sparkle:1git" = { version = "latest", os = [
+  "macos",
+], appcast = "https://git.1bye.dev/appcast.xml", team_id = "ZY7Z29Y97G", bundle_id = "dev.1git.gpuix", app = "1git.app", ed_key = "ueKaIrOc9pPXDV/ljn6XvhbNBynA+Sw3/6JV8/cipYM=" }
 
 [vars]
 catppuccin_delta = "{{ env.HOME }}/.local/share/catppuccin/delta"
@@ -28,7 +39,8 @@ catppuccin_delta = "{{ env.HOME }}/.local/share/catppuccin/delta"
 "{{ vars.catppuccin_delta }}" = { url = "https://github.com/catppuccin/delta", ref = "011516f5d14f66b771b3e716f29c77231e008c74" }
 
 [dotfiles]
-"~/.config/git/config" = { source = "files/git/config" }  # generic; a user app links ~/.config/git/user
+# generic; a user app links ~/.config/git/user
+"~/.config/git/config" = { source = "files/git/config" }
 # Delta's active Catppuccin flavor, switched by packages/catppuccin via
 # ~/.config/catppuccin/current/delta.gitconfig (included by git/config).
 "~/.config/catppuccin/latte/delta.gitconfig" = { source = "files/git/delta/latte" }

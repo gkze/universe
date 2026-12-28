@@ -20,7 +20,8 @@ Host *
   StrictHostKeyChecking accept-new
   UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/known_hosts.d/universe
   HashKnownHosts yes
-  # Use DNSSEC-validated SSHFP records when a host publishes them (e.g. Codeberg).
+  # Use DNSSEC-validated SSHFP records when a host publishes them (e.g.
+  # Codeberg).
   VerifyHostKeyDNS yes
   # Accept host key rotations announced by already-trusted servers.
   UpdateHostKeys yes

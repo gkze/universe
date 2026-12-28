@@ -1,0 +1,119 @@
+/// A proof must use only constraints that branch_guard enforces. A missed
+/// proof costs a fallback. A false proof would reject a valid payload.
+namespace schematypes
+
+priv fn proof_kind(node: std.json.Value) -> str {
+    let kind = wire_kind(node)
+    if kind == "integer" { return "number" }
+    if kind.is_empty() && node.get_view("enum") is .Some(.List(items)) && items.len() == 1 && items.get(0) is .Null { return "null" }
+    kind
+}
+
+priv fn distinct_tags(left: std.json.Value, right: std.json.Value, inverted: bool) -> bool {
+    let .Some(.List(a)) = left.get_view("enum") else { return false }
+    let .Some(.List(b)) = right.get_view("enum") else { return false }
+    if a.len() == 0 || b.len() == 0 { return false }
+    for j in 0..b.len() { if b.get(j).as_str().is_none() { return false } }
+    for i in 0..a.len() {
+        let x = a.get(i).as_str() ?? return false
+        let found = false
+        for j in 0..b.len() {
+            let y = b.get(j).as_str() ?? return false
+            if x == y { found = true }
+        }
+        if found != inverted { return false }
+    }
+    true
+}
+
+priv fn incompatible_fields(document: std.json.Value, first: std.json.Value, second: std.json.Value) -> bool {
+    let a: view std.json.Value = first
+    let b: view std.json.Value = second
+    if first.get_view("$$ref") is .Some(link) {
+        let ref = jsonpointer.fragment(link.as_str() ?? "") ?? return false
+        a = ref.resolve(document) ?? return false
+    }
+    if second.get_view("$$ref") is .Some(link) {
+        let ref = jsonpointer.fragment(link.as_str() ?? "") ?? return false
+        b = ref.resolve(document) ?? return false
+    }
+    let x = wire_kind(a)
+    let y = wire_kind(b)
+    if !x.is_empty() && !y.is_empty() && proof_kind(a) != proof_kind(b) && !(nullable(a) && nullable(b)) && x != "null" && y != "null" { return true }
+    if nullable(a) || nullable(b) { return false }
+    if a.get_view("not") is .Some(ex) { return ex.len() == 1 && b.get_view("not").is_none() && distinct_tags(b, ex, true) }
+    if b.get_view("not") is .Some(ex) { return ex.len() == 1 && distinct_tags(a, ex, true) }
+    distinct_tags(a, b, false)
+}
+
+/// A mandatory key must be accepted by both sides of an overlap, even
+/// when the second schema declares that key optional.
+priv fn excludes_required(document: std.json.Value, left: std.json.Value, right: std.json.Value) -> bool {
+    let .Some(.List(keys)) = left.get_view("required") else { return false }
+    let properties = right.get_view("properties") ?? return false
+    let closed = right.get_view("additionalProperties") is .Some(flag) && flag.as_bool() == .Some(false)
+    for i in 0..keys.len() {
+        let key = keys.get(i).as_str() ?? continue
+        let .Some(other) = properties.get_view(key) else {
+            if closed && right.get_view("patternProperties").is_none() { return true }
+            continue
+        }
+        let fields = left.get_view("properties") ?? continue
+        let field = fields.get_view(key) ?? continue
+        if incompatible_fields(document, field, other) { return true }
+    }
+    false
+}
+
+priv fn nonempty_array(node: std.json.Value) -> bool {
+    let n = node.get_view("minItems") ?? return false
+    (n.as_u64() ?? 0) > 0
+}
+
+priv fn separated(document: std.json.Value, first: std.json.Value, second: std.json.Value, depth: u64) -> bool {
+    if depth > 2 { return false }
+    let a: view std.json.Value = first
+    let b: view std.json.Value = second
+    if first.get_view("$$ref") is .Some(link) {
+        let ref = jsonpointer.fragment(link.as_str() ?? "") ?? return false
+        a = ref.resolve(document) ?? return false
+    }
+    if second.get_view("$$ref") is .Some(link) {
+        let ref = jsonpointer.fragment(link.as_str() ?? "") ?? return false
+        b = ref.resolve(document) ?? return false
+    }
+    if a.get_view("$$ref").is_some() || b.get_view("$$ref").is_some() {
+        return separated(document, a, b, depth + 1)
+    }
+    let x = proof_kind(a)
+    let y = proof_kind(b)
+    if a.get_view("allOf").is_some() || b.get_view("allOf").is_some() {
+        for keyword in ["oneOf", "anyOf"] {
+            if a.get_view(keyword).is_some() || b.get_view(keyword).is_some() { return false }
+        }
+        return intersection_separated(document, a, b)
+    }
+    if x.is_empty() || y.is_empty() {
+        let nested: view std.json.Value = if x.is_empty() { a } else { b }
+        let other: view std.json.Value = if x.is_empty() { second } else { first }
+        if nullable(nested) { return false }
+        for keyword in ["oneOf", "anyOf"] {
+            if nested.get_view(keyword) is .Some(.List(parts)) && parts.len() > 0 {
+                for i in 0..parts.len() {
+                    if !separated(document, parts.get(i), other, depth + 1) { return false }
+                }
+                return true
+            }
+        }
+    }
+    if x.is_empty() || y.is_empty() { return false }
+    if (nullable(a) || x == "null") && (nullable(b) || y == "null") { return false }
+    if x != y { return true }
+    if x == "object" { return excludes_required(document, a, b) || excludes_required(document, b, a) }
+    if depth == 0 && x == "array" && wire_kind(first) == "array" && wire_kind(second) == "array" && (nonempty_array(a) || nonempty_array(b)) {
+        let left = a.get_view("items") ?? return false
+        let right = b.get_view("items") ?? return false
+        return separated(document, left, right, depth + 1)
+    }
+    false
+}

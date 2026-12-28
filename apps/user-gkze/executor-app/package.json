@@ -1,0 +1,15 @@
+{
+  "name": "universe-skills",
+  "private": true,
+  "description": "Executor app that serves universe's Agent Skills and follows pushes to main",
+  "type": "module",
+  "imports": {
+    "#app": "./index.ts"
+  },
+  "dependencies": {
+    "apps": "0.0.1-beta.155"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6"
+  }
+}

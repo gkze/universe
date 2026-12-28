@@ -1,0 +1,111 @@
+/// Project a validated, self-contained JSON Schema into Blood declarations.
+/// Validation owns constraints. A shape the projection cannot preserve is an error.
+namespace schematypes
+
+pub struct Unsupported { pub pointer: str, pub reason: str }
+
+priv struct Plan {
+    priv names: Map<str, str>,
+    priv stack: Vec<str> = [],
+    priv declarations: Vec<bloodsource.Declaration> = [],
+    priv root: str,
+    priv next: u64 = 0,
+}
+
+priv fn child(at: str, name: str) -> str {
+    let token = jsonpointer.Pointer { tokens: [name.clone()] }
+    "$at${token.text()}"
+}
+
+/// Keep common wire names readable and encode the others without collisions.
+priv fn field_name(key: str) -> str {
+    let simple = !key.is_empty() && !key.starts_with("wire_")
+    for i in 0..key.len() {
+        let b = key.byte(i)
+        if b == '_' || std.text.is_ascii_alpha(b) || (i > 0 && std.text.is_ascii_digit(b)) { continue }
+        simple = false
+    }
+    if simple && key != "_" { return "r#$key" }
+    "wire_${std.enc.hex_str(key)}"
+}
+
+priv fn lower(schema: jsonschema.Schema, index: jsonschema.Index, mut plan: Plan, at: str) -> bloodsource.Type
+    fails { Unsupported }
+{
+    if plan.names.lookup(at) is .Some(name) { return .Named(name) }
+    if plan.stack.len() >= 64 || plan.stack.contains(at) {
+        fail Unsupported { pointer: at.clone(), reason: "recursive or deeply nested type" }
+    }
+    plan.stack.push(at.clone())
+    defer { let _ = plan.stack.pop() ?? "" }
+    let pointer = jsonpointer.parse(at) ?? fail Unsupported { pointer: at.clone(), reason: "bad location" }
+    let node = pointer.resolve(schema.value) ?? fail Unsupported { pointer: at.clone(), reason: "missing schema" }
+    for kw in ["oneOf", "anyOf", "allOf", "if", "$$dynamicRef", "prefixItems", "patternProperties", "unevaluatedProperties"] {
+        if node.get_view(kw).is_some() { fail Unsupported { pointer: child(at, kw), reason: "unsupported applicator" } }
+    }
+    if node.get_view("$$ref").is_some() {
+        let origin = child(at, "$$ref")
+        if node.get_view("type").is_some() || node.get_view("properties").is_some() {
+            fail Unsupported { pointer: origin, reason: "reference with sibling shape" }
+        }
+        let p = jsonpointer.parse(origin) ?? fail Unsupported { pointer: origin.clone(), reason: "bad reference" }
+        let link = index.resolve(p) ?? fail Unsupported { pointer: origin.clone(), reason: "unindexed reference" }
+        let target = index.locations.fixed.lookup(link.destination) ?? fail Unsupported { pointer: origin, reason: "bundle external resources first" }
+        return lower(schema, index, mut plan, target.pointer)?
+    }
+    let tag = node.get("type") ?? fail Unsupported { pointer: at.clone(), reason: "explicit type required" }
+    match tag.as_str() ?? "" {
+        "string" => .Named("str")
+        "boolean" => .Named("bool")
+        "number" | "integer" => .Named("std.json.Number")
+        "array" => .Apply { name: "Vec", args: [lower(schema, index, mut plan, child(at, "items"))?] }
+        "object" => record(schema, index, mut plan, at, node)?
+        _ => fail Unsupported { pointer: child(at, "type"), reason: "unsupported type" }
+    }
+}
+
+priv fn record(schema: jsonschema.Schema, index: jsonschema.Index, mut plan: Plan, at: str, node: std.json.Value) -> bloodsource.Type
+    fails { Unsupported }
+{
+    if !(node.get_view("additionalProperties") is .Some(extra) && extra.as_bool() == .Some(false)) {
+        fail Unsupported { pointer: at.clone(), reason: "an open object needs a map or extra-fields policy" }
+    }
+    let .Some(.Object { keys, .. }) = node.get_view("properties") else {
+        fail Unsupported { pointer: at.clone(), reason: "expected object properties" }
+    }
+    let required: Vec<str> = []
+    if node.get_view("required") is .Some(list) {
+        required = std.json.decode<Vec<str>>(list.encode()) ?? fail Unsupported { pointer: at.clone(), reason: "invalid required list" }
+    }
+    let name = if plan.next == 0 { plan.root.clone() } else { "${plan.root}Part${plan.next}" }
+    plan.next += 1
+    let fields: Vec<bloodsource.Field> = []
+    let base = child(at, "properties")
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let ty = lower(schema, index, mut plan, child(base, key))?
+        let args: Vec<bloodsource.Argument> = [.Text { name: "rename", value: key.clone() }]
+        if !required.contains(key) {
+            args.push(.Flag("omit_empty"))
+            ty = .Apply { name: "Option", args: [ty] }
+        }
+        fields.push(bloodsource.Field { name: field_name(key), ty, attrs: [bloodsource.Attribute { name: "std.Json", args }] })
+    }
+    plan.names.insert(at.clone(), name.clone())
+    plan.declarations.push(bloodsource.Declaration {
+        name: name.clone(), body: .Record(fields),
+        attrs: [bloodsource.Attribute { name: "derive", args: [.Flag("std.Json")] }],
+    })
+    .Named(name)
+}
+
+pub fn declarations(schema: jsonschema.Schema, index: jsonschema.Index, name: str) -> Vec<bloodsource.Declaration>
+    fails { Unsupported }
+{
+    if schema.dialect != jsonschema.DRAFT_2020_12 { fail Unsupported { pointer: "", reason: "expected Draft 2020-12" } }
+    let plan = Plan { root: name.clone(), names: Map.new() }
+    let ty = lower(schema, index, mut plan, "")?
+    let .Named(_) = ty else { fail Unsupported { pointer: "", reason: "expected a record root" } }
+    if plan.declarations.is_empty() { fail Unsupported { pointer: "", reason: "expected a record root" } }
+    plan.declarations
+}

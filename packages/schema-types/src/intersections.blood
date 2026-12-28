@@ -1,0 +1,149 @@
+/// Reuse the originating pointer of each field so branch views and the
+/// flattened model share nested enums, records and recursive references.
+namespace schematypes
+
+priv struct Intersection {
+    priv fields: Map<str, str> = Map.new(),
+    priv constraints: Map<str, std.json.Value> = Map.new(),
+    priv object_only: bool = false,
+    priv required: Set<str> = Set.new(),
+    priv visited: Set<str> = Set.new(),
+    priv unions: Vec<str> = [],
+}
+
+priv fn collect_fields(mut plan: Intersection, document: std.json.Value, node: std.json.Value, at: str)
+    fails { Unsupported }
+{
+    if !plan.visited.insert(at.clone()) { return }
+    if node.get_view("$$ref") is .Some(link) {
+        let pointer = jsonpointer.fragment(link.as_str() ?? "") ?? fail Unsupported { pointer: at.clone(), reason: "bundle references first" }
+        let target = pointer.resolve(document) ?? fail Unsupported { pointer: at.clone(), reason: "missing reference" }
+        collect_fields(mut plan, document, target, pointer.text())?
+        return
+    }
+    if wire_kind(node) == "object" && !nullable(node) { plan.object_only = true }
+    if node.get_view("allOf").is_none() && node.get_view("properties").is_none() && (node.get_view("oneOf").is_some() || node.get_view("anyOf").is_some()) {
+        plan.unions.push(at.clone())
+    }
+    if node.get_view("allOf") is .Some(.List(parts)) {
+        for i in 0..parts.len() {
+            collect_fields(mut plan, document, parts.get(i), child(child(at, "allOf"), "$i"))?
+        }
+    }
+    if node.get_view("required") is .Some(.List(keys)) {
+        for i in 0..keys.len() {
+            let key = keys.get(i).as_str() ?? fail Unsupported { pointer: at.clone(), reason: "invalid required name" }
+            let _ = plan.required.insert(key)
+        }
+    }
+    if node.get_view("properties") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            plan.fields.insert(key.clone(), child(child(at, "properties"), key))
+            plan.constraints.insert(key.clone(), values.get(i).clone())
+        }
+    }
+}
+
+// An allOf may require a field in one component and narrow its tag in
+// another. Use the same projection for the proof and the emitted checks.
+priv fn intersection_guard(document: std.json.Value, node: std.json.Value, at: str) -> str
+    fails { Unsupported }
+{
+    let plan = Intersection {}
+    collect_fields(mut plan, document, node, at)?
+    let guard = ""
+    for wire in plan.fields.keys_view() {
+        let key = quoted(wire, at)?
+        if plan.required.contains(wire) { guard.push(" && value.get_view($key).is_some()") }
+        let field = plan.constraints.lookup(wire) ?? continue
+        guard.push(property_guard(document, field, key, at)?)
+    }
+    guard
+}
+
+priv fn intersection_separated(document: std.json.Value, left: std.json.Value, right: std.json.Value) -> bool {
+    let a = Intersection {}
+    let b = Intersection {}
+    collect_fields(mut a, document, left, "") ?? return false
+    collect_fields(mut b, document, right, "") ?? return false
+    if !a.object_only || !b.object_only || nullable(left) || nullable(right) { return false }
+    for wire in a.fields.keys_view() {
+        if !a.required.contains(wire) && !b.required.contains(wire) { continue }
+        let x = a.constraints.lookup(wire) ?? continue
+        let y = b.constraints.lookup(wire) ?? continue
+        if incompatible_fields(document, x, y) { return true }
+    }
+    false
+}
+
+priv fn emit_intersection(mut out: Output, document: std.json.Value, node: std.json.Value, at: str, name: str) -> bool
+    fails { Unsupported }
+{
+    let .Some(.List(parts)) = node.get_view("allOf") else { return false }
+    if parts.len() == 1 { return emit_alias(mut out, document, parts.get(0), child(at, "allOf"), name)? }
+    let plan = Intersection {}
+    collect_fields(mut plan, document, node, at)?
+    if plan.fields.len() == 0 { return false }
+    let used = Set.new<str>()
+    let _ = used.insert("additional")
+    let slots: Vec<Slot> = []
+    let known: Vec<str> = []
+    for wire in plan.fields.keys_view() {
+        let origin = plan.fields.lookup(wire) ?? fail Unsupported { pointer: at.clone(), reason: "missing property origin" }
+        let pointer = jsonpointer.parse(origin) ?? fail Unsupported { pointer: origin.clone(), reason: "invalid property pointer" }
+        let field = pointer.resolve(document) ?? fail Unsupported { pointer: origin.clone(), reason: "missing property" }
+        let label = bloodsource.allocate(mut used, bloodsource.snake(wire))
+        let base = field_type(mut out, field, origin, "${name}${bloodsource.pascal(label)}")?
+        let ty = inline_type(mut out, name, base)
+        let key = quoted(wire, origin)?
+        known.push(key.clone())
+        slots.push(Slot { label, key, ty, required: plan.required.contains(wire) })
+    }
+    // Flattening fields through references must not bypass a nested union.
+    // Check each distinct union at the original cursor without advancing it.
+    let checks = ""
+    for i in 0..plan.unions.len() {
+        let origin = plan.unions[i]
+        let pointer = jsonpointer.parse(origin) ?? fail Unsupported { pointer: origin.clone(), reason: "invalid union pointer" }
+        let last = if pointer.tokens.is_empty() { "" } else { pointer.tokens[pointer.tokens.len() - 1].clone() }
+        let index = std.num.parse_u64(last) ?? i
+        let ty = intern(mut out, origin, "${name}Part${index + 1}")
+        checks.push("        let cursor_$i = at\n        let _ = std.Json.from_json_at<${ty}>(bytes, mut cursor_$i, depth)?\n")
+    }
+    record_codec(mut out.source, name, "std.json.Value", slots, known, checks)
+    true
+}
+
+/// Follow only same-value alias edges. A record or collection consumes input
+/// before recursing. A pure cycle would call its decoder on identical bytes.
+priv fn productive_alias(document: std.json.Value, node: std.json.Value, mut seen: Set<str>) -> bool {
+    if node.get_view("$$ref") is .Some(link) {
+        let p = jsonpointer.fragment(link.as_str() ?? "") ?? return false
+        if !seen.insert(p.text()) { return false }
+        let target = p.resolve(document) ?? return false
+        return productive_alias(document, target, mut seen)
+    }
+    if node.get_view("properties") is .Some(props) && props.len() > 0 { return true }
+    for keyword in ["allOf", "oneOf", "anyOf"] {
+        if node.get_view(keyword) is .Some(.List(parts)) && parts.len() == 1 {
+            return productive_alias(document, parts.get(0), mut seen)
+        }
+    }
+    true
+}
+
+priv fn emit_alias(mut out: Output, document: std.json.Value, branch: std.json.Value, base: str, name: str) -> bool
+    fails { Unsupported }
+{
+    let ty = field_type(mut out, branch, child(base, "0"), "${name}Part1")?
+    if ty == "std.json.Value" { return false }
+    let repr = inline_type(mut out, name, ty)
+    if repr.starts_with("SchemaLink<") {
+        let seen = Set.new<str>()
+        if !productive_alias(document, branch, mut seen) { return false }
+    }
+    out.source.push("\npub struct $name { pub value: ${repr} }\n")
+    codec(mut out.source, name, repr)
+    true
+}

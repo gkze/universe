@@ -1,12 +1,12 @@
 [workspace]
 members = [
-    "backend",
-    "softkeys",
-    "gpg-agent",
-    "openpgp-card",
-    "tpm",
-    "secure-enclave",
-    "keystore",
-    "server",
+  "backend",
+  "softkeys",
+  "gpg-agent",
+  "openpgp-card",
+  "tpm",
+  "secure-enclave",
+  "keystore",
+  "server",
 ]
 resolver = "2"

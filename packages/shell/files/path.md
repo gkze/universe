@@ -6,8 +6,10 @@ start the same `$PATH`, in the same order:
 1. mise shims (`$XDG_DATA_HOME/mise/shims`)
 2. `~/.local/bin` (mise itself, app CLIs like `zed` and `rex`, and locally
    built tools)
-3. system directories from `/etc/paths` and `/etc/paths.d`
-4. Homebrew's bin directory (`/opt/homebrew/bin` on macOS,
+3. [pnpm](https://pnpm.io/)'s global bin directory (`$PNPM_HOME/bin`, set by [runtimes](../../runtimes))
+4. other inherited entries, in order
+5. on macOS, system directories from `/etc/paths` and `/etc/paths.d`
+6. Homebrew's bin directory (`/opt/homebrew/bin` on macOS,
    `/home/linuxbrew/.linuxbrew/bin` on Linux — CLIs linked by mise's brew-cask
    store, such as `flashspace` and `hex`)
 
@@ -25,8 +27,6 @@ flowchart TD
   end
 
   zshenv["~/.zshenv, $ZDOTDIR/.zshenv<br/>sources path.zsh"]
-  zprofile_sys["/etc/zprofile<br/>path_helper reorders PATH"]
-  zprofile["$ZDOTDIR/.zprofile<br/>sources path.zsh again"]
   zshrc["$ZDOTDIR/.zshrc<br/>mise activate zsh"]
   agent["launchd agent path-env<br/>zsh -lc, then launchctl setenv PATH"]
   launchd["launchd user session"]
@@ -37,18 +37,16 @@ flowchart TD
   c --> zshenv
   lc --> zshenv
   lic --> zshenv
-  zshenv -->|non-login| shims
-  zshenv -->|login| zprofile_sys --> zprofile
-  zprofile -->|non-interactive| shims
-  zprofile -->|interactive| zshrc --> full
+  zshenv -->|non-interactive| shims
+  zshenv -->|interactive| zshrc --> full
   agent -->|at login| launchd
   gui --> launchd --> shims
 
   classDef repo fill:#EEEDFE,stroke:#534AB7,color:#3C3489
   classDef system fill:#F1EFE8,stroke:#5F5E5A,color:#444441
   classDef result fill:#E1F5EE,stroke:#0F6E56,color:#085041
-  class zshenv,zprofile,zshrc,agent repo
-  class zprofile_sys,launchd system
+  class zshenv,zshrc,agent repo
+  class launchd system
   class shims,full result
 ```
 
@@ -56,13 +54,13 @@ Purple nodes are managed by this repository; gray nodes belong to macOS.
 
 ## Where each piece lives
 
-| File                                                | Package | Role                                                                                  |
-| --------------------------------------------------- | ------- | ------------------------------------------------------------------------------------- |
-| `~/.config/zsh/path.zsh`                            | `shell` | The list. Idempotent: it rebuilds PATH into the same order however often it runs.     |
-| `~/.zshenv`, also linked as `~/.config/zsh/.zshenv` | `xdg`   | Sources `path.zsh` in every zsh. A zsh that inherits `ZDOTDIR` reads the second link. |
-| `~/.config/zsh/.zprofile`                           | `shell` | Sources `path.zsh` again after `path_helper` in login shells.                         |
-| `~/.config/zsh/.zshrc`                              | `shell` | Interactive only: `mise activate zsh`, then Rex's own CLI first.                      |
-| `dev.mise.path-env` LaunchAgent                     | `shell` | Exports a login shell's PATH to launchd for GUI apps.                                 |
+| File                                                | Package          | Role                                                                                  |
+| --------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------- |
+| `~/.config/zsh/path.zsh`                            | [shell](..)      | The list. Idempotent: it rebuilds PATH into the same order however often it runs.     |
+| `~/.zshenv`, also linked as `~/.config/zsh/.zshenv` | [xdg](../../xdg) | Sources `path.zsh` in every zsh. A zsh that inherits `ZDOTDIR` reads the second link. |
+| `~/.config/zsh/.zprofile`                           | [shell](..)      | Skips the second pass when `NO_GLOBAL_RCS` is set.                                    |
+| `~/.config/zsh/.zshrc`                              | [shell](..)      | Interactive only: `mise activate zsh`, then Rex's own CLI first.                      |
+| `dev.mise.path-env` LaunchAgent                     | [shell](..)      | Exports a login shell's PATH to launchd for GUI apps.                                 |
 
 ## Not covered
 

@@ -1,0 +1,232 @@
+namespace antfly
+
+/// A record kept as a JSON document in a table of its own. Its columns are the
+/// fields of the struct that derives `sql.Table`, so nothing lists them twice.
+pub trait Stored {
+    fn stored_as() -> Table
+    fn row_key(row: Self) -> str
+}
+
+pub struct Table { pub name: str, pub columns: Vec<sql.ColumnDef>, pub edges: Vec<Edge> }
+
+/// Links a row to every value of one of its fields, for `walk` to follow.
+@derive(std.Json)
+pub struct Edge { pub name: str, pub field: str }
+
+// A type with two bounds cannot call either trait's functions itself (0.0.19).
+fn name_of<T: Stored>() -> str { T.stored_as().name }
+
+fn columns_of<V: sql.Row>() -> Vec<str> { V.columns() }
+
+pub fn table_of<T: sql.Table>(edges: Vec<Edge>) -> Table {
+    Table { name: T.table_name(), columns: T.column_defs(), edges: edges.clone() }
+}
+
+/// How Antfly stores a column: its JSON type and its field type. Text is one
+/// exact value, unless the field asks for `TSVECTOR`: words to search.
+fn storage(c: sql.ColumnDef) -> (str, str)
+    fails { Error }
+{
+    match c.sql_type {
+        "TSVECTOR" => ("string", "text")
+        "TEXT" => ("string", "keyword")
+        "BIGINT" => ("integer", "number")
+        "BOOLEAN" => ("boolean", "boolean")
+        _ => fail Error.Unexpected { detail: "column ${c.name} has type ${c.sql_type}, which this client does not store" }
+    }
+}
+
+// Requests and what they hold, as Antfly's JSON.
+
+@derive(std.Json)
+struct FieldType { type: str, @std.Json(omit_empty: true) sortable: Option<bool> }
+
+@derive(std.Json)
+struct Property { type: str, @std.Json(rename: "x-antfly-field") field: FieldType }
+
+@derive(std.Json)
+struct RowSchema { type: str, @std.Json(rename: "additionalProperties") open: bool, properties: std.Map<str, Property> }
+
+@derive(std.Json)
+struct DocumentSchema { schema: RowSchema }
+
+@derive(std.Json)
+struct Schema { default_type: str, document_schemas: std.Map<str, DocumentSchema> }
+
+fn schema_of(table: Table) -> Schema
+    fails { Error }
+{
+    let properties: std.Map<str, Property> = std.Map.new()
+    for c in table.columns {
+        let (json, stored) = storage(c)?
+        let sortable: Option<bool> = if stored == "text" { .None } else { .Some(true) }
+        properties.insert(c.name.clone(), Property { type: json, field: FieldType { type: stored, sortable } })
+    }
+    let document_schemas: std.Map<str, DocumentSchema> = std.Map.new()
+    document_schemas.insert(DOCUMENT.clone(), DocumentSchema { schema: RowSchema { type: "object", open: true, properties } })
+    Schema { default_type: DOCUMENT, document_schemas }
+}
+
+/// The one type of document a table holds.
+const DOCUMENT: str = "doc"
+
+@derive(std.Json)
+struct GraphIndex { type: str, edge_types: Vec<Edge> }
+
+@derive(std.Json)
+struct NewTable { schema: Schema, indexes: std.Map<str, GraphIndex> }
+
+/// The one graph index of a table that has edges.
+const LINKS: str = "links"
+
+fn new_table(table: Table) -> NewTable
+    fails { Error }
+{
+    let indexes: std.Map<str, GraphIndex> = std.Map.new()
+    if table.edges.len() > 0 { indexes.insert(LINKS.clone(), GraphIndex { type: "graph", edge_types: table.edges.clone() }) }
+    NewTable { schema: schema_of(table)?, indexes }
+}
+
+/// Whether a stored table, as Antfly describes it, has every column. Rows stay
+/// as they were written, so two changes are refused that Antfly would accept and
+/// then fail to read: another type for a column, and a new column that every row
+/// must have. Rename the first. Make the second an `Option` that `std.Json`
+/// writes with `omit_empty`, since Antfly refuses a null.
+fn is_current(table: Table, stored: str) -> bool
+    fails { std.json.Bad, Error }
+{
+    let columns = std.json.Cursor.new(stored).field("schema")?.field("document_schemas")?.field(DOCUMENT)?.field("schema")?.field("properties")?
+    let current = true
+    for c in table.columns {
+        if columns.get_field(c.name)? is .Some(column) {
+            let was = column.field("x-antfly-field")?.field("type")?.as_str()?
+            let (_, now) = storage(c)?
+            if was != now { fail Error.Unexpected { detail: "column ${table.name}.${c.name} is stored as $was, not $now: give it a new name" } }
+        } else {
+            if !c.nullable { fail Error.Unexpected { detail: "column ${table.name}.${c.name} is new, so it must be optional: stored rows lack it" } }
+            current = false
+        }
+    }
+    current
+}
+
+/// What Antfly says about a table, or nothing if there is none.
+fn described(name: str) -> Option<str>
+    needs { Api }
+    fails { Error }
+{
+    let reply = Api.send(.Get, "/db/v1/tables/$name", "", .Safe)?
+    if reply.status == 404 { return .None }
+    .Some(accepted(move reply)?)
+}
+
+/// Creates the table if it is missing, or adds the columns it lacks. Rows stay:
+/// filling them again can take minutes.
+pub fn ensure(table: Table)
+    needs { Api }
+    fails { Error }
+{
+    if described(table.name)? is .Some(stored) {
+        let current = try { is_current(table, stored)? } catch { std.json.Bad { .. } => fail unreadable("the schema of table ${table.name}"), _ => ? }
+        if !current { let _ = call(.Put, "/db/v1/tables/${table.name}/schema", std.json.encode(schema_of(table)?), .Never)? }
+    } else {
+        let _ = call(.Post, "/db/v1/tables/${table.name}", std.json.encode(new_table(table)?), .Never)?
+    }
+}
+
+const SETTLE_SECONDS: u64 = 900
+
+/// Waits until a table's search index covers its new columns. Antfly rebuilds
+/// it in the background after it accepts them, and says so until it is done.
+pub fn settled(table: Table)
+    needs { Api, std.sys.Clock }
+    fails { Error }
+{
+    for _ in 0..SETTLE_SECONDS {
+        let stored = described(table.name)? ?? fail Error.Unexpected { detail: "table ${table.name} is gone" }
+        let pending = try { std.json.Cursor.new(stored).get_field("migration")? is .Some(_) } catch { std.json.Bad { .. } => fail unreadable("the state of table ${table.name}") }
+        if !pending { return }
+        std.sys.Clock.sleep(std.time.seconds(1))
+    }
+    fail Error.Unexpected { detail: "table ${table.name} is still rebuilding its search index after $SETTLE_SECONDS seconds" }
+}
+
+const BATCH: u64 = 1000
+
+/// Acknowledged once the rows are durable, before searches see them.
+const STORED: str = "write"
+
+/// Stores rows by key, replacing any with the same key.
+pub fn put<T: Stored + std.Json>(rows: Vec<T>)
+    needs { Api }
+    fails { Error }
+{
+    let name = name_of<T>()
+    let from: u64 = 0
+    while from < rows.len() {
+        let to = std.num.min(from + BATCH, rows.len())
+        // Written out, since a map of rows would first copy them all.
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_str("sync_level", STORED)
+        w.key("inserts")
+        w.begin_object()
+        for i in from..to { w.field(Stored.row_key(rows[i]), rows[i]) }
+        w.end_object()
+        w.end_object()
+        write(name, w.finish())?
+        from = to
+    }
+}
+
+@derive(std.Json)
+struct Deletion { sync_level: str, deletes: Vec<str> }
+
+pub fn delete<T: Stored>(keys: Vec<str>)
+    needs { Api }
+    fails { Error }
+{
+    let name = name_of<T>()
+    let from: u64 = 0
+    while from < keys.len() {
+        let to = std.num.min(from + BATCH, keys.len())
+        write(name, std.json.encode(Deletion { sync_level: STORED, deletes: keys[from..to].to_vec() }))?
+        from = to
+    }
+}
+
+/// Writes by key, so sending a batch twice stores it once. Antfly also answers
+/// with success for rows it stored but will never index.
+fn write(name: str, body: str)
+    needs { Api }
+    fails { Error }
+{
+    let reply = call(.Post, "/db/v1/tables/$name/batch", body, .Safe)?
+    let status = try { std.json.Cursor.new(reply).str_or("status", "")? } catch { std.json.Bad { .. } => fail unreadable("the reply to a batch") }
+    if status == "committed_repair_required" { fail Error.Unexpected { detail: "table $name needs repair: $reply" } }
+}
+
+@derive(std.Json)
+struct Scan {
+    from: str
+    inclusive_from: bool
+    @std.Json(omit_empty: true) to: Option<str>
+    exclusive_to: bool
+    fields: Vec<str>
+}
+
+/// The columns `V` names of every row whose key is in `[from, to)`, in key order.
+/// An empty bound is open. Reads storage, so it sees every write at once and has
+/// no size limit, where search can lag and SQL refuses large results.
+pub fn scan<T: Stored, V: sql.Row + std.Json>(from: str, to: str) -> Vec<V>
+    needs { Api }
+    fails { Error }
+{
+    let name = name_of<T>()
+    let end: Option<str> = if to.len() == 0 { .None } else { .Some(to.clone()) }
+    let wanted = Scan { from: from.clone(), inclusive_from: true, to: end, exclusive_to: true, fields: columns_of<V>() }
+    let reply = call(.Post, "/db/v1/tables/$name/documents", std.json.encode(wanted), .Safe)?
+    try { [std.json.decode<V>(line)? for line in reply.lines() if line.len() > 0] } catch {
+        std.json.Bad { .. } => fail Error.Unexpected { detail: "table $name has a row without the expected columns" }
+    }
+}

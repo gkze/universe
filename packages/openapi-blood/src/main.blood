@@ -1,0 +1,181 @@
+/// A deterministic client compiler. No network access or template evaluation.
+namespace openapiblood
+
+pub struct Output {
+    pub source: str
+    pub operations: u64
+    pub dynamic: Vec<str>
+    pub fallback: Vec<str>
+    pub disjoint: Vec<str>
+    pub validated: Vec<str>
+    pub overlapping: Vec<str>
+    pub precompiled: Vec<str>
+    pub runtime_validators: Vec<str>
+    pub models: Map<str, str>
+    pub endpoints: Vec<Endpoint>
+}
+
+@derive(std.Json)
+pub struct Endpoint {
+    pub operation_id: str
+    pub method: str
+    pub path: str
+    pub key: str
+    pub prefix: str
+}
+
+/// Keys are pointers into the input document, including inline schemas.
+/// A dynamic wrapper may still expose typed views of all its alternatives.
+@derive(std.Json)
+pub struct Inventory {
+    pub models: Map<str, str>
+    pub dynamic: Vec<str>
+    pub fallback: Vec<str>
+    pub disjoint: Vec<str>
+    pub validated: Vec<str>
+    pub overlapping: Vec<str>
+    pub precompiled: Vec<str>
+    pub runtime_validators: Vec<str>
+    pub endpoints: Vec<Endpoint>
+}
+
+pub fn Output.inventory(result: Output) -> Inventory {
+    Inventory { models: result.models.clone(), dynamic: result.dynamic.clone(), fallback: result.fallback.clone(), disjoint: result.disjoint.clone(), validated: result.validated.clone(), overlapping: result.overlapping.clone(), precompiled: result.precompiled.clone(), runtime_validators: result.runtime_validators.clone(), endpoints: result.endpoints.clone() }
+}
+pub struct Problem { pub at: str, pub reason: str }
+
+priv fn quote(value: str) -> str
+    fails { Problem }
+{
+    bloodsource.literal(value) ?? fail Problem { at: "", reason: "unrepresentable control character" }
+}
+
+priv fn is_json(name: str) -> bool {
+    let bare = std.text.ascii_lower_str(name.splitn(";", 2)[0].trim())
+    bare == "application/json" || bare.ends_with("+json")
+}
+
+priv fn add_media(mut roots: Map<str, str>, media: Vec<openapi.Media>, hint: str) {
+    for m in media {
+        if is_json(m.name) && !m.schema.is_empty() && !roots.contains(m.schema) {
+            roots.insert(m.schema.clone(), hint.clone())
+        }
+    }
+}
+
+pub fn generate(api: openapi.Api, scope: str) -> Output
+    fails { Problem }
+{
+    let roots = api.schemas.clone()
+    let enums: Set<str> = Set.new()
+    for op in api.operations {
+        let label = bloodsource.pascal(op.id)
+        for p in op.parameters {
+            if p.kind != "string" { continue }
+            let node = try { openapi.lookup(api.root, p.schema)? } catch {
+                openapi.Invalid { at, reason } => fail Problem { at: at.clone(), reason: reason.clone() }
+            }
+            let .Some(.List(items)) = node.get_view("enum") else { continue }
+            if items.len() == 0 || (node.get_view("nullable") is .Some(flag) && flag.as_bool() != .Some(false)) { continue }
+            let strings = true
+            for i in 0..items.len() {
+                if items.get(i).as_str().is_none() { strings = false }
+            }
+            if !strings { continue }
+            let _ = enums.insert(p.schema.clone())
+            if !roots.contains(p.schema) {
+                roots.insert(p.schema.clone(), "${label}${bloodsource.pascal(p.place)}${bloodsource.pascal(p.name)}")
+            }
+        }
+        add_media(mut roots, op.body, "${label}Body")
+        for r in op.responses { add_media(mut roots, r.media, "${label}Response${r.status}") }
+    }
+    let models = try { schematypes.generate(api.root, roots, scope)? } catch {
+        schematypes.Unsupported { pointer, reason } => fail Problem { at: pointer.clone(), reason: reason.clone() }
+    }
+    let endpoints: Vec<Endpoint> = []
+    let names: Set<str> = Set.new()
+    let types: Set<str> = Set.new()
+    let source = models.source.clone()
+    source.push(PRELUDE)
+    for op in api.operations {
+        let key = bloodsource.allocate(mut names, bloodsource.snake(op.id))
+        let prefix = bloodsource.allocate(mut types, "ApiGen${bloodsource.pascal(op.id)}")
+        endpoints.push(Endpoint { operation_id: op.id.clone(), method: op.method.clone(), path: op.path.clone(), key: key.clone(), prefix: prefix.clone() })
+        emit_request(mut source, op, key, prefix, models.names, enums)?
+        emit_response(mut source, op, key, prefix, models.names)?
+    }
+    Output { source, operations: api.operations.len(), dynamic: models.dynamic, fallback: models.fallback, disjoint: models.disjoint, validated: models.validated, overlapping: models.overlapping, precompiled: models.precompiled, runtime_validators: models.runtime_validators, models: models.names, endpoints }
+}
+
+priv const MANIFEST: str = r#"Package {
+    name: "PACKAGE_NAME"
+    version: "0.1.0"
+    src: "src"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "httpserialization", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}
+"#
+
+priv fn validators(result: Output) -> bool {
+    !result.precompiled.is_empty() || !result.runtime_validators.is_empty()
+}
+
+priv fn write_package(dir: str, name: str, result: Output)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, Problem }
+{
+    if name.contains(".") || name.starts_with("r#") || name == "http" || name == "httpserialization" || (validators(result) && (name == "jsonschema" || name == "jsonpointer" || name == "regex")) {
+        fail Problem { at: name.clone(), reason: "expected one package name distinct from runtime dependencies" }
+    }
+    if std.sys.Fs.exists(dir)? { fail Problem { at: dir.clone(), reason: "package destination already exists" } }
+    std.sys.Fs.make_dir_all("$dir/src")?
+    let manifest = MANIFEST.replace("PACKAGE_NAME", name)
+    if validators(result) {
+        manifest = manifest.replace("    deps: [", "    deps: [\n        Dep { name: \"jsonschema\", caps: [] }")
+    }
+    std.sys.write_text("$dir/package.blood", manifest)?
+    std.sys.write_text("$dir/src/client.blood", result.source)?
+}
+
+priv fn run(args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, Problem }
+{
+    let check = args.len() == 4 && args[3] == "--check"
+    let report = args.len() == 4 && args[3] == "--inventory"
+    let package_mode = args.len() == 4 && args[3] == "--package"
+    let workspace = args.len() == 5 && args[3] == "--workspace"
+    if args.len() != 3 && !check && !package_mode && !report && !workspace { fail Problem { at: "", reason: "usage: openapi-blood SPEC NAMESPACE OUTPUT [--check | --package | --inventory | --workspace HTTP_RUNTIME]" } }
+    let text = std.sys.Fs.read_text(args[0]) ?? fail Problem { at: args[0].clone(), reason: "cannot read UTF-8 specification" }
+    let api = try { openapi.parse(text)? } catch {
+        openapi.Invalid { at, reason } => fail Problem { at: at.clone(), reason: reason.clone() }
+    }
+    let result = generate(api, args[1])?
+    if args[2] == args[0] || (std.sys.Fs.exists(args[2])? && std.sys.Fs.resolve(args[2])? == std.sys.Fs.resolve(args[0])?) { fail Problem { at: args[2].clone(), reason: "refusing to replace input" } }
+    if report {
+        std.sys.write_text(args[2], std.json.encode(result.inventory()))?
+    } else if workspace {
+        write_workspace(args[2], args[1], result, args[4], std.enc.hex_32(std.crypto.sha256(text)))?
+    } else if package_mode {
+        write_package(args[2], args[1], result)?
+    } else if check {
+        let previous = std.sys.Fs.read_text(args[2]) ?? fail Problem { at: args[2].clone(), reason: "missing generated client" }
+        if previous != result.source { fail Problem { at: args[2].clone(), reason: "generated client is stale" } }
+    } else {
+        std.sys.Fs.write(args[2], std.bytes.of_str(result.source))?
+    }
+    std.sys.Stdio.eprintln("${result.operations} operations, ${result.dynamic.len()} dynamic models, ${result.disjoint.len()} disjoint unions, ${result.validated.len()} validated oneOf, ${result.overlapping.len()} overlapping anyOf, ${result.fallback.len()} unions with raw fallback, ${result.precompiled.len()} precompiled and ${result.runtime_validators.len()} runtime validators")
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run(std.os.args())? } catch {
+            Problem { at, reason } => { std.sys.Stdio.eprintln("$at: $reason"); 1 }
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("cannot use $path"); 1 }
+        }
+    }
+}

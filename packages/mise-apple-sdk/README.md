@@ -1,4 +1,4 @@
-# Mise-apple-sdk
+# mise-apple-sdk
 
 The `apple-sdk` [mise](https://mise.jdx.dev) backend plugin: it provisions
 pinned Apple macOS SDKs (`MacOSX*.sdk`) directly from Apple's public Software
@@ -44,7 +44,7 @@ Linking this package into a device's `conf.d` registers the plugin through its
 5. Exports `SDKROOT` pointing at the installed `MacOSX*.sdk` directory via
    `BackendExecEnv`.
 
-## Environment and remaining xcode boundary
+## Environment and remaining Xcode boundary
 
 `BackendExecEnv` exports `SDKROOT` only and intentionally leaves `DEVELOPER_DIR`
 unset:
@@ -56,18 +56,19 @@ unset:
 - Leaving `DEVELOPER_DIR` unset avoids breaking `xcrun` lookups for tools that
   only ship inside full Xcode.
 - **Remaining boundary:** `actool` and `ibtoold` (required to compile
-  `.xcassets` / `.icon` bundles in GUI apps) still only ship inside full
-  `Xcode.app` ([xcode](../xcode)).
+  `.xcassets` / `.icon` bundles in GUI apps such as
+  [meerkat](../meerkat)'s `MeerkatApp`) still only ship inside full `Xcode.app`
+  ([xcode](../xcode)).
 
 ## How it fits together
 
-| Part                                     | Role                                                                                                                                                               |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`metadata.lua`](metadata.lua)           | The plugin's name and the macOS system binaries its hooks invoke                                                                                                   |
-| [`hooks/`](hooks)                        | mise's backend hooks: list versions, install, and exec environment (`SDKROOT`)                                                                                     |
-| [`lib/catalog.lua`](lib/catalog.lua)     | Pure Software Update XML plist scanner, `.dist` metadata parser, version sorting, beta filtering, and deduplication                                                |
-| [`lib/apple_sdk.lua`](lib/apple_sdk.lua) | I/O: options, catalog fetch, download, size/SHA-256/`pkgutil` signature verification, unprivileged extraction, receipt, and `SDKROOT` resolution                   |
-| [`tests/`](tests)                        | [LuaUnit](https://github.com/bluebird75/luaunit) tests ([hk](https://hk.jdx.dev)'s `lua-test` step and [Tangram](https://www.tangram.dev) sandboxed `test` target) |
+| Part                                     | Role                                                                                                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`metadata.lua`](metadata.lua)           | The plugin's name and the macOS system binaries its hooks invoke                                                                                 |
+| [`hooks/`](hooks)                        | mise's backend hooks: list versions, install, and exec environment (`SDKROOT`)                                                                   |
+| [`lib/catalog.lua`](lib/catalog.lua)     | Pure Software Update XML plist scanner, `.dist` metadata parser, version sorting, beta filtering, and deduplication                              |
+| [`lib/apple_sdk.lua`](lib/apple_sdk.lua) | I/O: options, catalog fetch, download, size/SHA-256/`pkgutil` signature verification, unprivileged extraction, receipt, and `SDKROOT` resolution |
+| [`tests/`](tests)                        | [LuaUnit](https://github.com/bluebird75/luaunit) tests ([hk](https://hk.jdx.dev)'s `lua-test` step)                                              |
 
 The reasoning is in
 [decisions.md](../../docs/decisions.md#macos-sdks-a-mise-backend-plugin-from-apples-software-update-catalog-2026-12-06),

@@ -1,0 +1,75 @@
+namespace httpserialization
+
+priv fn sample() -> Value { .Object([Pair { name: "R", value: "100" }, Pair { name: "G", value: "200" }]) }
+
+test "form separates scalars from query delimiters and repeats exploded lists" {
+    let q = Parameter { name: "a b", place: .Query, value: .List(["x=2&y", "a b", "é"]) }
+    assert serialize(q)? == "a%20b=x%3D2%26y&a%20b=a%20b&a%20b=%C3%A9"
+    q.explode = .Some(false)
+    assert serialize(q)? == "a%20b=x%3D2%26y,a%20b,%C3%A9"
+    q.allow_reserved = true
+    q.value = .Scalar("https://host/a?q=%20&next=#here")
+    assert serialize(q)? == "a%20b=https://host/a?q=%20%26next=%23here"
+}
+
+test "path parameter styles distinguish matrix label simple and exploded objects" {
+    let p = Parameter { name: "color", place: .Path, value: sample() }
+    assert serialize(p)? == "R,100,G,200"
+    p.explode = .Some(true)
+    assert serialize(p)? == "R=100,G=200"
+    p.style = .Label
+    assert serialize(p)? == ".R=100.G=200"
+    p.style = .Matrix
+    assert serialize(p)? == ";R=100;G=200"
+    p.value = .List(["blue", "black"])
+    assert serialize(p)? == ";color=blue;color=black"
+    p.explode = .Some(false)
+    assert serialize(p)? == ";color=blue,black"
+    p.value = .Scalar("")
+    assert serialize(p)? == ";color"
+}
+
+test "delimited forms encode the separator and deep object keys" {
+    let p = Parameter { name: "color", place: .Query, value: sample() }
+    assert serialize(p)? == "R=100&G=200"
+    p.style = .DeepObject
+    assert serialize(p)? == "color%5BR%5D=100&color%5BG%5D=200"
+    p.explode = .Some(false)
+    assert (try serialize(p)) is .Err(.BadStyle { .. })
+    p.style = .SpaceDelimited
+    p.value = .List(["red", "green"])
+    assert serialize(p)? == "color=red%20green"
+    p.style = .PipeDelimited
+    assert serialize(p)? == "color=red%7Cgreen"
+    p.place = .Header
+    assert (try serialize(p)) is .Err(.BadStyle { .. })
+}
+
+test "compound paths encode inputs without escaping the literal suffix" {
+    let params: Vec<Parameter> = [
+        Parameter { name: "id", place: .Path, value: .Scalar("a b/c:{action}") },
+        Parameter { name: "action", place: .Path, value: .Scalar("pause") },
+        Parameter { name: "X-Scope", place: .Header, value: .Scalar("my scope") },
+        Parameter { name: "order", place: .Query, value: .Scalar("desc") },
+        Parameter { name: "size", place: .Query, value: .Scalar("10") },
+        Parameter { name: "session", place: .Cookie, value: .Scalar("x;y") },
+        Parameter { name: "color", place: .Cookie, value: sample() },
+    ]
+    let req = request(.Post, "https://example.org/api/", "/items/{id}:{action}", params, .Absent, .None)?
+    assert req.url == "https://example.org/api/items/a%20b%2Fc%3A%7Baction%7D:pause?order=desc&size=10"
+    assert req.headers.get("x-scope") == .Some("my scope")
+    assert req.headers.get("Cookie") == .Some("session=x%3By; R=100; G=200")
+}
+
+test "invalid paths and header injection fail before transport" {
+    let param = Parameter { name: "id", place: .Path, value: .Scalar("..") }
+    assert (try request(.Get, "https://example.org", "/{id}", [param], .Absent, .None)) is .Err(.BadPath)
+    assert (try request(.Get, "https://example.org", "/{id}", [], .Absent, .None)) is .Err(.BadPath)
+    let header = Parameter { name: "Header", place: .Header, value: .Scalar("bad\r\nx: y") }
+    assert (try request(.Get, "https://example.org", "/", [header], .Absent, .None)) is .Err(.BadHeader)
+}
+
+test "reserved expansion encodes malformed escapes and non-ASCII input" {
+    let p = Parameter { name: "term", place: .Query, value: .Scalar("é%xx%20/@"), allow_reserved: true }
+    assert serialize(p)? == "term=%C3%A9%25xx%20/@"
+}

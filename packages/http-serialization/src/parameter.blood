@@ -1,0 +1,129 @@
+/// OpenAPI parameter serialization. Encode each scalar before adding separators.
+namespace httpserialization
+
+@derive(Copy, Eq)
+pub enum Place { Path, Query, Header, Cookie }
+
+@derive(Copy, Eq)
+pub enum Style { Default, Simple, Form, Matrix, Label, SpaceDelimited, PipeDelimited, DeepObject }
+
+pub struct Pair { pub name: str, pub value: str }
+
+/// The caller supplies the wire spelling of each scalar. A vector retains
+/// the order of fields in an exploded object.
+pub enum Value { Scalar(str), List(Vec<str>), Object(Vec<Pair>) }
+
+pub struct Parameter {
+    pub name: str
+    pub place: Place
+    pub value: Value
+    pub style: Style = .Default
+    pub explode: Option<bool> = .None
+    pub allow_reserved: bool = false
+}
+
+/// Errors omit parameter values, which can contain credentials.
+pub enum Error {
+    BadStyle { name: str }
+    BadPath
+    BadHeader
+    BadCredential
+    BadMedia
+    BadJson
+}
+
+/// Reject combinations without a defined expansion.
+priv fn style_of(p: Parameter) -> Style
+    fails { Error }
+{
+    let style = if p.style != .Default { p.style }
+        else if p.place is .Path | .Header { Style.Simple } else { Style.Form }
+    let valid = match p.place {
+        .Path => style is .Simple | .Matrix | .Label
+        .Header => style == .Simple
+        .Cookie => style == .Form
+        .Query => match style {
+            .Form => true
+            .SpaceDelimited | .PipeDelimited => !(p.value is .Scalar(_)) && p.explode != .Some(true)
+            .DeepObject => p.value is .Object(_) && p.explode != .Some(false)
+            _ => false
+        }
+    }
+    if !valid || p.name.is_empty() || (p.allow_reserved && p.place != .Query) {
+        fail Error.BadStyle { name: p.name.clone() }
+    }
+    style
+}
+
+/// Reserved query expansion still protects fragment and field boundaries.
+/// Valid existing percent triples are already encoded under reserved expansion.
+priv fn component(raw: str, place: Place, reserved: bool) -> str {
+    if place == .Header { return raw.clone() }
+    let out = ""
+    if !reserved {
+        std.url.encode_component(mut out, raw)
+        return out
+    }
+    let literals = std.bytes.ByteSet.of(":/?@!$'()*+,;=")
+    let bytes: [u8] = raw
+    let at: u64 = 0
+    while at < bytes.len {
+        let c = bytes[at]
+        if c == '%' && at + 2 < bytes.len && std.text.is_ascii_hexdigit(bytes[at + 1]) && std.text.is_ascii_hexdigit(bytes[at + 2]) {
+            out.push(raw[at..at + 3])
+            at += 3
+        } else if literals.contains(c) {
+            out.push(raw[at..at + 1])
+            at += 1
+        } else {
+            std.url.encode_component_bytes(mut out, bytes[at..at + 1])
+            at += 1
+        }
+    }
+    out
+}
+
+priv fn named(name: str, value: str, matrix: bool) -> str {
+    if matrix && value.is_empty() { name.clone() } else { "$name=$value" }
+}
+
+/// Render a single parameter without an initial query question mark.
+pub fn serialize(p: Parameter) -> str
+    fails { Error }
+{
+    let style = style_of(p)?
+    let explode = p.explode ?? (style == .Form || style == .DeepObject)
+    let name = component(p.name, p.place, false)
+    let matrix = style == .Matrix
+    let keyed = matrix || style is .Form | .PipeDelimited | .SpaceDelimited
+    let separator = match style {
+        .PipeDelimited => "%7C"
+        .SpaceDelimited => "%20"
+        .Label => if explode { "." } else { "," }
+        .Matrix => if explode { ";" } else { "," }
+        .Form | .DeepObject => if explode { if p.place == .Cookie { "; " } else { "&" } } else { "," }
+        _ => ","
+    }
+    let parts: Vec<str> = []
+    match p.value {
+        .Scalar(raw) => parts.push(component(raw, p.place, p.allow_reserved))
+        .List(items) => {
+            for raw in items {
+                let value = component(raw, p.place, p.allow_reserved)
+                if keyed && explode { parts.push(named(name, value, matrix)) } else { parts.push(value) }
+            }
+        }
+        .Object(items) => {
+            for item in items {
+                let key = component(item.name, p.place, false)
+                let value = component(item.value, p.place, p.allow_reserved)
+                if style == .DeepObject { parts.push("${name}%5B${key}%5D=$value") }
+                else if explode { parts.push(named(key, value, matrix)) }
+                else { parts.push(key); parts.push(value) }
+            }
+        }
+    }
+    let text = std.text.join(parts, separator)
+    let field = if keyed && (!explode || p.value is .Scalar(_) || parts.is_empty()) { named(name, text, matrix) } else { text }
+    if matrix { ";$field" } else if style == .Label { ".$field" } else { field }
+}

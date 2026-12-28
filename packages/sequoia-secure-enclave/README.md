@@ -22,15 +22,22 @@ It provides:
 
 ## How it fits together
 
-| Part | Role |
-| --- | --- |
-| [`src/Enclave.swift`](src/Enclave.swift) | `CryptoKit`'s Secure Enclave key as three C functions: create, public point, sign a digest |
-| [`tests/EnclaveShimTests/EnclaveShimTests.swift`](tests/EnclaveShimTests/EnclaveShimTests.swift) | Swift Testing unit tests for `OutputBuffer`, `PrecomputedDigest`, and C ABI guard rails |
-| [`src/ffi.rs`](src/ffi.rs) | The safe Rust side of those functions, with [Kani](https://model-checking.github.io/kani/) proofs over adversarial FFI outputs and fixed-size decoding |
-| [`src/lib.rs`](src/lib.rs) | Keys, their OpenPGP form, a Sequoia signer, and Kani proofs over FIPS 186-5 digest, P-256 point, key-match, and ECDSA scalar invariants |
-| [`src/main.rs`](src/main.rs) | `sq-secure-enclave` |
-| [`src/save_blob.qnt`](src/save_blob.qnt) | [Quint](https://quint-lang.org) state-machine model of atomic key-blob persistence |
-| [`Package.swift`](Package.swift), [`build.rs`](build.rs) | Build `Enclave.swift` with [swift-rs](https://github.com/Brendonovich/swift-rs) and link it, with the Swift runtime, in |
+| Part                                                                                             | Role                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [`src/Enclave.swift`](src/Enclave.swift)                                                         | [CryptoKit](https://developer.apple.com/documentation/cryptokit) functions to create a key, extract or validate a public point and sign a digest       |
+| [`tests/EnclaveShimTests/EnclaveShimTests.swift`](tests/EnclaveShimTests/EnclaveShimTests.swift) | Swift Testing unit tests for `OutputBuffer`, `PrecomputedDigest`, and C ABI guard rails                                                                |
+| [`src/ffi.rs`](src/ffi.rs)                                                                       | The safe Rust side of those functions, with [Kani](https://model-checking.github.io/kani/) proofs over adversarial FFI outputs and fixed-size decoding |
+| [`src/lib.rs`](src/lib.rs)                                                                       | Keys, their OpenPGP form, a Sequoia signer, and Kani proofs over FIPS 186-5 digest, P-256 point, key-match, and ECDSA scalar invariants                |
+| [`src/main.rs`](src/main.rs)                                                                     | `sq-secure-enclave`                                                                                                                                    |
+| [`src/save_blob.qnt`](src/save_blob.qnt)                                                         | [Quint](https://quint-lang.org) state-machine model of atomic key-blob persistence                                                                     |
+| [`Package.swift`](Package.swift), [`build.rs`](build.rs)                                         | Build `Enclave.swift` with [swift-rs](https://github.com/Brendonovich/swift-rs) and link it, with the Swift runtime, in                                |
+
+Kani checks the production 4,096-byte adapter with symbolic status, length
+and byte position, fixed-size decoding through 66 bytes, digests through
+128 bytes with arbitrary declared sizes, and exact scalar encoding. The
+point proof covers encoding and field bounds. Runtime tests exercise curve
+membership through CryptoKit. See the [model assumptions](../../docs/architecture.md#formal-verification)
+for crash recovery and simulation limits.
 
 CryptoKit is the only interface to the Secure Enclave that needs no
 entitlement, and it's Swift-only, hence the Swift file. A key is kept as

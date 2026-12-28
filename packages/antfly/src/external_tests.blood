@@ -1,0 +1,110 @@
+/// Interactive tests have independent, explicit gates. No URL, account,
+/// attempt or connection supplied by the caller selects the OAuth target.
+namespace antfly.testing
+
+test "external Antfly operations with a disposable account or speech server" {
+    provide { std.sys.Host } {
+        let mode = std.sys.Env.var_non_empty("ANTFLY_EXTERNAL_TEST") ?? ""
+        let chat = mode == "connect-and-disconnect-disposable-account"
+        assert mode.is_empty() || chat || mode == "synthesize-one-paid-sample"
+        if mode.is_empty() { return }
+        if std.sys.Env.var_non_empty("BLOOD_NO_VERDICT_CACHE") != .Some("1") { fail Unmet.Contract }
+        let program = std.sys.Fs.resolve(std.sys.Env.var_non_empty("ANTFLY_OPENAPI_BIN") ?? fail Unmet.Contract)?
+        let spec = std.sys.Fs.read(std.sys.Env.var_non_empty("ANTFLY_OPENAPI_SPEC") ?? fail Unmet.Contract)?
+        assert std.enc.hex_32(std.crypto.sha256(spec)) == SPEC_SHA256
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        fixture(dir)?
+        std.sys.Fs.write("$dir/openapi.yaml", spec)?
+        run_in(dir, program, ["openapi.yaml", "sdk", "sdk", "--package"])?
+        run_in(dir, "blood", ["pkg", "lock", "--offline"])?
+        if chat {
+            with_server { _home, endpoint =>
+                let tests = CHAT_PROBE.replace("FRESH_URL", endpoint.url).replace("FRESH_PASSWORD", PASSWORD)
+                std.sys.write_text("$dir/sdk/src/external_tests.blood", tests)?
+                run_in(dir, "blood", ["test", "sdk/src", "-k", "fresh Antfly connection", "--timeout", "600", "--show-output"])?
+            }?
+        } else {
+            std.sys.write_text("$dir/sdk/src/external_tests.blood", SPEECH_PROBE)?
+            run_in(dir, "blood", ["test", "sdk/src", "-k", "one short Antfly speech", "--timeout", "100", "--show-output"])?
+        }
+    }
+}
+
+priv const CHAT_PROBE: str = r####"namespace sdk
+
+test "fresh Antfly connection list and disconnect" {
+    let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, max_idle_per_host: 0 }
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+        if std.sys.Env.var_non_empty("ANTFLY_EXTERNAL_TEST") != .Some("connect-and-disconnect-disposable-account") { return }
+        let client = ApiGenClient { base: "FRESH_URL", auth: .Basic { user: "admin", password: "FRESH_PASSWORD" } }
+        let .Status200(initial) = client.call_list_chat_gpt_accounts(ApiGenListChatGptAccountsInput {})? else { fail std.NotFound {} }
+        if !initial.body.accounts.is_empty() { fail std.NotFound {} }
+        let .Status200(begin) = client.call_authorize_chat_gpt(ApiGenAuthorizeChatGptInput { body: .Some(ChatGptAuthorize {}) })? else { fail std.NotFound {} }
+        let link = begin.body.authorization_url
+        if !link.starts_with("https://auth.openai.com/api/accounts/authorize?") { fail std.NotFound {} }
+        // Send the URL directly to the local browser. Do not print the link,
+        // OAuth state, email, account ID, or any response body.
+        let browser = std.sys.command("/usr/bin/open")
+        browser.args = [link.clone()]
+        let opened = std.sys.Process.run_status(browser)?
+        if !(opened.status is .Code { code: 0 }) { fail std.NotFound {} }
+        let id = ""
+        for _ in 0..210 {
+            std.sys.Clock.sleep(std.time.seconds(2))
+            let .Status200(outcome) = client.call_get_chat_gpt_attempt(ApiGenGetChatGptAttemptInput { path_attempt_id: begin.body.attempt_id.clone() })? else { fail std.NotFound {} }
+            match outcome.body.status {
+                .Pending | .Exchanging => continue
+                .Connected => {
+                    id = outcome.body.connection_id ?? fail std.NotFound {}
+                    break
+                }
+                _ => fail std.NotFound {}
+            }
+        }
+        if id.is_empty() { fail std.NotFound {} }
+        let .Status200(before) = client.call_list_chat_gpt_accounts(ApiGenListChatGptAccountsInput {})? else { fail std.NotFound {} }
+        if before.body.accounts.len() != 1 || before.body.accounts[0].connection_id != id || !before.body.accounts[0].connected { fail std.NotFound {} }
+        let drop = client.prepare_disconnect_chat_gpt(ApiGenDisconnectChatGptInput { path_connection_id: id.clone() })?
+        drop.timeout = http.ClientTimeout { headers_ms: 60000, total_ms: 70000 }
+        // Attempt cleanup even if listing or preparing the request fails.
+        let listed: Option<http.ClientResponse> = try {
+            let req = client.prepare_list_chat_gpt_models(ApiGenListChatGptModelsInput { path_connection_id: id.clone() })?
+            req.timeout = http.ClientTimeout { headers_ms: 60000, total_ms: 70000 }
+            httpserialization.execute(req)?
+        }
+        let disconnected = httpserialization.execute(drop)?
+        let .Status200(done) = decode_disconnect_chat_gpt(disconnected) else { fail std.NotFound {} }
+        let .Status200(after) = client.call_list_chat_gpt_accounts(ApiGenListChatGptAccountsInput {})? else { fail std.NotFound {} }
+        for item in after.body.accounts {
+            if item.connection_id == id && item.connected { fail std.NotFound {} }
+        }
+        assert done.body.revocation_confirmed
+        let .Some(res) = listed else { fail std.NotFound {} }
+        let .Status200(models) = decode_list_chat_gpt_models(res) else { fail std.NotFound {} }
+        let .List(data) = models.body.value.get("data")? else { fail std.NotFound {} }
+        assert data.len() > 0
+    }
+}
+"####
+
+priv const SPEECH_PROBE: str = r####"namespace sdk
+
+test "one short Antfly speech response" {
+    let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, max_idle_per_host: 0 }
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+        if std.sys.Env.var_non_empty("ANTFLY_EXTERNAL_TEST") != .Some("synthesize-one-paid-sample") { return }
+        let base = std.sys.Env.var_non_empty("ANTFLY_SPEECH_URL") ?? fail std.NotFound {}
+        let url = http.parse_url("$base/")?
+        if base != "http://127.0.0.1:${url.port.to_u64()}" { fail std.NotFound {} }
+        let client = ApiGenClient { base, auth: .Basic { user: "admin", password: "only-for-tests" } }
+        let req = client.prepare_synthesize_speech(ApiGenSynthesizeSpeechInput { body: InferenceSynthesisRequest { model: "synthesizers/voice", text: "Test.", format: .Some(.Mp3) } })?
+        req.timeout = http.ClientTimeout { headers_ms: 60000, total_ms: 70000 }
+        let response = httpserialization.execute(req)?
+        let .Status200AudioMpeg(audio) = decode_synthesize_speech(response) else { fail std.NotFound {} }
+        let bytes = audio.body.view_of()
+        assert bytes.len() > 32 && (std.bytes.eq(bytes[..3], b"ID3") || (bytes[0] == 255 && bytes[1] & 224 == 224))
+    }
+}
+"####

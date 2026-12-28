@@ -1,0 +1,109 @@
+/// What `autobrain` does with a real Antfly server and real repositories.
+namespace autobrain
+
+fn marmalade(project: str, since: str) -> Search {
+    Search { words: "marmalade", limit: 10, source: .None, kind: .Some("session"), project: .Some(project.clone()), author: .Some("assistant"), since: .Some(since.clone()) }
+}
+
+fn commit(dir: str, message: str)
+    needs { Git }
+    fails { GitError }
+{
+    let _ = Git.run(dir, ["add", "--all"], "")?
+    let _ = Git.run(dir, ["-c", "user.name=Ann", "-c", "user.email=ann@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--message", message.clone()], "")?
+}
+
+/// What `autobrain index` does.
+fn run_index(dir: str) -> (Report, u64)
+    needs { std.sys.Fs, autobrain.clean.SecretScanner, Git, Archive, Index, std.tasks.Tasks }
+    fails { SourceError, ArchiveError, autobrain.clean.ScanError, IndexError }
+{
+    let r = Report.new()
+    let held = archived()?
+    provide { Source.Sessions(Roots { claude: "$dir/claude", codex: "$dir/none" }) } { collect(mut r, mut held, |_now| ())? }
+    provide { Source.Commits(checkouts(held)) } { collect(mut r, mut held, |_now| ())? }
+    let indexed = publish(held, |_now| ())?
+    (r, indexed)
+}
+
+test "gitleaks finds a key wherever it is, and a mentioned header takes nothing with it" {
+    provide { std.sys.Host, autobrain.clean.SecretScanner.Gitleaks } {
+        assert cleaned([made_up_key()])? == ["[redacted private-key]"]
+        assert cleaned([mention(), "}", "max(x)", "${"long enough to count as the inside of a key ".repeat(3)}", made_up_key()])?[..3].to_vec() == [mention(), "}", "max(x)"]
+        let encoded = cleaned(["see", "it is ${std.enc.base64_str(std.bytes.of_str(made_up_key()), .Standard)} encoded"])?
+        assert encoded == ["see", "[redacted private-key]"]
+    }
+}
+
+test "sessions and commits can be searched, filtered and followed to each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(antfly.loopback()), http.LiteralLookup, Planted, Git.Local } {
+        antfly.testing.with_server { dir, endpoint =>
+            let claude = "$dir/claude"
+            let work = "$dir/work"
+            for made in ["$claude/p", work.clone()] { std.sys.Fs.make_dir_all(made)? }
+            for name in ["one", "two"] {
+                // The second session works in a worktree of the first's checkout.
+                let cwd = if name == "one" { work } else { "$work/.claude/worktrees/gone" }
+                let edit = "{\"type\":\"assistant\",\"cwd\":\"$cwd\",\"timestamp\":\"2020-01-02T00:00:00Z\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"the marmalade answer from $name\"},{\"type\":\"tool_use\",\"name\":\"Edit\",\"input\":{\"file_path\":\"$cwd/shared é\"}}]}}\n"
+                std.sys.Fs.write("$claude/p/$name.jsonl", std.bytes.of_str(edit))?
+            }
+            let _ = Git.run(work, ["init", "--quiet"], "")?
+            antfly.testing.expect(commits_in(Checkout { dir: work.clone(), repo: "o/r", since: "2020-01-01" })?.len() == 0, "a repository with no commit has none")?
+            std.sys.Fs.write("$work/shared é", std.bytes.of_str("1"))?
+            commit(work, "Spread the marmalade")?
+            std.sys.Fs.write("$work/other", std.bytes.of_str("1"))?
+            commit(work, "Unrelated")?
+            let known = commits_in(Checkout { dir: work.clone(), repo: "o/r", since: "2020-01-01" })?
+            let got = read_commits(work, "o/r", [known[0].clone(), "0".repeat(40), known[1].clone()])
+            antfly.testing.expect([g.clone() for g in got.values() if g is .Ok(_)].len() == 2, "a commit that a clone lacks does not stop the others")?
+            provide { antfly.Api.Http(endpoint), Index.Antfly, Archive.Files("$dir/archive") } {
+                // What a run leaves that stopped before it wrote the item's entry.
+                let _ = Index.open()?
+                let left: Vec<Passage> = [Passage {
+                    id: key("claude/one", 9, 0, 0), item: "claude/one", source: "claude", kind: "session", author: "user", project: "", repo: "",
+                    at: "", line: 9, text: "left over", revision: "$LAYOUT:older"
+                }]
+                antfly.put(left)?
+                let first = run_index(dir)?
+                antfly.testing.expect(first.0.kept == 4 && first.1 == 4 && first.0.problems.len() == 0, "both transcripts and both commits are kept and indexed")?
+                let (start, end) = rows_of("claude/one")
+                antfly.testing.expect(antfly.scan<Passage, Mark>(start, end)?.len() == 1, "rows of an interrupted run are gone")?
+                let again = run_index(dir)?
+                antfly.testing.expect(again.0.unchanged == 4 && again.0.kept == 0 && again.1 == 0, "a second run finds nothing new")?
+                // Stop after replacing a passage. The archive again contains
+                // the previously committed revision when indexing resumes.
+                let original = Archive.get("claude/one")? ?? fail ArchiveError.Failed { detail: "missing original" }
+                let partial = passages_of(original.item())
+                partial[0].text = "interrupted"
+                partial[0].revision = "$LAYOUT:different"
+                let started: Vec<LinkedEntry> = [pending(original.item())]
+                antfly.put(started)?
+                antfly.put(partial)?
+                antfly.testing.expect(run_index(dir)?.1 == 1, "the previous revision is repaired after an interruption")?
+                antfly.testing.expect(run_index(dir)?.1 == 0, "repair commits the revision once")?
+                // Search sees a write a moment after storage does.
+                for _ in 0..100 {
+                    if search(marmalade(work, "2020-01-01"))?.len() == 2 && Index.related("$work/shared é")?.len() == 3 { break }
+                    std.sys.Clock.sleep(std.time.millis(100))
+                }
+                antfly.testing.expect(search(marmalade(work, "2020-01-01"))?.len() == 2, "both sessions match")?
+                let one = search(marmalade("$work/.claude", "2020-01-01"))?
+                antfly.testing.expect(one.len() == 1 && one[0].item == "claude/two" && one[0].snippet.contains("marmalade"), "a project narrows a search")?
+                antfly.testing.expect(search(marmalade(work, "2020-02-01"))?.len() == 0, "a date narrows a search")?
+                let commits = search(Search { kind: .None, source: .Some("git"), author: .Some("Ann"), ..marmalade(work, "2020-01-01") })?
+                antfly.testing.expect(commits.len() == 1 && commits[0].text == "Spread the marmalade", "a commit is found by its message and author")?
+                antfly.testing.expect(Index.related("$work/shared é")?.len() == 3, "a file leads to the sessions and the commit that changed it")?
+                antfly.testing.expect(Index.related("claude/one")?.contains("claude/two") && Index.related("claude/one")?.contains(commits[0].item), "a session leads to them through the file")?
+                let (from, to) = rows_of("claude/two")
+                antfly.testing.expect(antfly.scan<ToolUse, Mark>(from, to)?.len() == 1, "a tool call is stored")?
+                std.sys.Fs.write("$claude/p/two.jsonl", std.bytes.of_str("{\"type\":\"user\",\"message\":{\"content\":\"rewritten\"}}\n"))?
+                std.sys.Fs.remove("$claude/p/one.jsonl")?
+                antfly.testing.expect(run_index(dir)?.1 == 1, "only what changed is indexed again")?
+                antfly.testing.expect(antfly.scan<ToolUse, Mark>(from, to)?.len() == 0 && antfly.scan<Passage, Mark>(from, to)?.len() == 1, "rows of the older revision are gone")?
+                for table in tables() { let _ = antfly.run_sql("DROP TABLE ${table.name}")? }
+                let rebuilt = run_index(dir)?
+                antfly.testing.expect(rebuilt.0.kept == 0 && rebuilt.1 == 4 && antfly.scan<LinkedEntry, Mark>("claude/one", "claude/onf")?.len() == 1, "an emptied index is filled from the archive, deleted transcripts included")?
+            }
+        }?
+    }
+}

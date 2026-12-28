@@ -1,0 +1,59 @@
+namespace antfly
+
+/// Follows one kind of edge from a node, in both directions, for at most
+/// `depth` steps. A node is a row's key or a value that a row links to.
+pub struct Walk { pub start: str, pub edge: str, pub depth: u64 }
+
+/// As many nodes as Antfly returns for one walk.
+const MOST_NODES: u64 = 10_000
+
+@derive(std.Json)
+struct Start { keys: Vec<str> }
+
+@derive(std.Json)
+struct Traverse { start: Start, edge_types: Vec<str>, direction: str, max_depth: u64, limit: u64 }
+
+@derive(std.Json)
+struct GraphQuery { index: str, traverse: Traverse }
+
+@derive(std.Json)
+struct GraphSearch { graph_queries: std.Map<str, GraphQuery>, limit: u64 }
+
+/// The nodes that each walk reaches, without its start. A walk that reaches more
+/// than Antfly returns is an error, since what is missing would not show.
+pub fn walk<T: Stored>(walks: Vec<Walk>) -> Vec<Vec<str>>
+    needs { Api }
+    fails { Error }
+{
+    let queries: std.Map<str, GraphQuery> = std.Map.new()
+    for i in 0..walks.len() {
+        let w = walks[i]
+        queries.insert("$i", GraphQuery {
+            index: LINKS,
+            traverse: Traverse { start: Start { keys: [w.start.clone()] }, edge_types: [w.edge.clone()], direction: "both", max_depth: w.depth, limit: MOST_NODES }
+        })
+    }
+    // Without a search there are no hits to limit, but Antfly wants a limit.
+    let wanted = GraphSearch { graph_queries: queries, limit: 1 }
+    let reply = call(.Post, "/db/v1/tables/${name_of<T>()}/query", std.json.encode(wanted), .Safe)?
+    try { nodes_in(reply, walks)? } catch { std.json.Bad { .. } => fail unreadable("the reply to a graph walk"), _ => ? }
+}
+
+fn nodes_in(reply: str, walks: Vec<Walk>) -> Vec<Vec<str>>
+    fails { std.json.Bad, Error }
+{
+    let reached: Vec<Vec<str>> = []
+    let results = std.json.Cursor.new(reply).field("responses")?.index(0)?.field("graph_results")?
+    for i in 0..walks.len() {
+        let result = results.field("$i")?
+        if result.field("stats")?.bool_or("truncated", false)? { fail Error.Unexpected { detail: "${walks[i].start} reaches more than $MOST_NODES others" } }
+        let keys: Vec<str> = []
+        let nodes = result.field("nodes")?
+        while nodes.next_elem()? is .Some(node) {
+            let key = node.field("key")?.as_str()?
+            if key != walks[i].start { keys.push(key) }
+        }
+        reached.push(keys)
+    }
+    reached
+}

@@ -1,0 +1,34 @@
+namespace autobrain
+
+/// Somewhere items come from. What is told apart here, and nowhere else, is how
+/// one kind of thing is found and read.
+pub service Source {
+    /// Everything there is, without reading it, and each ID once.
+    fn list() -> Listing
+        fails { SourceError }
+    /// Reads some of what was listed. One that cannot be read is a problem, and
+    /// does not stop the others.
+    fn read(wanted: Vec<Listed>) -> Batch
+        fails { SourceError }
+}
+
+/// The source as a whole cannot be used.
+pub enum SourceError { Failed { detail: str } }
+
+pub struct Listing {
+    pub found: Vec<Listed>
+    /// How many to read at once, where that is cheaper than one by one.
+    pub at_once: u64
+    pub problems: Vec<str>
+}
+
+pub struct Listed {
+    pub id: str
+    /// Changes whenever the original, or what is kept of it, does. A measurement
+    /// that goes up and down, such as a count of stars, is not part of it.
+    pub revision: str
+    /// Where it can be read, best first.
+    pub origins: Vec<str>
+}
+
+pub struct Batch { pub items: Vec<Item>, pub bad_lines: u64, pub problems: Vec<str> }

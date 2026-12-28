@@ -1,0 +1,68 @@
+namespace jsonpointer
+
+test "RFC 6901 pointers and fragments preserve empty keys and escapes" {
+    let doc = std.json.Value.parse(r#"{"foo":["bar","baz"],"":0,"a/b":1,"m~n":8,"~1":9,"a b":3,"+":4,"é":5}"#)?
+    assert parse("")?.resolve(doc)? == doc
+    for (path, want) in [("/", "0"), ("/foo/0", "\"bar\""), ("/a~1b", "1"), ("/m~0n", "8"), ("/~01", "9"), ("/a b", "3"), ("/+", "4"), ("/é", "5")] {
+        let p = parse(path)?
+        assert p.text() == path
+        assert fragment(p.fragment())? == p
+        assert p.resolve(doc)?.encode() == want
+    }
+    assert fragment("#%2Ffoo%2F1")?.resolve(doc)?.as_str() == .Some("baz")
+}
+
+test "malformed input, ambiguous keys and invalid array indices fail" {
+    for raw in ["foo", "#foo", "#/~", "#/~2", "#/%", "#/%FF"] {
+        assert (try fragment(raw)) is .Err(_)
+    }
+    let doc = std.json.Value.parse(r#"{"x":1,"x":2,"a":[1],"01":2}"#)?
+    assert parse("/01")?.resolve(doc)?.as_u64() == .Some(2)
+    for raw in ["/x", "/a/-", "/a/00", "/a/+0", "/a/1", "/a/0/b", "/b", "/a/9999999999999999999999"] {
+        let p = parse(raw)?
+        assert (try p.resolve(doc)) is .Err(_)
+    }
+}
+
+@derive(std.Json)
+priv struct Vector { pointer: str, exception: Option<str> = .None, data: Option<std.json.Value> = .None }
+
+@derive(std.Json)
+priv struct Vectors { document: std.json.Value, tests: Vec<Vector> }
+
+test "published pointer evaluation vectors" {
+    provide { std.sys.Host } {
+        let sample = std.json.decode<Vectors>(r#"{"document":["a"],"tests":[{"pointer":"/0","data":"a"}]}"#)?
+        assert parse(sample.tests[0].pointer)?.resolve(sample.document)?.as_str() == .Some("a")
+        let .Some(dir) = std.sys.Env.var_non_empty("JSON_POINTER_SUITE") else {
+            assert std.sys.Env.var_non_empty("REQUIRE_JSON_SUITES") is .None
+            return
+        }
+        let count: u64 = 0
+        for file in std.sys.Fs.list(dir)? {
+            if !file.name.ends_with(".json") { continue }
+            let suite = std.json.decode<Vectors>(std.sys.Fs.read_text(std.path.join(dir, file.name))?)?
+            for v in suite.tests {
+                count += 1
+                let result = try { parse(v.pointer)?.resolve(suite.document)?.to_owned() }
+                // Draft 05 represents the nonexistent array position "-" with null.
+                if v.exception.is_some() || v.pointer == "/foo/-" { assert result is .Err(_) }
+                else { assert result is .Ok(value) && v.data == .Some(value.clone()) }
+            }
+        }
+        assert count == 17
+        std.sys.Stdio.eprintln("$count pointer evaluation cases")
+    }
+}
+
+test "composed escapes resolve the original key through both pointer syntaxes" {
+    let tokens = [("", ""), ("~", "~0"), ("/", "~1"), ("1", "1"), ("%", "%"), ("é", "é"), ("#", "#")]
+    for (a, left) in tokens {
+        for (b, right) in tokens {
+            let doc = std.json.Value.parse("{\"${a}${b}\":42}")?
+            let pointer = parse("/${left}${right}")?
+            assert pointer.resolve(doc)?.as_u64() == .Some(42)
+            assert fragment(pointer.fragment())? == pointer
+        }
+    }
+}

@@ -41,7 +41,8 @@ public struct BundleIndex: Equatable, Sendable {
   ///   - roots: Application directories containing `*.app` bundles.
   ///   - extraGlobs: Extra bundle paths or single-segment `*` globs.
   ///   - homeDirectory: Home directory used to expand leading `~` in globs.
-  /// - Returns: A populated `BundleIndex`. First discovered bundle wins per ID.
+  /// - Returns: A populated `BundleIndex`. The earliest discovered bundle wins
+  ///   per ID.
   public static func scan(
     roots: [URL] = defaultAppRoots,
     extraGlobs: [String] = defaultExtraGlobs,

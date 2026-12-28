@@ -1,0 +1,16 @@
+# mise package-manager plugin: the package is Zeron's macOS app.
+[package-manager]
+# Swift for exclusive publication comes with Apple Command Line Tools.
+requires = [
+  "codesign",
+  "ditto",
+  "mktemp",
+  "plutil",
+  "shasum",
+  "spctl",
+  "swift",
+  "tar"
+]
+# Zeron's manifest serves only the latest release.
+supports_version_pins = false
+os = ["macos"]

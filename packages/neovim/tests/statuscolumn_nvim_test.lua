@@ -49,8 +49,9 @@ function TestStatuscolumn.test_window_without_numbers_shows_none()
     vim.wo.relativenumber = false
     vim.wo.signcolumn = "no"
     vim.cmd.redraw()
-    lu.assertEquals(vim.fn.screenstring(1, 1), "s") -- the text starts at column 1
+    -- The text starts at column 1.
+    lu.assertEquals(vim.fn.screenstring(1, 1), "s")
     vim.cmd.close()
 end
 
-os.exit(lu.LuaUnit.new():runSuiteByInstances({ { "TestStatuscolumn", TestStatuscolumn } }))
+os.exit(lu.LuaUnit.new():runSuiteByInstancesNoCmdLineParsing({ { "TestStatuscolumn", TestStatuscolumn } }))

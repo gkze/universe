@@ -1,7 +1,11 @@
 # build-volume — declarative macOS non-indexed Case-Sensitive APFS volume
-# (`/Volumes/Build`) for high-churn, reproducible stores and caches (Tangram,
-# XDG caches, Cargo target/home, rustup). Keeps Spotlight (`mds`) and
+# (`/Volumes/Build`) for high-churn, reproducible stores and caches (XDG caches, Cargo target/home, rustup). Keeps Spotlight (`mds`) and
 # `fseventsd` quiet on the Data volume. macOS only.
+
+[tools]
+# Provision the pinned helper separately from reconciliation.
+swift = { version = "latest", os = ["macos"] }
+"apple-sdk:macos" = { version = "latest", os = ["macos"] }
 
 [vars]
 build_volume_name = "Build"
@@ -10,7 +14,8 @@ build_volume_root = "/Volumes/Build"
 [dotfiles]
 "~/.config/environment.d/15-build-volume.conf" = { source = "files/environment.d/15-build-volume.conf" }
 
-# Idempotently reconcile `/Volumes/Build` during bootstrap; checks state
-# read-only first and prompts for sudo only when a step is out of sync.
+# Provisioning a new pinned version can prompt. Later bootstraps reuse it
+# and check for drift before making changes.
 [bootstrap.hooks]
-post-packages = "{{ vars.run_bun }} {{ config_root }}/src/Bin.ts ensure"
+post-tools = "{{ vars.run_bun }} {{ config_root }}/src/Bin.ts install-helper"
+post-packages = "{{ vars.run_bun }} {{ config_root }}/src/Bin.ts bootstrap"

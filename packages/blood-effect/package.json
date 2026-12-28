@@ -1,0 +1,20 @@
+{
+  "name": "@universe/blood-effect",
+  "private": true,
+  "description": "Generate typed Effect services from Blood's exported C ABI",
+  "bin": {
+    "universe-blood-effect": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1",
+    "effected": "catalog:",
+    "tsrs": "catalog:"
+  }
+}

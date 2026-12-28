@@ -1,0 +1,33 @@
+# Zsh completions for this package's tools; see packages/shell/completions.toml.
+
+[bindings]
+_ls = ["dir", "vdir"]
+_nano = ["rnano"]
+_gnu_generic = [
+  "bc",
+  "dc",
+  "dircolors",
+  "dirname",
+  "expr",
+  "factor",
+  "file",
+  "gperf",
+  "hostid",
+  "indent",
+  "link",
+  "m4",
+  "nproc",
+  "pathchk",
+  "pinky",
+  "realpath",
+  "sdiff",
+  "sleep",
+  "tsort",
+  "unlink",
+  "unzstd",
+  "updatedb",
+  "users",
+  "zstd",
+  "zstdcat",
+  "zstdmt",
+]

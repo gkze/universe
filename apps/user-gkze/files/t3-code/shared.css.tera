@@ -1,0 +1,116 @@
+/* Diff stats, in-diff colors and file-tree git badges: Catppuccin palette in place of
+  Tailwind emerald/red and Pierre's own defaults. */
+:root:not(.dark) {
+  --diff-addition: #40a02b;
+  --diff-deletion: #d20f39;
+  --diff-addition-foreground: #40a02b;
+  --diff-deletion-foreground: #d20f39;
+  --diff-added-icon: #40a02b;
+  --diff-modified-icon: #209fb5;
+  --diffs-addition-color-override: #40a02b;
+  --diffs-deletion-color-override: #d20f39;
+  --diffs-modified-color-override: #209fb5;
+  --trees-status-added-override: #40a02b;
+  --trees-status-deleted-override: #d20f39;
+  --trees-status-modified-override: #209fb5;
+  --trees-status-renamed-override: #df8e1d;
+  --trees-status-untracked-override: #40a02b;
+  --trees-status-ignored-override: #9ca0b0;
+  --trees-git-added-color-override: #40a02b;
+  --trees-git-deleted-color-override: #d20f39;
+  --trees-git-modified-color-override: #209fb5;
+  --trees-git-renamed-color-override: #df8e1d;
+  --trees-git-untracked-color-override: #40a02b;
+  --trees-git-ignored-color-override: #9ca0b0;
+}
+
+:root.dark {
+  --diff-addition: #a6d189;
+  --diff-deletion: #e78284;
+  --diff-addition-foreground: #a6d189;
+  --diff-deletion-foreground: #e78284;
+  --diff-added-icon: #a6d189;
+  --diff-modified-icon: #85c1dc;
+  --diffs-addition-color-override: #a6d189;
+  --diffs-deletion-color-override: #e78284;
+  --diffs-modified-color-override: #85c1dc;
+  --trees-status-added-override: #a6d189;
+  --trees-status-deleted-override: #e78284;
+  --trees-status-modified-override: #85c1dc;
+  --trees-status-renamed-override: #e5c890;
+  --trees-status-untracked-override: #a6d189;
+  --trees-status-ignored-override: #737994;
+  --trees-git-added-color-override: #a6d189;
+  --trees-git-deleted-color-override: #e78284;
+  --trees-git-modified-color-override: #85c1dc;
+  --trees-git-renamed-color-override: #e5c890;
+  --trees-git-untracked-color-override: #a6d189;
+  --trees-git-ignored-color-override: #737994;
+}
+
+:root button[type="submit"].bg-message-action.rounded-full.isolate {
+  --message-action: #dc8a78;
+  --message-action-foreground: #232634;
+  --message-action-hover: #e09a8a;
+}
+:root.dark button[type="submit"].bg-message-action.rounded-full.isolate {
+  --message-action: #f2d5cf;
+  --message-action-hover: #f5ded9;
+}
+
+html[data-theme-id] [data-chat-header] {
+  background: var(--background) !important;
+  border-bottom-color: transparent !important;
+}
+/* Match the 24px send anchor and keep the fade inside the chat viewport. */
+[data-chat-column]:has(> [data-chat-header]) [data-workspace-area="conversation"]:has(.messages-timeline-scroll.topbar-scroll-fade) {
+  --workspace-titlebar-scroll-fade-height: 24px;
+}
+[data-chat-column]:has(> [data-chat-header]) [data-workspace-area="conversation"] .messages-timeline-scroll.topbar-scroll-fade {
+  mask-image: linear-gradient(to bottom,
+    transparent 0%, rgb(0 0 0 / 4%) 20%, rgb(0 0 0 / 20%) 40%,
+    rgb(0 0 0 / 54%) 65%, rgb(0 0 0 / 89%) 87%, black 100%),
+    linear-gradient(black, black), linear-gradient(black, black);
+}
+
+/* Keep the shared toolbar centerline and align both rows with the tab's top inset. */
+[data-preview-panel-mode="inline"][data-preview-panel-maximized="false"] :is([data-right-panel-tabbar], [data-right-panel-surface-content] [data-surface-subheader]) {
+  padding-left: calc((var(--workspace-topbar-height) - 1.5rem) / 2) !important;
+}
+[data-preview-panel-mode="inline"][data-preview-panel-maximized="false"] [data-right-panel-surface-content] [data-surface-subheader] {
+  height: 1.5rem !important;
+  min-height: 1.5rem !important;
+  border-bottom-width: 0 !important;
+}
+
+/* Match the file toggle's leading edge to the tab and Changes control. */
+[data-preview-panel-mode="inline"][data-preview-panel-maximized="false"] [data-right-panel-surface-content] [data-diff-file-key] {
+  margin-inline-start: calc((var(--workspace-topbar-height) - 1.5rem) / 2 - 0.5rem) !important;
+}
+
+/* Mask scrolling content behind the lower corners and the safe-area gap. */
+[data-chat-composer-overlay="true"] {
+  --composer-gap: 1rem;
+  background: linear-gradient(to bottom, transparent, var(--background) 0.75rem)
+    bottom / 100% calc(var(--composer-gap) + env(safe-area-inset-bottom, 0px) + 1.75rem)
+    no-repeat !important;
+}
+@media (min-width: 40rem) {
+  [data-chat-composer-overlay="true"] { --composer-gap: 1.25rem; }
+}
+
+/* Match the gap below the toolbar buttons to their 12px outer inset. */
+[data-thread-details-panel="inline"] {
+  margin-top: -12px;
+}
+
+/* Latte: lift the composer and thread details slightly above the canvas. */
+:root:not(.dark) :is([data-slot="composer-host"], [data-thread-details-card]) {
+  background-color: #f2f4f8 !important;
+  border-color: #dce0e8 !important;
+}
+
+/* Latte Mantle for the picker, preserving T3's glass opacity and blur. */
+:root:not(.dark) [data-slot="popover-popup"]:has([data-model-picker-content], [data-model-picker-effort]) {
+  --dropdown-glass-surface: #e6e9ef;
+}

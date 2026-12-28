@@ -1,59 +1,62 @@
 # Decisions
 
-Design choices and the roads not taken, newest context last. The current shape
-is the minimal end of a longer exploration, recorded here because the
-long-term direction may come back. Add an entry when a choice is made or
-reversed.
+Look up a choice by subject. Dates record when we made it. For current
+procedures, use the [architecture guide](architecture.md) and package READMEs.
+When a decision changes, link the old entry to its replacement and keep its
+heading so existing links still work.
 
-- [Machine configuration: mise, not Nix](#machine-configuration-mise-not-nix-2026-11)
-- [One repository for everything, open to everyone](#one-repository-for-everything-open-to-everyone-2026-11)
-- [TypeScript: Effect first, Bun as the toolchain](#typescript-effect-first-bun-as-the-toolchain-2026-11)
-- [Identity: an OpenPGP tree on a YubiKey](#identity-an-openpgp-tree-on-a-yubikey-2026-11)
-- [Secrets: paper roots, Infisical for operational secrets](#secrets-paper-roots-infisical-for-operational-secrets-2026-11)
-- [Baseten's key](#basetens-key-keychain-and-mise-env-2026-11-28) & [Cloud drive tokens](#cloud-drive-tokens-rclones-config-encrypted-keychain-password-2026-11-28)
-- [Packages by feature, not by platform](#packages-by-feature-not-by-platform-2026-11-22)
-- [Secure Enclave signing](#secure-enclave-signing-a-sequoia-key-store-backend-2026-11-24)
-- [Sparkle apps](#sparkle-apps-a-mise-backend-plugin-mise-as-the-updater-2026-11-24) & [Un-notarized sparkle apps](#un-notarized-sparkle-apps-pinned-by-certificate-2026-12-02)
-- [OpenCode from a personal fork](#opencode-from-a-personal-fork-in-the-user-app-2026-11-26) & [OpenCode (Rune)](#opencode-rune-hash-pinned-no-appcast-feed-2026-11-28)
-- [Sq's OpenSSL pin](#sqs-openssl-pin-one-value-a-launch-check-2026-11-28)
+<!-- TOC -->
+- [Repository structure](#repository-structure)
+  - [One repository for everything, open to everyone (2026-11)](#one-repository-for-everything-open-to-everyone-2026-11)
+  - [Packages by feature, not by platform (2026-11-22)](#packages-by-feature-not-by-platform-2026-11-22)
+  - [TypeScript: Effect first, Bun as the toolchain (2026-11)](#typescript-effect-first-bun-as-the-toolchain-2026-11)
+  - [Blood across the repository (2026-12-23)](#blood-across-the-repository-2026-12-23)
+  - [No scripts directories (2026-12-17)](#no-scripts-directories-2026-12-17)
+- [Builds and verification](#builds-and-verification)
+  - [Run owner tests directly (2026-12-22)](#run-owner-tests-directly-2026-12-22)
+  - [Share the Blood grammar (2026-12-24)](#share-the-blood-grammar-2026-12-24)
+  - [Generate Effect services from Blood (2026-12-23)](#generate-effect-services-from-blood-2026-12-23)
+  - [Git hook scope (2026-12-14)](#git-hook-scope-2026-12-14)
+  - [Formal verification coverage (2026-12-12)](#formal-verification-coverage-2026-12-12)
+- [Machine configuration and distribution](#machine-configuration-and-distribution)
+  - [Machine configuration: mise, not Nix (2026-11)](#machine-configuration-mise-not-nix-2026-11)
+  - [Sparkle apps: a mise backend plugin, mise as the updater (2026-11-24)](#sparkle-apps-a-mise-backend-plugin-mise-as-the-updater-2026-11-24)
+  - [Un-notarized sparkle apps: pinned by certificate (2026-12-02)](#un-notarized-sparkle-apps-pinned-by-certificate-2026-12-02)
+  - [macOS SDKs: a mise backend plugin from Apple's Software Update catalog (2026-12-06)](#macos-sdks-a-mise-backend-plugin-from-apples-software-update-catalog-2026-12-06)
+  - [Monocode from a personal fork (2026-12-18)](#monocode-from-a-personal-fork-2026-12-18)
+  - [Fork desktop app, upstream CLI for OpenCode (2026-12-18)](#fork-desktop-app-upstream-cli-for-opencode-2026-12-18)
+  - [Meerkat surface coverage (2026-12-16)](#meerkat-surface-coverage-2026-12-16)
+  - [Meerkat releases from the monorepo (2026-12-12)](#meerkat-releases-from-the-monorepo-2026-12-12)
+- [Identity and credentials](#identity-and-credentials)
+  - [Identity: an OpenPGP tree on a YubiKey (2026-11)](#identity-an-openpgp-tree-on-a-yubikey-2026-11)
+  - [Secure Enclave signing: a sequoia key store backend (2026-11-24)](#secure-enclave-signing-a-sequoia-key-store-backend-2026-11-24)
+  - [Sq's OpenSSL pin: one value, a launch check (2026-11-28)](#sqs-openssl-pin-one-value-a-launch-check-2026-11-28)
+  - [Secrets: paper roots, Infisical for operational secrets (2026-11)](#secrets-paper-roots-infisical-for-operational-secrets-2026-11)
+  - [Baseten's key: keychain and mise env (2026-11-28)](#basetens-key-keychain-and-mise-env-2026-11-28)
+  - [Shared keychain agent (2026-12-14)](#shared-keychain-agent-2026-12-14)
+  - [Cloud drive tokens: rclone's config encrypted, keychain password (2026-11-28)](#cloud-drive-tokens-rclones-config-encrypted-keychain-password-2026-11-28)
+- [Search and storage](#search-and-storage)
+  - [Session search: Antfly and a Blood program (2026-12-22)](#session-search-antfly-and-a-blood-program-2026-12-22)
+  - [Autobrain: one model for every source (2026-12-22)](#autobrain-one-model-for-every-source-2026-12-22)
+  - [Autobrain: an archive, and parts that can be replaced (2026-12-23)](#autobrain-an-archive-and-parts-that-can-be-replaced-2026-12-23)
+  - [Blood libraries as packages of their own (2026-12-23)](#blood-libraries-as-packages-of-their-own-2026-12-23)
+- [Superseded decisions](#superseded-decisions)
+  - [OpenCode from upstream (2026-12-17)](#opencode-from-upstream-2026-12-17)
+  - [OpenCode from a personal fork, in the user app (2026-11-26)](#opencode-from-a-personal-fork-in-the-user-app-2026-11-26)
+  - [OpenCode (Rune): hash-pinned, no appcast feed (2026-11-28)](#opencode-rune-hash-pinned-no-appcast-feed-2026-11-28)
 - [Smaller choices](#smaller-choices)
+  - [Shell, prompt and themes](#shell-prompt-and-themes)
+  - [Editors and language servers](#editors-and-language-servers)
+  - [Apps and packaging](#apps-and-packaging)
+  - [Tooling, testing and lockfiles](#tooling-testing-and-lockfiles)
+  - [XDG and system](#xdg-and-system)
+<!-- /TOC -->
 
-## Machine configuration: mise, not Nix (2026-11)
+## Repository structure
 
-1. **Nix was considered first:** nix-darwin plus home-manager, with and without
-   flakes, including Determinate Nix. Its module system fits an "identities,
-   profiles, devices" model well. Rejected for the Nix language itself: the
-   goal is something statically and strongly typed, ideally interpreted to
-   avoid a compile-before-run bootstrap problem.
+Start here for where code lives and how packages fit together.
 
-2. **Typed build systems were researched:** Bazel, Buck2 and Pants for granular
-   build graphs; Tangram and Brioche for TypeScript-defined packages; Nix for
-   content-addressed, attested packaging. The goal was to combine TypeScript
-   ergonomics, Nix-grade provenance and a fine-grained build graph. Nothing
-   available today does all three.
-
-3. **Effect + Snix + Buck2 was explored:** Effect as the frontend, Snix as the
-   store, Buck2 as a builder in a custom stdenv. Findings: Snix has no macOS
-   builder and isn't foundation-grade yet, and Buck2 inside a derivation only
-   does cold builds. Farid Zakaria's "One store, two frontends" (2026-10-17) and
-   Jade Lovelace's Snowydeer point at the workable shape: run Buck2 outside the
-   store against a content-addressed cache and project outputs as store paths.
-
-4. **The "inverted design" was proposed, not adopted:** Effect 4 frontend
-   generating Buck2 build files over a REAPI content store with Sigstore
-   provenance (full layer table in [research.md](research.md)). It's a
-   multi-month R&D track; Zeus needed something working now. It remains the
-   natural place for Effect to grow into.
-
-5. **SQL-style unit selection was sketched:** config units carrying attributes,
-   with a device defined as a query over them (Bun with `bun:sqlite`, or
-   DuckDB). Dropped as overthinking.
-
-6. **Decision: stay minimal.** mise and `mise bootstrap`; flat `apps/` and
-   `packages/`; a device is a flat top-level app that composes packages through
-   `conf.d` symlinks, and mise does the merging.
-
-## One repository for everything, open to everyone (2026-11)
+### One repository for everything, open to everyone (2026-11)
 
 - **Scope:** universe holds device configuration and all personal software
   (libraries, CLIs, desktop apps, services, web apps, research). Existing
@@ -76,212 +79,16 @@ reversed.
   `~/.config/git/user` last (signing, profiles), and SSH includes
   `~/.ssh/config.d/user` first (the client key). Commit signing moved to the
   user too, since a card-free user can't sign with `oct-git`.
-- **`packages/openpgp-card`** was split out of `base` and `macos` (Sequoia,
-  card tools, `oct-git`, the card-backed SSH agent), so a user without a card
+- **[`packages/openpgp-card`](../packages/openpgp-card)** was split out of `base` and `macos` ([Sequoia](https://sequoia-pgp.org),
+  card tools, [`oct-git`](https://codeberg.org/openpgp-card/oct-git), the card-backed SSH agent), so a user without a card
   leaves it out.
 - **The inverted design** is one research direction among several, kept in
   [research.md](research.md), not the planned end state.
 
-## TypeScript: Effect first, Bun as the toolchain (2026-11)
-
-- Effect is installed before any TypeScript exists, so packages and apps are
-  designed around it rather than retrofitted.
-- Bun workspaces, declared only in the root `package.json` (workspace list,
-  dependencies on workspace packages, one `bun.lock`). Each workspace package
-  lists its own dependencies, as the isolated linker requires. Code outside a
-  workspace package, such as a mise package's hook script, imports workspace
-  packages through the root's dependencies.
-- No relative imports: each package maps `#*` to `./src/*.ts` in its
-  `package.json` `"imports"`, a Node.js standard that Bun and TypeScript
-  resolve natively. The map supplies the extension, so imports omit it
-  (`#Protocol`) and still resolve under plain Node, which doesn't guess
-  extensions; a non-TypeScript module gets an exact entry (`"#native":
-  "./src/native.js"`). `universe/no-import-extension` enforces this and
-  autofixes. Imports name what they mean rather than where the file
-  sits, and moving a file doesn't break its importers' paths. Oxlint enforces
-  it repo-wide with `eslint-plugin-no-relative-import-paths` (loaded through
-  `jsPlugins`; `allowSameFolder: false`, and its autofix writes `#…`). Not
-  taken: a regex in `no-restricted-imports`, and Oxlint's built-in
-  `import/no-relative-parent-imports`, which misses `./`.
-- Oxc formats and lints (reversed 2026-11-22; Bun canary had been the whole
-  toolchain, with `bun fmt` and `bun lint`). Oxfmt runs with its defaults;
-  Oxlint runs every stable rule category, type-aware rules through tsrs-lint
-  (tsrs, Oxc's Rust port of TypeScript 7, in place of the Go-based
-  oxlint-tsgolint), and ESLint plugins. tsrs also type-checks whole projects
-  (`tsrs --noEmit --fast`, replacing `bun check`) and serves the editor, so
-  one TypeScript implementation does all three. Bun installs packages, runs
-  code and tests. Reasons: Oxlint (1.x, mise-installed
-  and locked) rivals Bun's speed, and it loads the relative-import plugin.
-  Oxlint's JS plugins are alpha, and Oxfmt is pre-1.0. The npm builds are
-  used, since JS plugins need Oxlint's JavaScript runtime.
-- Oxfmt formats JSON and JSONC too, replacing Biome (2026-11-22), so one
-  toolchain covers both. Oxlint has no JSON rules, so JSON gets no linter:
-  Oxfmt's parse is the closest check, and Biome's duplicate-key rule is the
-  one thing given up.
-- packages/oxlint-effect (prototype, 2026-11-22) runs Oxlint's native rules
-  in-process through a napi-rs Node-API module over Oxc's own crates, rather
-  than wrapping the CLI. Hand-written code is kept to the Rust glue (Oxlint's
-  language server's in-memory path: `LintService::run_source` over a one-file
-  file system) and one `Effect.try`; napi-rs generates the loader and the
-  TypeScript declarations, diagnostics reuse `oxc_napi`'s `ErrorLabel` and
-  `Severity`, and the config type is the `oxlint` package's own
-  `OxlintConfig`. Trade-offs: `oxc_linter` has no stability promise and isn't
-  published, so it comes from the Oxc repository at a release tag's commit
-  and the glue may break on upgrades; JS plugins and type-aware rules live in
-  the Oxlint app, so they don't run. Not taken: wrapping
-  `oxlint --format json` (full behavior, no Rust, one process per call).
-- packages/oxlint-plugin-universe (2026-11-22) holds the repository's own
-  Oxlint rules as one JS plugin (`universe/…`), built on Oxlint's API:
-  `@oxlint/plugins`' `definePlugin` and `defineRule`, the `createOnce` rule
-  form, ESLint selectors, its fixer and its `RuleTester`. A rule's logic is
-  written with Effect's data modules (`Option`, `pipe`; `Schema` once a rule
-  takes options), reversing "Effect isn't used yet" the same day: a pure
-  function finds the violation and the visitor only reports it. Visitors run
-  synchronously per AST node, so no Effect is run there (`Effect.runSync`
-  would cost and buy nothing). Loading Effect adds about 40 ms to a lint run
-  (0.28 s to 0.32 s over the repo). Not taken: `no-restricted-imports` (has
-  no autofix) and `import/extensions` (no "leave the rest alone" mode, and it
-  didn't report `#` imports).
-- All TypeScript is Effect (2026-11-22). The first mise scripts (hostname,
-  starship-flavor, zsh-completions) were plain Bun: `async` functions,
-  hand-rolled argv checks and type guards, thrown errors. They are now
-  `effect/cli` commands over Effect's `FileSystem`, `Path`, `ChildProcess`,
-  `Config` and `Schema` (completions.toml is decoded by a schema, parsed by
-  Effect's own TOML module), and what varies is data: hostname's table of name
-  stores, starship-flavor's appearance-to-file record (now
-  catppuccin-flavor's). Tests swap a service
-  for a layer (the completions tests provide a fake `Mise`) instead of
-  passing callbacks. Cost: a script loads Effect before it starts (about 80 ms
-  for starship-flavor), and needs the Bun workspace installed, as rex-themes
-  already did.
-- packages/effect-bun (2026-11-22) holds what those scripts would otherwise each
-  repeat: `Script.main` (run a command as the program, with Bun's services,
-  only when its module is the entry point), `Subprocess` (argv in, a non-zero
-  exit is a typed failure), `Atomic.replace` (create beside, rename over) and
-  `Testing` (an Effect as a `bun test` test, with a scoped temporary
-  directory). Each module is its own export (`@universe/effect-bun/Script`), so
-  there is no barrel. Not taken: `@effect/vitest`, which would bring Vitest
-  in beside `bun test`.
-- Installs use Bun's isolated linker, exact versions and a 24-hour minimum
-  release age.
-- `node_modules` comes from mise's built-in `bun` deps provider (`[deps.bun]`
-  in the root `mise.toml`, `bun install`), not a hand-written
-  task: it reinstalls whenever `package.json`, `bun.lock` or a workspace
-  member's `package.json` changes or `node_modules` is missing, and with
-  `auto = true` it runs before `mise run` and `mise exec`. Bootstrap runs it
-  once, after tools (packages/runtimes `post-tools`). `mise deps` is experimental;
-  only the repo's `mise.toml` enables `experimental`. It isn't
-  `--frozen-lockfile` (2026-11-23): frozen, it rejected every dependency
-  change before the command that made it could run. A matching `bun.lock` is
-  left as it is, and hk's `bun-lockfile` step (`--frozen-lockfile --dry-run`)
-  fails a commit or push whose lockfile doesn't match. Not taken: git hooks
-  (post-checkout, post-merge) as the trigger, which miss hand edits and CI,
-  and run on a fresh clone before bootstrap has installed Bun.
-
-## Identity: an OpenPGP tree on a YubiKey (2026-11)
-
-- An offline primary key with signing, encryption and authentication subkeys on
-  the card, instead of one SSH key per application. It gives one tree for git
-  signing, SSH and encryption, with revocation and expiry from a single root.
-- Sequoia (`sq`, `oct`) instead of GnuPG, whose `scdaemon` would also take
-  exclusive control of the card.
-- The card's KDF PIN hardening stayed on. The stock SSH agent and `oct-git`
-  couldn't handle it, so both run from patched forks until the fix is
-  released upstream.
-- Touch policy is Cached for every key, decryption included, accepting a
-  15-second window for convenience.
-- SSH host trust: trust on first use by default, with GitHub's keys pinned from
-  its HTTPS API.
-
-## Secrets: paper roots, Infisical for operational secrets (2026-11)
-
-- Secrets are tiered by what they recover, and each tier is unlocked only by
-  the tiers above it:
-  - **Memorized:** the password-manager and Infisical account passwords.
-  - **Offline roots, on paper and the backup drives, never on a computer:**
-    the 1Password Emergency Kit (its Secret Key, without the account
-    password), Infisical's MFA recovery codes, the sealed passphrase copy and
-    the revocation certificate from the identity policy. A recovery kit can't
-    live only in the system it recovers.
-  - **Infisical:** API keys and other machine and developer secrets, in a
-    personal account (not the employer's) so they outlive any one device.
-    1Password keeps human logins.
-  - **In use:** a secret exists only in the environment of the one command
-    that needs it (`infisical run -- <cmd>`). It's never exported from shell
-    startup, where every process (coding agents included) would inherit it,
-    and never written to files or the repository. The repository holds only
-    project IDs and secret paths.
-- The 1Password CLI (`op`) is installed for scripting human logins and
-  1Password's own tooling; it unlocks through the desktop app (Touch ID), not
-  a stored token. It comes from `aqua:1password/cli`, not mise's default
-  `vfox` plugin for `op`, so the lock holds checksums, at an exact version
-  because aqua can't list 1Password's releases. Machine secrets still go
-  through Infisical.
-- Infisical encrypts secrets on its servers, with a root key it holds, so
-  Infisical Cloud could read them; 1Password is zero-knowledge. That's
-  accepted for rotatable tokens, and it's why the offline roots stay off it.
-  Infisical is open source and can be self-hosted, so the cloud is
-  replaceable.
-- Not taken:
-  - macOS Keychain or Passwords: tied to Apple, and Linux is a target.
-  - sops or age files in the repository, encrypted to the YubiKey: sops
-    calls GnuPG (this setup uses Sequoia), git history keeps every old
-    encrypted copy so a leaked token can't really be removed, and a public
-    repository lets anyone store the files and try to decrypt them later.
-    Kept in mind as a fallback for secrets needed before Infisical is
-    installed.
-  - Agent Proxy, Infisical's credential proxy: deprecated in favor of Agent
-    Vault. Agent Vault swaps the real key into an agent's outgoing requests
-    so the agent holds only a placeholder. It's worth piloting, but it
-    protects nothing while agents run as the same user as the CLI login (see
-    the roadmap).
-
-## Baseten's key: keychain and mise env (2026-11-28)
-
-- `BASETEN_API_KEY`, which the device's `baseten-cli` reads, comes from the
-  login Keychain into every activated shell: mise's `[env]` renders
-  `/usr/bin/security find-generic-password -s baseten-api-key -w` on each
-  config load, with `redact = true` so mise's own output shows `[redacted]`.
-  The Keychain item is seeded once per machine from 1Password
-  (`op://Employee/baseten-api-key/credential`); no value is written to the
-  repository, a dotfile or an environment file.
-- This is a deliberate exception to "a secret exists only in the environment
-  of the one command that needs it" and to "not taken: macOS Keychain", both
-  above. The key is employer-issued and rotatable, `baseten-cli` reads it from
-  the environment, and the CLI is a global tool rather than a project
-  dependency, so wrapping every invocation in `infisical run` was rejected.
-  The cost is the Linux target: this entry belongs to `apps/user-gkze` and a
-  Linux device would need its own source. Everything else still goes through
-  `infisical run`; adding a second key this way means revisiting this entry.
-- Not taken: `infisical run -- baseten …`, which keeps the per-command rule but
-  has to wrap every invocation; fnox's 1Password provider, which hands a key
-  only to tasks that list it but is still experimental in mise, and this key
-  is needed by an interactive CLI, not a task.
-
-## Cloud drive tokens: rclone's config encrypted, keychain password (2026-11-28)
-
-- rclone (`packages/cli-tools`) stores each remote's OAuth token in
-  `$XDG_CONFIG_HOME/rclone/rclone.conf` and writes refreshed tokens back to
-  it, so the token can't live in Infisical and reach rclone through
-  `infisical run`. Instead the config is encrypted (`rclone config
-  encryption set`), and `RCLONE_PASSWORD_COMMAND` (in `apps/user-gkze`)
-  reads the encryption password from the login Keychain (service
-  `rclone-config`) with `/usr/bin/security` each time rclone opens the
-  config. Only the command is exported; the password reaches rclone alone.
-- This extends the Keychain exception taken for Baseten's key, above: the
-  password is random, generated once per machine, and recoverable by signing
-  in to Google again, so it isn't kept anywhere else. The cost is the same:
-  a Linux device needs its own password source.
-- Not taken:
-  - A plain `rclone.conf`: the token would sit in a file.
-  - 1Password (`op read`): only an employer account is signed in on this
-    device, and personal tokens don't belong there. Revisit if a personal
-    1Password account is added.
-
-## Packages by feature, not by platform (2026-11-22)
+### Packages by feature, not by platform (2026-11-22)
 
 - **The principle:** the Common Closure Principle (Robert C. Martin's package
-  principles; cohesion in Constantine and Yourdon's *Structured Design*):
+  principles; cohesion in Constantine and Yourdon's _Structured Design_):
   what changes together lives together. Informally, locality of behavior, or
   packaging by feature. Ousterhout's "deep modules" is related but different:
   it measures how much an interface hides, not where code lives. The scattered
@@ -311,7 +118,7 @@ reversed.
   device having to know which features have one); a catch-all `apps` package
   (grouping by kind, the thing being removed).
 - **Cost:** at the time of the split, the device linked 16 packages instead of
-  6 (now grown further in `apps/device-zeus/mise-config/conf.d`), and hooks
+  6 (now grown further in [`apps/device-zeus/mise-config/conf.d`](../apps/device-zeus/mise-config/conf.d)), and hooks
   for one phase come from several packages, in `conf.d` name order.
 - **Inside a package (2026-11-24):** the same principle applies to source
   trees. Modules group by feature or purpose, never by language or toolchain,
@@ -322,7 +129,451 @@ reversed.
   exception is a path a tool requires and can't be told otherwise, such as
   Neovim's `lua/` on its runtimepath.
 
-## Secure Enclave signing: a sequoia key store backend (2026-11-24)
+### TypeScript: Effect first, Bun as the toolchain (2026-11)
+
+**Project runtime (2026-12-28).** Pin a versioned [Bun](https://bun.sh)
+release in [mise.toml](../mise.toml). The rolling canary archive changed
+under the locked URL and the original asset disappeared. A fresh worker
+must be able to verify the same archive as a warm one. Device runtime
+choices remain independent.
+
+- Effect is installed before any TypeScript exists, so packages and apps are
+  designed around it rather than retrofitted.
+- Bun workspaces, declared only in the root [`package.json`](../package.json) (workspace list,
+  dependencies on workspace packages, one [`bun.lock`](../bun.lock)). Each workspace package
+  lists its own dependencies, as the isolated linker requires. Code outside a
+  workspace package, such as a mise package's hook script, imports workspace
+  packages through the root's dependencies.
+- No relative imports: each package maps `#*` to `./src/*.ts` in its
+  `package.json` `"imports"`, a Node.js standard that Bun and TypeScript
+  resolve natively. The map supplies the extension, so imports omit it
+  (`#Protocol`) and still resolve under plain Node, which doesn't guess
+  extensions; a non-TypeScript module gets an exact entry (`"#native":
+  "./src/native.js"`). `universe/no-import-extension` enforces this and
+  autofixes. Imports name what they mean rather than where the file
+  sits, and moving a file doesn't break its importers' paths. Oxlint enforces
+  it repo-wide with `eslint-plugin-no-relative-import-paths` (loaded through
+  `jsPlugins`; `allowSameFolder: false`, and its autofix writes `#…`). Not
+  taken: a regex in `no-restricted-imports`, and Oxlint's built-in
+  `import/no-relative-parent-imports`, which misses `./`.
+- [Oxc](https://oxc.rs) formats and lints (reversed 2026-11-22; Bun canary had been the whole
+  toolchain, with `bun fmt` and `bun lint`). [Oxfmt](https://oxc.rs/docs/guide/usage/formatter) runs with its defaults;
+  [Oxlint](https://oxc.rs/docs/guide/usage/linter) runs every stable rule category, type-aware rules through `tsrs-lint`
+  ([tsrs](https://github.com/oxc-project/tsrs), Oxc's Rust port of TypeScript 7), and ESLint plugins.
+  [mise](../mise.toml) sets Oxlint's backend path explicitly so an unrelated
+  executable on the host cannot take precedence. tsrs also type-checks whole projects
+  (`tsrs --noEmit --fast`, replacing `bun check`) and serves the editor, so
+  one TypeScript implementation does all three. Bun installs packages, runs
+  code and tests. Reasons: Oxlint (1.x, mise-installed
+  and locked) rivals Bun's speed, and it loads the relative-import plugin.
+  Oxlint's JS plugins are alpha, and Oxfmt is pre-1.0. The npm builds are
+  used, since JS plugins need Oxlint's JavaScript runtime.
+- Oxfmt formats JSON and JSONC too, replacing [Biome](https://biomejs.dev) (2026-11-22), so one
+  toolchain covers both. Oxlint has no JSON rules, so JSON gets no linter:
+  Oxfmt's parse is the closest check, and Biome's duplicate-key rule is the
+  one thing given up.
+- [`packages/oxlint-effect`](../packages/oxlint-effect) (prototype, 2026-11-22) runs Oxlint's native rules
+  in-process through a [napi-rs](https://github.com/napi-rs/napi-rs) Node-API module over Oxc's own crates, rather
+  than wrapping the CLI. Hand-written code is kept to the Rust glue (Oxlint's
+  language server's in-memory path: `LintService::run_source` over a one-file
+  file system) and one `Effect.try`; napi-rs generates the loader and the
+  TypeScript declarations, diagnostics reuse `oxc_napi`'s `ErrorLabel` and
+  `Severity`, and the config type is the `oxlint` package's own
+  `OxlintConfig`. Trade-offs: `oxc_linter` has no stability promise and isn't
+  published, so it comes from the Oxc repository at a release tag's commit
+  and the glue may break on upgrades; JS plugins and type-aware rules live in
+  the Oxlint app, so they don't run. Not taken: wrapping
+  `oxlint --format json` (full behavior, no Rust, one process per call).
+- [`packages/oxlint-plugin-universe`](../packages/oxlint-plugin-universe) (2026-11-22) holds the repository's own
+  Oxlint rules as one JS plugin (`universe/…`), built on Oxlint's API:
+  `@oxlint/plugins`' `definePlugin` and `defineRule`, the `createOnce` rule
+  form, ESLint selectors, its fixer and its `RuleTester`. A rule's logic is
+  written with Effect's data modules (`Option`, `pipe`; `Schema` once a rule
+  takes options), reversing "Effect isn't used yet" the same day: a pure
+  function finds the violation and the visitor only reports it. Visitors run
+  synchronously per AST node, so no Effect is run there (`Effect.runSync`
+  would cost and buy nothing). Loading Effect adds about 40 ms to a lint run
+  (0.28 s to 0.32 s over the repo). Not taken: `no-restricted-imports` (has
+  no autofix) and `import/extensions` (no "leave the rest alone" mode, and it
+  didn't report `#` imports).
+- All TypeScript is Effect (2026-11-22). The first mise scripts (hostname,
+  starship-flavor, zsh-completions) were plain Bun: `async` functions,
+  hand-rolled argv checks and type guards, thrown errors. They are now
+  `effect/cli` commands over Effect's `FileSystem`, `Path`, `ChildProcess`,
+  `Config` and `Schema` (completions.toml is decoded by a schema, parsed by
+  Effect's own TOML module), and what varies is data: hostname's table of name
+  stores, starship-flavor's appearance-to-file record (now
+  catppuccin-flavor's). Tests swap a service
+  for a layer (the completions tests provide a fake `Mise`) instead of
+  passing callbacks. Cost: a script loads Effect before it starts (about 80 ms
+  for starship-flavor), and needs the Bun workspace installed, as rex-themes
+  already did.
+- **Superseded (2026-12-23).** The shared Bun helpers introduced on 2026-11-22
+  moved to the [Effected fork](https://github.com/gkze/effected). See the
+  [dependency setup](architecture.md) for updates.
+- **Consume [Effected](https://github.com/spencerbeggs/effected) from Git (2026-12-23).**
+  The [catalog](../package.json) selects one revision for the command, testing,
+  filesystem, schema and workspace APIs. This lets projects use the fork
+  before a registry release. The fork maintains its source exports and
+  [TypeScript](../tsconfig.json) compatibility in its
+  [Carry stack](https://github.com/gkze/effected/blob/carry/control/.carry/config.json)
+  so each consumer can use the same Git revision directly. The workspace
+  override keeps the SDK and the host on the same Effect runtime.
+- Installs use Bun's isolated linker, exact versions and a 24-hour minimum
+  release age.
+- `node_modules` comes from mise's built-in `bun` deps provider (`[deps.bun]`
+  in the root [`mise.toml`](../mise.toml), `bun install`), not a hand-written
+  task: it reinstalls whenever `package.json`, `bun.lock` or a workspace
+  member's `package.json` changes or `node_modules` is missing, and with
+  `auto = true` it runs before `mise run` and `mise exec`. Bootstrap runs it
+  once, after tools ([`packages/runtimes`](../packages/runtimes) `post-tools`).
+- [`packages/skills`](../packages/skills) scripts use only the
+  [Node.js](https://nodejs.org) standard library and TypeScript (2026-12-05).
+  Agent Skills are independently deployable units, so requiring Effect or a Bun
+  workspace alongside a skill is an unfair runtime assumption. Skill scripts
+  keep the same declarative, data-oriented, typed-result style (`Result` unions,
+  tagged errors, injected ports for testability) with zero npm dependencies, run
+  directly under `#!/usr/bin/env node`, and run their test suites under
+  `node --test`.
+  `mise deps` is experimental;
+  only the repo's `mise.toml` enables `experimental`. It isn't
+  `--frozen-lockfile` (2026-11-23): frozen, it rejected every dependency
+  change before the command that made it could run. A matching `bun.lock` is
+  left as it is, and [hk](https://hk.jdx.dev)'s `bun-lockfile` step (`--frozen-lockfile --dry-run`)
+  fails a commit or push whose lockfile doesn't match. Not taken: git hooks
+  (post-checkout, post-merge) as the trigger, which miss hand edits and CI,
+  and run on a fresh clone before bootstrap has installed Bun.
+
+### Blood across the repository (2026-12-23)
+
+Any app or package may use [Blood](https://blood-lang.org). The
+[Autobrain trial](#session-search-antfly-and-a-blood-program-2026-12-22)
+showed that its typed failures and services fit our programming model.
+The shared [workspace](../workspace.blood) and [checks](../.config/hk.pkl)
+already support multiple packages. Keep each feature's code together,
+including any bindings. The [TypeScript rules](../AGENTS.md#tooling)
+still apply to the TypeScript in a mixed-language package.
+
+### No scripts directories (2026-12-17)
+
+Every package's TypeScript lives in its `src/` as a library, with a `Cli.ts`
+command mounted in [`apps/cli-universe`](../apps/cli-universe)
+(`universe <pkg> …`) and a `Bin.ts` that hooks, tasks and launchd agents run.
+The [packaging check](../packages/repository-policy) flags files in new
+`scripts/` and `tools/` directories. [`packages/skills`](../packages/skills) is exempt: its scripts
+deploy with the skills and depend only on the Node.js standard library.
+
+Not taken: one shared "dev workflows" package. The scripts share nothing but
+[Effected](https://github.com/spencerbeggs/effected) helpers, so a single package would have grouped unrelated features by
+language, against the Common Closure rule in [AGENTS.md](../AGENTS.md#layout).
+Also not taken: renaming the folder (`tools/`, `dev/`). The code is each
+feature's logic, not a second-class add-on to `src/`, and `Cli.ts` already
+marks the executable part.
+
+## Builds and verification
+
+Package manifests define build inputs. The [hooks](../.config/hk.pkl)
+select checks for changed files and run the full suites before a push.
+
+### Run owner tests directly (2026-12-22)
+
+[hk](https://hk.jdx.dev) selects files. [Repository policy](../packages/repository-policy)
+groups them by owner for direct tests with [mise](https://mise.jdx.dev) tools.
+Use each package's native build system to resolve and build its dependencies.
+
+Until another user joins, migrate the single deployment and its callers
+together. Remove superseded interfaces in the same change. Keep reusable
+packages independent of each user and device, and preserve data on failure.
+
+### Share the Blood grammar (2026-12-24)
+
+Pin the [Blood parser source](https://github.com/anomalyco/tree-sitter-blood)
+once in the [repository policy manifest](../packages/repository-policy/package.json).
+The [generator](../packages/repository-policy/src/Grammars.ts) projects that
+revision into [Zed](../packages/zed-blood/extension.toml) and
+[Neovim](../packages/neovim/files/nvim/rocks.toml) so their parsers stay in
+sync. Run `mise run repository-policy:grammars` to check the revision and
+the generated queries. Append `-- --write` to refresh them.
+
+### Generate Effect services from Blood (2026-12-23)
+
+Keep each native signature in its Blood `@export` declaration. The compiler
+already emits the C header for the exact library it builds.
+[The generator](../packages/blood-effect) reads that header with
+[Clang](https://clang.llvm.org/). [The emitter](../packages/blood-effect/src/Emit.ts)
+uses the [tsrs compiler API](https://github.com/oxc-project/tsrs/blob/main/docs/NODE_API.md)
+to build and print the syntax tree for the entire Effect service, including
+[Bun FFI](https://bun.sh/docs/runtime/ffi) calls and slice lengths. This
+keeps one signature table and lets the compiler handle escaping and
+expression grouping. The
+[shared runtime](../packages/blood-effect/src/Runtime.ts) handles thread
+registration and traps. The header gives no meaning to integer status codes,
+so the library that exports each function defines how to interpret its result.
+
+### Git hook scope (2026-12-14)
+
+[Git](https://git-scm.com/docs/githooks#_pre_push) supplies every proposed ref
+update. The [scanner](../apps/cli-universe/src/PushScan.ts) uses those object
+IDs because local checkpoints can contain unrelated snapshots and a clean
+final diff can hide a secret introduced and removed between commits.
+[The hook](../.config/hk.pkl) passes the input as data and rejects incomplete
+history. [Setup](../mise.toml) owns provisioning so that an unrelated app
+update cannot interrupt a commit. The full verification gate stays local
+until equivalent checks are enforced elsewhere.
+
+### Formal verification coverage (2026-12-12)
+
+Skipping directory sync and accepting an incorrect bundle identifier both
+survived the original simulations. More random traces cannot detect a
+missing assertion. The [verification gates](architecture.md#formal-verification)
+therefore pair independent postconditions with finite enumeration, required
+scenarios and deliberately invalid results. Seeded simulations exercise
+longer sequences reproducibly in both runners.
+
+The [signing library](../packages/sequoia-secure-enclave) delegates P-256
+curve membership to [CryptoKit](https://developer.apple.com/documentation/cryptokit).
+This keeps elliptic curve arithmetic in the platform implementation and lets
+the Rust proofs focus on byte encoding, range checks and key identity.
+
+## Machine configuration and distribution
+
+These choices govern provisioning, upgrades and the apps we ship.
+
+### Machine configuration: mise, not Nix (2026-11)
+
+1. **[Nix](https://nixos.org) was considered first:**
+   [nix-darwin](https://github.com/LnL7/nix-darwin) plus
+   [home-manager](https://github.com/nix-community/home-manager), with and
+   without flakes, including [Determinate Nix](https://determinate.systems). Its
+   module system fits an "identities, profiles, devices" model well. Rejected
+   for the Nix language itself: the goal is something statically and strongly
+   typed, ideally interpreted to avoid a compile-before-run bootstrap problem.
+
+2. **Typed build systems were researched:** [Bazel](https://bazel.build),
+   [Buck2](https://buck2.build) and [Pants](https://www.pantsbuild.org) for
+   granular build graphs,
+   [Brioche](https://brioche.dev) for TypeScript-defined packages; Nix for
+   content-addressed, attested packaging. The goal was to combine TypeScript
+   ergonomics, Nix-grade provenance and a fine-grained build graph. Nothing
+   available today does all three.
+
+3. **[Effect](https://effect.website) + [Snix](https://snix.dev/) + Buck2 was
+   explored:** Effect as the frontend, Snix as the store, Buck2 as a builder in
+   a custom stdenv. Findings: Snix has no macOS builder and isn't
+   foundation-grade yet, and Buck2 inside a derivation only does cold builds.
+   Farid Zakaria's
+   ["One store, two frontends"](https://fzakaria.com/2026/10/17/one-store-two-frontends)
+   (2026-10-17) and Jade Lovelace's
+   [Snowydeer](https://github.com/MercuryTechnologies/snowydeer) point at the
+   workable shape: run Buck2 outside the store against a content-addressed cache
+   and project outputs as store paths.
+
+4. **The "inverted design" was proposed, not adopted:** Effect 4 frontend
+   generating Buck2 build files over a REAPI content store with [Sigstore](https://www.sigstore.dev)
+   provenance (full layer table in [research.md](research.md#the-inverted-design)). It's a
+   multi-month R&D track; [Zeus](../apps/device-zeus) needed something working now. It remains the
+   natural place for Effect to grow into.
+
+5. **SQL-style unit selection was sketched:** config units carrying attributes,
+   with a device defined as a query over them ([Bun](https://bun.sh) with `bun:sqlite`, or
+   [DuckDB](https://duckdb.org)). Dropped as overthinking.
+
+6. **Decision: stay minimal.** [mise](https://mise.jdx.dev) and `mise bootstrap`; flat `apps/` and
+   `packages/`; a device is a flat top-level app that composes packages through
+   `conf.d` symlinks, and mise does the merging.
+
+### Sparkle apps: a mise backend plugin, mise as the updater (2026-11-24)
+
+- **Goal:** install apps that ship only a [Sparkle](https://sparkle-project.org) appcast (Town's desktop app
+  first) as ordinary mise tools, `"sparkle:<app>" = { version = "latest",
+  appcast = …, team_id = … }`, usable by any mise, not just this machine's.
+- **A backend plugin, not a package-manager plugin.** Backend hooks receive
+  each tool's options, so the feed URL, Team ID and bundle ID live in the
+  config, not in a table inside the plugin. Versions get `created_at` from
+  `pubDate`, so the 24-hour minimum release age applies, and `mise upgrade`,
+  `mise outdated` and `mise.lock` work as for any tool. Not taken: a
+  package-manager plugin (hooks see only `{ name, version }`) and a hand-pinned
+  `macos-app:` entry per app (a SHA-256 bump for every release).
+- **mise owns updates.** The install copies the app into the app directory
+  (an app isn't a PATH tool, and a symlink into a versioned install directory
+  would change path each release) and turns the app's own Sparkle updater off
+  in its user defaults. Letting Sparkle update would leave mise's version
+  stale and skip the release-age guard. `self_update = "true"` opts out.
+  An install never replaces a newer build of the same app (an app that
+  updated itself, or a newest build still inside the release age) unless
+  `allow_downgrade = "true"`, and warns when the replaced app was running.
+  A verified newer build satisfies the request so unrelated upgrades can
+  continue. The [plugin](../packages/mise-sparkle) records the skipped
+  version and observed build without claiming ownership of the app.
+- **Trust like Sparkle, plus Apple's checks.** The first install checks the
+  code signature, notarization, Team ID, bundle ID and that the bundle is the
+  build the feed promised. Every install checks the archive's EdDSA
+  signature against the installed app's key (or `ed_key`), as Sparkle does
+  for an update. OpenSSL 3 verifies it: macOS's LibreSSL can't, and SHA-512 in
+  the PUC Lua 5.1 that mise runs plugins on would take minutes for a large
+  archive.
+- **Reuse for XML and base64:** [distilled-lua](https://github.com/dmmulroy/distilled-lua)'s pure-Lua parser and base64
+  (Apache-2.0), vendored because a plugin's code must ship inside it, pinned
+  as `http:distilled-lua` and kept identical by an hk step. Not taken: mise's
+  `html` module (an HTML5 parser: lowercases names and mishandles `<link>` and
+  self-closing tags), and pattern matching written here.
+- **Published from this repository, later.** Any mise can install a plugin
+  from a signed packslip release of a monorepo subdirectory, so no separate
+  repository is needed; the release workflow waits until the repository has
+  CI. Until then devices load it from its directory through `[plugins]`.
+
+### Un-notarized sparkle apps: pinned by certificate (2026-12-02)
+
+- **Goal:** install [Nimbus](https://github.com/Dearonski/Nimbus) (a SoundCloud client) through the `sparkle`
+  backend. Its author has no Apple Developer ID yet, so it is signed with a
+  self-made certificate, has no Team ID and isn't notarized; the backend
+  refused it, and the repository's rule asks for signature, notarization and
+  Team ID.
+- **Pin what the signer does have.** A `certificate` option (the SHA-256 of
+  the signing certificate) stands in for `team_id`, and requires `bundle_id`
+  and `ed_key` too. Every install checks the code signature, that
+  certificate, the bundle ID, the build and the archive's EdDSA signature;
+  replacing an installed app needs the same certificate. Only notarization
+  (Apple's malware scan) is skipped, and declaring the option is the explicit
+  decision to trust that author. Switch to `team_id` once the app is
+  notarized.
+- **Not taken:** the author's Homebrew tap (trusts the build with nothing to
+  check it against, and the app's own Sparkle becomes the updater), and
+  waiting for notarization.
+
+### macOS SDKs: a mise backend plugin from Apple's Software Update catalog (2026-12-06)
+
+- **Goal:** build Swift, Rust, and C CLI/daemon/library targets against a pinned
+  Apple macOS SDK (`MacOSX*.sdk`) without `sudo` and without depending on the
+  host's `/Library/Developer/CommandLineTools` or `/Applications/Xcode.app`.
+- **Choice:** [`packages/mise-apple-sdk`](../packages/mise-apple-sdk) is a
+  [mise](https://mise.jdx.dev) backend plugin (`apple-sdk:macos`) that queries
+  Apple's public Software Update catalog (`swscan.apple.com`) and each Command
+  Line Tools product's `.English.dist`, downloads `CLTools_macOSNMOS_SDK.pkg`,
+  verifies Apple's cryptographic signature (`pkgutil --check-signature`
+  confirming `Status: signed Apple Software` and the
+  `Software Update` -> `Apple Software Update Certification Authority` ->
+  `Apple Root CA` chain with pinned root SHA-256 fingerprint, plus catalog byte
+  size and optional pinned `sha256`), unpacks `MacOSX*.sdk` without `sudo` via
+  `pkgutil --expand-full` (running no installer scripts), and exports `SDKROOT`
+  from `BackendExecEnv`.
+- **Why `SDKROOT` without `DEVELOPER_DIR`:** `SDKROOT` paired with mise's
+  `swift` toolchain and `clang`/`cargo` makes CLI, daemon, and library builds
+  fully independent of the host SDK. Setting `DEVELOPER_DIR` to a minimal
+  SDK-only prefix would break `xcrun` lookups for Xcode-only tools when full
+  Xcode is also installed.
+- **Remaining boundary:** `actool` and `ibtoold` (needed to compile `.xcassets`
+  and `.icon` bundles in GUI apps such as
+  [`packages/meerkat`](../packages/meerkat)'s `MeerkatApp`) still only ship
+  inside full `Xcode.app` ([`packages/xcode`](../packages/xcode)).
+- **Not taken:**
+  - Relying on the host's `/Library/Developer/CommandLineTools`: drifts with
+    macOS Software Updates, is not version-pinned per repo or lockfile, and
+    requires interactive/privileged installation.
+  - Shipping `CLTools_Executables.pkg` alongside the SDK: ~350 MB of duplicated
+    compilers when mise already pins `swift` and `clang`/LLVM toolchains, and
+    still does not provide `actool` or `ibtoold`.
+  - Parsing the 7 MB `.sucatalog` with `plutil -convert json`: `plutil` rejects
+    XML plist `<date>` elements when converting to JSON; a focused pure-Lua
+    plist scanner skips non-`CLTools_` products in milliseconds and parses
+    matching products structurally with zero extra runtime dependencies.
+
+### Monocode from a personal fork (2026-12-18)
+
+- **Goal:** run Monocode Native from [`gkze/monocode`](https://github.com/gkze/monocode)
+  (upstream [`hardbeat920/monocode`](https://github.com/hardbeat920/monocode)
+  plus personal patches on `gkze/patches`) instead of upstream's notarized
+  `native-v*` previews.
+- **In [`apps/user-gkze`](../apps/user-gkze), removed from
+  [`packages/coding-agents`](../packages/coding-agents).** A fork is one
+  person's choice, as with
+  [OpenCode's fork](#opencode-from-a-personal-fork-in-the-user-app-2026-11-26).
+  Both builds share bundle ID `dev.usemono.gpui` and the same
+  `Monocode Native.app` path, so only one may be declared; the package no
+  longer offers upstream's.
+- **A hash-pinned `macos-app:` entry on a `fork-v*` prerelease,** like
+  Magpie: built locally from a clean checkout of the fork's commit and
+  published with a `SHA256SUMS` file; the pin is the release asset's digest.
+  The upstream updater endpoint is compiled in only by upstream's release
+  workflow, so the fork build never self-updates and mise owns the version.
+- **Trust:** ad-hoc signed and not notarized (the documented exception for
+  personal forks); no Team ID. Not taken:
+  - Keeping upstream's entry and overriding it from the user app: it relies
+    on `conf.d` merge order for one key, with two declarations to keep apart.
+  - Installing the local build by hand: nothing records or reproduces it.
+
+### Fork desktop app, upstream CLI for OpenCode (2026-12-18)
+
+- **Goal:** run only the fork's desktop app, OpenCode Dev from
+  [`gkze/opencode`](https://github.com/gkze/opencode), and drop upstream's
+  `opencode-desktop` cask and its OpenCode (Rune) app
+  ([reversing that entry](#opencode-rune-hash-pinned-no-appcast-feed-2026-11-28)). Reverses the app half of
+  [the entry below](#opencode-from-upstream-2026-12-17); its CLI half stands.
+- **Upstream's app is removed, not kept beside it.** Fork builds have their own
+  bundle ID (`io.github.gkze.opencode`) and data folder, so the two could
+  coexist, but one OpenCode app is wanted. The CLI stays upstream's: the fork
+  would install the same `opencode` binary.
+- **In [`apps/user-gkze`](../apps/user-gkze)** as a hash-pinned `macos-app:`
+  entry, like the fork's other apps: a fork is one person's choice.
+- **It updates itself from the fork, not upstream.** The fork's release patch
+  (`Patch-Id: fork-release-desktop`) replaces the updater's feed with the
+  fork's `releases.atom` and checks each download against the release's
+  `SHA256SUMS` and a `.zip.size` sidecar. So the pin only matters for a fresh
+  install. Trust is as [before](#opencode-from-a-personal-fork-in-the-user-app-2026-11-26):
+  ad-hoc signed, not notarized, guarded by the asset digest.
+
+### Meerkat surface coverage (2026-12-16)
+
+[Meerkat](../packages/meerkat) publishes a
+[capability matrix](../packages/meerkat/Capabilities.md) from a
+[shared catalog](../packages/meerkat/Sources/MeerkatIPC/SurfaceCatalog.swift).
+The [CLI tests](../packages/meerkat/Tests/CLITests/SurfaceTests.swift) and
+[protocol tests](../packages/meerkat/Tests/MeerkatDaemonTests/MCPTests.swift)
+compare registrations against the catalog. The
+[macOS CI job](../.github/workflows/meerkat.yml) runs these tests.
+
+[Model Context Protocol](https://modelcontextprotocol.io) clients can prepare
+drafts and take bounded measurements. Recording requires a separate grant and
+respects observation policy. Executable installation, service registration,
+credentials and authorization stay under local control because delegating them
+could let a client expand its own authority.
+
+### Meerkat releases from the monorepo (2026-12-12)
+
+[Meerkat](../packages/meerkat) shares the workspace toolchain and build
+libraries. Its [release workflow](../.github/workflows/meerkat.yml) tags the
+exact commit that supplied those inputs as `meerkat/v<version>`. A separate
+writable repository would also need a projection of the shared dependencies
+and a policy for synchronizing changes. The
+[original releases](https://github.com/gkze/meerkat/releases) remain available
+at their existing URLs. The [release planner](../packages/meerkat/Tools/ReleaseVersion/ReleasePlan.swift)
+accounts for the last standalone version without recreating its tag here.
+
+## Identity and credentials
+
+These entries describe how people sign work and how programs obtain credentials.
+
+### Identity: an OpenPGP tree on a YubiKey (2026-11)
+
+- An offline primary key with signing, encryption and authentication subkeys on
+  the card, instead of one SSH key per application. It gives one tree for git
+  signing, SSH and encryption. SSH registrations need separate removal when
+  a subkey expires or is revoked.
+- The [combined SSH agent](../packages/openpgp-card) reuses the card service
+  for PIN handling and the [Enclave library](../packages/sequoia-secure-enclave)
+  for Touch ID. Advertising separate identities lets the client select the
+  next key after refusal. The agent never substitutes a different signing key.
+- Sequoia (`sq`, `oct`) instead of GnuPG, whose `scdaemon` would also take
+  exclusive control of the card.
+- The card's KDF PIN hardening stayed on. The stock SSH agent and `oct-git`
+  couldn't handle it, so both run from patched forks until the fix is
+  released upstream.
+- Touch policy is Cached for every key, decryption included, accepting a
+  15-second window for convenience.
+- SSH host trust: trust on first use by default, with GitHub's keys pinned from
+  its HTTPS API.
+
+### Secure Enclave signing: a sequoia key store backend (2026-11-24)
 
 - **Goal:** sign with Touch ID, including with the lid closed and a Touch ID
   keyboard attached, without touching the YubiKey. Touch ID can't satisfy the
@@ -341,15 +592,16 @@ reversed.
   that built and bound the subkey and signed. It was replaced with the shape
   Sequoia uses for keys held in hardware (TPM, PKCS#11), kept in this
   repository:
-  - `packages/sequoia-secure-enclave`: the device library and the
+  - [`packages/sequoia-secure-enclave`](../packages/sequoia-secure-enclave): the device library and the
     `sq-secure-enclave` tool (Sequoia keeps these in their own repository,
     like `sequoia-cryptoki`; here they're a package);
-  - `packages/sequoia-keystore` *(planned; see [roadmap.md](roadmap.md#next))*:
-    Sequoia's key store imported with its history (a soft fork, below), with a
-    `secure-enclave` backend beside `tpm` and registered for macOS (until
-    imported, local builds power `oct-git`'s Secure Enclave fallback);
+  - [`packages/sequoia-keystore`](../packages/sequoia-keystore):
+    Sequoia's key store imported at v0.7.2 with its history (a soft fork,
+    below), with the [`secure-enclave`](../packages/sequoia-keystore/secure-enclave)
+    backend beside `tpm` and registered for macOS;
   - `sq` built from crates.io against that key store through a Cargo
-    `[patch]`, so `sq` itself needs no change.
+    `[patch]` in [`packages/openpgp-card/mise.toml`](../packages/openpgp-card/mise.toml),
+    so `sq` itself needs no change.
 
   Then `sq key subkey bind` certifies the key (it asks the key store for the
   back-signature) and `sq sign` signs with it; only creating the key needs
@@ -358,7 +610,7 @@ reversed.
   universe is meant to be the last repository), and patch files applied at
   build time (they break when upstream moves the lines they touch).
 
-- **Soft forks: upstream history spliced in with Josh.** `josh-filter
+- **Soft forks: upstream history spliced in with [Josh](https://github.com/josh-project/josh).** `josh-filter
   ':prefix=packages/<name>'` rewrites an upstream project's history to live
   under its package, and `git merge --allow-unrelated-histories` brings it
   in; our changes are ordinary commits on top. `log` and `blame` follow
@@ -385,10 +637,12 @@ reversed.
   `sq-secure-enclave generate` adds a minimal certificate for the key so
   `sq` can find it before it is bound.
 
-- **No Swift in this repository** *(reversed: Swift returned with
-  `packages/sequoia-secure-enclave`, `packages/display-notify`, and
-  `packages/macos-tcc`, along with `swift-format`, `swiftlint`, and
-  `swift-test` in `hk.pkl`)*. Initially, the Swift moved with the device
+- **No Swift in this repository** _(reversed: Swift returned with
+  [`packages/sequoia-secure-enclave`](../packages/sequoia-secure-enclave),
+  [`packages/macos-tcc`](../packages/macos-tcc), and
+  [`packages/meerkat`](../packages/meerkat), along with `swift-format`,
+  `swiftlint`, and `swift-test` in [`.config/hk.pkl`](../.config/hk.pkl))_.
+  Initially, the Swift moved with the device
   library, so universe's Swift tooling went with it until the first Swift
   package returned. One Cargo workspace stays at the root for the Rust crates.
 
@@ -398,73 +652,7 @@ reversed.
   Linux builds or provenance become needs: then the Buck2 direction in
   [research.md](research.md), not an intermediate task runner.
 
-## Sparkle apps: a mise backend plugin, mise as the updater (2026-11-24)
-
-- **Goal:** install apps that ship only a Sparkle appcast (Town's desktop app
-  first) as ordinary mise tools, `"sparkle:<app>" = { version = "latest",
-  appcast = …, team_id = … }`, usable by any mise, not just this machine's.
-- **A backend plugin, not a package-manager plugin.** Backend hooks receive
-  each tool's options, so the feed URL, Team ID and bundle ID live in the
-  config, not in a table inside the plugin. Versions get `created_at` from
-  `pubDate`, so the 24-hour minimum release age applies, and `mise upgrade`,
-  `mise outdated` and `mise.lock` work as for any tool. Not taken: a
-  package-manager plugin (hooks see only `{ name, version }`) and a hand-pinned
-  `macos-app:` entry per app (a SHA-256 bump for every release).
-- **mise owns updates.** The install copies the app into the app directory
-  (an app isn't a PATH tool, and a symlink into a versioned install directory
-  would change path each release) and turns the app's own Sparkle updater off
-  in its user defaults. Letting Sparkle update would leave mise's version
-  stale and skip the release-age guard. `self_update = "true"` opts out.
-  An install never replaces a newer build of the same app (an app that
-  updated itself, or a newest build still inside the release age) unless
-  `allow_downgrade = "true"`, and warns when the replaced app was running.
-- **Trust like Sparkle, plus Apple's checks.** The first install checks the
-  code signature, notarization, Team ID, bundle ID and that the bundle is the
-  build the feed promised. Every install checks the archive's EdDSA
-  signature against the installed app's key (or `ed_key`), as Sparkle does
-  for an update. OpenSSL 3 verifies it: macOS's LibreSSL can't, and SHA-512 in
-  the PUC Lua 5.1 that mise runs plugins on would take minutes for a large
-  archive.
-- **Reuse for XML and base64:** distilled-lua's pure-Lua parser and base64
-  (Apache-2.0), vendored because a plugin's code must ship inside it, pinned
-  as `http:distilled-lua` and kept identical by an hk step. Not taken: mise's
-  `html` module (an HTML5 parser: lowercases names and mishandles `<link>` and
-  self-closing tags), and pattern matching written here.
-- **Published from this repository, later.** Any mise can install a plugin
-  from a signed packslip release of a monorepo subdirectory, so no separate
-  repository is needed; the release workflow waits until the repository has
-  CI. Until then devices load it from its directory through `[plugins]`.
-
-## OpenCode from a personal fork, in the user app (2026-11-26)
-
-- **Goal:** run OpenCode's CLI and desktop app from `gkze/opencode`
-  (upstream `anomalyco/opencode` plus personal patches, rebased and built
-  nightly by the fork's CI) instead of upstream's builds.
-- **In the user app, not `packages/coding-agents`.** A fork is one person's
-  choice and its forge path names them, so `apps/user-gkze` declares both
-  pieces and the CLI's zsh completion, and `coding-agents` stays
-  person-neutral.
-- **The CLI is a `github:` tool** with `prerelease = true` and
-  `version_prefix = "fork-v"`, because every fork release is a prerelease
-  tagged `fork-v<version>`. `latest` follows the newest one behind the
-  24-hour release age, and `mise.lock` records each platform's asset and
-  digest. Fork builds have OpenCode's update check compiled out, so nothing
-  else changes the version. Not taken:
-  - A hand-pinned `http:` tool: a version and a checksum per platform to
-    bump for every nightly.
-  - Building from a fork commit, as the card tools do: a Bun build of a
-    large workspace on every upgrade, for binaries the fork's CI already
-    publishes with digests.
-- **The app is a hash-pinned `macos-app:` entry,** like Capy and T3 Code
-  Nightly, and it updates itself from the fork's releases. Not taken: a mise
-  plugin that follows the fork's releases, which is more to own for an app
-  that already updates itself.
-- **Trust:** the fork has no Apple developer identity and publishes no
-  attestations, so its builds are ad-hoc signed and not notarized. The guard
-  is each release asset's digest: in `mise.lock` for the CLI, in the entry
-  for the app. The fork and its CI are the user's own.
-
-## Sq's OpenSSL pin: one value, a launch check (2026-11-28)
+### Sq's OpenSSL pin: one value, a launch check (2026-11-28)
 
 `sq` is built from source against conda-forge OpenSSL and links that copy by
 absolute rpath, so the pin and the build paths must agree.
@@ -499,11 +687,337 @@ absolute rpath, so the pin and the build paths must agree.
   - A stable unversioned OpenSSL prefix for the rpath: it works, but it writes
     outside `installs/` and hides the version the lockfile pins.
 
-## OpenCode (Rune): hash-pinned, no appcast feed (2026-11-28)
+### Secrets: paper roots, Infisical for operational secrets (2026-11)
 
-- **Goal:** run upstream `anomalyco/opencode-rune`, OpenCode's own desktop app,
-  beside the fork's OpenCode Dev (user-gkze), in `~/Applications`.
-- **In `packages/coding-agents`,** not the user app: upstream's app is
+- Secrets are tiered by what they recover, and each tier is unlocked only by
+  the tiers above it:
+  - **Memorized:** the password-manager and Infisical account passwords.
+  - **Offline roots, on paper and the backup drives, never on a computer:**
+    the [1Password](https://1password.com) Emergency Kit (its Secret Key, without the account
+    password), [Infisical](https://infisical.com)'s MFA recovery codes, the sealed passphrase copy and
+    the revocation certificate from the [identity policy](../apps/user-gkze/identity/POLICY.md). A recovery kit can't
+    live only in the system it recovers.
+  - **Infisical:** API keys and other machine and developer secrets, in a
+    personal account (not the employer's) so they outlive any one device.
+    1Password keeps human logins.
+  - **In use:** a secret exists only in the environment of the one command
+    that needs it (`infisical run -- <cmd>`). It's never exported from shell
+    startup, where every process (coding agents included) would inherit it,
+    and never written to files or the repository. The repository holds only
+    project IDs and secret paths.
+- The 1Password CLI (`op`) is installed for scripting human logins and
+  1Password's own tooling; it unlocks through the desktop app (Touch ID), not
+  a stored token. It comes from `aqua:1password/cli`, not mise's default
+  `vfox` plugin for `op`, so the lock holds checksums, at an exact version
+  because aqua can't list 1Password's releases. Machine secrets still go
+  through Infisical.
+- Infisical encrypts secrets on its servers, with a root key it holds, so
+  Infisical Cloud could read them; 1Password is zero-knowledge. That's
+  accepted for rotatable tokens, and it's why the offline roots stay off it.
+  Infisical is open source and can be self-hosted, so the cloud is
+  replaceable.
+- Not taken:
+  - macOS Keychain or Passwords: tied to Apple, and Linux is a target.
+  - [sops](https://getsops.io) or [age](https://age-encryption.org) files in the repository, encrypted to the YubiKey: sops
+    calls GnuPG (this setup uses Sequoia), git history keeps every old
+    encrypted copy so a leaked token can't really be removed, and a public
+    repository lets anyone store the files and try to decrypt them later.
+    Kept in mind as a fallback for secrets needed before Infisical is
+    installed.
+  - Agent Proxy, Infisical's credential proxy: deprecated in favor of Agent
+    Vault. Agent Vault swaps the real key into an agent's outgoing requests
+    so the agent holds only a placeholder. It's worth piloting, but it
+    protects nothing while agents run as the same user as the CLI login (see
+    [roadmap.md](roadmap.md#next)).
+
+### Baseten's key: keychain and mise env (2026-11-28)
+
+- `BASETEN_API_KEY`, which the device's `baseten-cli` reads, comes from the
+  login Keychain into every activated shell: mise's `[env]` renders
+  `/usr/bin/security find-generic-password -s baseten-api-key -w` on each
+  config load, with `redact = true` so mise's own output shows `[redacted]`.
+  The Keychain item is seeded once per machine from 1Password
+  (`op://Employee/baseten-api-key/credential`); no value is written to the
+  repository, a dotfile or an environment file.
+- This is a deliberate exception to "a secret exists only in the environment
+  of the one command that needs it" and to "not taken: macOS Keychain", both
+  above. The key is employer-issued and rotatable, `baseten-cli` reads it from
+  the environment, and the CLI is a global tool rather than a project
+  dependency, so wrapping every invocation in `infisical run` was rejected.
+  The cost is the Linux target: this entry belongs to [`apps/user-gkze`](../apps/user-gkze) and a
+  Linux device would need its own source. See the later
+  [shared agent decision](#shared-keychain-agent-2026-12-14).
+- Not taken: `infisical run -- baseten …`, which keeps the per-command rule but
+  has to wrap every invocation; fnox's 1Password provider, which hands a key
+  only to tasks that list it but is still experimental in mise, and this key
+  is needed by an interactive CLI, not a task.
+- Widened (2026-12-06) to GUI apps: fx's custom Baseten provider reads the
+  same variable, and a coding-agent app started from the Dock runs fx without
+  any shell, so fx failed with its Vercel AI Gateway sign-in error. The
+  `baseten-env` LaunchAgent in
+  [`apps/user-gkze`](../apps/user-gkze) reads the Keychain item at login
+  and runs `launchctl setenv`, so every app in the login session can read the
+  key, and the value sits briefly in `launchctl`'s argv. Not taken: an
+  `environment.d` entry, which `xdg-env` would publish but which would put the
+  value in a file.
+
+### Shared keychain agent (2026-12-14)
+
+[The user config](../apps/user-gkze/mise.toml) extends the Baseten exception to
+[DeepSeek](https://api-docs.deepseek.com/) and [Particle](https://particle.ai).
+Activated shells get redacted `DEEPSEEK_API_KEY` and `PARTICLE_API_KEY`
+entries, empty if an optional item is missing.
+The `credentials-env` LaunchAgent replaces `baseten-env` and looks up each
+key independently so one missing item cannot block the others. Only service
+names belong in configuration. Every app started in the session can inherit
+all keys, and each value briefly appears in `launchctl` arguments.
+Keep other secrets scoped to their consumers.
+
+### Cloud drive tokens: rclone's config encrypted, keychain password (2026-11-28)
+
+- [rclone](https://rclone.org) ([`packages/cli-tools`](../packages/cli-tools)) stores each remote's OAuth token in
+  `$XDG_CONFIG_HOME/rclone/rclone.conf` and writes refreshed tokens back to
+  it, so the token can't live in Infisical and reach rclone through
+  `infisical run`. Instead the config is encrypted (`rclone config
+  encryption set`), and `RCLONE_PASSWORD_COMMAND` (in [`apps/user-gkze`](../apps/user-gkze))
+  reads the encryption password from the login Keychain (service
+  `rclone-config`) with `/usr/bin/security` each time rclone opens the
+  config. Only the command is exported; the password reaches rclone alone.
+- This extends the Keychain exception taken for Baseten's key, above: the
+  password is random, generated once per machine, and recoverable by signing
+  in to Google again, so it isn't kept anywhere else. The cost is the same:
+  a Linux device needs its own password source.
+- Not taken:
+  - A plain `rclone.conf`: the token would sit in a file.
+  - 1Password (`op read`): only an employer account is signed in on this
+    device, and personal tokens don't belong there. Revisit if a personal
+    1Password account is added.
+
+## Search and storage
+
+Follow the design from session search to a reusable archive.
+
+### Session search: Antfly and a Blood program (2026-12-22)
+
+[`packages/autobrain`](../packages/autobrain) indexes past agent sessions for search
+by words, SQL and graph, as the first source of a wider index of personal data.
+
+- **[Antfly](https://github.com/antflydb/antfly)** holds full text, SQL, graph
+  and vectors behind one local server, so one store answers every kind of
+  question and later sources become more tables.
+- **Partly superseded** by [Blood across the repository](#blood-across-the-repository-2026-12-23).
+  We first tried Blood in Autobrain and
+  [its libraries](#blood-libraries-as-packages-of-their-own-2026-12-23).
+  We still pin the compiler in [`mise.toml`](../mise.toml) because releases
+  can break compatibility.
+- **Blood's own `sql` package, not an ORM of ours.** It derives typed tables
+  and rows from structs. Only what is particular to Antfly is written
+  here. Its `Db` service is left out: it needs transactions, which Autobrain
+  does not use, and its errors drop Antfly's explanation.
+- **The index can be deleted and rebuilt** from
+  [an archive](#autobrain-an-archive-and-parts-that-can-be-replaced-2026-12-23).
+- **The admin password** follows
+  [rclone's](#cloud-drive-tokens-rclones-config-encrypted-keychain-password-2026-11-28):
+  random, generated on the machine into the login Keychain, and read by a
+  command. Losing it costs a rebuild of the index.
+- **No semantic search yet.** Every embedder Antfly supports is a cloud service
+  or a model download, and which one to use is still open
+  ([roadmap.md](roadmap.md#open-decisions)).
+
+Not taken: indexing tool input and output (most of the bytes, and where secrets
+concentrate), and a separate progress file (it could disagree with what is
+stored; each item records its own revision).
+
+### Autobrain: one model for every source (2026-12-22)
+
+[`packages/autobrain`](../packages/autobrain) is to index more than sessions, so what
+it stores is the same for every source: items, their texts, and links
+([the model](../packages/autobrain/README.md#the-model)). It was checked against each
+kind of data that is planned:
+
+| Kind         | Texts                 | Links                      | Changes over time |
+| ------------ | --------------------- | -------------------------- | ----------------- |
+| Session      | messages              | parent session, files      |                   |
+| Commit       | message               | files                      |                   |
+| Repository   | description, readme   |                            | stars             |
+| X post       | post                  | thread, addresses it names | metrics           |
+| Web page     | content               | site, addresses it names   | whether it works  |
+| Product      | description           | brand                      | price             |
+| Linear issue | description, comments | project, addresses         | state             |
+
+- **Sessions and commits are built; the rest is not.** Two things the others need
+  wait for the first source that has them, since each only adds to what is stored:
+  a `mentions` link for addresses, as a second graph index, which also covers rows
+  stored before it; and a table of observations (item, name, time, value) for what
+  changes over time.
+- **Commits were the second source** because they share files with sessions, so
+  the graph joins the two. Markdown notes would only have tested the texts.
+- **The index is a view, not the record.** What a source cannot give again, such
+  as yesterday's star count, must be kept outside it before it is indexed.
+- **A table per source** was not taken: every search, filter and link would be
+  written once for each. **One table of loose attributes** was not taken either:
+  columns would lose their types.
+
+### Autobrain: an archive, and parts that can be replaced (2026-12-23)
+
+[`packages/autobrain`](../packages/autobrain) is cut where another choice is likely:
+[sources, secret scanner, archive and index](../packages/autobrain/README.md#the-parts).
+
+- **An archive of its own**, because agents delete transcripts, which left
+  [Antfly](https://github.com/antflydb/antfly) with the only copy. Now Antfly
+  holds nothing that cannot be made again. It costs a second copy, already
+  without its secrets and tool output.
+- **A compressed file per item**, because each can be replaced whole, copied by
+  any backup and read without autobrain. Not taken: Blood's `bsqlite`, an SQLite
+  written anew that is too young to hold the only copy; an append-only log,
+  which keeps every revision of a session that grows and so needs compacting;
+  and Git, which would never let a secret found later be removed.
+- **Only the latest revision of an item is kept**, which suits what is written
+  once or only grows. It would lose measurements that a source gives only for
+  today, such as a repository's stars. The first source with those adds an
+  append-only record of observations (item, name, time, value) beside
+  `archive/items`, not only in the index, and a new measurement is not a new
+  revision of its item.
+- **The embedder is behind the index, and needs no code yet.** Antfly calls any
+  server that speaks OpenAI's embeddings API, so an engine is an address and a
+  model name in its configuration. Changing the model means embedding
+  everything again.
+- **No parts for files, processes or the terminal.** Blood's own services cover
+  them, and no other choice is in view.
+- **No deletion.** Nothing removes an item that its source no longer has. The
+  first source where that is wrong, such as email, has to say so.
+
+### Blood libraries as packages of their own (2026-12-23)
+
+[Blood](https://blood-lang.org) is new, so [Autobrain](../packages/autobrain) had code
+that a library should own. What is not particular to Autobrain is now a package
+beside it, and Autobrain uses Blood's own packages wherever one fits.
+
+- **Named for what they do, not for Blood,** by the rule to
+  [colocate by module](../AGENTS.md#layout). Code for one of them in another
+  language would go beside the Blood code.
+- [JSON Pointer](../packages/json-pointer) addresses values independently of
+  [JSON Schema](../packages/json-schema). Compile repeated payload checks
+  with the [native engine](../packages/json-schema/src/native.blood).
+  Keep the
+  [Sourcemeta CLI](https://github.com/sourcemeta/jsonschema) for dialect-aware
+  evaluation, resolution and bundling. A process per call costs startup time
+  and temporary files. It lets the same implementation validate our repository
+  schemas and serve the library. The
+  [conformance tests](../packages/json-schema/README.md#verification) caught
+  internationalized hostname failures in 17.3.3 that 17.3.4 resolves.
+- [Schema types](../packages/schema-types) maps the supported schema shapes to
+  [Blood declarations](../packages/blood-source). Keeping these separate lets
+  any source use the renderer and lets schemas that have no direct Blood
+  representation still participate in validation.
+- [Generate HTTP clients](../packages/openapi-blood) from a bundled
+  [OpenAPI contract](../packages/openapi) and share the
+  [wire runtime](../packages/http-serialization). Keeping the original schema
+  allows validation even where a static type can only represent arbitrary
+  JSON. Exercise the generated transport against the pinned server before
+  changing the higher-level table and graph interfaces.
+- **Keep ambiguous wire values.** A union branch can share its JSON shape
+  with another branch. [Typed alternatives](../packages/schema-types/src/unions.blood)
+  give callers a choice when constructing a value. On receipt, preserve
+  unresolved values and let the caller inspect each candidate. The
+  [response decoder](../packages/openapi-blood/src/response.blood) retains
+  original headers and bytes even after a successful decode. This costs
+  memory. For long streams use the [streaming readers](../packages/http-serialization/src/stream.blood)
+  or a [single-use HTTP/2 exchange](../packages/http-serialization/src/duplex.blood).
+- **The Antfly version is the client's,** since the client is written and tested
+  against one. Autobrain keeps its server's data, password and LaunchAgent.
+- **[An Antfly client](../packages/antfly), typed but not an ORM.** Rows,
+  filters and graph walks are checked against the declared columns. Joins,
+  relations and transactions are absent, because nothing here needs them. Vector
+  search waits for [an embedder](roadmap.md#open-decisions).
+- **[An MCP server](../packages/mcp)** on Blood's `jsonrpc`. It speaks the
+  protocol with and without a handshake, since
+  [Claude Code](https://claude.com/product/claude-code) and
+  [Codex](https://openai.com/codex/) use the new one and other apps still the
+  old.
+- **[A chunker](../packages/chunk)** on Blood's `md`. It takes the measure
+  as an argument, so a change to a model's tokens is not a change to it.
+- **Autobrain answers agents itself** (`autobrain mcp`), with whole passages,
+  items and what is linked to them. Antfly's own MCP server knows only tables,
+  and stays for SQL.
+- **Bulk work logs in with a key that lasts a day at most,** and is deleted when
+  the work ends or fails, because Antfly checks a password a hundred times more
+  slowly. It is only ever in memory.
+- **Not taken: Blood's `git` package.** On eight real repositories it found the
+  same commits as Git wherever it finished, but took 6 to 80 times as long, and
+  it needs foreign code and ten grants. **Nor `walk`,** which needs foreign code
+  to replace fifteen lines.
+- **Running a program with piped input is a function in Autobrain,** not a library:
+  it is ten lines, and Git and [gitleaks](https://github.com/gitleaks/gitleaks)
+  are its only users.
+
+## Superseded decisions
+
+These entries preserve the reasoning at the time.
+Follow the replacement link for current practice.
+
+### OpenCode from upstream (2026-12-17)
+
+**Partly superseded** on 2026-12-18. The CLI stayed upstream.
+For the desktop app, see
+[Fork desktop app, upstream CLI for OpenCode](#fork-desktop-app-upstream-cli-for-opencode-2026-12-18).
+
+- **Goal:** run upstream [`anomalyco/opencode`](https://github.com/anomalyco/opencode)'s
+  own CLI and desktop app, and drop the personal fork (reverses
+  [the entry below](#opencode-from-a-personal-fork-in-the-user-app-2026-11-26)).
+- **In [`packages/coding-agents`](../packages/coding-agents),** not the user
+  app: upstream builds are nobody's fork. The CLI is mise's registry `opencode`
+  (the `github:` backend on upstream's releases, with GitHub attestations
+  verified and recorded in `mise.lock`), behind the default 24-hour release
+  age. Upstream builds keep their self-updater, so
+  `OPENCODE_DISABLE_AUTOUPDATE=1` in the package's `environment.d` leaves the
+  version to mise. The app is the `opencode-desktop` cask: notarized, Team ID
+  5NZ4Q7NXJ4 (Anomaly Innovations, Inc.), bundle ID `ai.opencode.desktop`,
+  self-updating.
+- **Kept in [`apps/user-gkze`](../apps/user-gkze):** the Catppuccin theme
+  files, a personal preference that upstream reads through the same
+  `OPENCODE_CLI_CONFIG_CONTENT`.
+
+### OpenCode from a personal fork, in the user app (2026-11-26)
+
+**Superseded** on 2026-12-17 by [OpenCode from upstream](#opencode-from-upstream-2026-12-17).
+
+- **Goal:** run OpenCode's CLI and desktop app from [`gkze/opencode`](https://github.com/gkze/opencode)
+  (upstream [`anomalyco/opencode`](https://github.com/anomalyco/opencode) plus personal patches, rebased and built
+  nightly by the fork's CI) instead of upstream's builds.
+- **In the user app, not [`packages/coding-agents`](../packages/coding-agents).** A fork is one person's
+  choice and its forge path names them, so [`apps/user-gkze`](../apps/user-gkze) declares both
+  pieces and the CLI's zsh completion, and [coding-agents](../packages/coding-agents) stays
+  person-neutral.
+- **The CLI is a `github:` tool** with `prerelease = true` and
+  `version_prefix = "fork-v"`, because every fork release is a prerelease
+  tagged `fork-v<version>`. `latest` follows the newest one behind the
+  24-hour release age, and `mise.lock` records each platform's asset and
+  digest. Fork builds have OpenCode's update check compiled out, so nothing
+  else changes the version. Not taken:
+  - A hand-pinned `http:` tool: a version and a checksum per platform to
+    bump for every nightly.
+  - Building from a fork commit, as the card tools do: a Bun build of a
+    large workspace on every upgrade, for binaries the fork's CI already
+    publishes with digests.
+- **The app is a hash-pinned `macos-app:` entry,** like Capy and T3 Code
+  Nightly, and it updates itself from the fork's releases. Not taken: a mise
+  plugin that follows the fork's releases, which is more to own for an app
+  that already updates itself.
+- **Trust:** the fork has no Apple developer identity and publishes no
+  attestations, so its builds are ad-hoc signed and not notarized. The guard
+  is each release asset's digest: in `mise.lock` for the CLI, in the entry
+  for the app. The fork and its CI are the user's own.
+
+### OpenCode (Rune): hash-pinned, no appcast feed (2026-11-28)
+
+**Superseded** on 2026-12-18 by
+[Fork desktop app, upstream CLI for OpenCode](#fork-desktop-app-upstream-cli-for-opencode-2026-12-18).
+
+- **Goal:** run upstream [`anomalyco/opencode-rune`](https://github.com/anomalyco/opencode-rune),
+  OpenCode's own desktop app, beside the fork's OpenCode Dev
+  ([user-gkze](../apps/user-gkze)), in `~/Applications`.
+- **In [`packages/coding-agents`](../packages/coding-agents),** not the user app: upstream's app is
   nobody's fork. A separate bundle (`anomaly.opencode-rune`) and state, so
   both apps coexist.
 - **A hash-pinned `macos-app:` entry,** like Capy and Monocode Native. It is
@@ -527,25 +1041,6 @@ absolute rpath, so the pin and the build paths must agree.
   is the only channel, so every build is a `v0.0.0-dev-<n>` prerelease and the
   pin is bumped by hand.
 
-## Un-notarized sparkle apps: pinned by certificate (2026-12-02)
-
-- **Goal:** install Nimbus (a SoundCloud client) through the `sparkle`
-  backend. Its author has no Apple Developer ID yet, so it is signed with a
-  self-made certificate, has no Team ID and isn't notarized; the backend
-  refused it, and the repository's rule asks for signature, notarization and
-  Team ID.
-- **Pin what the signer does have.** A `certificate` option (the SHA-256 of
-  the signing certificate) stands in for `team_id`, and requires `bundle_id`
-  and `ed_key` too. Every install checks the code signature, that
-  certificate, the bundle ID, the build and the archive's EdDSA signature;
-  replacing an installed app needs the same certificate. Only notarization
-  (Apple's malware scan) is skipped, and declaring the option is the explicit
-  decision to trust that author. Switch to `team_id` once the app is
-  notarized.
-- **Not taken:** the author's Homebrew tap (trusts the build with nothing to
-  check it against, and the app's own Sparkle becomes the updater), and
-  waiting for notarization.
-
 ## Smaller choices
 
 Smaller tool, configuration, and platform decisions, grouped by area.
@@ -564,7 +1059,7 @@ Smaller tool, configuration, and platform decisions, grouped by area.
       widgets the autosuggestions and highlighter order depends on.
     - softmoth/zsh-vim-mode: the same built-ins, wired by a plugin.
     - Oh My Zsh's `vi-mode`: written for Oh My Zsh.
-- Sheldon for zsh plugins, with Atuin replacing history-substring-search.
+- [Sheldon](https://sheldon.cli.rs) for zsh plugins, with [Atuin](https://atuin.sh) replacing history-substring-search.
   Autosuggestions come from zsh's in-memory history, not Atuin's strategy,
   which forks `atuin search` for every key typed (2026-11-23).
 - Zsh completions are declared per package, in a `completions.toml` beside
@@ -640,10 +1135,16 @@ Smaller tool, configuration, and platform decisions, grouped by area.
       installed tarball would have it.
     - Downloading `man/man1/mise.1` from the release tag or tarball: a fetch
       to pin per version, for a page the binary can already describe.
+- [Bat](https://github.com/sharkdp/bat) follows the [shared flavor](../packages/catppuccin)
+  (2026-12-12). Its previous `BAT_THEME=auto:system` selected Latte while
+  the shared link pointed to Frappé. [The session environment](../packages/cli-tools/files/environment.d/20-cli-tools.conf)
+  sets `BAT_CONFIG_PATH` through that link so each invocation reads the
+  [active theme](../packages/cli-tools/mise.toml). An inherited `BAT_THEME`
+  takes precedence until the old environment is cleared.
 - Man pages are shown through bat (2026-11-28): `MANPAGER` pipes `man`'s
   output through `col -bx`, which strips the overstriking mandoc marks bold
-  and underline with, into bat's man syntax, in Catppuccin Latte or Frappé
-  by macOS's appearance (`BAT_THEME=auto:system`). bat's default, asking the
+  and underline with, into bat's man syntax, in Catppuccin Latte or Frappé.
+  Bat's default, asking the
   terminal, falls back to Monokai when the terminal doesn't answer. `col` is
   macOS's: conda-forge's util-linux has none for macOS.
   - Not taken:
@@ -665,7 +1166,7 @@ Smaller tool, configuration, and platform decisions, grouped by area.
     Typed keys are buffered.
   - Suggestions bind as soon as their plugin loads (2026-11-22), ~20 ms into
     the queue, not at its end. That means managing zsh-autosuggestions'
-    widget binding by hand (see [gotchas.md](gotchas.md)), which also drops
+    widget binding by hand (see [gotchas.md](gotchas.md#shell)), which also drops
     its rebind of every widget on every prompt.
   - mise activation is cached (2026-11-22): the script `mise activate zsh`
     prints, one per `PATH`, and the environment its `mise hook-env --force`
@@ -692,6 +1193,14 @@ Smaller tool, configuration, and platform decisions, grouped by area.
     own task takes it back, so nothing else sees it. In this repository the
     prompt now comes ~71 ms from spawn, ~95 ms sooner. Road not taken:
     activating before the prompt, which costs every shell ~20 ms.
+  - Skip global startup files on macOS (2026-12-23). With both
+    [`path.zsh`](../packages/shell/files/path.zsh) and
+    [`zshrc`](../packages/shell/files/zshrc) installed,
+    [`zshenv`](../packages/xdg/files/zshenv) sets `NO_GLOBAL_RCS`.
+    Reading the system paths directly avoids running `path_helper` and
+    undoing its ordering. The interactive shell now owns terminal navigation,
+    UTF-8 combining characters and Apple Terminal integration. Changes to
+    global startup files need separate review after system upgrades.
   - Roads not taken (2026-11-22), with what each would save:
     - `GIT_CONFIG_NOSYSTEM` for Starship (~14 ms of every ~31 ms prompt in a
       repository): gitoxide runs `git config` to find git's system config
@@ -716,8 +1225,8 @@ Smaller tool, configuration, and platform decisions, grouped by area.
       current `PATH`; later solved above by keying the cache per `PATH`).
     - Shims-only mise: drops `[env]` and hooks to save ~23 ms.
     - powerlevel10k's instant prompt: would mean replacing Starship.
-- Starship uses Catppuccin Latte in light mode and Frappé in dark. Starship
-  can't detect the appearance, so on macOS a LaunchAgent runs dark-notify
+- [Starship](https://starship.rs) uses [Catppuccin](https://catppuccin.com) Latte in light mode and Frappé in dark. Starship
+  can't detect the appearance, so on macOS a LaunchAgent runs [dark-notify](https://github.com/cormacrelf/dark-notify)
   (cormacrelf), which reads the appearance through AppKit. At login and on
   every switch it runs a script that links the matching flavor (first
   `~/.config/starship/current.toml`, now the shared link below). It replaced a
@@ -736,20 +1245,21 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   palette).
 - One link switches every tool's Catppuccin flavor (2026-11-22):
   `~/.config/catppuccin/current` points at `latte/` or `frappe/`, each package
-  deploys its flavor files into those two directories, and packages/catppuccin
+  deploys its flavor files into those two directories, and [`packages/catppuccin`](../packages/catppuccin)
   holds dark-notify, the agent and the script that renames the link.
   `$STARSHIP_CONFIG` names `current/starship.toml` and `$FZF_DEFAULT_OPTS_FILE`
-  names `current/fzfrc`. It came with fzf's colors, the second tool to follow
+  names `current/fzfrc`. It came with [fzf](https://github.com/junegunn/fzf)'s colors, the second tool to follow
   the appearance: fzf reads the options file on every run, so Ctrl-T, `zi` and
   fzf-tab's completion menu all follow a switch with no shell hook. The colors
   are Catppuccin's official fzf port's `.rc` files, linked from a pinned
   checkout. Not taken: the starship-flavor agent also linking
-  `~/.config/fzf/current` (packages/starship would name a path
-  packages/shell owns), a `precmd` hook deriving fzf's flavor from Starship's
-  link (fzf's colors would depend on the Starship package), a second
-  dark-notify agent in packages/shell (the script written twice), and fzf-tab's
-  `fzf-flags` style (themes the completion menu only).
-- Zed and Rex follow the same Latte/Frappé split. Zed uses Catppuccin's
+  `~/.config/fzf/current` ([`packages/starship`](../packages/starship) would name a path
+  [`packages/shell`](../packages/shell) owns), a `precmd` hook deriving fzf's
+  flavor from Starship's link (fzf's colors would depend on the Starship
+  package), a second dark-notify agent in [`packages/shell`](../packages/shell) (the script written
+  twice), and fzf-tab's `fzf-flags` style (themes the completion menu only).
+- [Zed](https://zed.dev) and [Rex](../packages/rex) follow the same
+  Latte/Frappé split. Zed uses Catppuccin's
   official extension. Rex has no Catppuccin built in and no config-file theme
   setting, so a `final` bootstrap hook uses Rex.app's own client actions
   through rex-sdk: select each theme by name, importing it once
@@ -760,21 +1270,58 @@ Smaller tool, configuration, and platform decisions, grouped by area.
 
 ### Editors and language servers
 
+- [Neovim](../packages/neovim) loads [Apple's Pkl plugin](https://github.com/apple/pkl-neovim)
+  for standalone files and projects alike. It owns server startup so that
+  trusting [the project configuration](../.nvim.lua) cannot start a second
+  client. The [parser rock](../packages/neovim/files/nvim/rocks.toml) already
+  supplies highlighting, so [the filetype setup](../packages/neovim/files/nvim/after/ftplugin/pkl.lua)
+  uses native folding without a second parser manager.
+- [Blood](https://blood-lang.org) in both editors uses Anomaly's own pieces
+  (2026-12-22): the [tree-sitter-blood](https://github.com/anomalyco/tree-sitter-blood)
+  grammar and the compiler's `blood lsp`. The [shared pin](#share-the-blood-grammar-2026-12-24)
+  now supplies both [Neovim](../packages/neovim/files/nvim/rocks.toml)
+  and [Zed](../packages/zed-blood/extension.toml).
+  The language has no written grammar, so the compiler and that grammar are the
+  reference. Not taken:
+  - [Anomaly's Zed extension](https://github.com/anomalyco/blood/tree/dev/editors/zed):
+    highlighting only, with the language server planned.
+  - [blood-zed](https://github.com/WillCraig/blood-zed): a day old, not in Zed's
+    registry, and downloads a compiler when it finds none.
+  - [blood-lsp](https://github.com/conikeec/blood-lsp): wraps `blood lsp` and
+    adds completion, rename and references, but is as new. Reconsider it if
+    [Anomaly adopts it](https://github.com/anomalyco/blood/issues/591).
+- Format Blood source and manifests with
+  [bloodfmt](https://github.com/devalade/bloodfmt) (2026-12-23). The compiler
+  supplies checking, linting and the language server. Both editors send the
+  current buffer to the same formatter that [hk](../.config/hk.pkl) runs on
+  disk. Leave the generated [dependency lock](../package.lock) to Blood.
+- The repository is one Blood workspace (2026-12-22): Zed starts a language
+  server at the project's root, where `blood lsp` found no package and answered
+  nothing. [`workspace.blood`](../workspace.blood) fixes that for every member,
+  as [`Cargo.toml`](../Cargo.toml) does for Rust. The cost is that dependency
+  grants and [`package.lock`](../package.lock) sit at the root, not in the package.
+- [Quint](https://quint-lang.org) (2026-12-22): Zed uses the registry's extension,
+  and Neovim compiles [LegacyCodeHQ's grammar](https://github.com/LegacyCodeHQ/tree-sitter-quint)
+  from git. The extension's
+  [own grammar](https://github.com/zdavison/tree-sitter-quint) only labels tokens
+  and has no license file, so Neovim's text objects couldn't use it.
 - Editors run hk's tools on save through each editor's own idiom (2026-11-26):
   Zed through language servers and `formatter` settings in
-  `.zed/settings.json`, Neovim through nvim-lspconfig, conform.nvim and
-  nvim-lint configured by a project `.nvim.lua` (exrc). Zed shows diagnostics
+  [`.zed/settings.json`](../.zed/settings.json), [Neovim](https://neovim.io) through
+  [nvim-lspconfig](https://github.com/neovim/nvim-lspconfig), [conform.nvim](https://github.com/stevearc/conform.nvim) and
+  [nvim-lint](https://github.com/mfussenegger/nvim-lint) configured by a project
+  [`.nvim.lua`](../.nvim.lua) (exrc). Zed shows diagnostics
   only from language servers, and no extension exists for selene, yamllint,
-  SwiftLint or editorconfig-checker, so Zed gets them through efm-langserver,
+  SwiftLint or editorconfig-checker, so Zed gets them through [efm-langserver](https://github.com/mattn/efm-langserver),
   an existing generic server, started by a small extension
-  (packages/zed-efm). Not taken: one shared bridge server for both editors
+  ([`packages/zed-efm`](../packages/zed-efm)). Not taken: one shared bridge server for both editors
   (uniform, but Neovim's idiom is nvim-lint), writing a server here
   (efm-langserver exists), and leaving those linters to hk alone in Zed.
   The repo's JSON Schemas moved from `jsonschema fmt` to Oxfmt, like all JSON:
   neither editor can pick a formatter by file name, so keeping
   `jsonschema fmt` (schema-aware keyword order) would have made every save
   fail hk.
-- Neovim plugins through rocks.nvim (2026-11-22; the roadmap had said
+- Neovim plugins through [rocks.nvim](https://github.com/nvim-neorocks/rocks.nvim) (2026-11-22; the roadmap had said
   LazyVim). Plugins are LuaRocks packages, so their authors declare
   dependencies and build steps, and `rocks.toml` (committed, rewritten by
   `:Rocks`) is the whole declaration. LuaRocks and Lua 5.1 come from mise, not
@@ -789,8 +1336,9 @@ Smaller tool, configuration, and platform decisions, grouped by area.
       repository wouldn't own or pin.
     - mason.nvim for language servers: it downloads its own binaries; servers
       come from mise.
-- Tree-sitter text objects through nvim-treesitter-textobjects alone
-  (2026-11-26), pinned to a commit, with packages/neovim's own queries
+- [Tree-sitter](https://tree-sitter.github.io/tree-sitter/) text objects through
+  [nvim-treesitter-textobjects](https://github.com/nvim-treesitter/nvim-treesitter-textobjects) alone
+  (2026-11-26), pinned to a commit, with [`packages/neovim`](../packages/neovim)'s own queries
   filling every gap its queries leave for the languages we install. Complete
   means every construct a language has; a test lists what each lacks and why,
   and fails on a missing, unmatched or stale capture or an unlisted parser.
@@ -799,9 +1347,9 @@ Smaller tool, configuration, and platform decisions, grouped by area.
       Tree-sitter; it may come later with other mini.nvim modules.
     - Helix's queries as the source: they cover less, under other names.
     - Waiting for upstream: each added query is a candidate contribution.
-- Neovim's sidebars (2026-11-28): neo-tree.nvim as the file explorer on the
+- Neovim's sidebars (2026-11-28): [neo-tree.nvim](https://github.com/nvim-neo-tree/neo-tree.nvim) as the file explorer on the
   left, with its source tabs (files, open buffers, git status), and
-  aerial.nvim as the symbol outline on the right, from the language server
+  [aerial.nvim](https://github.com/stevearc/aerial.nvim) as the symbol outline on the right, from the language server
   or else Tree-sitter, so it works in files without a server. Both draw
   ASCII, arrows, shapes and box drawing: no Nerd Font is installed, so
   neo-tree's per-file-type icons (from nvim-web-devicons, a dependency of
@@ -818,6 +1366,32 @@ Smaller tool, configuration, and platform decisions, grouped by area.
       mini.nvim modules planned.
     - outline.nvim: language servers only.
     - `gO` alone (Neovim's document symbols): a static list, still there.
+- Nerd Font icons as a fallback font (2026-12-17): [Symbols Nerd Font
+  Mono](https://github.com/ryanoasis/nerd-fonts) (MIT, icons only), installed by
+  [`apps/user-gkze`](../apps/user-gkze) and named in Zed's
+  `buffer_font_fallbacks` and `terminal.font_fallbacks`. Rex already falls back
+  on its own. Berkeley Mono stays unmodified. Not taken: patching Berkeley
+  Mono with `font-patcher` (the Personal EULA forbids derivative works, which
+  it defines to include encrypting, and released FontForge misreads its CFF
+  side bearings), and committing patched fonts encrypted.
+- Neovim's structural editing (2026-12-06): [treewalker.nvim](https://github.com/aaronik/treewalker.nvim) moves between
+  and swaps Tree-sitter nodes, and [treesj](https://github.com/Wansmer/treesj) splits and joins them, beside
+  the text objects. Neither is on luarocks.org or tags releases, so both are
+  pinned to commits through rocks-git.
+  - Keys: treewalker maps none; its README's `<C-h/j/k/l>` moves are taken,
+    giving up Neovim's `<C-l>` redraw (`:nohlsearch` remains). Its suggested
+    `<C-S-h/j/k/l>` swaps reach Neovim only over an extended keyboard
+    protocol, so swaps go on `<leader>h/j/k/l`. treesj's own keys hard-code
+    `<space>` and claim `<space>s` and `<space>j`, so they're off; `gS` (the
+    key splitjoin.vim and mini.splitjoin use, unmapped in Neovim) toggles.
+  - Not taken:
+    - syntax-tree-surfer: archived.
+    - iswap.nvim, sibling-swap.nvim: swaps treewalker already does.
+    - ts-node-action: per-node actions beyond split and join; may come later.
+    - mini.splitjoin: splits by brackets, not by syntax node.
+    - flash.nvim's Tree-sitter mode: selection by label, a jump plugin first.
+    - ssr.nvim: structural search and replace; a candidate later.
+    - nvim-paredit: Lisp only.
 - Language servers are project tools in `mise.toml`, wired up in a committed
   `.zed/settings.json` by bare command name (Zed resolves it on the project
   shell's `PATH`). Not taken: letting Zed and its extensions download their
@@ -845,13 +1419,14 @@ Smaller tool, configuration, and platform decisions, grouped by area.
       `minimum_release_age_excludes` is its only per-tool form, and the
       setting itself is device-global, like every other one.
 - One updater per tool: mise (2026-11-24). Tools mise installs don't update
-  themselves, and Topgrade skips the steps that would upgrade them from
-  outside mise (`claude_code`, `cursor_agent`, `node` in packages/cli-tools).
+  themselves, and [Topgrade](https://github.com/topgrade-rs/topgrade) skips the
+  steps that would upgrade them from outside mise (`claude_code`,
+  `cursor_agent`, `node` in [`packages/cli-tools`](../packages/cli-tools)).
   Self-updaters are turned off where a tool has a switch (Topgrade, Claude
   Code, Cursor Agent, Grok, Antigravity) or pointed at mise (Pi). An upgrade
   outside mise skips the lock
   and the 24-hour minimum release age, and it can install a second copy that
-  shadows mise's on `PATH` (docs/gotchas.md).
+  shadows mise's on `PATH` ([gotchas.md](gotchas.md#mise)).
   - Not taken:
     - Allowing Claude Code's script in npm (`allow-scripts`): it makes the
       unlocked second copy work instead of removing it.
@@ -863,8 +1438,9 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   Declaring a `zed:` package counts as the owner accepting Zed's General Terms
   of Service, so the plugin accepts the agreement in the disk image (as
   Homebrew does for casks).
-- Zoom through a small mise package-manager plugin too, packages/mise-zoom,
-  from the app bundle inside Zoom's installer package (2026-11-25). Zoom
+- [Zoom](https://www.zoom.com/) through a small mise package-manager plugin too,
+  [`packages/mise-zoom`](../packages/mise-zoom), from the app bundle inside
+  Zoom's installer package (2026-11-25). Zoom
   ships only `.pkg` installers and has no Mac App Store build. The app bundle
   in the package's payload is complete, signed and notarized on its own, so
   the plugin has Gatekeeper confirm the package is Zoom's, unpacks it with
@@ -877,8 +1453,8 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   keeps itself patched and the plugin's upgrade is a no-op. A package counts
   as installed when both the app and the updater are there, so either is
   restored without the other. The package is named for the tool it extends,
-  like packages/mise-sparkle, and Zoom itself is declared with
-  packages/macos-desktop's everyday apps. Its plugin is linked by hand on a
+  like [`packages/mise-sparkle`](../packages/mise-sparkle), and Zoom itself is declared with
+  [`packages/macos-desktop`](../packages/macos-desktop)'s everyday apps. Its plugin is linked by hand on a
   fresh machine, like Zed's. Not taken:
   - `brew-cask:zoom`: mise runs a cask's `.pkg` through `installer` with sudo
     against `/` (`appdir` doesn't apply), which puts Zoom in `/Applications`
@@ -897,10 +1473,29 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   - mise as the updater (an upgrade hook that replaces an older app behind a
     release-age guard, as packages/mise-sparkle does): more to own for an app
     that already updates itself.
-- Xcode from the Mac App Store, in its own package, packages/xcode
+- [Zeron](https://zeron.sh) through a small mise package-manager plugin too,
+  [`packages/mise-zeron`](../packages/mise-zeron) (2026-12-09), because Zeron
+  updates itself from its own release manifest and its app is a plain signed
+  archive. The manifest publishes a SHA-256 for every asset, so the plugin
+  checks the archive, then verifies the app's signature, Team ID
+  (`5XY3M483YQ`), notarization and bundle ID (`sh.zeron.app`), and copies it
+  into `~/Applications` through a staging path. It keeps tracking `latest`, the
+  app keeps itself current, and the plugin's upgrade is a no-op. The plugin
+  defaults to a user-level install. Zeron's CLI ships inside
+  the app and the app writes its own `~/.zeron/cli-shim` late on `PATH`;
+  [`packages/zeron`](../packages/zeron) installs the app before dotfiles
+  link that binary at `~/.local/bin/zeron`, so the shell reaches the
+  bundled binary first. Not taken:
+  - `macos-app:zeron`: it rejects `version = "latest"` and needs a hand-kept
+    `version` and `sha256` per release, which turns every Zeron release into a
+    config edit.
+  - `sparkle:zeron`: Zeron ships no Sparkle appcast, and the backend parses
+    appcast XML with EdDSA signatures.
+  - A `brew-cask` entry: no cask exists for Zeron.
+- Xcode from the Mac App Store, in its own package, [`packages/xcode`](../packages/xcode)
   (2026-11-29), for iOS and macOS app builds on the machine and by build
   agents over SSH. It is a feature only macOS has, so it isn't in
-  packages/macos-desktop, which a device needing no Xcode still links. A
+  [`packages/macos-desktop`](../packages/macos-desktop), which a device needing no Xcode still links. A
   `post-packages` hook (Bun, like the hostname hook) finishes what the App
   Store leaves undone and mise has no keys for: it selects Xcode with
   `xcode-select`, accepts the license, runs the first-launch setup and
@@ -916,19 +1511,20 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   - Leaving the license and first launch to opening Xcode once: a build
     agent never opens it, and `xcodebuild` refuses to run until the license
     is accepted.
-- Tailscale is the Standalone app (`brew-cask:tailscale-app`, a signed and
+- [Tailscale](https://tailscale.com) is the Standalone app (`brew-cask:tailscale-app`, a signed and
   notarized `.pkg` that mise runs through `installer` with sudo), installed
   system-level because its network system extension must run from
   `/Applications`. Not taken: the open-source `tailscale`/`tailscaled` CLI
   (`aqua:tailscale/tailscale`), which needs a hand-installed root daemon and
   has no menu bar app, and the Mac App Store build (sandboxed, behind Apple's
   review cadence).
-- packages/rex talks to Rex's control API through rex-sdk (2026-11-23), an
-  Effect-native SDK by Dillon Mulroy, used through the fork gkze/rex-sdk and
+- [`packages/rex`](../packages/rex) talks to Rex's control API through
+  [rex-sdk](https://github.com/gkze/rex-sdk) (2026-11-23), an
+  Effect-native SDK by Dillon Mulroy, used through the fork `gkze/rex-sdk` and
   pinned to a commit as a Bun `github:` dependency. The fork adds a `bun`
   export condition (the TypeScript source, since a git dependency is never
   built; the root tsconfig sets `customConditions: ["bun"]` to match), Effect
-  4.1.5 (one copy across the workspace) and Rex API revision 19; its commits
+  4 (one copy across the workspace) and Rex API revision 19; its commits
   keep upstream's style so they can merge back. It replaced a hand-written
   client with schemas generated by `rex-codegen`, which had to work around
   Bun percent-encoding spaces in `ws+unix:` URLs (Rex.app's socket is under
@@ -937,14 +1533,23 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   Not taken: keeping the in-repo client (a second implementation of the same
   wire contract), depending on upstream directly (unpublished, revision 18
   only, and its `exports` name only an unbuilt `dist/`).
+- On 2026-12-14 [Rex](../packages/rex) moved to the snapshot feed through
+  [mise-sparkle](../packages/mise-sparkle). Install it before dotfiles so the
+  CLI link resolves on a new machine. The CLI discovers the running server
+  without starting one. The [Bun patch](../packages/rex/rex-sdk.patch) carries
+  the generated revision 41 codecs and handshake until the fork publishes
+  them. The [client action schema](../packages/rex/types/font.schema.json)
+  is separate from server methods. Pinning it keeps Lua checks offline.
 - Codex, Pi and Claude Code install as `npm:` tools through mise's embedded
-  aube, which verifies npm provenance. Not taken: `npm.package_manager = "bun"`
-  (global to every `npm:` tool, skips provenance, and `paranoid` makes that an
-  error) and `bun add -g` (outside mise, unlocked). Bun only runs Claude Code's
-  postinstall, which aube skips, to put the native binary in place.
+  [aube](https://aube.sh), which verifies npm provenance. Not taken:
+  `npm.package_manager = "bun"` (global to every `npm:` tool, skips provenance,
+  and `paranoid` makes that an error) and `bun add -g` (outside mise, unlocked).
+  Bun only runs Claude Code's postinstall, which aube skips, to put the native
+  binary in place.
 - Nanocode is built from Git at a pinned commit (2026-11-29):
   `cargo:nanocodexyz/nanocode` with `crate = "nanocode-cli"`, in
-  `packages/coding-agents`, replacing a hand-run `cargo install` and two
+  [`packages/coding-agents`](../packages/coding-agents), replacing a hand-run
+  `cargo install` and two
   hand-made links. It isn't on crates.io and its version tags trail master.
   - Not taken: its prebuilt binaries. They are one rolling GitHub release
     whose installer assembles several parts (the binary, a Python runtime, a
@@ -954,13 +1559,15 @@ Smaller tool, configuration, and platform decisions, grouped by area.
 ### Tooling, testing and lockfiles
 
 - Packages that extend another tool are named after it (2026-11-24):
-  packages/sparkle became packages/mise-sparkle, since it is a mise backend
-  plugin, not a feature of the machine (the plugin itself is still
-  `sparkle`, so tools stay `sparkle:<app>`). `mise-<name>` is also the usual
-  name for a published mise plugin. packages/zed first kept the Zed plugin as
-  how the editor feature installs; it moved to packages/mise-zed
-  (2026-11-26), matching packages/mise-zoom. The plugin installs any Zed
-  channel and changes with Zed's feed and mise's API; packages/zed is one
+  `packages/sparkle` became [`packages/mise-sparkle`](../packages/mise-sparkle),
+  since it is a mise backend plugin, not a feature of the machine (the plugin
+  itself is still `sparkle`, so tools stay `sparkle:<app>`). `mise-<name>` is
+  also the usual name for a published mise plugin.
+  [`packages/zed`](../packages/zed) first kept the Zed plugin as how the editor
+  feature installs; it moved to [`packages/mise-zed`](../packages/mise-zed)
+  (2026-11-26), matching [`packages/mise-zoom`](../packages/mise-zoom). The
+  plugin installs any Zed channel and changes with Zed's feed and mise's API;
+  [`packages/zed`](../packages/zed) is one
   choice (Nightly, its CLI link, the early-install hook) and changes with how
   the machine uses Zed. Zed's settings stay in the user app: they are
   preferences.
@@ -996,9 +1603,10 @@ Smaller tool, configuration, and platform decisions, grouped by area.
 ### XDG and system
 
 - Fresh-machine bootstrap (2026-11-24): what bootstrap can't do for itself
-  is a short first run in the README (Command Line Tools, mise, clone, link
-  the config and the Zed plugin, `gh auth login`); bootstrap does the rest in
-  one pass. packages/zed installs Zed from a pre-dotfiles hook, because mise's
+  is a short [first run](../README.md#first-run) in the README (Command Line
+  Tools, mise, clone, link the config and the Zed plugin, `gh auth login`);
+  bootstrap does the rest in one pass. [`packages/zed`](../packages/zed)
+  installs Zed from a pre-dotfiles hook, because mise's
   plugin packages phase comes after the dotfiles and Dock that need the app.
   Hooks that run Bun scripts name Bun to `mise exec` in the repository, which
   installs Bun and the workspace and nothing else. Licensed fonts are a
@@ -1012,8 +1620,8 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   across packages.
 - The Mac's names (computer name, Bonjour `LocalHostName`, Unix `HostName`,
   SMB NetBIOS name) are all set to the device's `vars.hostname` by
-  packages/macos-desktop's `pre-packages` hook, running its
-  `scripts/hostname.ts`. The device's `config.toml` holds only the name: a
+  [`packages/macos-desktop`](../packages/macos-desktop)'s `pre-packages` hook, running its
+  [`scripts/hostname.ts`](../packages/macos-desktop/src/Hostname.ts). The device's `config.toml` holds only the name: a
   hook there would have to reach the package through `$HOME` and the conf.d
   link, since its `config_root` is `$HOME`. It reads each name and runs
   `sudo scutil --set` (or `defaults write` for NetBIOS) only for those that
@@ -1021,7 +1629,14 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   mise has no hostname key, and settings plugins may not use sudo. Not taken:
   a settings plugin (no root), and setting the names by hand in System
   Settings (not reproducible).
-- Control-scroll screen zoom is raw defaults in packages/macos-desktop
+- Low Power Mode stays off on battery (2026-12-07): the `post-tools` hook of
+  [`packages/macos-desktop`](../packages/macos-desktop) runs
+  [`scripts/power.ts`](../packages/macos-desktop/src/Power.ts), which
+  pins `pmset -b powermode 0` and `powernap 0` on battery, reading
+  `pmset -g custom` first so it runs `sudo` only for values that differ.
+  Reversed the earlier choice to turn Low Power Mode on automatically when
+  unplugged; AC power settings are left untouched.
+- Control-scroll screen zoom is raw defaults in [`packages/macos-desktop`](../packages/macos-desktop)
   (2026-11-26): the four preferences System Settings writes, two of them in
   `com.apple.universalaccess`, with its notification posted from the
   post-defaults hook. macOS lets only an app with Full Disk Access write that
@@ -1032,21 +1647,21 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   or MDM), and setting only the HID `HIDScrollZoomModifierMask` property (the
   state a bare preference write leaves, in which nothing zooms).
 - Each package declares the entries its tools leave in `$HOME` in a
-  `home_allow_<name>` var beside the tool, and `packages/xdg`'s bootstrap
+  `home_allow_<name>` var beside the tool, and [`packages/xdg`](../packages/xdg)'s bootstrap
   task allows every such var (2026-11-22). mise merges `[vars]` across
   `conf.d`, a device's `config.toml` included. Its per-tool environment
   redirects moved the same way, into each package's own `environment.d`
-  file. Before, `packages/xdg` held one list naming other packages' tools and
+  file. Before, [`packages/xdg`](../packages/xdg) held one list naming other packages' tools and
   the device's MDM. Not taken: a directory of allowlist files linked through
   `[dotfiles]` (a file and a link per package for one line of data).
 - `~/.local/bin` is guarded like `$HOME` (2026-11-29): it comes second on
   `PATH`, so a file left there shadows a mise tool, and an agent working
   outside this repository had linked a `cargo install` build into it by hand.
-  `packages/xdg`'s bootstrap task now warns about every entry there that
+  [`packages/xdg`](../packages/xdg)'s bootstrap task now warns about every entry there that
   nothing declares. Declared means a `[dotfiles]` entry deploys it (Rex's and
   Zed's CLIs) or a package lists it in a `bin_allow_<name>` var with the
   reason (mise itself, Aside's CLI). The check moved from a shell loop in the
-  task to `packages/xdg/scripts/guard.ts`, one function over a table of the
+  task to [`packages/xdg/src/Guard.ts`](../packages/xdg/src/Guard.ts), one function over a table of the
   two directories, reading `mise vars --json` and
   `mise dotfiles status --json`.
   - Not taken:
@@ -1061,3 +1676,79 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   `home_allow_<name>` with the reason. Not taken: wrapper scripts that set
   `HOME`, symlinks from `$HOME` into XDG directories, and patching tools. They
   fight upstream, break on updates and cost more than a tidy `$HOME` is worth.
+- Dedicated non-indexed Case-Sensitive APFS build volume on macOS (2026-12-06):
+  [`packages/build-volume`](../packages/build-volume) declaratively provisions
+  `/Volumes/Build` (`APFSX`, Spotlight disabled via `mdutil -i off`/`-E` +
+  `.metadata_never_index`, `.fseventsd/no_log`, Time Machine excluded, hidden in
+  Finder) and redirects high-churn reproducible state onto it
+  (`XDG_CACHE_HOME`, `CARGO_TARGET_DIR`, `RUSTUP_HOME`,
+  `CARGO_HOME`). Subdirectory `.metadata_never_index` markers are ignored by
+  `mds` on macOS 27.2.1, causing `mds` (35+ GB RSS) and `fseventsd` (~95% CPU)
+  spikes in large build directories. Rejected manual System Settings
+  Spotlight Privacy exclusions (not declarative and does not silence
+  `fseventsd`), or a case-insensitive volume (Case-Sensitive APFS preserves
+  Linux filename parity).
+- [Build volume reconciliation](../packages/build-volume/README.md#reconciliation)
+  binds each change to the APFS volume UUID. A device name can be reused
+  between probes. The [Swift](https://www.swift.org/)
+  [helper](../packages/build-volume/src/Markers/Markers.swift) checks the
+  opened mount after authentication and creates markers relative to directory
+  descriptors. This keeps a later pathname lookup from redirecting a marker
+  write and preserves existing directory permissions. Restricted inspection
+  uses cached privileges only, so an unreadable marker cannot trigger a
+  password prompt during a check. [Provisioning](../packages/build-volume/src/Helper.ts)
+  verifies a pinned build before transferring its bytes to a protected
+  location. Reconciliation verifies that installation before use. The
+  [creation record](../packages/build-volume/src/Creation.ts) preserves
+  identity across retries without relying on localized command output.
+- Library-first TypeScript packages with composable Effect CLIs under
+  [`apps/cli-universe`](../apps/cli-universe) (2026-12-06): new TypeScript
+  packages expose their library API via subpath exports (`"./*": "./src/*.ts"`),
+  export a composable `effect/cli` command (`src/Cli.ts`) + `bin` shim
+  (`src/Bin.ts`), and mount into `apps/cli-universe` (`universe <pkg> ...`)
+  instead of adding ad-hoc `scripts/` directories. Every `effect/cli` flag must
+  declare both a short and a long option, enforced by
+  `universe/cli-flag-short-and-long` in
+  [`packages/oxlint-plugin-universe`](../packages/oxlint-plugin-universe).
+- Resolve a sibling package from the config tree before walking to it
+  (2026-12-07): [`packages/openpgp-card`](../packages/openpgp-card)'s `sq` build
+  patches in [`packages/sequoia-keystore`](../packages/sequoia-keystore) by
+  resolving `{{ config_root }}` (`~/.config/mise/conf.d/openpgp-card`, a
+  symlink) with `realpath` and taking its parent, and it stops with the
+  resolved path when the keystore manifest is absent. `conf.d` composes the
+  packages that have a `mise.toml`; a library one package consumes
+  ([`sequoia-keystore`](../packages/sequoia-keystore)) is
+  not composed, so the sibling comes from the repository path. Not taken:
+  linking `conf.d/sequoia-keystore` so the original `../sequoia-keystore` path
+  resolves (a non-composed library would enter the device's feature list and
+  the package's build would depend on device composition), keeping the
+  unresolved relative path (it fails only after a bootstrap reaches the last
+  hook), and spelling out the checkout path.
+- Comment linting split by layer: per-file-type structural rules plus
+  [Harper](https://writewithharper.com) for cross-language comment prose
+  (2026-12-12): per-language linters ([Oxlint](https://oxc.rs/docs/guide/usage/linter),
+  Clippy, [swift-format](https://github.com/swiftlang/swift-format),
+  [yamllint](https://yamllint.readthedocs.io)) keep ownership of syntax,
+  directives, and doc-comment semantics, while `harper-cli` in
+  [`.config/hk.pkl`](../.config/hk.pkl) and `harper-ls` in
+  [`.zed/settings.json`](../.zed/settings.json) and
+  [`.nvim.lua`](../.nvim.lua) check grammar and readability inside comments
+  across the file types Harper natively parses via Tree-sitter (`ts`, `tsx`,
+  `js`, `rs`, `swift`, `lua`, `toml`, `sh`). Rules that duplicate
+  [typos](https://github.com/crate-ci/typos) (`SpellCheck`, `SplitWords`) or
+  conflict with technical vocabulary, CLI flags, or dotfiles are ignored with
+  reasons beside the step. Aim for 80 columns when wrapping comments. Zed
+  and Neovim mark that boundary alongside the 100-column guide.
+  [yamllint](../.config/yamllint.yaml) checks YAML lines at 80 with its
+  native exceptions for unbreakable values. Other formats keep their own
+  width rules. A separate scanner would duplicate each parser and its
+  handling of strings and directives. A repo-wide ban on comments remains
+  parked in [philosophy.md](philosophy.md#parked) because exception reasons,
+  `SAFETY:` invariants, and verification pins are required.
+- [pnpm](https://pnpm.io) belongs in [runtimes](../packages/runtimes)
+  (2026-12-13). Its [environment file](../packages/runtimes/files/environment.d/20-runtimes.conf)
+  sets `PNPM_HOME` under XDG and the [shell PATH list](../packages/shell/files/path.zsh)
+  includes its `bin` directory so [Topgrade](https://github.com/topgrade-rs/topgrade)
+  can run global updates even with no global packages installed
+  ([gotchas](gotchas.md#mise)). Using `~/.local/bin` would cause the
+  [XDG guard](../packages/xdg) to flag every global install as undeclared.

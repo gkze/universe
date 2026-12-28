@@ -1,4 +1,6 @@
-/** Static safety lists, pure formatters, and stem normalization for `org-dir`. */
+/**
+ * Static safety lists, pure formatters, and stem normalization for `org-dir`.
+ */
 
 export const RECORDS_DEFAULT = ".org-dir";
 export const DEFAULT_DEPTH = 2;

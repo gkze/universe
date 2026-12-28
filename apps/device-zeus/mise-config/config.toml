@@ -6,23 +6,27 @@
 # Apps owned by MDM (Rippling) — NEVER declare these in [bootstrap.packages]:
 # installed by root during enrollment (2026-11-21), no quarantine, no App Store
 # receipt. Two owners for one app means fights over versions and updates.
-#   Claude, Cursor, Dropbox, Figma, GitHub Desktop, Granola, Linear, Loom,
+#   Claude, Dropbox, Figma, GitHub Desktop, Granola, Linear, Loom,
 #   Notion, Okta Verify, Postman, Rippling, SentinelOne, Slack,
 #   Visual Studio Code
 
 [settings]
+# Use the personal fork in place of the shared upstream CLI on Zeus.
+disable_tools = ["opencode"]
 paranoid = true
 trusted_config_paths = ["~/Development/github.com/gkze"]
-# The 24h minimum release age default stays on for everything except
-# first-party language runtimes, T3 Code Nightly and Pi, which track bleeding
-# edge (Pi: https://pi.dev, declared in conf.d/coding-agents).
+# Track nightly personal forks and fast-moving runtimes and agents immediately.
 minimum_release_age_excludes = [
+  "github:gkze/magpie",
+  "github:gkze/opencode",
+  "github:gkze/opencodex",
   "github:oven-sh/bun",
   "macos-app:t3code-nightly",
   "npm:@earendil-works/pi-coding-agent",
   "python",
   "rust",
   "uv",
+  "github:anomalyco/blood",
 ]
 # GitHub API token for mise (release lookups, attestation checks) from gh, whose
 # login lives in the macOS Keychain; anonymous requests hit the rate limit.
@@ -31,14 +35,20 @@ minimum_release_age_excludes = [
 # `latest` link follows upgrades; the glob matches the versioned folder aqua
 # unpacks (gh_<version>_macOS_arm64). sh runs it, so `\` continues the line.
 github.credential_command = '''
-"$HOME"/.local/share/mise/installs/gh/latest/gh_*/bin/gh auth token \
+"${MISE_DATA_DIR:-$HOME/.local/share/mise}"/installs/gh/latest/gh_*/bin/gh auth token \
   --hostname "$MISE_CREDENTIAL_HOST"'''
-# XDG instead of ~/.rustup and ~/.cargo
-rust.rustup_home = "~/.local/share/rustup"
-rust.cargo_home = "~/.local/share/cargo"
+# Keep rustup and Cargo on /Volumes/Build (matching packages/runtimes'
+# environment.d) instead of ~/.rustup and ~/.cargo.
+rust.rustup_home = "/Volumes/Build/rustup"
+rust.cargo_home = "/Volumes/Build/cargo"
 # Build cargo: tools from source with the declared features, never as
 # third-party prebuilt binaries (cargo-binstall/quickinstall).
 cargo.binstall = false
+# Use only precompiled python-build-standalone binaries (with GitHub
+# attestations); never fall back to compiling from python.org source tarballs
+# when a new release outpaces prebuilt availability, which downgrades lockfile
+# provenance and can miss optional stdlib extensions like _lzma.
+python.compile = false
 # Keep bash out of the shims directory: mise invokes `bash` via PATH for
 # `_.source` env directives without stripping shims, so a `bash` shim (from
 # conda:bash) re-enters mise in an infinite recursion loop in repos that use
@@ -51,15 +61,29 @@ shims.exclude = ["bash"]
 # psycopg[binary] bundles libpq in a wheel; without it psycopg's pure-Python
 # implementation fails at import with "libpq library not found".
 # catppuccin[pygments] supplies the catppuccin-latte and catppuccin-frappe
-# Pygments styles selected by files/pgcli/{latte,frappe} below.
+# Pygments styles selected by `files/pgcli/{latte,frappe}` below.
 "pypi:pgcli" = { version = "latest", with = [
   "psycopg[binary]",
-  "catppuccin[pygments]",
+  "catppuccin[pygments]"
 ] }
 tombi = "latest"
 "github:JFryy/qq" = "latest"
 "github:datenoio/undatum" = "latest"
 "pypi:litecli" = "latest"
+viddy = "latest"
+oxfmt = "latest"
+oxlint = "latest"
+harper-ls = "latest"
+rumdl = "latest"
+typos = "latest"
+agent-browser = "latest"
+"pypi:browser-use" = "latest"
+nub = "latest"
+"github:dalance/procs" = "latest"
+"github:galfrevn/typ0" = "latest"
+"github:anomalyco/blood" = "latest"
+"pypi:pydantic-ai-pax" = "latest"
+"github:bona-sh/bloodjs" = "latest"
 
 # Town desktop (work): no cask; installed from its Sparkle appcast by
 # packages/mise-sparkle. arm64 only, macOS 15+. Notarized.

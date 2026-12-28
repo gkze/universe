@@ -2,7 +2,7 @@
 /**
  * Executable entrypoint for the `universe` CLI.
  */
-import * as Script from "@universe/effect-bun/Script";
+import * as Script from "effected/bun/runtime";
 import { command } from "#index";
 
 Script.main(import.meta, command);

@@ -1,0 +1,5 @@
+# Zsh completions for this package's tools; see packages/shell/completions.toml.
+
+[bindings]
+_cpio = ["bsdcpio"]
+_gnu_generic = ["bsdcat", "readtags", "xmlcatalog"]

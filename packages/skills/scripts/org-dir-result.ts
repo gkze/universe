@@ -1,4 +1,7 @@
-/** Typed Result helpers, pure collection combinators, and subprocess runner for `org-dir`. */
+/**
+ * Typed Result helpers, pure collection combinators, and subprocess runner for
+ * `org-dir`.
+ */
 import { once } from "node:events";
 import { pathToFileURL } from "node:url";
 import process from "node:process";

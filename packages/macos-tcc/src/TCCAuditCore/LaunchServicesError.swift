@@ -2,7 +2,8 @@ import Foundation
 
 /// Typed failures raised while inspecting LaunchServices registrations.
 public enum LaunchServicesError: Error, Equatable, LocalizedError, Sendable {
-  /// `lsregister -dump` produced no bundle identifiers; refusing to classify apps as absent.
+  /// `lsregister -dump` produced no bundle identifiers; refusing to classify
+  /// apps as absent.
   case emptyDump
   /// The `lsregister` executable could not be launched.
   case launchFailed(path: String, message: String)

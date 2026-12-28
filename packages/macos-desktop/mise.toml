@@ -9,15 +9,25 @@ mas = "latest"  # must be installed before mas: entries can apply
 # homebrew/cask has none. The appcast says macOS 14+. Team ID W33JZPPPFN;
 # bundle ID com.sabotage.clearly; ed_key is the app's SUPublicEDKey (from
 # its Info.plist upstream), pinned so the first install is checked too.
-"sparkle:clearly" = { version = "latest", os = ["macos"], appcast = "https://clearly.md/appcast.xml", team_id = "W33JZPPPFN", bundle_id = "com.sabotage.clearly", app = "Clearly.app", ed_key = "I1gi82QlV84mZZXMzxJyVMFKpDCmcatBYVSGcq1nJgE=" }
+"sparkle:clearly" = { version = "latest", os = [
+  "macos",
+], appcast = "https://clearly.md/appcast.xml", team_id = "W33JZPPPFN", bundle_id = "com.sabotage.clearly", app = "Clearly.app", ed_key = "I1gi82QlV84mZZXMzxJyVMFKpDCmcatBYVSGcq1nJgE=" }
 # Nimbus (github.com/Dearonski/Nimbus), a native SoundCloud client, from its
 # Sparkle appcast; homebrew/cask has none (only the author's own tap). The
 # appcast says macOS 26+ on arm64. Not notarized: the author signs with a
 # self-made certificate ("Nimbus Release", valid to 2046) and has no Developer
-# ID yet, so it is pinned by that certificate's SHA-256 instead of a Team ID,
+# ID yet. It is pinned by that certificate's SHA-256 instead of a Team ID,
 # with bundle ID io.github.dearonski.Nimbus and ed_key its SUPublicEDKey (from
 # Nimbus-Info.plist upstream). Switch to team_id once it is notarized.
-"sparkle:nimbus" = { version = "latest", os = ["macos"], appcast = "https://github.com/Dearonski/Nimbus/releases/latest/download/appcast.xml", certificate = "55e7eda4aad191b52eb676b84e796685d3496d37745d7952546240743da8f2de", bundle_id = "io.github.dearonski.Nimbus", app = "Nimbus.app", ed_key = "TXVqUZjQVgz1P8CwOvIJOoDZp8zt2NZdEadRiJWedXg=" }
+"sparkle:nimbus" = { version = "latest", os = [
+  "macos",
+], appcast = "https://github.com/Dearonski/Nimbus/releases/latest/download/appcast.xml", certificate = "55e7eda4aad191b52eb676b84e796685d3496d37745d7952546240743da8f2de", bundle_id = "io.github.dearonski.Nimbus", app = "Nimbus.app", ed_key = "TXVqUZjQVgz1P8CwOvIJOoDZp8zt2NZdEadRiJWedXg=" }
+# iA Writer (https://ia.net/writer), native Markdown editor, from its Sparkle
+# appcast (homebrew/cask has none). Team ID 27N4MQEA55 (Information Architects
+# AG); bundle ID pro.writer.mac; ed_key is its SUPublicEDKey.
+"sparkle:ia-writer" = { version = "latest", os = [
+  "macos",
+], appcast = "https://files.ia.net/writer/release/updates.xml", team_id = "27N4MQEA55", bundle_id = "pro.writer.mac", app = "iA Writer.app", ed_key = "N6OClbgj2GkgjUMWcsUU9ytOXoVHLPS506bxKZFY0w8=" }
 
 [bootstrap.settings.macos.finder]
 show_pathbar = true
@@ -26,7 +36,8 @@ show_pathbar = true
 [bootstrap.settings.macos.dock]
 autohide = true
 
-# Show and hide the auto-hidden Dock instantly: no hover delay, no slide animation.
+# Show and hide the auto-hidden Dock instantly: no hover delay, no slide
+# animation.
 [bootstrap.settings.macos.defaults."com.apple.dock"]
 autohide-delay = 0.0
 autohide-time-modifier = 0.0
@@ -34,8 +45,9 @@ autohide-time-modifier = 0.0
 # (System Settings > Desktop & Dock). No named mise key covers it.
 minimize-to-application = true
 
-# Native edge-drag tiling competes with Rectangle's drag-to-snap; Rectangle owns it.
-# (Option-drag tiling, EnableTilingOptionAccelerator, stays on: it's deliberate-only.)
+# Native edge-drag tiling competes with Rectangle's drag-to-snap; Rectangle owns
+# it. (Option-drag tiling, EnableTilingOptionAccelerator, stays on: it's
+# deliberate-only.)
 [bootstrap.settings.macos.defaults."com.apple.WindowManager"]
 EnableTilingByEdgeDrag = false
 EnableTopTilingByEdgeDrag = false
@@ -81,7 +93,7 @@ value = 1
 
 # mise writes preferences but doesn't make running processes reload them:
 # restart the Dock, and have macOS's activateSettings helper (undocumented, in
-# SystemAdministration.framework) push trackpad, keyboard and zoom-modifier
+# SystemAdministration.framework) push trackpad, keyboard, and zoom-modifier
 # settings live instead of at the next login. The last line posts the
 # notification System Settings sends after a Zoom change, with the same
 # payload: the accessibility daemon ignores the writes and acts only on it.
@@ -95,8 +107,8 @@ value = 1
 # Mode and Power Nap off on battery), also asking for sudo only on diff.
 # Both use vars.run_bun (from packages/runtimes).
 [bootstrap.hooks]
-pre-packages = "{{ vars.run_bun }} {{ config_root }}/scripts/hostname.ts {{ vars.hostname }}"
-post-tools = "{{ vars.run_bun }} {{ config_root }}/scripts/power.ts"
+pre-packages = "{{ vars.run_bun }} {{ config_root }}/src/Bin.ts hostname {{ vars.hostname }}"
+post-tools = "{{ vars.run_bun }} {{ config_root }}/src/Bin.ts power"
 post-defaults = """
 /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u
 killall Dock || true
@@ -107,7 +119,7 @@ osascript -l JavaScript -e 'ObjC.import("Foundation"); ObjC.import("unistd"); $.
 # Islands Latte/Frappé themes are available for Sync with OS.
 [bootstrap.hooks.final]
 description = "Install Catppuccin theme in DataGrip"
-run = "{{ vars.run_bun }} {{ config_root }}/../catppuccin/scripts/editor-theme.ts datagrip"
+run = "{{ vars.run_bun }} {{ config_root }}/../catppuccin/src/Bin.ts editor-theme datagrip"
 
 # Caps Lock -> Escape on every keyboard, re-applied at each login.
 # HID usage IDs: 0x700000039 = Caps Lock, 0x700000029 = Escape.
@@ -129,69 +141,108 @@ args = [
 ]
 run_at_load = true
 
-# Run FlashSpace only on battery power: listens to `pmset -g pslog` (event-driven
-# via IOPSNotificationCreateRunLoopSource, no polling) to launch FlashSpace when
-# unplugged and quit it + unhide all apps when plugged into AC power. A login zsh
-# supplies PATH (mise shims), as for packages/catppuccin's catppuccin-flavor.
-[bootstrap.macos.launchd.agents.flashspace-power]
-program = "/bin/zsh"
-args = [
-  "-lc",
-  'exec bun "$XDG_CONFIG_HOME/mise/conf.d/macos-desktop/scripts/flashspace-power.ts"',
-]
-run_at_load = true
-keep_alive = true
-
-# Run BetterDisplay only when an external display is attached: display-notify
-# (packages/display-notify) listens to CoreGraphics display reconfigurations
-# (event-driven, no polling) and invokes betterdisplay-external.ts at login and
-# on each builtin/external transition. A login zsh supplies PATH (mise shims and
-# ~/.local/bin), as for packages/catppuccin's catppuccin-flavor.
-[bootstrap.macos.launchd.agents.betterdisplay-external]
-program = "/bin/zsh"
-args = [
-  "-lc",
-  'exec display-notify -c "bun $XDG_CONFIG_HOME/mise/conf.d/macos-desktop/scripts/betterdisplay-external.ts"',
-]
-run_at_load = true
-keep_alive = true
+# Enable Touch ID for sudo via /etc/pam.d/sudo_local (included by
+# /etc/pam.d/sudo and preserved across macOS updates, unlike edits to
+# /etc/pam.d/sudo itself).
+[bootstrap.files."/etc/pam.d/sudo_local"]
+content = """
+# sudo_local: local config file which survives system update and is included for
+# sudo
+auth       sufficient     pam_tid.so
+"""
+owner = "root"
+group = "wheel"
+mode = "0444"
 
 # Apps install user-level (~/Applications) by default. Set appdir on every cask:
-# mise has no default-appdir setting. System-level only when required, with a reason.
-# "brew-cask:<name>" = { appdir = "~/Applications" }
-# "brew-cask:<name>" = { appdir = "/Applications" }    # <why it needs /Applications>
-# "mas:<id>" = "latest"                                 # the App Store always installs to /Applications
-# A GUI app belongs to the package whose feature it serves (packages/rex,
-# packages/zed, packages/coding-agents, packages/secrets); the rest live here.
+# mise has no default-appdir setting. System-level only when required, with a
+# reason. A GUI app belongs to the package whose feature it serves
+# (packages/rex, packages/zed, packages/coding-agents, packages/secrets); the
+# rest live here.
 [bootstrap.packages]
-"brew-cask:wispr-flow" = { appdir = "~/Applications" }  # self-updating; Team ID C9VQZ78H85 (Wispr AI INC)
-"brew-cask:anomalyco/tap/hex" = { appdir = "~/Applications" }  # Hex (local voice dictation, anoma.ly/hex); from the vendor's own tap (github.com/anomalyco/homebrew-tap), as homebrew/cask has none; also links its `hex` CLI into /opt/homebrew/bin; self-updating; Team ID 5NZ4Q7NXJ4 (Anomaly Innovations, Inc.); bundle ID anomaly.hex
-"brew-cask:rectangle" = { appdir = "~/Applications" }  # window snapping; self-updating; Team ID XSYZ3E4B7D (Ryan Hanson)
-"brew-cask:flashspace" = { appdir = "~/Applications" }  # virtual workspace manager; also links its `flashspace` CLI into /opt/homebrew/bin; self-updating (Sparkle); needs macOS 14+; Team ID JT56B63DU5 (Wojciech Kulik); bundle ID pl.wojciechkulik.FlashSpace
-"brew-cask:betterdisplay" = { appdir = "~/Applications" }  # display management (HiDPI, virtual displays, DDC); self-updating (Sparkle); Team ID 299YSU96J7 (Istvan Toth); bundle ID pro.betterdisplay.BetterDisplay
-"brew-cask:raycast" = { appdir = "~/Applications" }  # launcher; self-updating; Team ID SY64MV22J9 (Raycast Technologies)
-"brew-cask:perplexity" = { appdir = "~/Applications" }  # Perplexity (AI answer engine); self-updating; needs macOS 15+; Team ID 7S8W4W365S (Perplexity AI Inc.); bundle ID ai.perplexity.macv3
-"brew-cask:neodisk" = { appdir = "~/Applications" }  # Neodisk (disk usage explorer); self-updating (Sparkle); needs macOS 14+; Team ID 946FF8VJK4 (Lucas Takayasu); bundle ID com.lucastakayasu.Neodisk
-"brew-cask:appcleaner" = { appdir = "~/Applications" }  # uninstaller; self-updating (Sparkle); Team ID X85ZX835W9 (Julien Ramseier, FreeMacSoft)
-"brew-cask:signal@beta" = { appdir = "~/Applications" }  # Signal Beta; self-updating (electron-updater, beta channel); Team ID U68MSDN6DR (Signal Messenger, LLC); bundle ID org.whispersystems.signal-desktop-beta
-"brew-cask:datagrip" = { appdir = "~/Applications" }  # JetBrains DataGrip (database IDE); self-updating (in-app patches); Team ID 2ZEFAR8TH3 (JetBrains s.r.o.); bundle ID com.jetbrains.datagrip
-"brew-cask:cleanshot" = { appdir = "~/Applications" }  # CleanShot X (screenshots, recording); self-updating (Sparkle); Team ID AFJU4P8ZV4 (Make The Web Oślizło & Magiera s.c.); bundle ID pl.maketheweb.cleanshotx
-"brew-cask:spotify" = { appdir = "~/Applications" }  # music streaming; self-updating; Team ID 2FNC3A47ZF (Spotify); bundle ID com.spotify.client
-"brew-cask:paper-design" = { appdir = "~/Applications" }  # Paper (design canvas, paper.design); self-updating (ToDesktop); Team ID PA579U484X (Stephen Haney, Paper's founder); bundle ID com.todesktop.2601167vjw8xe
-"mas:937984704" = "latest"  # Amphetamine (keep-awake); App Store only, no cask; updates via the App Store; Team ID U5SR49N3PT (William Gustafson); bundle ID com.if.Amphetamine
+# self-updating; Team ID C9VQZ78H85 (Wispr AI INC)
+"brew-cask:wispr-flow" = { appdir = "~/Applications" }
+# Hex (local voice dictation, anoma.ly/hex); from the vendor's own tap
+# (github.com/anomalyco/homebrew-tap), as homebrew/cask has none; also links its
+# `hex` CLI into /opt/homebrew/bin; self-updating; Team ID 5NZ4Q7NXJ4 (Anomaly
+# Innovations, Inc.); bundle ID anomaly.hex
+"brew-cask:anomalyco/tap/hex" = { appdir = "~/Applications" }
+# window snapping; self-updating; Team ID XSYZ3E4B7D (Ryan Hanson)
+"brew-cask:rectangle" = { appdir = "~/Applications" }
+# virtual workspace manager; also links its `flashspace` CLI into
+# /opt/homebrew/bin; self-updating (Sparkle); needs macOS 14+; Team ID
+# JT56B63DU5 (Wojciech Kulik); bundle ID pl.wojciechkulik.FlashSpace
+"brew-cask:flashspace" = { appdir = "~/Applications" }
+# display management (HiDPI, virtual displays, DDC); self-updating (Sparkle);
+# Team ID 299YSU96J7 (Istvan Toth); bundle ID pro.betterdisplay.BetterDisplay
+"brew-cask:betterdisplay" = { appdir = "~/Applications" }
+# launcher; self-updating; Team ID SY64MV22J9 (Raycast Technologies)
+"brew-cask:raycast" = { appdir = "~/Applications" }
+# Perplexity (AI answer engine); self-updating; needs macOS 15+; Team ID
+# 7S8W4W365S (Perplexity AI Inc.); bundle ID ai.perplexity.macv3
+"brew-cask:perplexity" = { appdir = "~/Applications" }
+# Neodisk (disk usage explorer); self-updating (Sparkle); needs macOS 14+; Team
+# ID 946FF8VJK4 (Lucas Takayasu); bundle ID com.lucastakayasu.Neodisk
+"brew-cask:neodisk" = { appdir = "~/Applications" }
+# uninstaller; self-updating (Sparkle); Team ID X85ZX835W9 (Julien Ramseier,
+# FreeMacSoft)
+"brew-cask:appcleaner" = { appdir = "~/Applications" }
+# Signal Beta; self-updating (electron-updater, beta channel); Team ID
+# U68MSDN6DR (Signal Messenger, LLC); bundle ID
+# org.whispersystems.signal-desktop-beta
+"brew-cask:signal@beta" = { appdir = "~/Applications" }
+# Discord (chat); self-updating (Squirrel ShipIt); needs macOS 13+; Team ID
+# 53Q6R32WPB (Discord, Inc.); bundle ID com.hnc.Discord
+"brew-cask:discord" = { appdir = "~/Applications" }
+# WhatsApp (chat); self-updating (Sparkle); needs macOS 12+; Team ID 57T9237FN3
+# (WhatsApp Inc.); bundle ID net.whatsapp.WhatsApp
+"brew-cask:whatsapp" = { appdir = "~/Applications" }
+# JetBrains DataGrip (database IDE); self-updating (in-app patches); Team ID
+# 2ZEFAR8TH3 (JetBrains s.r.o.); bundle ID com.jetbrains.datagrip
+"brew-cask:datagrip" = { appdir = "~/Applications" }
+# CleanShot X (screenshots, recording); self-updating (Sparkle); Team ID
+# AFJU4P8ZV4 (Make The Web Oślizło & Magiera s.c.); bundle ID
+# pl.maketheweb.cleanshotx
+"brew-cask:cleanshot" = { appdir = "~/Applications" }
+# music streaming; self-updating; Team ID 2FNC3A47ZF (Spotify); bundle ID
+# com.spotify.client
+"brew-cask:spotify" = { appdir = "~/Applications" }
+# Paper (design canvas, paper.design); self-updating (ToDesktop); Team ID
+# PA579U484X (Stephen Haney, Paper's founder); bundle ID
+# com.todesktop.2601167vjw8xe
+"brew-cask:paper-design" = { appdir = "~/Applications" }
+# Ardia (browser, ardia.dev); self-updating (Sparkle); needs macOS 14+; Team ID
+# U5L5T3NGVV (mantra patel); bundle ID com.ardia.browser
+"brew-cask:ardia" = { appdir = "~/Applications" }
+# Ladybird (independent web browser, ladybird.org); self-updating (Sparkle);
+# needs macOS 14.4+; Team ID KQT83NTQL8 (Ladybird Browser Initiative); bundle ID
+# org.ladybird.Ladybird
+"brew-cask:ladybird" = { appdir = "~/Applications" }
+# IINA (media player, iina.io); self-updating (Sparkle); Team ID 67CQ77V27R
+# (Hechen Li); bundle ID com.colliderli.iina
+"brew-cask:iina" = { appdir = "~/Applications" }
+# Transmission (BitTorrent client, transmissionbt.com); self-updating (Sparkle);
+# Team ID 5DPYRBHEAR (Digital Ignition LLC); bundle ID org.m0k.transmission
+"brew-cask:transmission" = { appdir = "~/Applications" }
+# Amphetamine (keep-awake); App Store only, no cask; updates via the App Store;
+# Team ID U5SR49N3PT (William Gustafson); bundle ID com.if.Amphetamine
+"mas:937984704" = "latest"
 # Zoom ships only installer packages, which brew-cask would run system-wide
 # with sudo, adding Zoom's root update helper. packages/mise-zoom's plugin,
 # which a device links beside this package, installs the app bundle from
 # inside one into ~/Applications instead and registers Zoom's own updater.
-"zoom:workplace" = "latest"  # Zoom Workplace; self-updating (its per-user LaunchAgents); Team ID BJ4HAAB9B3 (Zoom Communications, Inc.); bundle ID us.zoom.xos
+# Zoom Workplace; self-updating (its per-user LaunchAgents); Team ID BJ4HAAB9B3
+# (Zoom Communications, Inc.); bundle ID us.zoom.xos
+"zoom:workplace" = "latest"
 # System-level: Tailscale's Standalone variant ships only as a .pkg (installed
 # with sudo; appdir doesn't apply) and its network system extension must run
-# from /Applications. Self-updating (Sparkle); Team ID W5364U7YZB (Tailscale Inc.).
+# from /Applications. Self-updating (Sparkle); Team ID W5364U7YZB (Tailscale
+# Inc.).
 "brew-cask:tailscale-app" = "latest"
 
 # Muse for Mac (Meta's personal agent; the desktop app, not the Muse Code CLI
 # in packages/coding-agents): the brew-cask:muse cask points at muse.ai's
-# app-download endpoint, which answers 403 {"error":"not_eligible"}, so
+# app-download endpoint, which answers 403 `{"error":"not_eligible"}`, so
 # hash-pinned to the DMG that https://ai.meta.com/muse/download/ links. That
 # link is a signed fbcdn URL (the `oe` parameter expired 2026-12-03 UTC), so
 # re-pin from the download page before a fresh install. sha256 is the DMG's
@@ -205,8 +256,24 @@ sha256 = "af5e2bbc7dda9490bb7ddcf5cbedbb5289281fac9b2f8be0fdb428e56ace6985"
 artifact = "Muse.app"
 os = "macos"
 
+# Raycast Agents (Apple silicon), separate from the Raycast launcher.
+# The official download redirects to a short-lived signed DMG URL. Recheck
+# the version and hash together when the download advances.
+# Notarized: Raycast Technologies Inc (SY64MV22J9), com.raycast.agents.
+[bootstrap.packages."macos-app:raycast-agents"]
+version = "0.12.1.0"
+url = "https://agents.raycast-releases.com/download/web?platform=macos&architecture=arm64"
+sha256 = "72f8e19f25a7a93cc437fd47b30fbaba1d9088e30f9fb4f47c149ac3ed334d42"
+artifact = "Raycast Agents.app"
+os = "macos"
+
 [dotfiles]
-"~/.config/environment.d/50-macos-desktop.conf" = { source = "files/environment.d/50-macos-desktop.conf" }  # loaded with packages/xdg's environment.d
+# loaded with packages/xdg's environment.d
+"~/.config/environment.d/50-macos-desktop.conf" = { source = "files/environment.d/50-macos-desktop.conf" }
+# Meerkat rule: BetterDisplay on external displays
+"~/.config/meerkat/rules/betterdisplay-external.ts" = { source = "files/meerkat/rules/betterdisplay-external.ts" }
+# Meerkat rule: FlashSpace on battery power
+"~/.config/meerkat/rules/flashspace-power.ts" = { source = "files/meerkat/rules/flashspace-power.ts" }
 
 # Entries macOS itself keeps in $HOME; allowed there (see packages/xdg).
 [vars]

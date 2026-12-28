@@ -1,4 +1,6 @@
-/** Behavior regressions; source examples are from ASD-STE100 Issue 9 pp. 87–114. */
+/**
+ * Behavior regressions; source examples are from ASD-STE100 Issue 9 pp. 87–114.
+ */
 import { checkText, limits, sentences, sourceLines, wordCount } from "#ste-check-structure";
 import { describe, test } from "node:test";
 import type { Mode } from "#ste-check-structure";

@@ -58,10 +58,12 @@ require("neo-tree").setup({
         filtered_items = {
             hide_dotfiles = false, -- dotfiles are configuration here
             hide_gitignored = true, -- hide what git ignores, as hk skips it
-            hide_by_name = { ".git", ".DS_Store" }, -- and git's own directory, as Zed does
+            -- and git's own directory, as Zed does
+            hide_by_name = { ".git", ".DS_Store" },
         },
         follow_current_file = { enabled = true }, -- reveal the current file
-        group_empty_dirs = true, -- a/b/c on one line when a and b hold one folder each
+        -- `a/b/c` on one line when `a` and `b` hold one folder each
+        group_empty_dirs = true,
         use_libuv_file_watcher = true, -- refresh when files change on disk
     },
     buffers = { follow_current_file = { enabled = true } },

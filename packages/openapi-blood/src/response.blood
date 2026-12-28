@@ -1,0 +1,103 @@
+namespace openapiblood
+
+priv fn status_test(code: str) -> str {
+    if code == "default" { return "true" }
+    if code.ends_with("XX") { return "response.status / 100 == ${code[0..1]}" }
+    "response.status == $code"
+}
+
+/// Order concrete types before suffix ranges, then subtype and global
+/// wildcards. Within a tier try representations with more parameters first.
+priv fn media_priority(name: str) -> u64 {
+    let bare = name.splitn(";", 2)[0].trim()
+    if bare == "*/*" { return 3 }
+    if bare.ends_with("/*") { return 2 }
+    if bare.contains("/*+") { return 1 }
+    0
+}
+
+priv fn parameter_count(name: str) -> u64 {
+    let count: u64 = 0
+    let quoted = false
+    let escape = false
+    let bytes: [u8] = name
+    for byte in bytes {
+        if escape { escape = false }
+        else if quoted && byte == '\\' { escape = true }
+        else if byte == '"' { quoted = !quoted }
+        else if !quoted && byte == '=' { count += 1 }
+    }
+    count
+}
+
+priv fn ordered_media(media: Vec<openapi.Media>) -> Vec<openapi.Media> {
+    let result: Vec<openapi.Media> = []
+    for item in media {
+        let at = result.len()
+        result.push(item.clone())
+        let rank = media_priority(item.name)
+        while at > 0 {
+            let prior = media_priority(result[at - 1].name)
+            if prior < rank || (prior == rank && parameter_count(result[at - 1].name) >= parameter_count(item.name)) { break }
+            result[at] = result[at - 1].clone()
+            at -= 1
+        }
+        result[at] = item.clone()
+    }
+    result
+}
+
+/// Exact status outranks range, which outranks default. Keep the entire
+/// response on a mismatch, including a body that cannot be decoded.
+priv fn emit_response(mut out: str, op: openapi.Operation, key: str, prefix: str, names: Map<str, str>)
+    fails { Problem }
+{
+    let name = "${prefix}Response"
+    out.push("\npub enum $name {\n")
+    let arms = ""
+    let extract = ""
+    let seen: Set<str> = Set.new()
+    for rank in 0..3 {
+        for r in op.responses {
+            let priority: u64 = if r.status == "default" { 2 } else if r.status.ends_with("XX") { 1 } else { 0 }
+            if rank != priority { continue }
+            let label = "Status${r.status}"
+            arms.push("    if ${status_test(r.status)} {\n")
+            if r.media.is_empty() {
+                out.push("    $label(http.ClientResponse),\n")
+                extract.push("        .$label(raw) => raw.clone()\n")
+                arms.push("        if !response.body.is_empty() { return .Unexpected(response.clone()) }\n")
+                arms.push("        return .$label(response.clone())\n")
+            } else {
+                for m in ordered_media(r.media) {
+                    let suffix = if r.media.len() > 1 { bloodsource.pascal(m.name) } else { "" }
+                    let v = bloodsource.allocate(mut seen, "$label$suffix")
+                    let ty = model(m, names)?
+                    extract.push("        .$v(value) => value.raw.clone()\n")
+                    out.push("    $v(ApiGenWith<${ty}>),\n")
+                    arms.push("        if httpserialization.matches_media(${quote(m.name)?}, httpserialization.response_content_type(response)) {\n")
+                    if is_json(m.name) {
+                        arms.push("            let body = http.With.from_client_json<${ty}>(response.clone()) ?? return .Unexpected(response.clone())\n")
+                    } else {
+                        arms.push("            let body = http.With.from_client_bytes(response.clone())\n")
+                    }
+                    arms.push("            return .$v(ApiGenWith { body: body.body, raw: response.clone(), status: body.status, headers: body.headers })\n")
+                    arms.push("        }\n")
+                }
+                arms.push("        return .Unexpected(response.clone())\n")
+            }
+            arms.push("    }\n")
+        }
+    }
+    out.push("    Unexpected(http.ClientResponse),\n}\n")
+    out.push("\npub fn $name.raw(result: $name) -> http.ClientResponse {\n    match result {\n${extract}        .Unexpected(raw) => raw.clone()\n    }\n}\n")
+    out.push("\npub fn decode_${key}(response: http.ClientResponse) -> $name {\n${arms}    .Unexpected(response.clone())\n}\n")
+    out.push("\npub fn ApiGenClient.call_${key}(client: ApiGenClient, input: ${prefix}Input) -> $name\n")
+    out.push("    needs { http.Call } fails { httpserialization.Error, http.ClientError }\n")
+    out.push("{\n    decode_${key}(httpserialization.execute(client.prepare_${key}(input)?)?)\n}\n")
+    if op.responses.any(|r| !r.media.is_empty()) {
+        out.push("\npub fn ApiGenClient.open_${key}(client: ApiGenClient, input: ${prefix}Input) -> http.OpenedResponse\n")
+        out.push("    needs { http.Call } fails { httpserialization.Error, http.ClientError }\n{\n")
+        out.push("    httpserialization.open(client.prepare_${key}(input)?)?\n}\n")
+    }
+}

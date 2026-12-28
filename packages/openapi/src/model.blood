@@ -1,0 +1,37 @@
+/// The original document owns all schema data. Locations are plain RFC 6901
+/// pointers into root, independent of output language or generated identifiers.
+namespace openapi
+
+pub struct Api {
+    pub root: std.json.Value
+    pub operations: Vec<Operation>
+    pub schemas: Map<str, str>
+}
+
+pub struct Operation {
+    pub id: str
+    pub method: str
+    pub path: str
+    pub parameters: Vec<Parameter>
+    pub required_body: bool
+    pub body: Vec<Media>
+    pub responses: Vec<Response>
+    pub basic: bool
+    pub bearer: bool
+    pub anonymous: bool
+    pub header: str
+}
+
+pub struct Parameter {
+    pub name: str
+    pub place: str
+    pub style: str
+    pub explode: Option<bool>
+    pub reserved: bool
+    pub required: bool
+    pub schema: str
+    pub kind: str
+}
+
+pub struct Media { pub name: str, pub schema: str }
+pub struct Response { pub status: str, pub media: Vec<Media>, pub headers: Vec<str> }

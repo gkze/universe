@@ -1,0 +1,164 @@
+/// Its own namespace, so that only this file can make a `Clean`.
+namespace autobrain.clean
+
+pub struct Secret { pub rule: str, pub value: str }
+
+pub enum ScanError { Failed { detail: str } }
+
+/// Finds credentials in text. Collecting stops when a scan fails: text that was
+/// never scanned must not be stored.
+pub service SecretScanner {
+    fn scan(text: str) -> Vec<Secret>
+        fails { ScanError }
+}
+
+/// gitleaks with its built-in rules, over a pipe so nothing is written to disk.
+pub layer SecretScanner.Gitleaks: SecretScanner
+    needs { std.sys.Process, std.sys.Env }
+{
+    fn scan(text: str) -> Vec<Secret>
+        fails { ScanError }
+    {
+        let cmd = std.sys.command("gitleaks")
+        cmd.args = [
+            "stdin", "--no-banner", "--log-level", "error", "--ignore-gitleaks-allow", "--exit-code", "0",
+            "--report-format", "json", "--report-path", "-"
+        ]
+        // gitleaks obeys a .gitleaksignore in its directory; `/` has none.
+        cmd.cwd = "/"
+        // A project's config may allow values that are fine there and not here.
+        cmd.env = .Some(["${v.0}=${v.1}" for v in std.sys.Env.vars() if !v.0.starts_with("GITLEAKS_")])
+        let out = try { autobrain.fed(cmd, text)? } catch { std.sys.IoError { .. } => fail ScanError.Failed { detail: "gitleaks did not run to its end; is it on PATH?" } }
+        if !(out.status is .Code { code: 0 }) { fail ScanError.Failed { detail: "gitleaks exited unsuccessfully" } }
+        try { parse_report(out.stdout, text)? } catch {
+            std.json.Bad { .. } => fail ScanError.Failed { detail: "gitleaks report is not the expected JSON" }
+            _ => ?
+        }
+    }
+}
+
+/// The secrets a report names, as they stand in `text`. gitleaks also decodes
+/// base64 and similar, and then reports a value the text does not hold: the
+/// lines that encode it count as the secret.
+pub fn parse_report(report: str, text: str) -> Vec<Secret>
+    fails { std.json.Bad, ScanError }
+{
+    let found: Vec<Secret> = []
+    let lines = text.split("\n")
+    let items = std.json.Cursor.new(report)
+    while items.next_elem()? is .Some(item) {
+        let value = item.field("Secret")?.as_str()?
+        let rule = item.field("RuleID")?.as_str()?
+        let first = item.field("StartLine")?.as_u64()?
+        let last = item.field("EndLine")?.as_u64()?
+        if first == 0 || last < first || last > lines.len() { fail ScanError.Failed { detail: "gitleaks named a line that was not scanned" } }
+        let named = std.text.join(lines[first - 1..last].to_vec(), "\n").trim()
+        // A decoded finding on a separator cannot be mapped back to a field.
+        if named.is_empty() { fail ScanError.Failed { detail: "gitleaks named only blank lines" } }
+        let blank = value.trim().len() == 0
+        // The same secret can also stand elsewhere as it is.
+        if !blank && text.contains(value) { found.push(Secret { rule: rule.clone(), value: value.clone() }) }
+        if blank || !named.contains(value) { found.push(Secret { rule, value: named }) }
+    }
+    found
+}
+
+/// The secrets in some texts. Scanning them together shares the cost of starting
+/// the scanner, but can make one finding of the end of a text and the start of
+/// another. It would hide a secret that starts inside it, so then they are
+/// scanned apart.
+fn secrets_in(texts: Vec<str>) -> Vec<Secret>
+    needs { SecretScanner }
+    fails { ScanError }
+{
+    // gitleaks miscounts the lines of a finding that starts on the first two.
+    let found = SecretScanner.scan("\n\n${std.text.join(texts, "\n\n")}")?
+    if texts.len() < 2 || !found.any(|s| !texts.any(|t| t.contains(s.value))) { return found }
+    let half = texts.len() / 2
+    let all = secrets_in(texts[..half].to_vec())?
+    all.append_move(secrets_in(texts[half..].to_vec())?)
+    all
+}
+
+/// Whole private keys. gitleaks ends one at the next `KEY-----`, so where a
+/// header is only mentioned, it takes the next key's header and leaves the key.
+fn keys_in(text: str) -> Vec<Secret> {
+    let found: Vec<Secret> = []
+    let blocks = text.split("-----BEGIN ")
+    for i in 1..blocks.len() {
+        let at = try { blocks[i].split_once("-----")? } catch { std.NotFound => { continue } }
+        if !at.before.contains("PRIVATE KEY") { continue }
+        let end = "-----END ${at.before}-----"
+        // Without an end it is a mention, or a key that was cut.
+        let body = try { at.after.split_once(end)? } catch { std.NotFound => { continue } }
+        found.push(Secret { rule: "private-key", value: "-----BEGIN ${at.before}-----${body.before}$end" })
+    }
+    found
+}
+
+/// An item with its secrets taken out. The archive and the index take nothing
+/// else, so storing what was never scanned does not compile.
+@derive(std.Json)
+pub struct Clean { priv item: autobrain.Item }
+
+pub fn Clean.item(c: view Clean) -> view autobrain.Item { c.item }
+
+/// Replaces every secret in the items, and counts them. Runs on whole texts,
+/// since a secret split across two passages would match no rule.
+pub fn redact(move batch: Vec<autobrain.Item>) -> (Vec<Clean>, u64)
+    needs { SecretScanner }
+    fails { ScanError }
+{
+    let texts: Vec<str> = []
+    for t in batch {
+        texts.push(t.title.clone())
+        texts.push(t.author.clone())
+        for path in t.changed { texts.push(path.clone()) }
+        for tool in t.tools { texts.push(tool.path.clone()) }
+        for m in t.texts {
+            texts.push(m.author.clone())
+            texts.push(m.text.clone())
+        }
+    }
+    let secrets = secrets_in(texts)?
+    for t in texts { secrets.append_move(keys_in(t)) }
+    for t in mut batch {
+        t.title = scrub(t.title, secrets)
+        t.author = scrub(t.author, secrets)
+        for i in 0..t.changed.len() { t.changed[i] = scrub(t.changed[i], secrets) }
+        for m in mut t.texts {
+            m.author = scrub(m.author, secrets)
+            m.text = scrub(m.text, secrets)
+        }
+        for tool in mut t.tools { tool.path = scrub(tool.path, secrets) }
+    }
+    ([Clean { item: t.clone() } for t in batch], secrets.len())
+}
+
+/// Takes the secrets out of a text. Two that overlap go as one, since taking out
+/// the first would leave the rest of the second.
+pub fn scrub(text: str, secrets: Vec<Secret>) -> str {
+    let spans: Vec<(u64, u64, str)> = []
+    for s in secrets {
+        if s.value.is_empty() { continue }
+        let from: u64 = 0
+        while std.text.find_sub_in(text, from, text.len(), s.value) is .Some(at) {
+            spans.push((at, at + s.value.len(), s.rule.clone()))
+            // The next occurrence can start inside this one, even for the same value.
+            from = at + 1
+            while from < text.len() && !text.is_char_boundary(from) { from += 1 }
+        }
+    }
+    spans.sort_by(|a, b| a.0.cmp(b.0))
+    let clean = ""
+    let done: u64 = 0
+    for (start, end, rule) in spans {
+        if start >= done {
+            clean.push(text[done..start])
+            clean.push("[redacted $rule]")
+        }
+        done = std.num.max(done, end)
+    }
+    clean.push(text[done..])
+    clean
+}

@@ -1,0 +1,30 @@
+{
+  "minProperties": 1,
+  "properties": {
+    "decrease": {
+      "description": "How many steps to lower the number by, as the Settings control steps",
+      "type": "integer"
+    },
+    "increase": {
+      "description": "How many steps to raise the number by, as the Settings control steps",
+      "type": "integer"
+    },
+    "reset": {
+      "description": "true restores the setting's default",
+      "type": "boolean"
+    },
+    "value": {
+      "description": "The number to set. A number outside the setting's range moves to the nearest end of it",
+      "type": "number"
+    }
+  },
+  "type": "object",
+  "title": "client.setting.terminal.typography.size",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Sets the size terminal text starts at",
+  "examples": [
+    {
+      "increase": 2
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 //! Lint source text in memory with Oxlint's native rules, the way Oxlint's
-//! language server does: a one-file virtual file system fed to
+//! language server does: a one-file virtual filesystem fed to
 //! `LintService::run_source`. JS plugins and type-aware rules live in the
 //! Oxlint app, not in `oxc_linter`, so they don't run here.
 //!

@@ -9,7 +9,8 @@
 
 [dotfiles]
 "~/.ssh/config" = { source = "files/ssh/config" }
-"~/.ssh/known_hosts.d/universe" = { source = "files/ssh/known_hosts" }  # pinned host keys; ~/.ssh/known_hosts stays local
+# pinned host keys; ~/.ssh/known_hosts stays local
+"~/.ssh/known_hosts.d/universe" = { source = "files/ssh/known_hosts" }
 
 # OpenSSH's directory has no XDG location; allowed in $HOME (see packages/xdg).
 [vars]

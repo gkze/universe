@@ -1,4 +1,4 @@
-# shell — zsh: startup files, the one PATH list, plugins, history, frecency
+# shell — zsh: init files, the one PATH list, plugins, history, frecency
 # `cd`, the zsh completions every package declares in its completions.toml,
 # and the man pages of mise and its tools.
 
@@ -7,14 +7,22 @@ fzf = "latest"
 "conda:sheldon" = { version = "latest", os = [
   "macos",
   "linux",
-] }  # zsh plugins (files/sheldon/plugins.toml); upstream's macOS binary links Homebrew's OpenSSL, conda-forge's is self-contained
+  # zsh plugins (files/sheldon/plugins.toml); upstream's macOS binary links
+  # Homebrew's OpenSSL, while the conda-forge build is self-contained
+] }
 atuin = "latest"  # shell history (SQLite, local only)
-zoxide = "latest"  # frecency `cd` (aqua: GitHub release, checksums in the lock); database in $XDG_DATA_HOME/zoxide via files/environment.d/20-shell.conf
+# frecency `cd` (aqua: GitHub release, checksums in the lock); database in
+# $XDG_DATA_HOME/zoxide via files/environment.d/20-shell.conf
+zoxide = "latest"
 "conda:help2man" = { version = "latest", os = [
   "macos",
   "linux",
-] }  # writes a man page from a command's --help, for the commands whose tools ship none (scripts/man-pages.ts)
-"aqua:jdx/usage" = "latest"  # renders mise's own man page from `mise usage`, as mise's repository does (scripts/mise-man-page.ts); aqua: GitHub release, checksums in the lock
+  # writes a man page from a command's --help, for the commands whose tools ship
+  # none (src/ManPages.ts)
+] }
+# renders mise's own man page from `mise usage`, as mise's repository does
+# (src/MiseManPage.ts); aqua: GitHub release, checksums in the lock
+"aqua:jdx/usage" = "latest"
 
 [vars]
 catppuccin_atuin = "{{ env.HOME }}/.local/share/catppuccin/atuin"
@@ -25,8 +33,10 @@ catppuccin_zsh_fsh = "{{ env.HOME }}/.local/share/catppuccin/zsh-fsh"
 bin_allow_shell = "mise"
 
 [dotfiles]
-"~/.config/environment.d/20-shell.conf" = { source = "files/environment.d/20-shell.conf" }  # loaded with packages/xdg's environment.d
-"~/.config/zsh/path.zsh" = { source = "files/path.zsh" }  # the one PATH list; see files/path.md
+# loaded with packages/xdg's environment.d
+"~/.config/environment.d/20-shell.conf" = { source = "files/environment.d/20-shell.conf" }
+# the one PATH list; see files/path.md
+"~/.config/zsh/path.zsh" = { source = "files/path.zsh" }
 "~/.config/zsh/.zprofile" = { source = "files/zprofile" }
 "~/.config/zsh/.zshrc" = { source = "files/zshrc" }
 "~/.config/sheldon/plugins.toml" = { source = "files/sheldon/plugins.toml" }
@@ -63,12 +73,13 @@ bin_allow_shell = "mise"
 [bootstrap.hooks]
 post-tools = [
   "sheldon lock",
-  "{{ vars.run_bun }} {{ config_root }}/scripts/zsh-completions.ts",
-  "{{ vars.run_bun }} {{ config_root }}/scripts/man-pages.ts",
+  "{{ vars.run_bun }} {{ config_root }}/src/Bin.ts zsh-completions",
+  "{{ vars.run_bun }} {{ config_root }}/src/Bin.ts man-pages",
 ]
 
 [bootstrap.mise_shell_activate]
-zsh = false  # $ZDOTDIR/path.zsh and .zshrc handle mise; keep ~/.zprofile and ~/.zshrc absent
+# $ZDOTDIR/path.zsh and .zshrc handle mise; keep ~/.zprofile and ~/.zshrc absent
+zsh = false
 
 # GUI apps inherit launchd's PATH, not a shell's. At login, run a login zsh,
 # which builds PATH from $ZDOTDIR/path.zsh exactly as terminals do, and hand

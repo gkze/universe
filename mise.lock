@@ -6,13 +6,21 @@ lockfile_version = 4
 url = "https://conda.anaconda.org/conda-forge/linux-64/_openmp_mutex-4.5-20_gnu.conda"
 checksum = "sha256:1dd3fffd892081df9726d7eb7e0dea6198962ba775bd88842135a4ddb4deb3c9"
 
-[conda-packages.linux-x64."libgcc-16.2.0-ha9f2e26_7@5ccb58a007fe5626d5765256a0c18b6f"]
-url = "https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_7.conda"
-checksum = "sha256:e031634c3a928f9594eba868bc46ef5230d6571a364a0c63215b06c4563bfcea"
+[conda-packages.linux-x64."libgcc-16.2.0-ha9f2e26_10@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libgcc-16.2.0-ha9f2e26_10.conda"
+checksum = "sha256:33ebbb8512f7df4586553b20f8b3639cb7c317eff04f77157a24d5c5d9b7f108"
 
-[conda-packages.linux-x64."libgomp-16.2.0-he0feb66_7@5ccb58a007fe5626d5765256a0c18b6f"]
-url = "https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_7.conda"
-checksum = "sha256:92a0bb350c7be6a4eedcb4e111c60aefd176018e6b1c009a6e025dbe9bbcd758"
+[conda-packages.linux-x64."libgomp-16.2.0-he0feb66_10@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/libgomp-16.2.0-he0feb66_10.conda"
+checksum = "sha256:8f10809bcc745bca927dabc57eac358045e22aa1382a07af40253d2c55b9dfd8"
+
+[conda-packages.linux-x64."liblzma-5.8.5-h7cc23a3_0@5ccb58a007fe5626d5765256a0c18b6f"]
+url = "https://conda.anaconda.org/conda-forge/linux-64/liblzma-5.8.5-h7cc23a3_0.conda"
+checksum = "sha256:1c8eed71afb44eb91bb021853327bf9ae32d42087cb099a2af129000b1cebabb"
+
+[conda-packages.macos-arm64."liblzma-5.8.5-hd9a3630_0@c1b73878875fcef502c3d18f6926f84c"]
+url = "https://conda.anaconda.org/conda-forge/osx-arm64/liblzma-5.8.5-hd9a3630_0.conda"
+checksum = "sha256:f56c8d1f6e7ec1bc37642a5c9d00f161320130f0f496d9a552d8b4d3a548d601"
 
 [[tools.agnix-lsp]]
 version = "0.62.0"
@@ -33,6 +41,11 @@ checksum = "sha256:fb4642d1865316774bfd65169d7a2e66a11723a5c7fbafd3945292332567f
 url = "https://github.com/agent-sh/agnix/releases/download/v0.62.0/agnix-lsp-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/agent-sh/agnix/releases/assets/796940763"
 provenance = "github-attestations"
+
+[[tools."apple-sdk:macos"]]
+version = "27.3"
+backend = "apple-sdk:macos"
+specifiers = ["latest"]
 
 [[tools."aqua:Kampfkarren/selene"]]
 version = "0.32.0"
@@ -90,6 +103,27 @@ version = "26.8.28"
 backend = "cargo:josh-cli"
 specifiers = ["latest"]
 
+[[tools."cargo:kani-verifier"]]
+version = "0.68.0"
+backend = "cargo:kani-verifier"
+specifiers = ["latest"]
+
+[[tools."cargo:tsrs_lint"]]
+version = "7.1.0-beta.tsrs5"
+backend = "cargo:tsrs_lint"
+specifiers = ["7.1.0-beta.tsrs5"]
+
+[[tools.cmake]]
+version = "4.4.3"
+backend = "aqua:Kitware/CMake"
+specifiers = ["4.4.3"]
+
+[tools.cmake."platforms.macos-arm64"]
+checksum = "sha256:0c5d65251c14cc884bfa16bdbed3c263ce5bffe2e21c0d0d00962cb0610464fa"
+checksum_source = "mise-versions"
+url = "https://github.com/Kitware/CMake/releases/download/v4.4.3/cmake-4.4.3-macos-universal.tar.gz"
+url_api = "https://api.github.com/repos/Kitware/CMake/releases/assets/529577557"
+
 [[tools."conda:luajit"]]
 version = "2.1.1744318430"
 backend = "conda:luajit"
@@ -102,9 +136,9 @@ channel = "conda-forge"
 checksum = "sha256:ba8559635ebee997cfb3fe3ade3131bcae487e4b6e858770c2f0dc597b700044"
 url = "https://conda.anaconda.org/conda-forge/linux-64/luajit-2.1.1744318430-h280c20c_0.conda"
 conda_deps = [
-    "libgcc-16.2.0-ha9f2e26_7@5ccb58a007fe5626d5765256a0c18b6f",
+    "libgcc-16.2.0-ha9f2e26_10@5ccb58a007fe5626d5765256a0c18b6f",
     "_openmp_mutex-4.5-20_gnu@5ccb58a007fe5626d5765256a0c18b6f",
-    "libgomp-16.2.0-he0feb66_7@5ccb58a007fe5626d5765256a0c18b6f",
+    "libgomp-16.2.0-he0feb66_10@5ccb58a007fe5626d5765256a0c18b6f",
 ]
 
 [tools."conda:luajit"."platforms.macos-arm64"]
@@ -197,6 +231,40 @@ url = "https://github.com/agent-sh/agnix/releases/download/v0.62.0/agnix-aarch64
 url_api = "https://api.github.com/repos/agent-sh/agnix/releases/assets/796940770"
 provenance = "github-attestations"
 
+[[tools."github:anomalyco/blood"]]
+version = "0.0.20"
+backend = "github:anomalyco/blood"
+specifiers = ["0.0.20"]
+
+[tools."github:anomalyco/blood"."platforms.linux-x64"]
+checksum = "sha256:84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7"
+url = "https://github.com/anomalyco/blood/releases/download/v0.0.20/blood-0.0.20-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/928981851"
+provenance = "github-attestations"
+
+[tools."github:anomalyco/blood"."platforms.macos-arm64"]
+checksum = "sha256:37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92"
+url = "https://github.com/anomalyco/blood/releases/download/v0.0.20/blood-0.0.20-macos-arm64.tar.gz"
+url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/928981849"
+provenance = "github-attestations"
+
+[[tools."github:antflydb/antfly"]]
+version = "0.3.12"
+backend = "github:antflydb/antfly"
+specifiers = ["0.3.12"]
+
+[tools."github:antflydb/antfly"."platforms.linux-x64"]
+checksum = "sha256:2e2b3505e27ea49ba9c7202dbb73555beadee9f3f750e4b96cfa4545f3d82bf2"
+url = "https://github.com/antflydb/antfly/releases/download/v0.3.12/antfly_0.3.12_Linux_x86_64_gnu.tar.gz"
+url_api = "https://api.github.com/repos/antflydb/antfly/releases/assets/908731884"
+provenance = "github-attestations"
+
+[tools."github:antflydb/antfly"."platforms.macos-arm64"]
+checksum = "sha256:c6c1d7ffa4ad4a48c89aff5a008cc142c0ba6e416c235ec5f46cb97557efcbea"
+url = "https://github.com/antflydb/antfly/releases/download/v0.3.12/antfly_0.3.12_Darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/antflydb/antfly/releases/assets/908730834"
+provenance = "github-attestations"
+
 [[tools."github:apple/pkl-lsp"]]
 version = "0.9.0"
 backend = "github:apple/pkl-lsp"
@@ -214,22 +282,39 @@ url = "https://github.com/apple/pkl-lsp/releases/download/0.9.0/pkl-lsp-0.9.0.ja
 url_api = "https://api.github.com/repos/apple/pkl-lsp/releases/assets/718375946"
 provenance = "github-attestations"
 
+[[tools."github:devalade/bloodfmt"]]
+version = "0.1.0"
+backend = "github:devalade/bloodfmt"
+specifiers = ["0.1.0"]
+
+[tools."github:devalade/bloodfmt"."platforms.linux-x64"]
+checksum = "sha256:c1b73dc6924ffe1243c97c4887d5ecd8521324f115b7a1100ffb76cf50437f9b"
+checksum_source = "mise-versions"
+url = "https://github.com/devalade/bloodfmt/releases/download/v0.1.0/bloodfmt-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/devalade/bloodfmt/releases/assets/929266293"
+
+[tools."github:devalade/bloodfmt"."platforms.macos-arm64"]
+checksum = "sha256:0097d6f033cf6579462ffc5d0ee15610b78cb947a1d940cc835adc85b0e94756"
+checksum_source = "mise-versions"
+url = "https://github.com/devalade/bloodfmt/releases/download/v0.1.0/bloodfmt-macos-arm64.tar.gz"
+url_api = "https://api.github.com/repos/devalade/bloodfmt/releases/assets/929268660"
+
 [[tools."github:oven-sh/bun"]]
-version = "canary"
+version = "bun-v1.5.0"
 backend = "github:oven-sh/bun"
-specifiers = ["canary"]
+specifiers = ["bun-v1.5.0"]
 
 [tools."github:oven-sh/bun"."platforms.linux-x64"]
-checksum = "sha256:2795e45fbcebb0ad281a16c74676358a8b6f6d2855e6c1e08b94aa0251afd7c8"
+checksum = "sha256:a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e"
 checksum_source = "mise-versions"
-url = "https://github.com/oven-sh/bun/releases/download/canary/bun-linux-x64.zip"
-url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/837262617"
+url = "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-linux-x64.zip"
+url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/900958804"
 
 [tools."github:oven-sh/bun"."platforms.macos-arm64"]
-checksum = "sha256:dacac59596b92bd7608d22f534911d0a75a45fdbb274e049468bf67bb802e0d9"
+checksum = "sha256:f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67"
 checksum_source = "mise-versions"
-url = "https://github.com/oven-sh/bun/releases/download/canary/bun-darwin-aarch64.zip"
-url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/837262421"
+url = "https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-darwin-aarch64.zip"
+url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/900958532"
 
 [[tools."github:ribru17/ts_query_ls"]]
 version = "3.16.0"
@@ -282,6 +367,40 @@ checksum_source = "mise-versions"
 url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz"
 url_api = "https://api.github.com/repos/gitleaks/gitleaks/releases/assets/378332059"
 
+[[tools.harper-cli]]
+version = "3.4.0"
+backend = "aqua:Automattic/harper/harper-cli"
+specifiers = ["latest"]
+
+[tools.harper-cli."platforms.linux-x64"]
+checksum = "sha256:7e6770372e3cb8add29c7923c0c2b8bec95ccb43fcbb5eadf7684caa53c2b98b"
+checksum_source = "mise-versions"
+url = "https://github.com/Automattic/harper/releases/download/v3.4.0/harper-cli-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/Automattic/harper/releases/assets/847722951"
+
+[tools.harper-cli."platforms.macos-arm64"]
+checksum = "sha256:e69d900b99db2af761f640e0a5dc5c4fa7c40e0c69846c76e95e40b5ac454800"
+checksum_source = "mise-versions"
+url = "https://github.com/Automattic/harper/releases/download/v3.4.0/harper-cli-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/Automattic/harper/releases/assets/847730500"
+
+[[tools.harper-ls]]
+version = "3.4.0"
+backend = "aqua:Automattic/harper/harper-ls"
+specifiers = ["latest"]
+
+[tools.harper-ls."platforms.linux-x64"]
+checksum = "sha256:d80ca6f932ee04e9bebf41b9089cad472a64978ed45d7e01283d872346e6ed70"
+checksum_source = "mise-versions"
+url = "https://github.com/Automattic/harper/releases/download/v3.4.0/harper-ls-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/Automattic/harper/releases/assets/847724865"
+
+[tools.harper-ls."platforms.macos-arm64"]
+checksum = "sha256:6ea895b1841801ef93a6fa9bef29c91c287decdd1d5c6b3a073698b2d8d255c1"
+checksum_source = "mise-versions"
+url = "https://github.com/Automattic/harper/releases/download/v3.4.0/harper-ls-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/Automattic/harper/releases/assets/847731858"
+
 [[tools.hk]]
 version = "2.14.0"
 backend = "packslip:github.com/jdx/hk"
@@ -298,6 +417,19 @@ checksum = "sha256:82a6ceb4a69bcf9667502f5bdf487a7d1a3aa5078197e981cf0538086d90b
 url = "https://github.com/jdx/hk/releases/download/v2.14.0/hk-aarch64-apple-darwin.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/hk/.github/workflows/release.yml"
 repository_ids = { repository = "922514152" }
+
+[[tools."http:codex-config-schema"]]
+version = "645597510c0bb1b8190dcc04c8b1913ee3a3544d"
+backend = "http:codex-config-schema"
+specifiers = ["645597510c0bb1b8190dcc04c8b1913ee3a3544d"]
+
+[tools."http:codex-config-schema"."platforms.linux-x64"]
+checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3"
+url = "https://raw.githubusercontent.com/openai/codex/645597510c0bb1b8190dcc04c8b1913ee3a3544d/codex-rs/core/config.schema.json"
+
+[tools."http:codex-config-schema"."platforms.macos-arm64"]
+checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3"
+url = "https://raw.githubusercontent.com/openai/codex/645597510c0bb1b8190dcc04c8b1913ee3a3544d/codex-rs/core/config.schema.json"
 
 [[tools."http:distilled-lua"]]
 version = "0.1.0"
@@ -324,6 +456,24 @@ url = "https://raw.githubusercontent.com/bluebird75/luaunit/9678c933e71cb26adcdf
 [tools."http:luaunit"."platforms.macos-arm64"]
 checksum = "sha256:150ed14606ea66c6a02b3142dde02bdf6d48764fcd2af6bf85bfecd7d98a7d0b"
 url = "https://raw.githubusercontent.com/bluebird75/luaunit/9678c933e71cb26adcdfa6cf1baceb926398eb48/luaunit.lua"
+
+[[tools."http:meerkat-oxfmt"]]
+version = "0.80.0"
+backend = "http:meerkat-oxfmt"
+specifiers = ["0.80.0"]
+
+[tools."http:meerkat-oxfmt"."platforms.macos-arm64"]
+checksum = "sha256:32a03838f50d2417b55eae71226c940da9d7964b77e49648a51957795527b479"
+url = "https://github.com/oxc-project/oxc/releases/download/oxfmt_v0.80.0/oxfmt-aarch64-apple-darwin.tar.gz"
+
+[[tools."http:meerkat-oxlint"]]
+version = "1.95.0"
+backend = "http:meerkat-oxlint"
+specifiers = ["1.95.0"]
+
+[tools."http:meerkat-oxlint"."platforms.macos-arm64"]
+checksum = "sha256:a08b6a75a95ef77ee6d7bd9e74f903539fb78e856ce58f4f39b6ea2353a4599f"
+url = "https://github.com/oxc-project/oxc/releases/download/oxlint_v1.95.0/oxlint-aarch64-apple-darwin.tar.gz"
 
 [[tools."http:mise-plugin-types"]]
 version = "21aa0ffc63287d4ef94193ea7082d5273da6d0b2"
@@ -355,21 +505,21 @@ checksum = "sha256:bd5ff11de5e247372e8b27df700938bd02fe8fe81e24cd297e1daeb027d31
 url = "https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jdk_aarch64_mac_hotspot_27.0.1.1_4.tar.gz"
 
 [[tools.jsonschema]]
-version = "17.3.3"
+version = "17.3.4"
 backend = "aqua:sourcemeta/jsonschema"
 specifiers = ["latest"]
 
 [tools.jsonschema."platforms.linux-x64"]
-checksum = "sha256:2b2f91d5b429ee8f440d11c0413a24d6acc1406d209989fb618e39f4ff1157ed"
+checksum = "sha256:826becd7951e087b954d873554ae2d6f690e9508b0f411afa7524b5a47e827fa"
 checksum_source = "mise-versions"
-url = "https://github.com/sourcemeta/jsonschema/releases/download/v17.3.3/jsonschema-17.3.3-linux-x86_64.zip"
-url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/721917890"
+url = "https://github.com/sourcemeta/jsonschema/releases/download/v17.3.4/jsonschema-17.3.4-linux-x86_64.zip"
+url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/916198112"
 
 [tools.jsonschema."platforms.macos-arm64"]
-checksum = "sha256:bfe9d3ed08e0c9f779a9ac1e6c88f045ecac7adb20710338e28856d850e268b4"
+checksum = "sha256:0e0ba7dcb0cbf40745621735183e8122b23a8f1ab9765b8af5271f4048e9ff28"
 checksum_source = "mise-versions"
-url = "https://github.com/sourcemeta/jsonschema/releases/download/v17.3.3/jsonschema-17.3.3-darwin-arm64.zip"
-url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/721917860"
+url = "https://github.com/sourcemeta/jsonschema/releases/download/v17.3.4/jsonschema-17.3.4-darwin-arm64.zip"
+url_api = "https://api.github.com/repos/sourcemeta/jsonschema/releases/assets/916198036"
 
 [[tools.lychee]]
 version = "0.24.2"
@@ -414,9 +564,21 @@ url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-x64.tar.gz"
 checksum = "sha256:aec2514ea1ceb2ba52455e9ec65986f6749a06dd759e5db2a72e6889668c9735"
 url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-darwin-arm64.tar.gz"
 
+[[tools."npm:@informalsystems/quint"]]
+version = "0.35.0"
+aube = { path = ".mise/locks/npm-informalsystems-quint/0.35.0", digest = "sha256:812ea44fef199f78a6fccac5b983b0c9e4bad23619c6ed59e22e8673b98690f2" }
+backend = "npm:@informalsystems/quint"
+specifiers = ["latest"]
+
+[[tools."npm:@informalsystems/quint-language-server"]]
+version = "0.21.0"
+aube = { path = ".mise/locks/npm-informalsystems-quint-language-server/0.21.0", digest = "sha256:0fb2a53f6f1052428edebee732738cd6ae658f459e323b941d5737f220d935f0" }
+backend = "npm:@informalsystems/quint-language-server"
+specifiers = ["latest"]
+
 [[tools."npm:@mermaid-js/mermaid-cli"]]
 version = "12.2.0"
-aube = { path = ".mise/locks/npm-mermaid-js-mermaid-cli/12.2.0~4d3a2c1e", digest = "sha256:0b48cdef61643c6a102132f9d70ff2855e1d20c5e0490713f655ed07cd351298" }
+aube = { path = ".mise/locks/npm-mermaid-js-mermaid-cli/12.2.0~4d3a2c1e", digest = "sha256:ffb2f9e87110e7888eb4d988b7d96cf0c23ded58082d9843ce1cbf8d15b5ec09" }
 backend = "npm:@mermaid-js/mermaid-cli"
 specifiers = ["latest"]
 
@@ -428,7 +590,7 @@ repository = "github.com/mermaid-js/mermaid-cli"
 
 [[tools."npm:@napi-rs/cli"]]
 version = "3.11.1"
-aube = { path = ".mise/locks/npm-napi-rs-cli/3.11.1", digest = "sha256:6c921ee63a4a7ccace1de99548c0d35d25b5290b84eb0bf5b34f4decd7267cb6" }
+aube = { path = ".mise/locks/npm-napi-rs-cli/3.11.1", digest = "sha256:52c0fff5958fd03f15d6772ab8c615247835db2f1998afcc8795e03c3dbc6df6" }
 backend = "npm:@napi-rs/cli"
 specifiers = ["latest"]
 
@@ -437,7 +599,7 @@ repository = "github.com/napi-rs/napi-rs"
 
 [[tools."npm:bash-language-server"]]
 version = "5.8.1"
-aube = { path = ".mise/locks/npm-bash-language-server/5.8.1", digest = "sha256:9e8fffaea0a01ba848d779bd0030cb45a455de7e28b83bc5d2b01f17a47e2ac2" }
+aube = { path = ".mise/locks/npm-bash-language-server/5.8.1", digest = "sha256:53264a7787014fb7b14c6f16c5b294082dc4e9743fd85117bbc0984a046fef42" }
 backend = "npm:bash-language-server"
 specifiers = ["latest"]
 
@@ -446,13 +608,13 @@ repository = "github.com/bash-lsp/bash-language-server"
 
 [[tools."npm:knip"]]
 version = "6.48.0"
-aube = { path = ".mise/locks/npm-knip/6.48.0", digest = "sha256:770ebc8ee85b1c9de028f73622d3be61f0e7686f3b4066371320317e05bd1098" }
+aube = { path = ".mise/locks/npm-knip/6.48.0", digest = "sha256:2fc1a2b16437c548e0de170483e6e004e02fb1b26b3c6ea3ece27f7417654e26" }
 backend = "npm:knip"
 specifiers = ["latest"]
 
 [[tools."npm:oxfmt"]]
 version = "0.80.0"
-aube = { path = ".mise/locks/npm-oxfmt/0.80.0", digest = "sha256:fa6a6ae0fbf529982a681ada265799f34785c81627f2d3671cd17bfd44c11d9e" }
+aube = { path = ".mise/locks/npm-oxfmt/0.80.0", digest = "sha256:de149b18b579d7e97650ef1cad8879e58ee133916ce7096dac46eb0bd019ba42" }
 backend = "npm:oxfmt"
 specifiers = ["latest"]
 
@@ -461,7 +623,7 @@ repository = "github.com/oxc-project/oxc"
 
 [[tools."npm:oxlint"]]
 version = "1.95.0"
-aube = { path = ".mise/locks/npm-oxlint/1.95.0", digest = "sha256:d6581794919eb7199e4a267423acd945fa8508c36944fa8498659ca1d1f7a8bb" }
+aube = { path = ".mise/locks/npm-oxlint/1.95.0", digest = "sha256:4f2c66647eaa77b280fabe81587e78b4b5b60092400338898062abf270dde725" }
 backend = "npm:oxlint"
 specifiers = ["latest"]
 
@@ -470,7 +632,7 @@ repository = "github.com/oxc-project/oxc"
 
 [[tools."npm:tsrs"]]
 version = "7.1.0-beta.tsrs5"
-aube = { path = ".mise/locks/npm-tsrs/7.1.0-beta.tsrs5", digest = "sha256:5b6ea1c4295b3fd7cd04685696d30920eadc4d23e5980a48110618c03e1a8a2d" }
+aube = { path = ".mise/locks/npm-tsrs/7.1.0-beta.tsrs5", digest = "sha256:b9b771db7cfdf69a1080cbe4f47b7bc9afb0f4a7adfb131a1a00615b5621e840" }
 backend = "npm:tsrs"
 specifiers = ["7.1.0-beta.tsrs5"]
 
@@ -479,7 +641,7 @@ repository = "github.com/oxc-project/tsrs"
 
 [[tools."npm:v8r"]]
 version = "6.1.0"
-aube = { path = ".mise/locks/npm-v8r/6.1.0", digest = "sha256:2f13a6d170e325c13b88e51ee8f272fcc3693d52e7de1accf3df2745f17197c9" }
+aube = { path = ".mise/locks/npm-v8r/6.1.0", digest = "sha256:2583d66382434338734fd1b228e6b7e0578d3fe7e2d2d9c505f6c5928ff3213d" }
 backend = "npm:v8r"
 specifiers = ["latest"]
 
@@ -488,13 +650,13 @@ repository = "github.com/chris48s/v8r"
 
 [[tools."npm:vscode-langservers-extracted"]]
 version = "4.10.0"
-aube = { path = ".mise/locks/npm-vscode-langservers-extracted/4.10.0", digest = "sha256:00d52201971e5f794da0cf47e0ab03b0eb42b146358be04df62de05bb0bdc2bf" }
+aube = { path = ".mise/locks/npm-vscode-langservers-extracted/4.10.0", digest = "sha256:3509c3062b8619f59919179f03a428133e1ee65b7496519b5406ff017bb0388b" }
 backend = "npm:vscode-langservers-extracted"
 specifiers = ["latest"]
 
 [[tools."npm:yaml-language-server"]]
 version = "2.0.0"
-aube = { path = ".mise/locks/npm-yaml-language-server/2.0.0", digest = "sha256:535c3c99cef18e2c589ccec0cb0c3d0b26fe315e023f67300449353670588bca" }
+aube = { path = ".mise/locks/npm-yaml-language-server/2.0.0", digest = "sha256:9c8fcec7c331ef26e3c566e1a6eb5270caf4aef70192434d8915a0e12381a074" }
 backend = "npm:yaml-language-server"
 specifiers = ["latest"]
 

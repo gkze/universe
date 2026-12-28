@@ -7,15 +7,13 @@ Enclave, so each Mac gets its own subkey.
 
 Everything but creating the key is `sq`: the key store's `secure-enclave`
 backend makes the key usable to `sq key subkey bind` and `sq sign`. See
-[decisions.md](../../../docs/decisions.md) for the pieces.
+[decisions.md](../../../docs/decisions.md#secure-enclave-signing-a-sequoia-key-store-backend-2026-11-24) for the pieces.
 
-**Prerequisites:** `sq-secure-enclave` from `packages/sequoia-secure-enclave`
-and an `sq` binary built against Sequoia's `sequoia-keystore` with the
-`secure-enclave` backend. Importing `packages/sequoia-keystore` and installing
-both binaries through mise is tracked in
-[roadmap.md](../../../docs/roadmap.md#next); the `gkze` subkeys below were
-bound on 2026-12-02 with a local build installed at
-`$XDG_DATA_HOME/sq-secure-enclave/bin/sq`.
+**Prerequisites:** `sq-secure-enclave` from [`packages/sequoia-secure-enclave`](../../../packages/sequoia-secure-enclave)
+and `sq` from [`packages/openpgp-card`](../../../packages/openpgp-card) (built
+from crates.io against [`packages/sequoia-keystore`](../../../packages/sequoia-keystore)
+with the `secure-enclave` backend, both installed into `~/.local/bin` via
+[mise](https://mise.jdx.dev)).
 
 The key holder runs every step that touches the primary key. Variables as in
 [CEREMONY.md](CEREMONY.md).
@@ -37,7 +35,8 @@ fallback.
 
 ## 2. Offline session and restore
 
-Follow [CEREMONY.md](CEREMONY.md) steps 2 (go offline) and 3 (RAM disk),
+Follow [CEREMONY.md steps 2](CEREMONY.md#2-go-offline) (go offline) and
+[3](CEREMONY.md#3-ram-disk-for-the-working-files) (RAM disk),
 then restore one backup:
 
 ```sh
@@ -78,12 +77,12 @@ sq --home "$CER/sq" encrypt --with-password --without-signature \
   --output out/gkze-backup.tar.pgp out/backup.tar
 ```
 
-Copy to and check every drive exactly as in [CEREMONY.md](CEREMONY.md)
-step 8. The revocation certificate is unchanged; no reprint.
+Copy to and check every drive exactly as in [CEREMONY.md step 8](CEREMONY.md#8-back-up-to-all-three-drives).
+The revocation certificate is unchanged; no reprint.
 
 ## 5. Clean up and go online
 
-[CEREMONY.md](CEREMONY.md) steps 14 and 15 (this copies `out/cert.pgp` to
+[CEREMONY.md steps 14](CEREMONY.md#14-clean-up) and [15](CEREMONY.md#15-back-online) (this copies `out/cert.pgp` to
 `~/Downloads/gkze-cert.pgp`).
 
 ## 6. Smoke test and publish
@@ -105,12 +104,13 @@ commits keep their verified status.
 
 ## Current status
 
-- Bound on 2026-12-02 and published to `keys.openpgp.org` and GitHub (`0B79A530...`
-  for signing, `B81D0DFA...` for signing/authentication; listed in
+- Bound on 2026-12-02 and published to
+  [keys.openpgp.org](https://keys.openpgp.org) and GitHub (`0B79A530...` for
+  signing, `B81D0DFA...` for signing/authentication; listed in
   [README.md](README.md)).
 - Git signing automatically falls back to this subkey via `oct-git`'s
-  `sq-secure-enclave` fallback when no matching YubiKey is plugged in (see
-  [`packages/openpgp-card/README.md`](../../../packages/openpgp-card/README.md)).
+  `OCT_GIT_SQ_FALLBACK` (pointing at `~/.local/bin/sq`) when no matching
+  YubiKey is plugged in (see [`packages/openpgp-card`](../../../packages/openpgp-card)).
 - The Secure Enclave signs only (CryptoKit's key agreement does not match
   OpenPGP's ECDH), so decryption remains on the three YubiKeys via the shared
   `9069A2D6...` subkey.

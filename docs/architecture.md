@@ -4,97 +4,45 @@ How the pieces of universe fit together and depend on each other. See
 [philosophy.md](philosophy.md) for why it's shaped this way and
 [gotchas.md](gotchas.md) for the surprising parts.
 
+<!-- TOC -->
+
 - [Repository layout](#repository-layout)
 - [How configuration composes](#how-configuration-composes)
 - [Bootstrap order and dependencies](#bootstrap-order-and-dependencies)
 - [Environment and PATH](#environment-and-path)
 - [Build graph](#build-graph)
 - [Quality gates](#quality-gates)
+  - [Formal verification](#formal-verification)
 - [Supply chain](#supply-chain)
 - [Identity and trust](#identity-and-trust)
 
+<!-- /TOC -->
+
 ## Repository layout
 
-```text
-apps/                     executable entrypoints; flat <kind>-<name>
-  device-zeus/
-    mise-config/          becomes ~/.config/mise (symlink)
-      config.toml         global-only settings, MDM-owned app list
-      conf.d/             relative symlinks to its user and packages
-      mise.lock           device lockfile
-  user-gkze/              one person: git identity and signing, SSH client
-                          key, Zed settings, Dock, fonts, OpenCode from a
-                          personal fork
-    identity/             OpenPGP policy, ceremony and operations runbooks
-packages/                 reusable, person-neutral features: each holds
-                          everything one feature needs (AGENTS.md)
-  xdg/                    XDG layering; guard for $HOME and ~/.local/bin
-  shell/                  zsh, PATH (and its path-env agent), Sheldon,
-                          Atuin, zoxide, fzf; writes every package's zsh
-                          completions (scripts/zsh-completions.ts) and links
-                          mise's tools' man pages (scripts/man-pages.ts)
-  cli-tools/              ripgrep, fd, bat, dust, sd, jq, ast-grep, eza,
-                          Topgrade, rclone, gcloud
-  gnu-userland/           GNU coreutils, findutils, sed, make, … (conda-forge)
-  unix-userland/          the other OS tools: SQLite, tcsh, libarchive, libxml2,
-                          OpenLDAP, … (conda-forge)
-  runtimes/               Bun, Python, uv, Rust, Perl, Ruby, Tcl; installs
-                          the Bun workspace
-  git/                    git, gh, the 1git GUI, the person-neutral git config
-  ssh/                    OpenSSH, client config, pinned host keys
-  secrets/                Infisical, 1Password
-  starship/               the prompt, one config per Catppuccin flavor
-  catppuccin/             the Latte/Frappé switch every tool's colors
-                          follow: the catppuccin-flavor agent and its script
-  coding-agents/          agent CLIs (Codex, Claude Code, Pi, …) and apps
-  openpgp-card/           Sequoia, card tools, oct-git, card-backed SSH agent
-  sequoia-secure-enclave/ (macOS) Apple Secure Enclave P-256 signing library
-                          and sq-secure-enclave tool for Sequoia PGP
-  skills/                 reusable Agent Skills (packages/skills/files/skills/)
-                          and STE checker
-  neovim/                 Neovim, rocks.nvim, Tree-sitter and ~/.config/nvim
-  rex/                    (macOS) Rex: the app, config, and themes, selected
-                          through rex-sdk (the gkze/rex-sdk fork)
-  zed/                    (macOS) Zed Nightly and its CLI
-  zed-efm/                a Zed extension that runs efm-langserver, for
-                          linters with no language server (a dev
-                          extension, compiled by Zed)
-  mise-zed/               (macOS) the "zed" mise package-manager plugin:
-                          "zed:<channel>" installs a Zed channel once,
-                          verified, and leaves updates to Zed
-  mise-sparkle/           (macOS) the "sparkle" mise backend plugin:
-                          "sparkle:<app>" tools install apps from their
-                          Sparkle appcasts, verified, with mise as their
-                          updater (Town, 1git, Clearly, Nimbus)
-  mise-zoom/              (macOS) the "zoom" mise package-manager plugin:
-                          "zoom:workplace" installs Zoom from the app bundle
-                          inside its installer package, verified, with
-                          Zoom's own updater registered
-  macos-desktop/          (macOS) system defaults, Caps Lock, hostname,
-                          everyday GUI apps
-  display-notify/         (macOS) Swift 6 CoreGraphics external display
-                          watcher (like dark-notify, for displays)
-  macos-tcc/              (macOS) Swift 6 library-first TCC privacy-list
-                          auditor (TCCAuditCore) and tcctool CLI
-  xcode/                  (macOS) Xcode from the App Store, selected and
-                          set up for command-line builds, with the iOS
-                          platform
-  effect-bun/             what every Effect program here shares: run a
-                          command as the program, subprocesses, atomic file
-                          replacement, Effect tests under bun test
-  oxlint-effect/          prototype: Oxlint's native linter in-process as
-                          an Effect API, a napi-rs Node-API module (Rust
-                          and its generated loader and types side by
-                          side in src/)
-  oxlint-plugin-universe/ the repository's own Oxlint rules (universe/…),
-                          an Oxlint JS plugin
-docs/                     these documents
-mise.toml, mise.lock      repo tooling (formatters, linters, type stubs)
-.config/                  quality gates (hk.pkl) and tool/linter configs
-package.json, bun.lock,   TypeScript: Effect, Bun settings; Bun workspaces
-bunfig.toml, tsconfig.json  are declared here, at the root, and nowhere else
-AGENTS.md                 the standing rules (canonical)
-```
+[Apps](../apps) choose what runs. [Packages](../packages) provide reusable
+features. Each lives one directory below its root. Follow a change through
+these boundaries to find its owner.
+
+- **Feature behavior** belongs in the package, alongside its tests and
+  build recipe. For example, [shell](../packages/shell) owns both shell
+  startup and completion generation.
+- **Deployment** belongs in an app. A [device](../apps/device-zeus) selects
+  features and a [user](../apps/user-gkze) supplies personal settings.
+  Packages must work without importing either deployment.
+- **Commands** live with their features. The [workspace CLI](../apps/cli-universe)
+  exposes them under `universe`.
+- **Development tools** come from the [root configuration](../mise.toml).
+  The [quality gates](#quality-gates) apply across packages.
+
+The [OpenAPI compiler](../packages/openapi-blood) combines the
+[contract reader](../packages/openapi) and [schema projection](../packages/schema-types).
+Generated packages depend on [HTTP serialization](../packages/http-serialization).
+[Payload validation](../packages/json-schema) runs independently of code
+generation. The [Antfly integration test](../packages/antfly/src/generated_tests.blood)
+builds a disposable client against the pinned contract.
+
+See the [repository rules](../AGENTS.md#layout) for naming and placement.
 
 ## How configuration composes
 
@@ -118,25 +66,25 @@ flowchart LR
 
 Each package is one feature and holds everything that feature needs, so a
 change to it touches one directory. A cross-platform package keeps its macOS
-pieces in sections only macOS applies (the `catppuccin-flavor` and `path-env`
+pieces in sections only macOS applies (such as
 LaunchAgents) or behind `os` keys (casks, `macos-app:` entries); a feature
 that exists only on macOS is its own package. A Linux device links only the
 cross-platform ones.
 
-mise merges every `conf.d` fragment natively, tables included: the user app
-adds the Dock's apps next to `packages/macos-desktop`'s Dock settings. Hooks
+[mise](https://mise.jdx.dev) merges every `conf.d` fragment natively, tables included: the user app
+adds the Dock's apps next to [`packages/macos-desktop`](../packages/macos-desktop)'s Dock settings. Hooks
 for the same phase concatenate in `conf.d` name order; no hook relies on
-that order (`shell`'s completions hook installs the Bun workspace itself if
-`runtimes`' hook hasn't yet). A device names
+that order ([shell](../packages/shell)'s completions hook installs the [Bun](https://bun.sh) workspace itself if
+[runtimes](../packages/runtimes)' hook hasn't yet). A device names
 its user by linking that user app as `conf.d/user`. Packages hold nothing about
 a person; where a package's file needs one, it reads a file the user app
 links (`~/.config/git/user`, included last by the git config;
 `~/.ssh/config.d/user`, included first by the SSH config).
 
-The repo root's `mise.toml` is project config: it only applies inside the
+The repo root's [`mise.toml`](../mise.toml) is project config: it only applies inside the
 repo and holds the repo's own tooling, never machine state. Global-only
 settings (paranoid mode, trusted paths, release-age exceptions, the GitHub
-token command) live only in the device's `config.toml`.
+token command) live only in the device's [`config.toml`](../apps/device-zeus/mise-config/config.toml).
 
 ## Bootstrap order and dependencies
 
@@ -145,21 +93,21 @@ between this repo's pieces, which is why the phase order matters.
 
 ```mermaid
 flowchart TD
-  firstrun["first run (README)<br/>CLT, mise, clone,<br/>zed/zoom plugins, gh login"]
-  plugins["plugins<br/>bootstrap.plugins: zed, zoom<br/>(already linked)"]
+  firstrun["first run (README)<br/>CLT, mise, clone,<br/>plugins, gh login"]
+  plugins["plugins<br/>bootstrap.plugins: zed, zeron, zoom<br/>(already linked)"]
   prepkgs["pre-packages hook<br/>hostname zeus (sudo);<br/>Bun and its workspace"]
   pkgs["packages<br/>brew-cask &amp; macos-app<br/>(see package mise.toml)"]
   postpkgs["post-packages hook<br/>Xcode: select, license,<br/>first&nbsp;launch&nbsp;(sudo);<br/>iOS&nbsp;platform"]
   repos["repos<br/>catppuccin/starship, fzf,<br/>ghostty, xcode (pinned commits)"]
-  predot["pre-dotfiles hook<br/>zed:nightly (Zed Nightly.app)"]
+  predot["pre-dotfiles hooks<br/>sparkle:rex, zed:nightly, zeron:app"]
   dot["dotfiles<br/>shell, git, ssh, editors, Starship<br/>environment.d, fonts"]
   postdot["post-dotfiles hook<br/>rex config reload"]
   defaults["macos defaults<br/>Dock, Finder, keyboard,<br/>trackpad, tiling, zoom,<br/>fonts"]
   postdef["post-defaults hook<br/>activateSettings -u, killall Dock,<br/>zoom notification"]
-  launchd["launchd agents<br/>xdg-env, path-env,<br/>capslock-escape,<br/>catppuccin-flavor,<br/>flashspace-power,<br/>betterdisplay-external,<br/>ssh-agent"]
+  launchd["launchd agents<br/>xdg-env, path-env,<br/>capslock-escape,<br/>ssh-agent"]
   tools["tools<br/>bun canary, gh, sq, oct, ..."]
-  posttools["post-tools hook<br/>sheldon lock, Bun workspace,<br/>display-notify,&nbsp;tcctool,&nbsp;power,<br/>man&nbsp;pages,&nbsp;completions"]
-  plugpkgs["plugin packages<br/>zed:nightly (already installed),<br/>zoom:workplace"]
+  posttools["post-tools hook<br/>sheldon lock, Bun workspace,<br/>meerkat,&nbsp;tcctool,&nbsp;power,<br/>man&nbsp;pages,&nbsp;completions"]
+  plugpkgs["plugin packages<br/>zed:nightly and zeron:app (already installed),<br/>zoom:workplace"]
   task["tasks.bootstrap<br/>$HOME and ~/.local/bin guard"]
   final["final hook<br/>App themes (Rex, Devin, DataGrip)"]
 
@@ -169,53 +117,88 @@ flowchart TD
   tools --> posttools --> plugpkgs --> task --> final
 
   firstrun -.->|gh token for GitHub lookups| prepkgs
-  pkgs -.->|Rex.app provides the rex CLI| dot
-  predot -.->|Zed's CLI| dot
+  predot -.->|Rex.app provides the rex CLI| dot
+  predot -.->|Zed and Zeron CLIs| dot
   predot -.->|Zed Nightly in the Dock| defaults
   repos -.->|Starship palettes, fzf colors| dot
   defaults -.->|Rex Remote Control| final
   dot -.->|environment.zsh| launchd
   dot -.->|path.zsh| launchd
-  tools -.->|agent binary, dark-notify| launchd
+  tools -.->|agent binary| launchd
   tools -.->|sheldon binary| posttools
 ```
 
-Dashed edges are data dependencies. Two would point backwards in mise's phase
+Dashed edges are data dependencies. Some would point backwards in mise's phase
 order, so this repo moves them forwards. mise installs plugin packages after
-tools, but the dotfiles link Zed's CLI and the Dock pins it, and both refuse
-a missing app, so packages/zed installs it (through packages/mise-zed's
-plugin) from a pre-dotfiles hook. Nothing
-else needs Zoom (declared by packages/macos-desktop, installed by
-packages/mise-zoom's plugin), so it installs in the plugin packages phase. The
+tools, but the dotfiles link [Zed](https://zed.dev)'s CLI and the Dock pins it, and both refuse
+a missing app, so [`packages/zed`](../packages/zed) installs it (through
+[`packages/mise-zed`](../packages/mise-zed)'s plugin) from a pre-dotfiles hook.
+[`packages/zeron`](../packages/zeron) likewise installs [Zeron](https://zeron.sh)
+through [`packages/mise-zeron`](../packages/mise-zeron) before linking its CLI.
+Nothing else needs [Zoom](https://www.zoom.com/) (declared by
+[`packages/macos-desktop`](../packages/macos-desktop), installed by
+[`packages/mise-zoom`](../packages/mise-zoom)'s plugin), so it installs in the
+plugin packages phase. The
 hostname hook runs a Bun script before `tools`, so it names Bun to `mise exec`
 in the repository, which installs Bun and runs the workspace's `[deps.bun]`
 provider first. Every hook that runs a Bun script does the same, naming Bun so
 mise doesn't install the repository's whole toolchain.
 
-Two more point backwards and are left alone: the SSH agent's LaunchAgent loads
-before `tools` has built the agent binary, and `catppuccin-flavor` before
-`tools` installs dark-notify. On a fresh machine they settle because launchd
-keeps retrying them (`keep_alive`).
+One more points backwards and is left alone: the SSH agent's LaunchAgent loads
+before `tools` has built the agent binary. On a fresh machine it settles because
+launchd keeps retrying it (`keep_alive`).
 
 ## Environment and PATH
 
 One source of truth per concern, loaded the same way in every context:
 
-| Concern           | Source                                                                                                                                                                                                                                                         | Loaded by                                                                                                                                                                                                                                                                                                                                                                                            |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Session variables | `~/.config/environment.d/*.conf` (systemd format, one file per package)                                                                                                                                                                                        | `~/.zshenv` via `environment.zsh` in every zsh; the `xdg-env` LaunchAgent publishes them to launchd for GUI apps; systemd reads the directory natively on Linux                                                                                                                                                                                                                                      |
-| PATH              | `~/.config/zsh/path.zsh`                                                                                                                                                                                                                                       | `~/.zshenv` (all shells), `.zprofile` (after macOS `path_helper`), the `path-env` LaunchAgent (GUI apps)                                                                                                                                                                                                                                                                                             |
-| Tool activation   | `mise activate zsh`                                                                                                                                                                                                                                            | `.zshrc`, interactive shells only, deferred until after the first prompt (shims cover the gap)                                                                                                                                                                                                                                                                                                       |
-| Zsh completions   | A `completions.toml` beside each package's `mise.toml` (also in every app, and the repo root's, which the device includes): per command, a file the tool ships or a command that prints it                                                                     | `packages/shell/scripts/zsh-completions.ts` writes them to `$XDG_CACHE_HOME/zsh/completions`, first on `fpath`; it runs from the shell package's `post-tools` bootstrap hook, and `.zshrc` reruns it in the background when a `completions.toml` or `mise.lock` it read has changed                                                                                                                  |
-| Man pages         | Nothing declared: for each command a mise tool puts on `PATH`, the page its tool ships (a `man/man<N>/` tree or loose, like `doc/rg.1`), one another tool supplies (eza's man archive), an alias's, one help2man writes from `--help`, or its parent command's | `packages/shell/scripts/man-pages.ts` links them into `$XDG_CACHE_HOME/man`, first on `MANPATH` (set in the shell package's environment file; its trailing `:` keeps `man`'s own search path after it, and `.zprofile` undoes `path_helper` moving the system's ahead); it runs from the same `post-tools` hook, and `.zshrc` reruns it in the background when a `mise.lock` or `conf.d` has changed |
+| Concern           | Source                                                                                                                                                                                                                                                                                                                        | Loaded by                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Session variables | `~/.config/environment.d/*.conf` (systemd format, one file per package)                                                                                                                                                                                                                                                       | `~/.zshenv` via `environment.zsh` in every zsh; the `xdg-env` LaunchAgent publishes them to launchd for GUI apps; systemd reads the directory natively on Linux                                                                                                                                                                                                                                                                 |
+| PATH              | `~/.config/zsh/path.zsh`                                                                                                                                                                                                                                                                                                      | `~/.zshenv` (all shells), skipping macOS `path_helper`, the `path-env` LaunchAgent (GUI apps)                                                                                                                                                                                                                                                                                                                                   |
+| Tool activation   | `mise activate zsh`                                                                                                                                                                                                                                                                                                           | `.zshrc`, interactive shells only, deferred until after the first prompt (shims cover the gap)                                                                                                                                                                                                                                                                                                                                  |
+| Zsh completions   | A `completions.toml` beside each package's `mise.toml` (also in every app, and the repo root's [`completions.toml`](../completions.toml), which the device includes): per command, a shipped or package-local file, a generator command or an existing Zsh function                                                           | [`packages/shell/src/ZshCompletions.ts`](../packages/shell/src/ZshCompletions.ts) writes them to `$XDG_CACHE_HOME/zsh/completions`, first on `fpath`; it runs from the shell package's `post-tools` bootstrap hook, and `.zshrc` reruns it in the background when a local completion, `completions.toml` or `mise.lock` it read has changed                                                                                     |
+| Man pages         | Nothing declared: for each command a mise tool puts on `PATH`, the page its tool ships (a `man/man<N>/` tree or loose, like `doc/rg.1`), one another tool supplies ([eza](https://eza.rocks)'s man archive), an alias's, one [help2man](https://www.gnu.org/software/help2man/) writes from `--help`, or its parent command's | [`packages/shell/src/ManPages.ts`](../packages/shell/src/ManPages.ts) links them into `$XDG_CACHE_HOME/man`, first on `MANPATH` (set in the shell package's environment file; its trailing `:` keeps `man`'s own search path after it, and `NO_GLOBAL_RCS` skips the macOS `path_helper` command); it runs from the same `post-tools` hook, and `.zshrc` reruns it in the background when a `mise.lock` or `conf.d` has changed |
+
+The [man-page publisher](../packages/shell/src/ManOutput.ts) accepts
+only a local version link or an absent destination. A real directory stops
+replacement. Each background generator locks a separate state file and
+publishes its input stamp only after success.
+The [help2man cache](../packages/shell/src/Help2man.ts) prunes only regular
+files named for encoded executable paths. Both generators use the same
+[directory checks](../packages/shell/src/CacheOutput.ts) to reject symlinked
+cache directories and ancestors.
 
 `~/.zshenv` is the only zsh file in `$HOME`; it sets `ZDOTDIR` and loads the
 rest. The same file is linked at `$ZDOTDIR/.zshenv`, because a zsh that
 inherits `ZDOTDIR` reads that path and skips `~/.zshenv`.
-[packages/shell/files/path.md](../packages/shell/files/path.md) diagrams every
+[`packages/shell/files/path.md`](../packages/shell/files/path.md) diagrams every
 way a process can start.
 
 ## Build graph
+
+[hk](https://hk.jdx.dev) selects every check ([Quality gates](#quality-gates)),
+running fast tools and [owner tests](../packages/repository-policy/src/Tests.ts) directly.
+The [development tasks](../mise.toml) provision tools, the Bun workspace and
+git hooks, and run hk.
+[Effected](https://github.com/spencerbeggs/effected) discovers workspace directories
+for [executable links](../apps/cli-universe/src/WorkspaceBins.ts). The
+[workspace catalog](../package.json) pins the [fork](https://github.com/gkze/effected)
+by commit. Its root manifest leaves runtime dependencies to its workspaces,
+so the host declares them directly. Update the pin to a verified commit on
+[`gkze/patches`](https://github.com/gkze/effected/tree/gkze/patches),
+refresh the [lockfile](../bun.lock) and check a clean frozen install.
+
+On macOS, [mise-apple-sdk](../packages/mise-apple-sdk) can set `SDKROOT`
+to a pinned SDK without administrator access. GUI asset compilers such as
+`actool` and `ibtool` still require [Xcode](../packages/xcode).
+
+Build [Meerkat](../packages/meerkat) with its native toolchains.
+[Cargo](https://doc.rust-lang.org/cargo/) reads the
+[Rust workspace](../packages/meerkat/Cargo.toml), and
+[Swift Package Manager](https://www.swift.org/documentation/package-manager/)
+reads the [Swift manifest](../packages/meerkat/Package.swift). Signing,
+notarization and installation run on the host.
 
 Most tools are upstream binaries. These are the ones with real build or wiring
 dependencies.
@@ -247,11 +230,11 @@ flowchart LR
   types --> emmy
   addon --> emmy
 
-  buncanary["github: oven-sh/bun@canary"]
-  effect["effect 4.1.5"]
+  projectbun["Bun · locked release"]
+  effect["effect 4.2.1"]
   oxc["npm: oxfmt · oxlint · tsrs"]
   tsc["oxfmt · oxlint · tsrs --noEmit · bun test"]
-  buncanary --> tsc
+  projectbun --> tsc
   oxc --> tsc
   effect --> tsc
 
@@ -264,63 +247,70 @@ flowchart LR
   native --> tsc
 ```
 
-The Rust crates (`oxlint-effect`, `sequoia-secure-enclave`, `zed-efm`) are one
-Cargo workspace (`Cargo.toml` at the root: one `Cargo.lock`, one `deny.toml`,
-one `target/`, lint levels declared once). Each language's own builder does the
-building: Cargo for Rust, Bun for TypeScript, SwiftPM for Swift; mise installs
-the toolchains and runs the few tasks (`oxlint-effect:build`).
+The [Cargo workspace](../Cargo.toml) owns the [lockfile](../Cargo.lock),
+[dependency policy](../.config/deny.toml) and shared compiler cache.
+`mise run oxlint-effect:build` builds the Node-API module with napi-rs; hk's
+`oxlint-effect-codegen` step runs it and fails when the regenerated loader or
+declarations differ from the checkout.
 
 ## Quality gates
 
-[hk](https://hk.jdx.dev) runs one shared step list for `hk check`, `hk fix`, and
+[hk](https://hk.jdx.dev) runs one shared step list
+([`.config/hk.pkl`](../.config/hk.pkl)) for `hk check`, `hk fix`, and
 `pre-commit`, plus git hooks:
 
 - **pre-commit:** fast shared steps in `fix` mode on staged changes, with
-  `gitleaks` scanning staged content.
-- **commit-msg:** Conventional Commits (`check-conventional-commit`).
-- **pre-push:** full-history `gitleaks`, then `hk check --all --slow`.
+  [gitleaks](https://gitleaks.io) scanning staged content.
+- **commit-msg:** [Conventional Commits](https://www.conventionalcommits.org) (`check-conventional-commit`).
+- **pre-push:** [scan outgoing commits](../apps/cli-universe/src/PushScan.ts)
+  with `gitleaks`, then run `hk check --all --slow`, as `mise run check`
+  does. Each update covers the
+  proposed tip back to the previous remote tip, including intermediate commits.
+  New branches and tags cover their entire ancestry. Deletions add no commits.
+  The scan requires full history and refs that resolve to commits. Fetch missing
+  history before retrying. Scanner errors block the push even when the scanner
+  exits successfully.
+
+[Hook installation](../mise.toml) uses local Git configuration. After upgrading
+an existing checkout, run `mise run --no-deps --skip-tools hooks:install`.
+The launchers skip automatic tool installs and dependency preparation. Run
+`mise run setup` to provision missing tools. For a separate scan of all local
+branches and tags, run `mise run audit:history`. To profile individual steps,
+set `HK_TIMING_JSON` to a writable file outside the checkout. Profile the
+nested full check separately with `hk check --all --slow` and its own file.
 
 Every tool runs at its strictest setting: every rule category on and warnings
 failing. A rule is off or relaxed only where it contradicts another enabled
 rule or the platform, with the reason next to the exception in that tool's
 config.
 
-| Format                        | Formatter             | Linter or closest check                                                                                                                                                                                                      | Tests (`--slow`)                                                                                            | Language server                                       |
-| ----------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Hygiene                       |                       | trailing whitespace, newlines, line endings, symlinks, case conflicts, large files, shebangs, private keys, editorconfig                                                                                                     |                                                                                                             |                                                       |
-| Secrets                       |                       | gitleaks; `private-emails`                                                                                                                                                                                                   |                                                                                                             |                                                       |
-| Prose                         |                       | typos                                                                                                                                                                                                                        |                                                                                                             | typos-lsp                                             |
-| TOML                          | tombi                 | tombi (strict schemas: unknown keys fail; every rule an error)                                                                                                                                                               |                                                                                                             | tombi                                                 |
-| Shell (sh, bash)              | shfmt                 | shellcheck                                                                                                                                                                                                                   |                                                                                                             | bash-language-server (ShellCheck)                     |
-| zsh                           | shfmt                 | `zsh -n` (no linter exists)                                                                                                                                                                                                  |                                                                                                             | none supports zsh                                     |
-| environment.d                 |                       | `zsh -n` plus a KEY=VALUE line check                                                                                                                                                                                         |                                                                                                             |                                                       |
-| Markdown                      | rumdl                 | rumdl (every rule, opt-in ones included); lychee link check (2xx only, fragments; `--slow`)                                                                                                                                  |                                                                                                             | rumdl                                                 |
-| Agent Skills (`SKILL.md`)     | rumdl                 | agnix (`--strict`)                                                                                                                                                                                                           |                                                                                                             | agnix-lsp (Neovim); efm (Zed)                         |
-| Mermaid (in Markdown)         |                       | `mmdc` renders every diagram (no linter exists)                                                                                                                                                                              |                                                                                                             |                                                       |
-| Pkl                           | pkl format            | `pkl eval` (no linter exists)                                                                                                                                                                                                |                                                                                                             | pkl-lsp (on Java)                                     |
-| Lua 5.1                       | stylua                | selene (every lint an error); EmmyLua type check (every diagnostic, strict mode, all as errors); Rex's own config check                                                                                                      | LuaUnit under LuaJIT                                                                                        | EmmyLua                                               |
-| Lua in Neovim                 | stylua                | selene and EmmyLua as above (Neovim's runtime annotations as a library)                                                                                                                                                      | LuaUnit inside Neovim (`nvim -l`): formatting, sidebars, status column and Tree-sitter text object coverage | EmmyLua                                               |
-| Tree-sitter queries           | ts_query_ls format    | ts_query_ls check (every node, field, capture, predicate and directive against the installed parsers; captures and predicates allowlisted in `.tsqueryrc.json`)                                                              |                                                                                                             | ts_query_ls                                           |
-| YAML                          | yamlfmt (keeps `---`) | yamllint (strict; every rule, key ordering included); v8r schemas                                                                                                                                                            |                                                                                                             | yaml-language-server                                  |
-| JSON, JSONC                   | Oxfmt                 | v8r validates each file against its SchemaStore or `.config/v8rrc.yml` schema                                                                                                                                                |                                                                                                             | vscode-json-language-server (`$schema`)               |
-| JSON Schema (`*.schema.json`) | Oxfmt                 | `jsonschema metaschema` and `jsonschema lint` (Sourcemeta)                                                                                                                                                                   |                                                                                                             |                                                       |
-| Rust                          | rustfmt               | Clippy over the workspace (pedantic, nursery, cargo and chosen restriction lints; `-D warnings`; `--slow`); cargo-deny (advisories, licenses, bans, sources; `--slow`)                                                       | `cargo test --workspace`                                                                                    | rust-analyzer                                         |
-| Swift                         | swift-format          | `swift format lint --strict`; SwiftLint (`.config/swiftlint.yml`); Swift 6 compiler (`-warnings-as-errors`)                                                                                                                  | `swift test` (`packages/display-notify`, `packages/macos-tcc`)                                              | sourcekit-lsp; efm (Zed) / nvim-lint (Neovim)         |
-| TypeScript, JavaScript        | Oxfmt                 | Oxlint (every stable category; type-aware; bans relative imports and extensions in `#` imports); `tsrs --noEmit --fast` (project-wide); Knip (unused code and dependencies, twice: everything, then `--production --strict`) | `bun test`; `node --test` for oxlint-plugin-universe                                                        | tsrs (TypeScript 7 in Rust); Oxlint and Oxfmt servers |
-| Lockfiles                     |                       | osv-scanner (known vulnerabilities in `bun.lock`, `Cargo.lock`; `--slow`)                                                                                                                                                    |                                                                                                             |                                                       |
-| Tera (mise dotfile templates) |                       | `mise dot diff` renders every template (no Tera linter exists)                                                                                                                                                               |                                                                                                             |                                                       |
-| git config                    |                       | `git config -f --list` parse check                                                                                                                                                                                           |                                                                                                             |                                                       |
-| SSH config, known_hosts       |                       | `ssh -G`, `ssh-keygen -l` parse checks                                                                                                                                                                                       |                                                                                                             |                                                       |
-| Installed tooling             |                       | `sq version` launches it, so dyld resolves the OpenSSL it links by rpath (`--slow`)                                                                                                                                          |                                                                                                             |                                                       |
+The [hook configuration](../.config/hk.pkl) selects files and defines the
+checks for each format. The [tool manifest](../mise.toml) pins their versions.
+For a new format, follow the [tooling requirements](../AGENTS.md#tooling)
+and wire the same diagnostics into both editors.
+
+[Repository policy](../packages/repository-policy) requires a README for each
+app and package. [rumdl](https://rumdl.dev/md073/) checks marked contents lists
+against headings. [Lychee](https://lychee.cli.rs) checks local links and
+fragments offline, including references from unchanged guides. The slow
+check also follows external links and requires a successful response.
 
 Generated lock material (`.mise/locks/` and a device's `locks/`) is excluded
-from every step: `mise.lock` pins each directory by digest, so no fixer may
+from every step: [`mise.lock`](../mise.lock) pins each directory by digest, so no fixer may
 rewrite it.
 
-Repo tasks: `mise run setup` (fresh checkout: `mise install --locked`,
-`mise deps`, `oxlint-effect:build`, and `hk install`), `mise run lint`
-(`hk check --all`), `mise run fix`, and `mise run check` (adds slow checks such
-as tests; what pre-push runs).
+The [repository tasks](../mise.toml) prepare a fresh checkout with
+`mise run setup`, run fast checks with `mise run lint`, apply fixes with
+`mise run fix` and run the full pre-push checks with `mise run check`.
+
+[EmmyLua settings](../.emmyrc.json) require parameter and return annotations
+on public Lua functions. The [check hook](../.config/hk.pkl) rechecks the
+workspace when Lua files or those settings change. Host API declarations,
+such as the [Rex bindings](../packages/rex/types/rex.lua), describe the
+calls the configuration uses. The [Rex generator](../packages/rex/src/Types.ts)
+checks the declaration against the [pinned action schema](../packages/rex/types/font.schema.json)
+offline. Code that decodes external data must check
+its shape at runtime before relying on an annotated type.
 
 Tests live next to what they test: `*.test.ts` for Bun,
 `packages/<name>/tests/*.rs` for Rust, and
@@ -328,48 +318,120 @@ Tests live next to what they test: `*.test.ts` for Bun,
 the module path, as mise loads it).
 
 Editors use the same tools, each through its own idiom, and format on save
-with the formatter hk runs. `.zed/settings.json` (Zed) and `.nvim.lua`
+with the formatter hk runs. [`.zed/settings.json`](../.zed/settings.json) (Zed) and [`.nvim.lua`](../.nvim.lua)
 (Neovim, through exrc) point every language server and formatter at mise's
 copy by command name, so neither downloads its own. A linter with no language
 server of its own (selene, yamllint, SwiftLint, `zsh -n`, editorconfig-checker
-for git and SSH config) reaches Zed through efm-langserver
-(`.config/efm-langserver.yaml`, registered by packages/zed-efm) and Neovim through
-nvim-lint. The Zed extensions that register the servers are listed in the
-user settings (`apps/user-gkze/files/zed/settings.json`), because Zed installs
-extensions only from there; zed-efm, not in Zed's registry, is installed once
-as a dev extension.
+for git and SSH config) reaches Zed through
+[efm-langserver](https://github.com/mattn/efm-langserver)
+([`.config/efm-langserver.yaml`](../.config/efm-langserver.yaml), registered by
+[`packages/zed-efm`](../packages/zed-efm)) and Neovim through nvim-lint. The Zed
+extensions that register the servers are listed in the user settings
+([`apps/user-gkze/files/zed/settings.json`](../apps/user-gkze/files/zed/settings.json)),
+because Zed installs extensions only from there; [`zed-efm`](../packages/zed-efm)
+and [`zed-blood`](../packages/zed-blood), not in Zed's registry, are each
+installed once as a dev extension.
 
 Left to hk: checks across the whole project or the network (tsrs's project
 check also runs in its server; Knip, Clippy's `-D warnings` build, tests,
 cargo-deny, osv-scanner, lychee, `mise dot diff`, Mermaid rendering, the
 private-email and secret scans), and v8r for files whose schema is only in
-`.config/v8rrc.yml`'s catalog (editors' servers find schemas through `$schema` and
-SchemaStore).
+[`.config/v8rrc.yml`](../.config/v8rrc.yml)'s catalog (editors' servers find
+schemas through `$schema` and SchemaStore).
+
+### Formal verification
+
+Use the [verification evidence commands](../packages/repository-policy/README.md#verification-evidence)
+to check whether selected tests catch deliberate defects and to compare
+instrumented files with the source inventory. Coverage describes observed
+execution. It cannot establish a proof or authorize skipping a test.
+The [slow hooks](../.config/hk.pkl) always run the selected coverage and
+mutation requests in full. The [measurement baselines](../packages/repository-policy/src/Measurement.ts)
+guard the planner, plugin and selected Blood decisions. Native measurements
+run separately on a provisioned Mac. The [Swift controls](../packages/repository-policy/src/SwiftMutations.ts)
+exercise failure handling in isolation. The [Rust coverage runner](../packages/repository-policy/src/RustCoverage.ts)
+builds each workspace with its own configuration and records branch counts.
+The [report schema](../packages/repository-policy/src/Evidence.ts) records
+the scope of each measurement.
+
+[Quint](https://quint-lang.org) type-checks each model on fast runs.
+The slow [hk checks](../.config/hk.pkl) run the seeded tests. Each model
+checks finite cases, requires witnesses for important paths, rejects
+deliberately unsafe outcomes, and checks the initial state and every step in
+2,000 reproducible 20-step simulations.
+
+- [Blob persistence](../packages/sequoia-secure-enclave/src/save_blob.qnt)
+  checks every reachable state and verifies closure under all modeled steps,
+  including crashes. It assumes one writer, an existing parent directory and
+  successful syncs that persist the corresponding data or directory entries.
+- [Key discovery](../packages/sequoia-keystore/secure-enclave/src/backend_state.qnt)
+  enumerates file and certificate subsets for three identifiers and checks
+  successful scans, interrupted reads and retries under monotonic imports.
+- [Installer trust](../packages/mise-sparkle/lib/sparkle_trust.qnt)
+  checks a finite matrix of policies, installations, candidate classes,
+  archive signatures and placement outcomes. Longer histories use simulation.
+- [Bundle publication](../packages/mise-sparkle/lib/publication.qnt) checks
+  interruption between moves and receipt publication. The
+  [placement tests](../packages/mise-sparkle/tests/sparkle_test.lua) suspend
+  the installer at those boundaries. Neither check models power loss.
+- [Effect admission](../packages/meerkat/src/invocation.qnt) checks one
+  queued request across token changes, dispatcher restarts and timeout.
+  The [daemon](../packages/meerkat/Sources/MeerkatDaemon/Rules/EffectAdmission.swift)
+  checks ownership before and after asking the host about liveness. This
+  assumes retired generations never return. [Replay tests](../packages/meerkat/Tests/MeerkatDaemonTests/EffectAdmissionTests.swift)
+  force retirement during that lookup. Already admitted work can finish
+  after retirement. Each run closes its own
+  [power assertions](../packages/meerkat/Sources/MeerkatDaemon/Effects/PowerAssertions.swift)
+  on stop and immediately releases any late acquisitions.
+
+These models describe contracts. Implementation tests remain necessary for
+the filesystem, certificate store and installer. On macOS,
+[Kani](https://model-checking.github.io/kani/) also checks the
+[Rust library](../packages/sequoia-secure-enclave/src/lib.rs) and
+[FFI adapter](../packages/sequoia-secure-enclave/src/ffi.rs) directly.
+The [Swift bridge](../packages/sequoia-secure-enclave/src/Enclave.swift)
+and [CryptoKit](https://developer.apple.com/documentation/cryptokit) lie
+outside the proofs. A separate [routing harness](../packages/openpgp-card/src/route.rs)
+checks which provider receives a request with symbolic identity labels,
+provider availability and all flag values. It assumes the identity comparison
+faithfully represents equality of the decoded credentials.
+
+For published conformance tests, prepare the pinned
+[validation vectors](../packages/json-schema/README.md#verification) and
+[pointer vectors](../packages/json-pointer), export both suite paths and run
+`mise run test:conformance`. This lane requires both inputs and disables the
+verdict cache. Ordinary unit tests remain offline when paths are absent.
+The [verification workflow](../.github/workflows/verification.yml) checks out
+both suites at pinned commits. Weekly and on manual dispatch it also runs
+10,000 simulations per model with the workflow run number as the seed.
+Use the same number with `quint test --backend=typescript --seed=<number>
+--max-samples=10000 <model>` to reproduce a run.
 
 ## Supply chain
 
 How each trust tier is pinned and verified. Per-app Team IDs, bundle IDs, and
-release-age exceptions live beside each entry in `config.toml` and each
+release-age exceptions live beside each entry in [`config.toml`](../apps/device-zeus/mise-config/config.toml) and each
 package's `mise.toml`.
 
-| Tier / mechanism                                                 | Pinning                                                                                                                | Verification                                                                                                                     |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| mise tools (most)                                                | `latest`, locked in `mise.lock`                                                                                        | Checksums and attestations; `paranoid = true`; 24-hour release age (exceptions in `config.toml`, e.g., Bun canary, Pi, Rust, uv) |
-| 1Password CLI (`op`)                                             | Exact version via `aqua:1password/cli` (zips aren't GitHub releases, so aqua can't list versions); bumped by hand      | Checksums in `mise.lock`; Developer ID AgileBits (`2BUA8C4S2C`), notarized                                                       |
-| OpenSSL                                                          | Exact `vars.openssl_version` (`sq` loads it by rpath at runtime)                                                       | conda-forge                                                                                                                      |
-| Card tools (`openpgp-card-ssh-agent`, `oct-git`)                 | Fork commits on GitHub                                                                                                 | Built from source; `cargo.binstall = false` everywhere                                                                           |
-| Bun                                                              | Rolling `canary` tag (not pinnable)                                                                                    | GitHub artifact attestation                                                                                                      |
-| Vendored / HTTP assets (`mise-plugin-types`, LuaUnit, distilled) | Release/commit URL and SHA-256 in `mise.lock`; `distilled-vendor` hk step enforces byte identity for `mise-sparkle`    | Checked by mise and hk                                                                                                           |
-| Sparkle apps (`sparkle:` plugin)                                 | `latest` from each app's Sparkle appcast, version in `mise.lock`; 24-hour release age; app's own updater disabled      | Sparkle EdDSA signature (OpenSSL 3), code signature, notarized Developer ID + Team ID (or pinned leaf `certificate`), bundle ID  |
-| Homebrew casks (`brew-cask:`)                                    | Installed once to `~/Applications`; apps update themselves                                                             | Team ID and bundle ID recorded beside each entry in `mise.toml`                                                                  |
-| Hash-pinned macOS apps (`macos-app:`, e.g., Rex, Capy, Omnigent) | Exact version, release URL, and SHA-256 in package `mise.toml`; apps update themselves (or bumped by hand)             | SHA-256 checked by mise; notarized Developer ID, Team ID, and bundle ID recorded beside each entry                               |
-| User-fork prereleases (`OpenCode Dev` in `apps/user-gkze`)       | CLI: `latest` fork prerelease in `mise.lock`; app: version, URL, and SHA-256                                           | Asset digests (`SHA256SUMS`); app is ad-hoc signed (not notarized), documented exception                                         |
-| Zed Nightly (`zed:` plugin) and Zoom (`zoom:` plugin)            | Latest from vendor endpoint (no published checksums); apps manage their own updates                                    | Notarized Developer ID, Team ID, and bundle ID checked before install (Zoom's `.pkg` installer never runs)                       |
-| npm packages & `rex-sdk` fork                                    | Exact versions / commit SHA in `bun.lock`, isolated linker                                                             | `minimumReleaseAge = 86400`; Effect carries SLSA provenance                                                                      |
-| Rust crates (`Cargo.lock`, including Oxc commit pin)             | `Cargo.lock`; `oxc_linter` pinned to an `oxlint_v*` commit (`packages/oxlint-effect` pins matching `oxlint` npm types) | Built from source; `cargo-deny` and `osv-scanner`                                                                                |
-| Catppuccin themes (`[bootstrap.repos]`) & Sheldon zsh plugins    | Full commit SHAs (`ref` / `rev`); bumped by hand                                                                       | Git object IDs                                                                                                                   |
-| Neovim plugins (`rocks.toml`) & LuaJIT                           | Exact versions or commit SHAs (`rocks-git.nvim`) in `rocks.toml`; LuaJIT from conda-forge                              | HTTPS from luarocks.org / rocks.nvim (no checksums); git object IDs for git plugins                                              |
-| Licensed fonts & SSH host keys                                   | Fonts outside git (SHA-256s in `apps/user-*/fonts/`); GitHub SSH host keys in `packages/ssh/files/ssh/known_hosts`     | Font hashes recorded by hand; SSH host keys fetched from `api.github.com/meta` over HTTPS                                        |
+| Tier / mechanism                                                                                                  | Pinning                                                                                                                                                                                   | Verification                                                                                                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| mise tools (most)                                                                                                 | `latest`, locked in `mise.lock`                                                                                                                                                           | Checksums and attestations; `paranoid = true`; 24-hour release age (exceptions in [`config.toml`](../apps/device-zeus/mise-config/config.toml), e.g., Bun canary, Pi, Rust, uv) |
+| [1Password](https://1password.com) CLI (`op`)                                                                     | Exact version via `aqua:1password/cli` (zips aren't GitHub releases, so aqua can't list versions); bumped by hand                                                                         | Checksums in `mise.lock`; Developer ID AgileBits (`2BUA8C4S2C`), notarized                                                                                                      |
+| [OpenSSL](https://www.openssl.org)                                                                                | Exact `vars.openssl_version` (`sq` loads it by rpath at runtime)                                                                                                                          | [conda-forge](https://conda-forge.org)                                                                                                                                          |
+| Card tools (`openpgp-card-ssh-agent`, `oct-git`)                                                                  | Fork commits on GitHub                                                                                                                                                                    | Built from source; `cargo.binstall = false` everywhere                                                                                                                          |
+| Bun                                                                                                               | Project release pinned in [mise.toml](../mise.toml)                                                                                                                                       | Per-platform checksums in [mise.lock](../mise.lock)                                                                                                                             |
+| Vendored / HTTP assets (`mise-plugin-types`, LuaUnit, [distilled](https://github.com/dmmulroy/distilled-lua))     | Release/commit URL and SHA-256 in `mise.lock`; `distilled-vendor` hk step enforces byte identity for [`mise-sparkle`](../packages/mise-sparkle)                                           | Checked by mise and hk                                                                                                                                                          |
+| [Sparkle](https://sparkle-project.org) apps (`sparkle:` plugin)                                                   | `latest` from each app's Sparkle appcast, version in `mise.lock`; 24-hour release age; app's own updater disabled                                                                         | Sparkle EdDSA signature (OpenSSL 3), code signature, notarized Developer ID + Team ID (or pinned leaf `certificate`), bundle ID                                                 |
+| [Homebrew](https://brew.sh) casks (`brew-cask:`)                                                                  | Installed once to `~/Applications`; apps update themselves                                                                                                                                | Team ID and bundle ID recorded beside each entry in `mise.toml`                                                                                                                 |
+| Hash-pinned macOS apps (`macos-app:`, e.g., Capy, Omnigent)                                                       | Exact version, release URL, and SHA-256 in package `mise.toml`; apps update themselves (or bumped by hand)                                                                                | SHA-256 checked by mise; notarized Developer ID, Team ID, and bundle ID recorded beside each entry                                                                              |
+| User-fork prereleases (`OpenCodex`, `magpie` in [`apps/user-gkze`](../apps/user-gkze))                            | CLI: `latest` fork prerelease in `mise.lock`; app: version, URL, and SHA-256                                                                                                              | Asset digests (`SHA256SUMS`); app is ad-hoc signed (not notarized), documented exception                                                                                        |
+| Zed Nightly (`zed:` plugin) and Zoom (`zoom:` plugin)                                                             | Latest from vendor endpoint (no published checksums); apps manage their own updates                                                                                                       | Notarized Developer ID, Team ID, and bundle ID checked before install (Zoom's `.pkg` installer never runs)                                                                      |
+| Zeron (`zeron:` plugin)                                                                                           | Latest from the release manifest, which publishes a SHA-256 per asset; the app manages its own updates                                                                                    | Archive SHA-256 checked against the manifest; notarized Developer ID, Team ID, and bundle ID checked before install                                                             |
+| npm packages & [`rex-sdk`](https://github.com/gkze/rex-sdk) fork                                                  | Exact versions / commit SHA in `bun.lock`, isolated linker                                                                                                                                | `minimumReleaseAge = 86400`; [Effect](https://effect.website) carries SLSA provenance                                                                                           |
+| Rust crates (`Cargo.lock`, including [Oxc](https://oxc.rs) commit pin)                                            | `Cargo.lock`; `oxc_linter` pinned to an `oxlint_v*` commit ([`packages/oxlint-effect`](../packages/oxlint-effect) pins matching `oxlint` npm types)                                       | Built from source; `cargo-deny` and `osv-scanner`                                                                                                                               |
+| [Catppuccin](https://catppuccin.com) themes (`[bootstrap.repos]`) & [Sheldon](https://sheldon.cli.rs) zsh plugins | Full commit SHAs (`ref` / `rev`); bumped by hand                                                                                                                                          | Git object IDs                                                                                                                                                                  |
+| Neovim plugins ([`rocks.toml`](../packages/neovim/files/nvim/rocks.toml)) & LuaJIT                                | Exact versions or commit SHAs (`rocks-git.nvim`) in `rocks.toml`; LuaJIT from conda-forge                                                                                                 | HTTPS from [luarocks.org](https://luarocks.org) / [rocks.nvim](https://github.com/nvim-neorocks/rocks.nvim) (no checksums); git object IDs for git plugins                      |
+| Licensed fonts & SSH host keys                                                                                    | Fonts outside git (SHA-256s in [`apps/user-gkze/fonts/`](../apps/user-gkze/fonts)); GitHub SSH host keys in [`packages/ssh/files/ssh/known_hosts`](../packages/ssh/files/ssh/known_hosts) | Font hashes recorded by hand; SSH host keys fetched from `api.github.com/meta` over HTTPS                                                                                       |
 
 ## Identity and trust
 
@@ -378,7 +440,7 @@ flowchart TD
   primary["Primary key [C] Ed25519<br/>OFFLINE, no expiry"]
   backup["3 exFAT drives<br/>password-encrypted backup"]
   yubikeys["YubiKeys (1 or more)<br/>[S] [E] [A] subkeys<br/>KDF on, touch Cached"]
-  enclave["Mac Secure Enclave (optional)<br/>NIST P-256 [S] fallback<br/>Touch ID"]
+  enclave["Secure Enclave<br/>P-256 signing and SSH<br/>Touch ID"]
   order["card-order preference<br/>(~/.config/openpgp-card/card-order)"]
   agent["openpgp-card-ssh-agent<br/>(fork, LaunchAgent)"]
   octgit["oct-git<br/>(fork, gpg.program)"]
@@ -389,14 +451,15 @@ flowchart TD
   primary --> enclave
   primary -.->|kept on| backup
   order -.-> agent & octgit
-  yubikeys --> agent -->|ssh| gh
+  yubikeys --> agent --> front["enclave-ssh-agent"] -->|ssh| gh
+  enclave -->|pinned authentication subkey| front
   yubikeys --> octgit -->|signed commits| gh
   enclave -.->|fallback when no card| octgit
   primary -.->|public certificate| kos
 ```
 
-- **Person-specific identity docs (`user-gkze`):**
-  [README](../apps/user-gkze/identity/README.md) (authoritative key and
+- **Person-specific identity docs ([user-gkze](../apps/user-gkze)):**
+  [README.md](../apps/user-gkze/identity/README.md) (authoritative key and
   hardware inventory), [POLICY.md](../apps/user-gkze/identity/POLICY.md),
   [CEREMONY.md](../apps/user-gkze/identity/CEREMONY.md),
   [OPERATIONS.md](../apps/user-gkze/identity/OPERATIONS.md), and
@@ -404,5 +467,6 @@ flowchart TD
 - **Git:** `useConfigOnly`, commits and tags signed through `oct-git`, and an
   `includeIf` profile per GitHub org.
 - **SSH:** trust on first use for new hosts (`accept-new`, hashed local
-  entries), GitHub's keys pinned in a read-only repo file, the card as the only
-  client key, and the weakest algorithms subtracted from OpenSSH's defaults.
+  entries), GitHub keys pinned in a read-only file, the
+  [combined agent](../packages/openpgp-card) for
+  client keys, and the weakest algorithms subtracted from OpenSSH's defaults.

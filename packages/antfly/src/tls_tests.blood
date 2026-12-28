@@ -1,0 +1,104 @@
+/// Run the generated SDK through a disposable loopback TLS terminator.
+namespace antfly.testing
+
+test "verify generated Antfly TLS trust and endpoint identity" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var_non_empty("ANTFLY_TLS_TEST") != .Some("1") { return }
+        if std.sys.Env.var_non_empty("BLOOD_NO_VERDICT_CACHE") != .Some("1") { fail Unmet.Contract }
+        let program = std.sys.Fs.resolve(std.sys.Env.var_non_empty("ANTFLY_OPENAPI_BIN") ?? fail Unmet.Contract)?
+        let spec = std.sys.Fs.read(std.sys.Env.var_non_empty("ANTFLY_OPENAPI_SPEC") ?? fail Unmet.Contract)?
+        assert std.enc.hex_32(std.crypto.sha256(spec)) == SPEC_SHA256
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.write("$dir/openapi.yaml", spec)?
+        let runtime = std.sys.Fs.resolve("packages/http-serialization")?
+        run_in(dir, program, ["openapi.yaml", "sdk", "client", "--workspace", runtime])?
+        run_in("$dir/client", "blood", ["pkg", "lock", "--offline"])?
+        with_server { _home, endpoint =>
+            let bun = std.sys.which("bun", .BinaryOnly) ?? fail Unmet.Contract
+            let command = std.sys.command(bun)
+            command.cwd = dir.clone()
+            let path = std.sys.Env.var_non_empty("PATH") ?? fail Unmet.Contract
+            command.env = .Some(["HOME=$dir", "PATH=$path"])
+            command.args = ["-e", TLS_PROXY.replace("FRESH_URL", endpoint.url)]
+            let proxy = std.sys.spawn_io(command, std.sys.SpawnOptions { stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
+            defer std.sys.IoChild.abort(move proxy)
+            for _ in 0..300 {
+                if std.sys.Fs.exists("$dir/client/ready")? { break }
+                std.sys.Clock.sleep(std.time.millis(50))
+            }
+            expect(std.sys.Fs.exists("$dir/client/ready")?, "start TLS fixture with bun and openssl")?
+            std.sys.write_text("$dir/client/sdk/src/trust_tests.blood", TLS_SDK.replace("FRESH_PASSWORD", PASSWORD))?
+            run_in("$dir/client", "blood", ["test", "sdk/src", "-k", "trust anchors", "--timeout", "90", "--show-output"])?
+        }?
+    }
+}
+
+// OpenSSL creates short-lived test identities inside the isolated directory.
+// Bun's TLS listener loads the files. Only public certificates enter the SDK.
+priv const TLS_PROXY: str = r###"
+process.umask(0o077)
+const ssl = (...args) => {
+    const result = Bun.spawnSync(["openssl", ...args], { stdout: "ignore", stderr: "ignore" })
+    if (!result.success) process.exit(1)
+}
+await Bun.write("ca.cnf", "[req]\ndistinguished_name=dn\nx509_extensions=ca\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n")
+for (const name of ["root", "other"]) {
+    ssl("req", "-new", "-x509", "-config", "ca.cnf", "-nodes", "-newkey", "rsa:2048", "-sha256", "-days", "1",
+        "-subj", "/CN="+name, "-keyout", name+".key", "-out", "client/"+name+".pem")
+}
+const ports = []
+for (const n of [1, 2]) {
+    const id = "leaf"+n
+    await Bun.write("extensions", "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0."+n+"\n")
+    ssl("req", "-new", "-config", "ca.cnf", "-nodes", "-newkey", "rsa:2048", "-subj", "/CN=fixture", "-keyout", id+".key", "-out", id+".csr")
+    ssl("x509", "-req", "-in", id+".csr", "-CA", "client/root.pem", "-CAkey", "root.key", "-set_serial", String(n),
+        "-extfile", "extensions", "-days", "1", "-sha256", "-out", id+".pem")
+    const server = Bun.serve({
+        hostname: "127.0.0.1", port: 0,
+        tls: {key: Bun.file(id+".key"), cert: Bun.file(id+".pem")},
+        fetch(request) {
+            if (request.method !== "GET" || new URL(request.url).pathname !== "/db/v1/status") return new Response(null, {status: 404})
+            return fetch("FRESH_URL/db/v1/status", {redirect: "error", headers: {authorization: request.headers.get("authorization") ?? ""}})
+        },
+    })
+    ports.push(String(server.port))
+}
+for (const name of ["root", "other", "leaf1", "leaf2"]) await Bun.file(name+".key").delete()
+await Bun.write("client/ports", ports.join("\n"))
+await Bun.write("client/ready", "ok")
+"###
+
+priv const TLS_SDK: str = r###"namespace sdk
+
+test "trust anchors bind Antfly to the requested endpoint" {
+    provide { std.sys.Host } {
+        let ports = std.sys.Fs.read_text("ports")?.split("\n")
+        for scenario in ["unknown", "mismatch", "trusted"] {
+            let root = std.sys.Fs.read(if scenario == "unknown" { "other.pem" } else { "root.pem" })?
+            let port = if scenario == "mismatch" { ports[1].clone() } else { ports[0].clone() }
+            let client = ApiGenClient { base: "https://127.0.0.1:$port", auth: .Basic { user: "admin", password: "FRESH_PASSWORD" } }
+            provide { std.sys.TlsRoots.Test } {
+                std.sys.TlsRoots.Test.set_pem(root.view_of())
+                let cfg = http.ClientReactorConfig { allow_private_ips: true }
+                provide { std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+                    if scenario == "trusted" {
+                        let reply = client.call_get_status(ApiGenGetStatusInput {})?
+                        assert reply is .Status200(ok) && ok.body.auth_enabled == .Some(true)
+                    } else {
+                        let request = client.prepare_get_status(ApiGenGetStatusInput {})?
+                        let result = try httpserialization.execute(request)
+                        if scenario == "unknown" {
+                            assert result is .Err(.Request { kind: .Tls { kind: .UnknownCa, .. }, .. })
+                        } else {
+                            assert result is .Err(.Request { kind: .Tls { kind: .HostnameMismatch, .. }, .. })
+                        }
+                    }
+                    std.sys.Stdio.eprintln("TLS $scenario passed")
+                }
+            }
+        }
+    }
+}
+"###

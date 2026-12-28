@@ -1,0 +1,79 @@
+namespace jsonschema
+
+test "schema retains dialect and vocabulary, including boolean schemas" {
+    assert parse("false")?.value.as_bool() == .Some(false)
+    assert (try parse("[]")) is .Err(_)
+    let doc = parse(r#"{"$schema":"https://example.org/custom","extension":1}"#)?
+    assert doc.dialect == "https://example.org/custom"
+    assert doc.value.get("extension")?.as_u64() == .Some(1)
+}
+
+test "nested resource identifiers change the base of relative references" {
+    provide { std.sys.Host, Engine.Sourcemeta } {
+        let schema = parse(r#"{"$id":"https://example.org/api/s.json","$defs":{"x":{"$id":"child/","$ref":"../shared.json#/name"}}}"#)?
+        let index = Engine.inspect(Registry {}, schema)?
+        let link = index.resolve(jsonpointer.parse("/$$defs/x/$$ref")?)?
+        assert link.destination == "https://example.org/api/shared.json#/name"
+    }
+}
+
+test "registered retrieval URIs, embedded anchors, bundling and pointer lookups agree" {
+    provide { std.sys.Host, Engine.Sourcemeta } {
+        let registry = Registry {}
+        let doc = parse(r##"{"$id":"https://example.org/widget","$ref":"defs.json#count"}"##)?
+        registry.add("https://example.org/defs.json", parse(r#"{"$id":"https://example.org/defs.json","$defs":{"count":{"$anchor":"count","type":"integer"}}}"#)?)?
+        assert Engine.check(registry, doc)?.valid
+        let packaged = Engine.bundle(registry, doc)?
+        let empty = Registry {}
+        let index = Engine.inspect(empty, packaged)?
+        let target = index.lookup(packaged, "https://example.org/defs.json#count")?
+        assert target.get("type")?.as_str() == .Some("integer")
+        for value in ["1", "true"] {
+            let instance = std.json.Value.parse(value)?
+            let result = Engine.validate(registry, doc, instance)?
+            assert result.valid == (value == "1")
+            assert Engine.validate(empty, packaged, instance)?.valid == result.valid
+        }
+    }
+}
+
+test "schema failures, invalid instances and missing references are distinct" {
+    provide { std.sys.Host, Engine.Sourcemeta } {
+        let reg = Registry {}
+        assert !Engine.check(reg, parse(r#"{"type":42}"#)?)?.valid
+        let model = parse(r#"{"properties":{"a/b":{"type":"integer"}}}"#)?
+        let data = std.json.Value.parse(r#"{"a/b":"oops"}"#)?
+        let result = Engine.validate(reg, model, data)?
+        assert !result.valid
+        let errors = result.errors ?? fail std.NotFound {}
+        assert errors.any(|finding| finding.instance == "/a~1b")
+        let missing = parse(r#"{"$ref":"https://example.org/missing"}"#)?
+        assert (try Engine.validate(reg, missing, data)) is .Err(.Tool { .. })
+    }
+}
+
+test "a retrieval URI can identify an anonymous resource and both versions agree" {
+    provide { std.sys.Host, Engine.Sourcemeta } {
+        let reg = Registry.new()
+        let uri = "https://example.org/number"
+        reg.add(uri, parse(r#"{"type":"integer"}"#)?)?
+        assert (try reg.add(uri, parse("true")?)) is .Err(.Invalid { .. })
+        let schema = parse(r#"{"$id":"https://example.org/document","$ref":"number"}"#)?
+        let packaged = Engine.bundle(reg, schema)?
+        let again = Engine.bundle(reg, schema)?
+        assert packaged.value == again.value
+        assert Engine.validate(Registry.new(), packaged, std.json.Value.from_i64(42))?.valid
+        assert !Engine.validate(Registry.new(), packaged, .Null)?.valid
+        assert (try Engine.bundle(reg, parse("{}")?)) is .Err(.Unsupported { .. })
+    }
+}
+
+test "the declared dialect controls siblings of a reference" {
+    provide { std.sys.Host, Engine.Sourcemeta } {
+        let legacy = parse(r##"{"$schema":"http://json-schema.org/draft-07/schema#","definitions":{"any":true},"allOf":[{"$ref":"#/definitions/any","type":"integer"}]}"##)?
+        let modern = parse(r##"{"$defs":{"any":true},"allOf":[{"$ref":"#/$defs/any","type":"integer"}]}"##)?
+        let data = std.json.Value.Str("hello")
+        assert Engine.validate(Registry.new(), legacy, data)?.valid
+        assert !Engine.validate(Registry.new(), modern, data)?.valid
+    }
+}

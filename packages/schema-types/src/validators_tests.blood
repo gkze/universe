@@ -1,0 +1,52 @@
+namespace schematypes
+
+test "unsupported plan constraints retain native validation" {
+    let doc = std.json.Value.parse(r#"{
+        "openapi":"3.1.0",
+        "choice":{"anyOf":[{"type":"array","uniqueItems":true},{"type":"array","minItems":3}]}
+    }"#)?
+    let out = Output { used: Set.new(), names: Map.new(), source: "" }
+    assert emit_validator(mut out, doc, "/choice", "Choice")?
+    assert out.source.contains("program.matching_branches(")
+    assert !out.source.contains("jsonschema.match_plan(")
+    let schema = openapi.bundle_schema(doc, "/choice")?
+    let program = jsonschema.compile(jsonschema.Registry.new(), schema)?
+    assert program.matching_branches("anyOf", std.json.Value.parse("[1,1]")?)?.is_empty()
+}
+
+test "oneOf validation shares recursive definitions and preserves all matching indices" {
+    let doc = std.json.Value.parse(r##"{
+        "openapi":"3.0.3",
+        "components":{"schemas":{
+            "Tree":{"oneOf":[{"$ref":"#/components/schemas/Leaf"},{"type":"object","required":["children"],"properties":{"children":{"type":"array","items":{"$ref":"#/components/schemas/Tree"}}}}]},
+            "Leaf":{"type":"object","required":["n"],"properties":{"n":{"type":"integer","minimum":1}}}
+        }}
+    }"##)?
+    let at = "/components/schemas/Tree"
+    let schema = openapi.bundle_schema(doc, at)?
+    let program = jsonschema.compile(jsonschema.Registry.new(), schema)?
+    let both = std.json.Value.parse(r#"{"n":1,"children":[]}"#)?
+    assert program.matching_branches("oneOf", both)? == [0u64, 1]
+    assert !program.validate(both)?.valid
+    let nested = std.json.Value.parse(r#"{"n":0,"children":[{"n":2}]}"#)?
+    assert program.matching_branches("oneOf", nested)? == [1u64]
+    assert program.validate(nested)?.valid
+    let bad = std.json.Value.parse(r#"{"children":[{"n":0}]}"#)?
+    assert program.matching_branches("oneOf", bad)?.is_empty()
+}
+
+test "anyOf validation includes every matching member and skips unbundled references" {
+    let doc = std.json.Value.parse(r##"{
+        "openapi":"3.1.0",
+        "choice":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"array","items":{"type":"integer"}}]},
+        "remote":{"oneOf":[{"$ref":"https://example.invalid/schema"},{"type":"string"}]}
+    }"##)?
+    let schema = openapi.bundle_schema(doc, "/choice")?
+    let program = jsonschema.compile(jsonschema.Registry.new(), schema)?
+    assert program.matching_branches("anyOf", std.json.Value.parse("[]")?)? == [0u64, 1]
+    let out = Output { used: Set.new(), names: Map.new(), source: "" }
+    assert !emit_validator(mut out, doc, "/remote", "Remote")?
+    assert out.source.is_empty()
+    assert emit_validator(mut out, doc, "/choice", "Choice")?
+    assert out.source.contains("model_matches_Choice")
+}

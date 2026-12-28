@@ -1,0 +1,15 @@
+Package {
+    name: "autobrain"
+    version: "0.1.0"
+    src: "src"
+    entry: "autobrain.main"
+    deps: [
+        Dep { name: "antfly", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "chunk" }
+        Dep { name: "mcp" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+    ]
+    // Only to become Antfly in `autobrain serve`.
+    ffi: .Some { value: Ffi { symbols: ["execve"] } }
+}

@@ -2,9 +2,7 @@
 name = "sequoia-keystore-server"
 description = "Sequoia keystore daemon"
 version = "0.2.0"
-authors = [
-    "Neal H. Walfield <neal@sequoia-pgp.org>",
-]
+authors = ["Neal H. Walfield <neal@sequoia-pgp.org>"]
 documentation = "https://docs.rs/sequoia-keystore-server"
 homepage = "https://sequoia-pgp.org/"
 repository = "https://gitlab.com/sequoia-pgp/sequoia-keystore"
@@ -34,9 +32,7 @@ path = "src/server.rs"
 bench = false
 
 [features]
-default = [
-    "crypto-nettle",
-]
+default = ["crypto-nettle"]
 crypto-nettle = ["sequoia-openpgp/crypto-nettle"]
 crypto-openssl = ["sequoia-openpgp/crypto-openssl"]
 crypto-botan = ["sequoia-openpgp/crypto-botan"]

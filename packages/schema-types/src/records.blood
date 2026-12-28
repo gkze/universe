@@ -1,0 +1,190 @@
+/// Object models retain unknown keys and preserve null separately from absence.
+namespace schematypes
+
+priv const MODEL_CODECS: str = r###"
+pub struct SchemaLink<T> { pub value: Box<T> }
+
+impl<T: std.Json> std.Json for SchemaLink<T> {
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at<Self>(bytes, mut at, 0)?
+    }
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "linked value", found: .Missing }
+    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        SchemaLink { value: Box.new(std.Json.from_json_at<T>(bytes, mut at, depth)?) }
+    }
+    fn to_json(x: Self, mut bytes: [u8], mut at: u64) { std.Json.to_json<T>(x.value.view(), mut bytes, mut at) }
+}
+
+// Records emit declared members first. Compare keyed content recursively
+// while keeping number spellings, array order and explicit null significant.
+priv fn model_same(left: std.json.Value, right: std.json.Value) -> bool {
+    if left is .Object { keys, values } {
+        let .Object { keys: other, .. } = right else { return false }
+        if keys.len() != other.len() { return false }
+        let seen = Set.new<str>()
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if !seen.insert(key.clone()) { return false }
+            let item = right.get_view(key) ?? return false
+            if !model_same(values.get(i), item) { return false }
+        }
+        return true
+    }
+    if left is .List(items) {
+        let .List(other) = right else { return false }
+        if items.len() != other.len() { return false }
+        for i in 0..items.len() {
+            if !model_same(items.get(i), other.get(i)) { return false }
+        }
+        return true
+    }
+    left.encode() == right.encode()
+}
+
+priv fn model_preserved(value: std.json.Value, wire: str, encoded: str) -> bool {
+    if wire == encoded { return true }
+    let restored = std.json.Value.parse(encoded) ?? return false
+    model_same(value, restored)
+}
+
+priv fn model_closed(value: std.json.Value, allowed: Vec<str>) -> bool {
+    let .Object { keys, .. } = value else { return false }
+    for i in 0..keys.len() { if !allowed.contains(keys.get(i)) { return false } }
+    true
+}
+
+priv fn model_field_kind(value: std.json.Value, key: str, kind: str, nullable: bool) -> bool {
+    let item = value.get_view(key) ?? return true
+    if item is .Null { return nullable || kind == "null" }
+    match kind {
+        "string" => item.as_str().is_some(),
+        "number" | "integer" => item.is_number(),
+        "boolean" => item.is_bool(),
+        "object" => item.is_object(),
+        "array" => item.is_array(),
+        "null" => false,
+        _ => true,
+    }
+}
+
+priv fn model_string_choice(value: std.json.Value, key: str, options: Vec<str>, inverted: bool) -> bool {
+    let field = value.get_view(key) ?? return true
+    let text = field.as_str() ?? return inverted
+    options.contains(text) != inverted
+}
+
+priv fn model_required<T: std.Json>(mut fields: Map<str, std.json.Value>, key: str) -> T fails { std.json.Bad } {
+    let val = fields.remove(key) ?? fail std.json.Bad { at: 0, field: .Some(key.clone()), expected: "required value", found: .Missing }
+    std.json.decode<T>(val.encode())?
+}
+
+priv fn model_optional<T: std.Json>(mut fields: Map<str, std.json.Value>, key: str) -> Option<T> fails { std.json.Bad } {
+    if fields.contains(key) { return .Some(model_required<T>(mut fields, key)?) }
+    .None
+}
+
+priv fn model_put<T: std.Json>(mut bytes: [u8], mut at: u64, start: u64, name: str, item: T) {
+    if at > start { std.json.put(mut bytes, mut at, ",") }
+    std.json.put_str(mut bytes, mut at, name)
+    std.json.put(mut bytes, mut at, ":")
+    std.Json.to_json<T>(item, mut bytes, mut at)
+}
+
+priv fn model_extra<T: std.Json>(mut bytes: [u8], mut at: u64, start: u64, extra: Map<str, T>, known: Vec<str>) {
+    for key in extra.keys_view() {
+        if known.contains(key) { continue }
+        if extra.get_view(key) is .Some(v) { model_put<T>(mut bytes, mut at, start, key, v) }
+    }
+    std.json.put(mut bytes, mut at, "}")
+}
+"###
+
+priv struct Slot {
+    priv label: str,
+    priv key: str,
+    priv ty: str,
+    priv required: bool,
+}
+
+/// Break cycles in direct slots only. Collections already place elements out of line.
+priv fn reaches(edges: Map<str, Vec<str>>, from_name: str, target: str, mut seen: Set<str>) -> bool {
+    if from_name == target { return true }
+    if !seen.insert(from_name.clone()) { return false }
+    if edges.get_view(from_name) is .Some(next) {
+        for i in 0..next.len() {
+            if reaches(edges, next[i], target, mut seen) { return true }
+        }
+    }
+    false
+}
+
+priv fn inline_type(mut out: Output, owner: str, ty: str) -> str {
+    let nullable = ty.starts_with("Option<")
+    let inner = if nullable { ty[7..ty.len() - 1].clone() } else { ty.clone() }
+    if !out.used.contains(inner) { return ty.clone() }
+    let seen = Set.new<str>()
+    if reaches(out.edges, inner, owner, mut seen) {
+        return if nullable { "Option<SchemaLink<${inner}>>" } else { "SchemaLink<${inner}>" }
+    }
+    let next = out.edges.remove(owner) ?? []
+    next.push(inner)
+    out.edges.insert(owner.clone(), next)
+    ty.clone()
+}
+
+priv fn emit_record(mut out: Output, node: std.json.Value, at: str, name: str, keys: buf<str>, values: buf<std.json.Value>)
+    fails { Unsupported }
+{
+    let extra = if node.get_view("additionalProperties") is .Some(v) && v.is_object() {
+        field_type(mut out, v, child(at, "additionalProperties"), "${name}Additional")?
+    } else { "std.json.Value" }
+    let required = if node.get_view("required") is .Some(list) {
+        std.json.decode<Vec<str>>(list.encode()) ?? fail Unsupported { pointer: at.clone(), reason: "invalid required list" }
+    } else { [] }
+    let used = Set.new<str>()
+    let _ = used.insert("additional")
+    let slots: Vec<Slot> = []
+    let known: Vec<str> = []
+    for i in 0..keys.len() {
+        let wire = keys.get(i)
+        let label = bloodsource.allocate(mut used, bloodsource.snake(wire))
+        let pointer = child(child(at, "properties"), wire)
+        let base = field_type(mut out, values.get(i), pointer, "${name}${bloodsource.pascal(label)}")?
+        let ty = inline_type(mut out, name, base)
+        let key = quoted(wire, pointer)?
+        known.push(key.clone())
+        slots.push(Slot { label, key, ty, required: required.contains(wire) })
+    }
+    record_codec(mut out.source, name, extra, slots, known, "")
+}
+
+priv fn record_codec(mut out: str, name: str, extra: str, slots: Vec<Slot>, known: Vec<str>, checks: str) {
+    out.push("\npub struct ${name} {\n")
+    for s in slots {
+        let ty = if s.required { s.ty.clone() } else { "Option<${s.ty}> = .None" }
+        out.push("    pub r#${s.label}: ${ty},\n")
+    }
+    out.push("    pub additional: Map<str, ${extra}> = Map.new(),\n}\n")
+    codec_header(mut out, name)
+    out.push(checks)
+    out.push("        let fields = std.Json.from_json_at<Map<str, std.json.Value>>(bytes, mut at, depth)?\n")
+    for s in slots {
+        let call = if s.required { "model_required" } else { "model_optional" }
+        out.push("        let prop_${s.label} = ${call}<${s.ty}>(mut fields, ${s.key})?\n")
+    }
+    let rest = if extra == "std.json.Value" { "fields" } else { "std.json.decode<Map<str, ${extra}>>(std.json.encode(fields))?" }
+    out.push("        ${name} {\n")
+    for s in slots { out.push("            r#${s.label}: prop_${s.label},\n") }
+    out.push("            additional: ${rest},\n        }\n    }\n")
+    out.push("    fn to_json(x: Self, mut bytes: [u8], mut at: u64) {\n")
+    out.push("        std.json.put(mut bytes, mut at, \"{\")\n        let start = at\n")
+    for s in slots {
+        let field = "x.r#${s.label}"
+        let call = "model_put<${s.ty}>(mut bytes, mut at, start, ${s.key}, "
+        if s.required { out.push("        ${call}${field})\n") }
+        else { out.push("        if ${field} is .Some(v) { ${call}v) }\n") }
+    }
+    out.push("        model_extra<${extra}>(mut bytes, mut at, start, x.additional, [${std.text.join(known, ", ")}])\n    }\n}\n")
+}

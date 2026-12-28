@@ -39,6 +39,65 @@ Installing an app without `team_id` or `certificate` fails with the value to
 add. Use it only for an app you have decided to trust; switch to `team_id`
 once it is notarized.
 
+A fresh install without a pinned key uses the verified bundle's
+`SUPublicEDKey`. A missing key or archive signature stops installation before
+the app enters the destination directory.
+
+Before placement, the plugin reconstructs the [release version](lib/appcast.lua)
+from the signed bundle's build and short version. It rejects a mismatch with
+the feed, including a missing short version when the feed specifies a
+distinct one. A missing short version and one equal to the build both
+represent a build-only release.
+
+[Feed selection](lib/appcast.lua) and replacement compare builds first.
+For equal builds, a distinct short version ranks above a build-only release.
+Two distinct short versions use the same dotted comparison as builds, so
+`1.10` follows `1.9`.
+
+If the installed release is newer, the plugin verifies its signature, signer,
+bundle ID and, for Developer ID apps, notarization. It then skips the
+downgrade and leaves the app and updater preferences alone. An explicit
+`allow_downgrade = "true"` permits replacement.
+
+mise tracks the requested version as satisfied. On a skip, the plugin
+records `skipped_version` and `installed_build` in `sparkle.json`. This record
+grants no uninstall rights. A later eligible release at or above the
+installed release follows the normal install path.
+
+Install and uninstall take an exclusive per-app directory in the destination.
+After acquiring the lock, the installer rechecks the trusted key before
+replacing or keeping an existing app. It holds the lock through the skip
+receipt or the updater preference changes after a successful receipt commit.
+If a rollback fails or a process stops mid-swap, the hidden
+`.AppName.app.install` directory blocks further installs and uninstalls.
+Inspect the receipt and both bundles. Recover `previous.app` if the new
+install did not commit, then clear the directory before retrying.
+Uninstall accepts only a direct child of the configured app directory.
+
+The installer keeps the previous app until it publishes the receipt by
+rename. A receipt write, close or rename failure withdraws the incoming app
+and restores the previous one. Once the receipt commits, updater and
+cleanup failures produce warnings so mise keeps the receipt. For a cleanup
+warning, verify the committed app before clearing the transaction directory
+and any leftover backup. For an updater warning, force a reinstall with
+`mise install --force sparkle:<name>@<version>` to retry the preference writes.
+
+[The atomic writer](lib/atomic_file.lua) comes from
+[mise-apple-sdk](../mise-apple-sdk/lib/atomic_file.lua). The
+[hk configuration](../../.config/hk.pkl) keeps the two copies identical.
+
+New receipts record the published bundle's CodeDirectory hash (`CDHash`).
+On uninstall, [the receipt reader](lib/sparkle.lua) checks ownership again
+under the destination lock. A missing receipt leaves the app alone.
+An unreadable or malformed receipt stops the uninstall with an error.
+
+Removal and updater preference cleanup require the same bundle ID, build
+and [release version](lib/appcast.lua). For new receipts, the signature must
+still verify and the hash must match, even when the release has only a
+build number. Older receipts lack that hash and require a distinct short
+version. Reinstalling a build-only release creates a new receipt that
+supports removal.
+
 ## How it fits together
 
 | Part                                             | Role                                                                                                                                                                  |

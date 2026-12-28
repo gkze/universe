@@ -1,0 +1,99 @@
+/// Optional checkout of the JSON Schema Test Suite. See the package README for revision and layout.
+namespace jsonschema
+
+@derive(std.Json)
+priv struct Example { data: std.json.Value, valid: bool }
+
+@derive(std.Json)
+priv struct Group {
+    schema: std.json.Value,
+    compatibility: Option<str> = .None,
+    tags: Option<Vec<str>> = .None,
+    @std.Json(rename: "externalSchemas") external: Option<std.json.Value> = .None,
+    tests: Vec<Example>,
+}
+
+@derive(std.Json)
+priv struct Suite { tests: Vec<Group> }
+
+/// Compatibility ranges are ordered. A bare draft starts a range and <= closes one.
+priv fn applies(rule: str, draft: u64) -> bool {
+    if rule.is_empty() { return true }
+    let ok = false
+    for term in rule.split(",") {
+        let end = term.starts_with("<=")
+        let exact = term.starts_with("=")
+        let digits: str = if end { term[2..].clone() } else if exact { term[1..].clone() } else { term.clone() }
+        let n = std.num.parse_u64(digits) ?? 0
+        assert n > 0
+        ok = if end { draft <= n } else if exact { draft == n } else { draft >= n }
+        if draft <= n { break }
+    }
+    ok
+}
+
+test "published native validation vectors" {
+    provide { std.sys.Host, Engine.Native } { published_vectors(false)? }
+}
+
+test "published Sourcemeta validation vectors" {
+    provide { std.sys.Host, Engine.Sourcemeta } { published_vectors(false)? }
+}
+
+test "published native optional validation vectors" {
+    provide { std.sys.Host, Engine.Native } { published_vectors(true)? }
+}
+
+priv fn published_vectors(optional: bool)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, Engine }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, Error }
+{
+    assert applies("4,<=2019,2020", 2020)
+    assert !applies("4,<=2019", 2020)
+    assert !applies("9999", 2020)
+    let variable = if optional { "JSON_SCHEMA_OPTIONAL_SUITE" } else { "JSON_SCHEMA_SUITE" }
+    let .Some(dir) = std.sys.Env.var_non_empty(variable) else {
+        if optional { return }
+        assert std.sys.Env.var_non_empty("REQUIRE_JSON_SUITES") is .None
+        return
+    }
+    let count: u64 = 0
+    let pointers: u64 = 0
+    let failures: u64 = 0
+    for entry in std.sys.Fs.list(dir)? {
+        if !entry.name.ends_with(".json") { continue }
+        let suite = std.json.decode<Suite>(std.sys.Fs.read_text(std.path.join(dir, entry.name))?)?
+        for i in 0..suite.tests.len() {
+            let group = suite.tests[i]
+            if !applies(group.compatibility ?? "", 2020) { continue }
+            let tags = group.tags ?? []
+            let formats = tags.contains("format-assertion")
+            let schema = parse(group.schema.encode())?
+            let registry = Registry { assert_formats: formats, legacy_dependencies: optional }
+            if group.external is .Some(.Object { keys, values }) {
+                for k in 0..keys.len() { registry.add(keys.get(k), parse(values.get(k).encode())?)? }
+            }
+            for j in 0..group.tests.len() {
+                let example = group.tests[j]
+                if formats && entry.name == "format-json-pointer.json" && example.data.as_str() is .Some(raw) {
+                    let parsed = try jsonpointer.parse(raw)
+                    assert (parsed is .Ok(_)) == example.valid
+                    pointers += 1
+                }
+                let result = try Engine.validate(registry, schema, example.data)
+                count += 1
+                if result is .Ok(report) && report.valid == example.valid { continue }
+                failures += 1
+                let why = match result {
+                    .Ok(r) => "got ${r.valid}"
+                    .Err(.Tool { detail }) | .Err(.Invalid { detail }) | .Err(.Unsupported { detail }) => detail.clone()
+                }
+                std.sys.Stdio.eprintln("${entry.name} group $i example $j: $why")
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("$count validation cases, $pointers pointer cases, $failures failures")
+    if optional { assert count == 211 && pointers == 0 }
+    else { assert count == 2217 && pointers == 34 }
+    assert failures == 0
+}

@@ -1,4 +1,6 @@
-/** Declarative ASD-STE100 structural limits, regex patterns, and grammar rules. */
+/**
+ * Declarative ASD-STE100 structural limits, regex patterns, and grammar rules.
+ */
 
 /** Supported ASD-STE100 text classification modes. */
 export const MODES = ["procedural", "descriptive"] as const;
@@ -35,7 +37,10 @@ export type GrammarRule = {
   readonly message: string;
 };
 
-/** Sentence word limit and rule identifier per ASD-STE100 mode (Rules 5.1, 6.3, 5.6, 7.1–7.3). */
+/**
+ * Sentence word limit and rule identifier per ASD-STE100 mode (Rules 5.1, 6.3,
+ * 5.6, 7.1–7.3).
+ */
 export const modeSentenceLimit: Readonly<
   Record<Mode, { readonly limit: number; readonly rule: string }>
 > = {
@@ -55,7 +60,8 @@ const passiveCandidate = /\b(?:am|is|are|was|were|be|been|being)\s+[A-Za-z]+(?:e
 const modalCandidate = /\b(?:could|may|might|should|would)\b/iu;
 const semicolon = /;/u;
 
-// Deliberately bounded Markdown and English heuristics, not a parser or dictionary.
+// Deliberately bounded Markdown and English heuristics, not a parser or
+// dictionary.
 export const sentenceEnd = /[.!?](?:\s+|$)/gu;
 export const inlineCode = /`[^`]+`/gu;
 export const markdownLink = /\[(?<label>[^\]\n]+)\]\([^()\s]+\)/gu;
@@ -72,7 +78,8 @@ export const blockLabel = /^(?<kind>NOTE|WARNING|CAUTION):\s*/iu;
 export const conditionWord = /\b(?:if|when)\b/u;
 export const unbalancedDelimiter = /[()[\]“”"`]/u;
 
-// Only explicit common units and the source examples; unknown units need review.
+// Only explicit common units and the source examples; unknown units need
+// review.
 const numberExpr = String.raw`[+-]?\d+(?:[.,]\d+)*(?:/\d+)?`;
 const unitExpr = [
   String.raw`degrees?\s+(?:Celsius|Fahrenheit)`,

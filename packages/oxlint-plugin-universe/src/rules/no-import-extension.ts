@@ -3,7 +3,7 @@ import type { ESTree } from "@oxlint/plugins";
 import { defineRule } from "@oxlint/plugins";
 
 // A `#` subpath import names a module without its extension: the package's
-// `"imports"` map adds it (`"#*": "./src/*.ts"`), so Node, Bun and TypeScript
+// `"imports"` map adds it (`"#*": "./src/*.ts"`), so Node, Bun, and TypeScript
 // all resolve `#foo` to `./src/foo.ts`.
 const extension = /\.[cm]?[jt]sx?$/u;
 

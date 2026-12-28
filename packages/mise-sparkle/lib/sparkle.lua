@@ -3,16 +3,16 @@
 --- hooks/ are thin wrappers over these functions; lib/appcast.lua holds the
 --- pure feed logic.
 ---
---- Trust: the first install checks the app's code signature, its notarization
---- and that its Team ID is the one the tool's options name. An app with no
---- Developer ID (signed with its author's own certificate, so never notarized)
---- is pinned instead by that certificate's SHA-256, its bundle ID and its
---- Sparkle key, all three named in the options. Every install also checks the
---- archive's Sparkle EdDSA signature against the public key of the app already
---- installed (or the ed_key option), which is how Sparkle itself trusts an
---- update, so a feed or download host can't swap the archive.
+--- Trust: the first install checks the app's code signature, its notarization,
+--- and its Team ID against the tool's options. An app with no Developer ID
+--- (signed with its author's own certificate, so never notarized) is pinned
+--- instead by that certificate's SHA-256, its bundle ID, and its Sparkle key.
+--- Every install also checks the archive's Sparkle EdDSA signature against the
+--- installed app's public key (or `ed_key`). That matches the way Sparkle
+--- itself trusts an update, so a feed or download host can't swap the archive.
 
 local appcast = require("appcast")
+local write_bytes = require("atomic_file")
 local base64 = require("distilled.crypto.base64")
 local cmd = require("cmd")
 local file = require("file")
@@ -36,15 +36,23 @@ local M = {}
 ---@field path string
 ---@field bundle_id string
 ---@field build string CFBundleVersion
+---@field short string|nil CFBundleShortVersionString
 ---@field team_id string|nil
 ---@field certificate string|nil The pinned signing certificate, for an app with no Team ID
 ---@field ed_key string|nil SUPublicEDKey
+
+---@class SparkleSkip
+---@field app string
+---@field bundle_id string
+---@field installed_build string
+---@field skipped_version string
 
 ---@class SparkleReceipt
 ---@field app string Where the app was placed
 ---@field bundle_id string
 ---@field build string
 ---@field version string
+---@field cdhash string|nil Signed CodeDirectory identity, absent on legacy receipts
 ---@field self_update_disabled boolean Whether the install turned Sparkle's updater off
 
 --- DER prefix of an Ed25519 SubjectPublicKeyInfo (RFC 8410); the 32 key bytes
@@ -208,6 +216,24 @@ function M.signer(app)
     return team_id and team_id:match("^%w+$"), signature:match("Authority=(Developer ID Application:[^\n]+)")
 end
 
+---@param value unknown
+---@return boolean
+local function valid_cdhash(value)
+    return type(value) == "string" and #value == 40 and value:match("^%x+$") ~= nil
+end
+
+--- Read the native architecture's CodeDirectory hash from a verified bundle.
+---@param path string
+---@return string
+local function cdhash(path)
+    local output = cmd.exec('codesign --display --verbose=4 "$APP" 2>&1', { env = { APP = path } })
+    local value = ("\n" .. output .. "\n"):match("\nCDHash=(%x+)\n")
+    if value == nil or not valid_cdhash(value) then
+        error("cannot identify signed code at " .. path)
+    end
+    return value:lower()
+end
+
 --- The SHA-256 (lowercase hex) of the certificate an app is signed with (the
 --- leaf of its signature's chain), or nil when it has none.
 ---@param app string
@@ -242,12 +268,13 @@ function M.same_signer(path, expected)
     return expected.certificate ~= nil and M.certificate(path) == expected.certificate
 end
 
---- Checks who signed an unpacked app against the options: a notarized
+--- Verify the code signature and check its signer against a notarized
 --- Developer ID with the expected Team ID, or, for an app pinned by
---- certificate, that certificate and no Team ID.
+--- certificate, that certificate with no Team ID.
 ---@param path string
----@param opts SparkleOptions
+---@param opts SparkleOptions|SparkleApp
 local function verify_signer(path, opts)
+    cmd.exec('codesign --verify --deep --strict "$APP"', { env = { APP = path } })
     local team_id, authority = M.signer(path)
     if opts.certificate ~= nil then
         if team_id ~= nil then
@@ -322,7 +349,6 @@ end
 ---@param r SparkleRelease
 ---@return SparkleApp
 function M.verify_app(path, opts, r)
-    cmd.exec('codesign --verify --deep --strict "$APP"', { env = { APP = path } })
     verify_signer(path, opts)
 
     local bundle_id = M.bundle_value(path, "CFBundleIdentifier")
@@ -333,25 +359,20 @@ function M.verify_app(path, opts, r)
     if build ~= r.build then
         error(string.format("%s is build %s, but the appcast lists it as %s", path, tostring(build), r.build))
     end
+    local short = M.bundle_value(path, "CFBundleShortVersionString")
+    local version = appcast.version(short, build)
+    if version ~= r.version then
+        error(string.format("%s reports version %s, but the appcast lists %s", path, version, r.version))
+    end
     return {
         path = path,
         bundle_id = bundle_id,
         build = build,
+        short = short,
         team_id = opts.team_id,
         certificate = opts.certificate,
         ed_key = M.bundle_value(path, "SUPublicEDKey"),
     }
-end
-
----@param path string
----@param bytes string
-local function write_bytes(path, bytes)
-    local handle = io.open(path, "wb")
-    if handle == nil then
-        error("cannot write " .. path)
-    end
-    handle:write(bytes)
-    handle:close()
 end
 
 --- Checks an archive's Sparkle EdDSA signature (Ed25519 over the whole file)
@@ -407,7 +428,7 @@ local function supported_archive(name)
     return false
 end
 
---- The file name to download a release's archive as, which also selects how to
+--- The filename to download a release's archive as, which also selects how to
 --- unpack it.
 ---@param url string
 ---@return string
@@ -428,9 +449,10 @@ end
 function M.unpack(archive, dir)
     cmd.exec('mkdir -p "$DIR"', { env = { DIR = dir } })
     if archive:match("%.dmg$") then
-        -- A disk image can carry a license agreement, and diskutil asks on stdin
-        -- before accepting it (it has no flag for this). Declaring the tool is
-        -- the owner's acceptance, as installing a Homebrew cask is, so answer yes.
+        -- A disk image can carry a license agreement, and diskutil asks on
+        -- stdin before accepting it (it has no flag for this). Declaring the
+        -- tool is the owner's acceptance, as installing a Homebrew cask is, so
+        -- answer yes.
         local attached = cmd.exec(
             'printf "y\\n" | diskutil image attach --readOnly --nobrowse --mountPoint "$DIR" "$ARCHIVE"',
             { env = { DIR = dir, ARCHIVE = archive } }
@@ -477,7 +499,8 @@ end
 
 --- Reads SUPublicEDKey from an already-installed app when it exists, matches
 --- bundle_id (when required), has an intact code signature, and matches the
---- expected signer. Single authority for trusting an installed app's Sparkle key.
+--- expected signer. Single authority for trusting an installed app's Sparkle
+--- key.
 ---@param path string
 ---@param bundle_id string|nil
 ---@param expected SparkleApp|SparkleOptions
@@ -495,15 +518,14 @@ local function installed_ed_key(path, bundle_id, expected)
     return M.bundle_value(path, "SUPublicEDKey")
 end
 
---- The Sparkle public key an archive must be signed with: the ed_key option,
---- else the key of the same app already installed (Sparkle's own rule for
---- updates), else the new app's own key, which its code signature and Team ID
---- vouch for on a first install (an app pinned by certificate always has
---- ed_key, see M.options). A new app carrying a different key than the
---- trusted one is refused. nil when the app has no Sparkle key at all.
+--- The Sparkle public key an archive must be signed with. Prefers `ed_key`,
+--- then the installed app's key (Sparkle's own rule for updates), then the new
+--- app's key (vouched for by its code signature and Team ID on first install;
+--- certificate-pinned apps always require `ed_key`). Refuses a mismatched key,
+--- and refuses a keyless first install.
 ---@param app SparkleApp
 ---@param opts SparkleOptions
----@return string|nil
+---@return string
 function M.trusted_key(app, opts)
     local trusted = opts.ed_key
     if trusted == nil then
@@ -513,7 +535,10 @@ function M.trusted_key(app, opts)
     if trusted ~= nil and app.ed_key ~= trusted then
         error(app.path .. " carries a different Sparkle public key than the trusted one; not installing it")
     end
-    return trusted or app.ed_key
+    if app.ed_key == nil then
+        error(app.path .. " has no SUPublicEDKey; cannot verify the archive")
+    end
+    return app.ed_key
 end
 
 --- Whether any process runs from inside an app bundle.
@@ -524,13 +549,11 @@ function M.running(app)
     return processes:find(app .. "/Contents/MacOS/", 1, true) ~= nil
 end
 
---- Checks that an app already at target may be replaced: it must be the same
---- app (bundle ID and signer), and not a newer build than the one coming in,
---- unless downgrades are allowed (a newest build younger than the minimum
---- release age would otherwise be silently rolled back).
+--- Reject a different app. Return the verified build to keep on a downgrade.
 ---@param target string
 ---@param app SparkleApp
 ---@param allow_downgrade boolean
+---@return string|nil
 function M.check_replace(target, app, allow_downgrade)
     local bundle_id = M.bundle_value(target, "CFBundleIdentifier")
     if bundle_id ~= app.bundle_id or not M.same_signer(target, app) then
@@ -539,16 +562,15 @@ function M.check_replace(target, app, allow_downgrade)
         error(string.format("%s is another app (%s, %s); not replacing it", target, tostring(bundle_id), signer_label))
     end
     local build = M.bundle_value(target, "CFBundleVersion")
-    if not allow_downgrade and build ~= nil and appcast.compare(build, app.build) > 0 then
-        error(
-            string.format(
-                '%s is build %s, newer than build %s; not downgrading it (set allow_downgrade = "true" to)',
-                target,
-                build,
-                app.build
-            )
-        )
+    if allow_downgrade or build == nil then
+        return nil
     end
+    local short = M.bundle_value(target, "CFBundleShortVersionString")
+    if appcast.compare_release(build, short, app.build, app.short) > 0 then
+        verify_signer(target, app)
+        return build
+    end
+    return nil
 end
 
 --- Trusted Sparkle public key already known before unpacking an archive: the
@@ -566,78 +588,154 @@ function M.pre_unpack_key(opts)
     return installed_ed_key(M.app_dir() .. "/" .. opts.app, opts.bundle_id, opts)
 end
 
---- Restores `previous` to `target` after a failed swap, elevating any rollback
---- failure alongside `swap_err` while leaving `previous` intact for recovery.
----@param env table<string, string>
----@param swap_err any
-local function rollback_previous(env, swap_err)
-    local restored, restore_err = pcall(cmd.exec, 'mv "$PREVIOUS" "$TARGET"', { env = env })
-    if not restored then
-        error(
-            string.format(
-                "%s (rollback of %s to %s failed: %s; previous app kept at %s)",
-                tostring(swap_err),
-                env.PREVIOUS,
-                env.TARGET,
-                tostring(restore_err),
-                env.PREVIOUS
-            ),
-            0
-        )
+--- Rename exactly, never nest the incoming bundle inside an existing one.
+---@param source string
+---@param destination string
+function M.move(source, destination)
+    local ok, reason = os.rename(source, destination)
+    if not ok then
+        error(reason, 0)
     end
 end
 
---- Copies a verified app into the app directory, through a staging path so a
---- failure never leaves a partial app behind. An app already there must pass
---- check_replace; it is set aside beside target on the same filesystem and
---- restored if the swap fails. A running copy keeps running the old build, so
---- that gets a warning.
----@param app SparkleApp
----@param allow_downgrade boolean
----@return string target
----@return boolean was_running Whether the replaced app was running
-function M.place(app, allow_downgrade)
-    local dir = M.app_dir()
-    local name = app.path:match("([^/]+)$")
-    local target = dir .. "/" .. name
-    local replacing = file.exists(target)
-    if replacing then
-        M.check_replace(target, app, allow_downgrade)
-    end
-
-    local staging = dir .. "/." .. name .. ".partial"
-    local previous = dir .. "/." .. name .. ".previous"
-    local env = { DIR = dir, APP = app.path, STAGING = staging, TARGET = target, PREVIOUS = previous }
-    local staged, stage_err = pcall(function()
-        cmd.exec('mkdir -p "$DIR" && rm -rf "$STAGING" && ditto "$APP" "$STAGING"', { env = env })
-        cmd.exec('codesign --verify --deep --strict "$STAGING"', { env = env })
+--- Reporting a warning must not turn a committed install into a failed hook.
+---@param message string
+local function warn_after_commit(message)
+    local stderr = io.stderr
+    pcall(function()
+        stderr:write(message)
     end)
-    if not staged then
-        pcall(cmd.exec, 'rm -rf "$STAGING"', { env = env })
-        error(stage_err, 0)
-    end
+end
 
-    local was_running = replacing and M.running(target)
-    if replacing then
-        local set_aside, aside_err = pcall(cmd.exec, 'rm -rf "$PREVIOUS" && mv "$TARGET" "$PREVIOUS"', { env = env })
-        if not set_aside then
-            pcall(cmd.exec, 'rm -rf "$STAGING"', { env = env })
-            error(aside_err, 0)
-        end
-    end
-
-    local ok, err = pcall(cmd.exec, 'mv "$STAGING" "$TARGET"', { env = env })
+--- One writer per destination. Keep the work directory on rollback failure
+--- or interruption so the next invocation cannot destroy the last good copy.
+---@generic T
+---@param target string
+---@param action fun(work: string): T
+---@return T
+local function exclusive(target, action)
+    local dir, name = target:match("^(.*)/([^/]+)$")
+    local work = dir .. "/." .. name .. ".install"
+    ---@type table<string,string>
+    local env = { DIR = assert(dir, "missing destination directory"), WORK = work }
+    cmd.exec('mkdir -p "$DIR" && mkdir -m 700 "$WORK"', { env = env })
+    local ok, result = pcall(action, work)
+    -- Never recursively remove the transaction directory. A failed rollback
+    -- leaves previous.app in it, so rmdir will refuse to remove it.
+    local clean, failure = pcall(cmd.exec, 'rm -rf "$WORK/incoming.app" && rmdir "$WORK"', { env = env })
     if not ok then
-        pcall(cmd.exec, 'rm -rf "$STAGING"', { env = env })
-        if replacing then
-            rollback_previous(env, err)
+        error(result, 0)
+    end
+    if not clean then
+        -- A failed hook lets mise discard the committed receipt.
+        warn_after_commit(
+            string.format("warning: inspect and clear %s before the next operation: %s\n", work, tostring(failure))
+        )
+    end
+    return result
+end
+
+--- Publish after verification and hold the old app until ownership is durable.
+---@param target string
+---@param work string
+---@param replacing boolean
+---@param record fun(target: string)
+local function publish(target, work, replacing, record)
+    local staging = work .. "/incoming.app"
+    local previous = work .. "/previous.app"
+    if replacing then
+        M.move(target, previous)
+    end
+    local swapped, reason = pcall(M.move, staging, target)
+    if swapped then
+        local recorded, failure = pcall(record, target)
+        if recorded then
+            if replacing then
+                local removed, remove_err = pcall(cmd.exec, 'rm -rf "$PREVIOUS"', { env = { PREVIOUS = previous } })
+                if not removed then
+                    warn_after_commit(
+                        string.format(
+                            "warning: verify %s before clearing the old backup at %s: %s\n",
+                            target,
+                            previous,
+                            tostring(remove_err)
+                        )
+                    )
+                end
+            end
+            return
         end
-        error(err, 0)
+        reason = failure
+        local withdrawn, err = pcall(M.move, target, staging)
+        if not withdrawn then
+            error(
+                string.format(
+                    "%s (cannot withdraw %s: %s; previous path: %s)",
+                    tostring(reason),
+                    target,
+                    tostring(err),
+                    previous
+                ),
+                0
+            )
+        end
     end
     if replacing then
-        pcall(cmd.exec, 'rm -rf "$PREVIOUS"', { env = env })
+        local restored, err = pcall(M.move, previous, target)
+        if not restored then
+            error(
+                string.format(
+                    "%s (rollback failed: %s; previous app kept at %s)",
+                    tostring(reason),
+                    tostring(err),
+                    previous
+                ),
+                0
+            )
+        end
     end
-    return target, was_running
+    error(reason, 0)
+end
+
+---@param app SparkleApp
+---@param opts SparkleOptions
+---@param record fun(target: string, kept_build?: string)
+---@return string target
+---@return boolean was_running
+---@return string|nil kept_build
+function M.place(app, opts, record)
+    local target = M.app_dir() .. "/" .. assert(app.path:match("([^/]+%.app)$"))
+    local was_running = false
+    local kept = exclusive(target, function(work)
+        local replacing = file.exists(target)
+        if replacing then
+            -- Another writer may have installed a different key since archive verification.
+            M.trusted_key(app, opts)
+            local newer = M.check_replace(target, app, opts.allow_downgrade)
+            if newer ~= nil then
+                record(target, newer)
+                return newer
+            end
+        end
+        local env = { APP = app.path, STAGING = work .. "/incoming.app" }
+        cmd.exec('ditto "$APP" "$STAGING"', { env = env })
+        cmd.exec('codesign --verify --deep --strict "$STAGING"', { env = env })
+        was_running = replacing and M.running(target)
+        publish(target, work, replacing, record)
+        -- Preferences follow the receipt commit, still under the destination lock.
+        local configured, config_err = pcall(M.set_self_update_disabled, app.bundle_id, not opts.self_update)
+        if not configured then
+            warn_after_commit(
+                string.format(
+                    "warning: %s installed with incomplete updater settings. Force a reinstall to retry: %s\n",
+                    target,
+                    tostring(config_err)
+                )
+            )
+        end
+        return nil
+    end)
+    return target, was_running, kept
 end
 
 --- Turns the app's own Sparkle updater off (or back on) in its user defaults,
@@ -661,10 +759,9 @@ local function receipt_path(install_path)
     return install_path .. "/sparkle.json"
 end
 
---- Records what an install placed, in mise's install directory for the
---- version, so uninstalling knows what is its own.
+--- Atomically supersede any previous ownership record, even on a skip.
 ---@param install_path string
----@param receipt SparkleReceipt
+---@param receipt SparkleReceipt|SparkleSkip
 function M.write_receipt(install_path, receipt)
     cmd.exec('mkdir -p "$DIR"', { env = { DIR = install_path } })
     write_bytes(receipt_path(install_path), json.encode(receipt) .. "\n")
@@ -673,13 +770,54 @@ end
 ---@param install_path string
 ---@return SparkleReceipt|nil
 function M.read_receipt(install_path)
-    local handle = io.open(receipt_path(install_path), "rb")
+    local path = receipt_path(install_path)
+    local handle, reason, errno = io.open(path, "rb")
     if handle == nil then
+        -- LuaJIT returns ENOENT. Some plugin hosts only return the OS message.
+        if errno == 2 or (errno == nil and reason and reason:lower():match(": no such file or directory$")) then
+            return nil
+        end
+        error(string.format("cannot open %s: %s", path, tostring(reason)))
+    end
+    local body, read_err = handle:read("*a")
+    local closed, close_err = handle:close()
+    if not body or not closed then
+        error(string.format("cannot read %s: %s", path, tostring(read_err or close_err)))
+    end
+    local ok, receipt = pcall(json.decode, body)
+    if
+        not ok
+        or type(receipt) ~= "table"
+        or type(receipt.app) ~= "string"
+        or receipt.app:find("%z")
+        or receipt.app:match("^(.*)/[^/]+%.app$") ~= M.app_dir()
+        or type(receipt.bundle_id) ~= "string"
+        or receipt.bundle_id == ""
+    then
+        error("invalid Sparkle receipt " .. receipt_path(install_path))
+    end
+    if receipt.skipped_version ~= nil then
+        if
+            type(receipt.skipped_version) ~= "string"
+            or receipt.skipped_version == ""
+            or type(receipt.installed_build) ~= "string"
+            or receipt.installed_build == ""
+        then
+            error("invalid Sparkle receipt " .. receipt_path(install_path))
+        end
         return nil
     end
-    local body = handle:read("*a")
-    handle:close()
-    return json.decode(body)
+    if
+        type(receipt.build) ~= "string"
+        or receipt.build == ""
+        or type(receipt.version) ~= "string"
+        or receipt.version == ""
+        or (receipt.cdhash ~= nil and not valid_cdhash(receipt.cdhash))
+        or type(receipt.self_update_disabled) ~= "boolean"
+    then
+        error("invalid Sparkle receipt " .. receipt_path(install_path))
+    end
+    return receipt
 end
 
 --- Installs one release: download, verify, unpack, verify the app, place it,
@@ -688,7 +826,7 @@ end
 ---@param install_path string
 ---@param download_path string
 ---@param opts SparkleOptions
----@return string target
+---@return string|nil target Nil when keeping a newer app
 function M.install(version, install_path, download_path, opts)
     local r = M.release(opts, version)
     local work = download_path .. "/work"
@@ -697,7 +835,7 @@ function M.install(version, install_path, download_path, opts)
     local mount = work .. "/unpacked"
     ---@type string|nil
     local device = nil
-    ---@type string
+    ---@type string|nil
     local target
 
     local ok, err = pcall(function()
@@ -721,7 +859,7 @@ function M.install(version, install_path, download_path, opts)
         local app = M.verify_app(M.find_app(mount, opts.app), opts, r)
         print(string.format("verified %s: %s, build %s", app.bundle_id, M.describe(app), app.build))
         local key = M.trusted_key(app, opts)
-        if key ~= nil and key ~= pre_key then
+        if key ~= pre_key then
             if r.ed_signature == nil then
                 error(r.url .. " has no sparkle:edSignature, but the app has a Sparkle public key")
             end
@@ -729,8 +867,32 @@ function M.install(version, install_path, download_path, opts)
             print("verified the archive's Sparkle EdDSA signature")
         end
 
-        local was_running
-        target, was_running = M.place(app, opts.allow_downgrade)
+        local was_running, kept
+        local disabled = not opts.self_update
+        target, was_running, kept = M.place(app, opts, function(path, newer)
+            if newer ~= nil then
+                M.write_receipt(install_path, {
+                    app = path,
+                    bundle_id = app.bundle_id,
+                    installed_build = newer,
+                    skipped_version = version,
+                })
+                return
+            end
+            M.write_receipt(install_path, {
+                app = path,
+                bundle_id = app.bundle_id,
+                build = app.build,
+                version = version,
+                cdhash = cdhash(path),
+                self_update_disabled = disabled,
+            })
+        end)
+        if kept ~= nil then
+            print(string.format("skipped %s downgrade to %s (keeping build %s)", target, version, kept))
+            target = nil
+            return
+        end
         if was_running then
             print(
                 string.format(
@@ -740,15 +902,6 @@ function M.install(version, install_path, download_path, opts)
                 )
             )
         end
-        local disabled = not opts.self_update
-        M.set_self_update_disabled(app.bundle_id, disabled)
-        M.write_receipt(install_path, {
-            app = target,
-            bundle_id = app.bundle_id,
-            build = app.build,
-            version = version,
-            self_update_disabled = disabled,
-        })
     end)
 
     local stderr = io.stderr
@@ -768,35 +921,51 @@ function M.install(version, install_path, download_path, opts)
     return target
 end
 
---- Removes the app an install placed, but only while it is still that build:
+--- Removes the app an install placed, but only while it is still that release:
 --- after `mise upgrade`, the newer version's install has already replaced it.
 ---@param install_path string
 function M.uninstall(install_path)
-    local receipt = M.read_receipt(install_path)
-    if receipt == nil then
+    local initial = M.read_receipt(install_path)
+    if initial == nil then
         return
     end
-    if not file.exists(receipt.app) then
-        return
-    end
-    local bundle_id = M.bundle_value(receipt.app, "CFBundleIdentifier")
-    local build = M.bundle_value(receipt.app, "CFBundleVersion")
-    if bundle_id ~= receipt.bundle_id or build ~= receipt.build then
-        print(
-            string.format(
-                "%s is now %s (build %s); leaving it in place",
-                receipt.app,
-                tostring(bundle_id),
-                tostring(build)
+    exclusive(initial.app, function()
+        -- Re-read ownership after locking. A concurrent skip can revoke it.
+        local receipt = M.read_receipt(install_path)
+        if receipt == nil or receipt.app ~= initial.app or not file.exists(receipt.app) then
+            return
+        end
+        local bundle_id = M.bundle_value(receipt.app, "CFBundleIdentifier")
+        local build = M.bundle_value(receipt.app, "CFBundleVersion")
+        local short = M.bundle_value(receipt.app, "CFBundleShortVersionString")
+        -- Legacy receipts need a distinct short version to disambiguate reused builds.
+        if
+            bundle_id ~= receipt.bundle_id
+            or build == nil
+            or build ~= receipt.build
+            or (receipt.cdhash == nil and (short == nil or short == build))
+            or appcast.version(short, build) ~= receipt.version
+            or (
+                receipt.cdhash ~= nil and (not M.signature_intact(receipt.app) or cdhash(receipt.app) ~= receipt.cdhash)
             )
-        )
-        return
-    end
-    cmd.exec('rm -rf "$APP"', { env = { APP = receipt.app } })
-    if receipt.self_update_disabled then
-        M.set_self_update_disabled(receipt.bundle_id, false)
-    end
-    print("removed " .. receipt.app)
+        then
+            print(
+                string.format(
+                    "%s reports %s version %s (build %s); leaving it in place",
+                    receipt.app,
+                    tostring(bundle_id),
+                    tostring(short),
+                    tostring(build)
+                )
+            )
+            return
+        end
+        cmd.exec('rm -rf "$APP"', { env = { APP = receipt.app } })
+        if receipt.self_update_disabled then
+            M.set_self_update_disabled(receipt.bundle_id, false)
+        end
+        print("removed " .. receipt.app)
+    end)
 end
 
 return M

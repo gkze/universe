@@ -1,0 +1,11 @@
+namespace jsonschema
+
+test "regex format distinguishes syntax from matcher capabilities" {
+    for pattern in [r"(?<word>a+)\k<word>", r"(?<=a+)b", r"(?<!a)b", r"(.)\1", "[]", "[^]", r"\\k<x>", r"\k<x>(?<x>a)"] {
+        assert assert_format("regex", pattern)?
+    }
+    for pattern in [r"(?<word>a+)\k<other>", r"(?<1bad>x)", r"(a)\2", r"\k<absent>", "(?<=a", "[", "(?P<x>a)", "[]("] {
+        assert !assert_format("regex", pattern)?
+    }
+    assert (try schema_matches(r"(?<word>a+)\k<word>", "aa")) is .Err(.Unsupported { .. })
+}

@@ -1,9 +1,9 @@
 A TPM backend for Sequoia's private key store.
 
 The `sequoia-keystore` crate implements a server that manages secret
-keys.  Secret key material can be stored in files, on hardware devices
-like smartcards, or accessed via the network.  `sequoia-keystore`
-doesn't implement these access methods.  This is taken care of by
+keys. Secret key material can be stored in files, on hardware devices
+like smartcards, or accessed via the network. `sequoia-keystore`
+doesn't implement these access methods. This is taken care of by
 various backends.
 
 This crate includes a backend that exposes the secret keys managed by
@@ -11,7 +11,7 @@ a TPM.
 
 # Using your TPM
 
-In TPM terminology, keys are named by handles.  To list any persistent
+In TPM terminology, keys are named by handles. To list any persistent
 keys, use `tpm2_getcap` (from the `tpm2-tools` package in Debian) do
 the follow as root or add yourself to the appropriate group (`tss` on
 Debian, or examine `/dev/tpmrm0`):
@@ -27,9 +27,9 @@ To create a key on the TPM, you can use `create-key` from
 [`sequoia-tpm`], as well the templates [`rsa2k-dec.yml`] and
 [`rsa2k-sign.yml`] from this project.
 
-  [`sequoia-tpm`]: https://gitlab.com/sequoia-pgp/sequoia-tpm
-  [`rsa2k-dec.yml`]: https://gitlab.com/sequoia-pgp/sequoia-keystore/-/blob/main/tpm/examples/rsa2k-dec.yml
-  [`rsa2k-sign.yml`]: https://gitlab.com/sequoia-pgp/sequoia-keystore/-/blob/main/tpm/examples/rsa2k-sign.yml
+[`sequoia-tpm`]: https://gitlab.com/sequoia-pgp/sequoia-tpm
+[`rsa2k-dec.yml`]: https://gitlab.com/sequoia-pgp/sequoia-keystore/-/blob/main/tpm/examples/rsa2k-dec.yml
+[`rsa2k-sign.yml`]: https://gitlab.com/sequoia-pgp/sequoia-keystore/-/blob/main/tpm/examples/rsa2k-sign.yml
 
 ```text
 $ /tmp/sequoia-tpm/target/debug/create-key --file .../sequoia-keystore/tpm/examples/rsa2k-dec.yml
@@ -38,7 +38,7 @@ $ /tmp/sequoia-tpm/target/debug/create-key --file .../sequoia-keystore/tpm/examp
 Generated key handle = 0x40418488
 ```
 
-The handles that are shown are the temporary handles.  The persistent
+The handles that are shown are the temporary handles. The persistent
 handles are set in the `yaml` files.
 
 In my case, we can see that two persistent handles have been added:
@@ -60,7 +60,7 @@ persistent-handle: 0x81000027
 action: evicted
 ```
 
-To get the public key, we use `get-key` from `sequoia-tpm`.  For example:
+To get the public key, we use `get-key` from `sequoia-tpm`. For example:
 
 ```text
 $ /tmp/sequoia-tpm/target/debug/get-key --file .../sequoia-keystore/tpm/examples/rsa2k-sign.yml
@@ -95,15 +95,14 @@ $ mkdir -p ~/.local/share/sequoia/keystore/tpm
 $ cp .../sequoia-keystore/tpm/examples/rsa2k-{dec,sign}.yml ~/.local/share/sequoia/keystore/tpm
 ```
 
-`sq` is not yet able to use the keys.  For that we have to add OpenPGP
+`sq` is not yet able to use the keys. For that we have to add OpenPGP
 metadata to the keys, and then add the keys to an OpenPGP certificate.
 For the first part, we create a "null" OpenPGP certificate using the
-`get-openpgp-key` utility from `sequoia-tpm`.  A null OpenPGP
+`get-openpgp-key` utility from `sequoia-tpm`. A null OpenPGP
 certificate is just a certificate with a single packet: a primary key,
-whose creation time is set to the unix epoch.  It doesn't have any
+whose creation time is set to the unix epoch. It doesn't have any
 signatures, so it is not a valid certificate, but `sq` can work with
 it.
-
 
 ```text
 $ /tmp/sequoia-tpm/target/debug/get-openpgp-key --file ~/.local/share/sequoia/keystore/tpm/rsa2k-sign.yml >/tmp/sign.pgp
@@ -143,15 +142,15 @@ $ sq key list
 ...
 ```
 
-For the keys to be useful, we need to add them to a certificate.  In
+For the keys to be useful, we need to add them to a certificate. In
 the following example, we create a new certification-only certificate.
 We don't add any subkeys, since we want to use the decryption and
-signing keys on the TPM.  You could use an existing certificate.
+signing keys on the TPM. You could use an existing certificate.
 
 ```text
 $ sq key generate --email test@example.org --cannot-encrypt --cannot-sign --cannot-authenticate
-Please enter the password to protect key (press enter to not use a password): 
-                                                  Please repeat the password: 
+Please enter the password to protect key (press enter to not use a password):
+                                                  Please repeat the password:
 Transferable Secret Key.
 
     Fingerprint: 5D4FE5AC4549548192AD2AFBFE61C03A3EB58C7B

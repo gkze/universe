@@ -6,7 +6,8 @@ import TCCAuditCore
 internal enum CLIOutput {
   private static let operationalFailureCode: Int32 = 2
 
-  /// Operational failure exit code (`2`): unreadable TCC.db, LaunchServices failure, or bad config.
+  /// Operational failure exit code (`2`): unreadable TCC.db, LaunchServices
+  /// failure, or bad config.
   internal static let operationalFailureExitCode = ExitCode(operationalFailureCode)
 
   /// Writes a single line to standard output.
@@ -18,9 +19,28 @@ internal enum CLIOutput {
 
   /// Writes a single line to standard error.
   ///
-  /// - Parameter line: Diagnostic text to write (a trailing newline is appended).
+  /// - Parameter line: Diagnostic text to write (a trailing newline is
+  ///   appended).
   internal static func writeError(_ line: String) {
     try? FileHandle.standardError.write(contentsOf: Data("\(line)\n".utf8))
+  }
+
+  /// Reports an unreadable snapshot or a change of pane.
+  internal static func reportUnverified(_ outcome: TCCRemovalOutcome) {
+    switch outcome {
+    case .rowsUnavailable(let pane, let name, let pressed):
+      let detail = pressed ? "Removal cannot be confirmed." : "Remove was not pressed."
+      writeError("Unable to read all rows in the \(pane.label) pane for '\(name)'. \(detail)")
+
+    case .unverified(let pane, let name, let observed, let pressed):
+      let shown = observed.isEmpty ? "<untitled>" : observed
+      let timing = pressed ? "after Remove was pressed." : "before Remove was pressed."
+      let reason = "expected \(pane.label), saw '\(shown)' \(timing)"
+      writeError("Removal unverified for '\(name)': \(reason)")
+
+    default:
+      break
+    }
   }
 
   /// Encodes an `Encodable` payload as pretty-printed sorted JSON to stdout.
@@ -64,7 +84,8 @@ internal enum CLIOutput {
     }
   }
 
-  /// Loads `TCCPolicy` from an explicit `--config` path or the default XDG path.
+  /// Loads `TCCPolicy` from an explicit `--config` path or the default XDG
+  /// path.
   ///
   /// - Parameter explicitPath: Optional `--config` path from CLI flags.
   /// - Returns: Loaded policy, or `.neutral` when the default file is absent.
@@ -88,7 +109,8 @@ internal enum CLIOutput {
     }
   }
 
-  /// Reads the TCC database and exits with code 2 plus a Full Disk Access hint on failure.
+  /// Reads the TCC database and exits with code 2 plus a Full Disk Access hint
+  /// on failure.
   ///
   /// - Parameter explicitPath: Optional `--db` override path.
   /// - Returns: Read-only `TCCSnapshot`.
@@ -109,7 +131,8 @@ internal enum CLIOutput {
     }
   }
 
-  /// Queries LaunchServices exact bundle identifiers and exits with code 2 on failure.
+  /// Queries LaunchServices exact bundle identifiers and exits with code 2 on
+  /// failure.
   ///
   /// - Returns: Set of bundle identifiers registered in LaunchServices.
   /// - Throws: `operationalFailureExitCode` after printing a diagnostic.

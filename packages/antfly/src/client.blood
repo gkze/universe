@@ -1,0 +1,103 @@
+/// A client for the Antfly database: typed tables, searches, graph walks and
+/// SQL, over one service that a test can replace.
+namespace antfly
+
+pub struct Reply { pub status: u16, pub body: str }
+
+pub enum Error {
+    /// No whole answer came: the server is down, restarting, or too slow. What
+    /// was asked may still have been done.
+    NoAnswer { cause: http.ClientError }
+    /// Antfly answered with an error status, and gave a reason.
+    Refused { status: u16, reason: str }
+    /// A declaration or a reply that this client cannot use.
+    Unexpected { detail: str }
+}
+
+pub fn Error.describe(e: Error) -> str {
+    match e {
+        .NoAnswer { cause } => "no answer from Antfly: ${cause.describe()}"
+        .Refused { status, reason } => "Antfly refused the request ($status): $reason"
+        .Unexpected { detail } => detail.clone()
+    }
+}
+
+/// Whether nothing is listening, as when the server was never started.
+pub fn Error.is_down(e: Error) -> bool { e is .NoAnswer { cause: .Request { kind: .Connect { .. }, .. } } }
+
+/// Whether a request that may already have taken effect can be sent again.
+@derive(Copy)
+pub enum Resend { Safe, Never }
+
+/// Antfly's HTTP API.
+pub service Api {
+    fn send(method: http.Method, path: str, body: str, resend: Resend) -> Reply
+        fails { Error }
+}
+
+pub struct Endpoint { pub url: str, pub login: Login }
+
+/// Antfly takes about 40 ms to check a password, for every request, and none to
+/// speak of for a key: see `with_key`.
+pub enum Login { Password { user: str, password: str }, Key { key: str } }
+
+/// The login of a server's first user.
+pub fn admin(password: str) -> Login { .Password { user: ADMIN, password: password.clone() } }
+
+const ADMIN: str = "admin"
+
+/// What `http.Client.Reactor` must allow to reach a server on this computer,
+/// which has no TLS of its own. That client keeps connections open. One that opens
+/// a connection for every request, as `http.ClientFetch` does, can use up the
+/// computer's ports within seconds.
+pub fn loopback() -> http.ClientReactorConfig { http.ClientReactorConfig { allow_http: true, allow_private_ips: true } }
+
+/// A busy or restarting server is asked again for a few seconds, except where
+/// that could repeat an effect.
+pub layer Api.Http(endpoint: Endpoint): Api
+    needs { http.Client, std.sys.Clock }
+{
+    fn send(method: http.Method, path: str, body: str, resend: Resend) -> Reply
+        fails { Error }
+    {
+        let auth = match endpoint.login {
+            .Password { user, password } => "Basic ${std.enc.base64_str("$user:$password", std.enc.Base64.Standard)}"
+            .Key { key } => "Bearer $key"
+        }
+        let attempts: u64 = match resend { .Safe => 5, .Never => 1 }
+        let req = try {
+            http.ClientRequest.new(method, "${endpoint.url}$path").with_header("Authorization", auth)?
+        } catch { _ => fail Error.Unexpected { detail: "the login cannot be sent in a header" } }
+        req = req.with_max_response_bytes(268_435_456)
+            .with_timeout(http.ClientTimeout { headers_ms: SLOWEST_MS, idle_ms: SLOWEST_MS, total_ms: SLOWEST_MS })
+        if body.len() > 0 { req = req.with_json_body(body) }
+        // The deadline ends an attempt under way, and not only the waits between.
+        let answer = try http.execute_with_retry(req, http.RetryConfig.backoff(http.BackoffOptions { attempts, deadline_ms: .Some(SLOWEST_MS), retry_non_idempotent: true }))
+        match answer {
+            .Ok(resp) => Reply { status: resp.status, body: std.text.from_utf8_lossy(resp.bytes()) }
+            .Err(cause) => fail Error.NoAnswer { cause }
+        }
+    }
+}
+
+/// SQL and scans can take a minute after a large load. A scan then sends the
+/// head of its reply at once and the first row only when it is ready.
+const SLOWEST_MS: u64 = 300_000
+
+/// Sends `body` and returns the reply, failing on any error status.
+pub fn call(method: http.Method, path: str, body: str, resend: Resend) -> str
+    needs { Api }
+    fails { Error }
+{
+    accepted(Api.send(method, path, body, resend)?)?
+}
+
+fn accepted(move reply: Reply) -> str
+    fails { Error }
+{
+    if reply.status < 200 || reply.status > 299 { fail Error.Refused { status: reply.status, reason: reply.body.clone() } }
+    reply.body.clone()
+}
+
+/// A reply without what this client reads from it.
+fn unreadable(what: str) -> Error { Error.Unexpected { detail: "$what is not the JSON that Antfly documents" } }

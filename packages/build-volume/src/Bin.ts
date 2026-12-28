@@ -2,7 +2,7 @@
 /**
  * Standalone executable entrypoint for `@universe/build-volume`.
  */
-import * as Script from "@universe/effect-bun/Script";
+import * as Script from "effected/bun/runtime";
 import { command } from "#Cli";
 
 Script.main(import.meta, command);

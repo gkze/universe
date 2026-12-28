@@ -1,4 +1,7 @@
-/** Safety guard, canonical path resolution, directory walker, and SHA-256 hashing. */
+/**
+ * Safety guard, canonical path resolution, directory walker, and SHA-256
+ * hashing.
+ */
 import {
   CLOUD_SYNC_PREFIXES,
   MIN_ROOT_SEGMENTS,

@@ -6,25 +6,98 @@ jq = "latest"
 ripgrep = "latest"
 fd = "latest"
 bat = "latest"  # aqua: GitHub release, checksums in the lock
-dust = "latest"  # disk usage analyzer (aqua: GitHub release, checksums in the lock); used by audit-system
+# feature-rich terminal pager (github:noborus/ov, checksums in the lock);
+# default $PAGER and delta's downstream pager
+"github:noborus/ov" = "latest"
+# disk usage analyzer (aqua: GitHub release, checksums in the lock); used by
+# audit-system
+dust = "latest"
+"conda:tokei" = { version = "latest", os = [
+  "macos",
+  "linux",
+  # code statistics (LOC counter); upstream v15+ ships no GitHub release
+  # binaries, conda-forge does
+] }
 sd = "latest"  # aqua: GitHub release, checksums in the lock
-ast-grep = "latest"  # structural search and rewrite (aqua: GitHub release, checksums in the lock); its `sg` alias is deprecated
+# structural search and rewrite (aqua: GitHub release, checksums in the lock);
+# its `sg` alias is deprecated
+ast-grep = "latest"
 "conda:eza" = { version = "latest", os = [
   "macos",
   "linux",
-] }  # maintained fork of exa (unmaintained since 2023); upstream ships no macOS binaries, conda-forge does
+  # maintained fork of exa (unmaintained since 2023); upstream ships no macOS
+  # binaries, conda-forge does
+] }
 # eza's man pages, which conda-forge's package leaves out: its releases ship
 # them as a separate archive (checksums in the lock). packages/shell's
-# man-pages.ts links them for the eza command above.
+# ManPages.ts links them for the eza command above.
 "github:eza-community/eza" = { version = "latest", asset_pattern = "man-*.tar.gz" }
 yazi = "latest"  # terminal file manager
-vivid = "latest"  # LS_COLORS generator with built-in Catppuccin Latte/Frappé themes (aqua: GitHub release, checksums in the lock)
-topgrade = "latest"  # one-shot upgrader (aqua: GitHub release, checksums in the lock); its self-updater is off in files/environment.d/20-cli-tools.conf; config in files/topgrade.toml
-rclone = "latest"  # aqua:rclone/rclone (GitHub release, checksums in the lock); config in $XDG_CONFIG_HOME/rclone, its default
+# LS_COLORS generator with built-in Catppuccin Latte/Frappé themes (aqua: GitHub
+# release, checksums in the lock)
+vivid = "latest"
+# one-shot upgrader (aqua: GitHub release, checksums in the lock); its
+# self-updater is off in files/environment.d/20-cli-tools.conf; config in
+# files/topgrade.toml
+topgrade = "latest"
+# aqua:rclone/rclone (GitHub release, checksums in the lock); config in
+# $XDG_CONFIG_HOME/rclone, its default
+rclone = "latest"
 # gcloud: vfox:jdx/vfox-gcloud. Its install.sh accepts only Python 3.9–3.14 and
 # the plugin probes for an exact minor, so point both at mise's own interpreter
 # rather than the system 3.9, which can't run the SDK.
-gcloud = { version = "latest", install_env = { CLOUDSDK_PYTHON = "{{env.HOME}}/.local/share/mise/installs/python/latest/bin/python" } }
+gcloud = { version = "latest", install_env = { CLOUDSDK_PYTHON = "{{ env.MISE_DATA_DIR | default(value=env.HOME ~ '/.local/share/mise') }}/installs/python/latest/bin/python" } }
+# Anomaly's Blood CLI rewrites (https://blood-lang.org) and companion tools.
+# They are not in mise's registry and live on Anomaly Releases
+# (https://anoma.ly/release/) rather than GitHub Releases. The http: backend
+# reads each tool's cli/stable.json manifest for the latest version and fetches
+# cli/stable/<os>-<arch> (a 302 to a content-addressed .tar.gz). The sha256
+# pinned in mise.lock guards every archive. Builds target macOS arm64 and Linux
+# x64/arm64; --self-update is manual, so nothing fights mise.
+"http:bgrep" = { version = "latest", url = "https://anoma.ly/release/bgrep/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/bgrep/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "bgrep", os = [
+  "linux",
+  "macos",
+] }
+"http:bfd" = { version = "latest", url = "https://anoma.ly/release/bfd/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/bfd/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "bfd", os = [
+  "linux",
+  "macos",
+] }
+"http:bdu" = { version = "latest", url = "https://anoma.ly/release/bdu/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/bdu/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "bdu", os = [
+  "linux",
+  "macos",
+] }
+"http:bjq" = { version = "latest", url = "https://anoma.ly/release/bjq/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/bjq/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "bjq", os = [
+  "linux",
+  "macos",
+] }
+"http:bawk" = { version = "latest", url = "https://anoma.ly/release/bawk/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/bawk/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "bawk", os = [
+  "linux",
+  "macos",
+] }
+"http:bcsv" = { version = "latest", url = "https://anoma.ly/release/bcsv/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/bcsv/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "bcsv", os = [
+  "linux",
+  "macos",
+] }
+"http:bdiff" = { version = "latest", url = "https://anoma.ly/release/bdiff/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/bdiff/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "bdiff", os = [
+  "linux",
+  "macos",
+] }
+"http:bpm" = { version = "latest", url = "https://anoma.ly/release/bpm/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/bpm/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "bpm", os = [
+  "linux",
+  "macos",
+] }
+"http:bsort" = { version = "latest", url = "https://anoma.ly/release/bsort/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/bsort/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "bsort", os = [
+  "linux",
+  "macos",
+] }
+"http:btoml" = { version = "latest", url = "https://anoma.ly/release/btoml/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/btoml/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "btoml", os = [
+  "linux",
+  "macos",
+] }
+"http:blood-tools" = { version = "latest", url = "https://anoma.ly/release/blood-tools/cli/stable/{{ os() }}-{{ arch() }}", version_list_url = "https://anoma.ly/release/blood-tools/cli/stable.json", version_regex = '"version":\s*"([0-9]+\.[0-9]+\.[0-9]+)"', bin = "blood-tools", os = [
+  "linux",
+  "macos",
+] }
 
 [vars]
 catppuccin_eza = "{{ env.HOME }}/.local/share/catppuccin/eza"
@@ -38,8 +111,13 @@ catppuccin_yazi = "{{ env.HOME }}/.local/share/catppuccin/yazi"
 "{{ vars.catppuccin_yazi }}" = { url = "https://github.com/yazi-rs/flavors", ref = "38c08d8eb9ea0d28c8c911a249a08f27ba2151ac" }
 
 [dotfiles]
+"~/.config/catppuccin/latte/bat.conf" = { content = '--theme="Catppuccin Latte"' }
+"~/.config/catppuccin/frappe/bat.conf" = { content = '--theme="Catppuccin Frappe"' }
 "~/.config/environment.d/20-cli-tools.conf" = { source = "files/environment.d/20-cli-tools.conf" }
-"~/.config/topgrade.toml" = { source = "files/topgrade.toml" }  # skips the steps that would upgrade mise-owned tools
+# skips the steps that would upgrade mise-owned tools
+"~/.config/topgrade.toml" = { source = "files/topgrade.toml" }
+# ov default pager configuration (QuitSmall, smart-case search, mouse support)
+"~/.config/ov/config.yaml" = { source = "files/ov/config.yaml" }
 # Yazi picks Latte or Frappé natively from the terminal's background.
 "~/.config/yazi/theme.toml" = { source = "files/yazi/theme.toml" }
 "~/.config/yazi/flavors/catppuccin-latte.yazi" = { source = "~/.local/share/catppuccin/yazi/catppuccin-latte.yazi" }

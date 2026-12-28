@@ -1,4 +1,4 @@
-# xcode — Apple's IDE, SDKs and simulators, for building macOS and iOS apps
+# xcode — Apple's IDE, SDKs, and simulators, for building macOS and iOS apps
 # from the command line (xcodebuild, a build agent over SSH). macOS only.
 
 [vars]
@@ -10,7 +10,8 @@ catppuccin_xcode = "{{ env.HOME }}/.local/share/catppuccin/xcode"
 # root, which mas 7 refuses, so the first install is by hand (see
 # docs/gotchas.md).
 [bootstrap.packages]
-"mas:497799835" = "latest"  # Xcode; updates via the App Store; Apple Inc.; bundle ID com.apple.dt.Xcode
+# Xcode; updates via the App Store; Apple Inc.; bundle ID com.apple.dt.Xcode
+"mas:497799835" = "latest"
 
 # mise installs Xcode but doesn't select it, accept its license or run its
 # first-launch setup, and command-line builds need all three. The script
@@ -19,17 +20,19 @@ catppuccin_xcode = "{{ env.HOME }}/.local/share/catppuccin/xcode"
 # requires. It does nothing until Xcode is installed. Uses vars.run_bun (from
 # packages/runtimes) since it runs before tools.
 [bootstrap.hooks]
-post-packages = "{{ vars.run_bun }} {{ config_root }}/scripts/xcode.ts"
+post-packages = "{{ vars.run_bun }} {{ config_root }}/src/Bin.ts setup"
 
 # Catppuccin's official Xcode themes (MIT), pinned to a full commit SHA and
 # cloned before dotfiles apply so the theme links below resolve.
 [bootstrap.repos]
 "{{ vars.catppuccin_xcode }}" = { url = "https://github.com/catppuccin/xcode", ref = "e3816a60caaf9889b81866924fd6ef0a4e2ad571" }
 
-# Native Light/Dark editor themes in Xcode (Latte in light mode, Frappé in dark).
+# Native Light/Dark editor themes in Xcode (Latte in light mode, Frappé in
+# dark), and DerivedData on the non-indexed build volume when present.
 [bootstrap.settings.macos.defaults."com.apple.dt.Xcode"]
 XCFontAndColorCurrentTheme = "Catppuccin Latte.xccolortheme"
 XCFontAndColorCurrentDarkTheme = "Catppuccin Frappé.xccolortheme"
+IDECustomDerivedDataLocation = "{% if vars.build_volume_root %}{{ vars.build_volume_root }}/xcode-derived-data{% else %}{{ env.HOME }}/Library/Developer/Xcode/DerivedData{% endif %}"
 
 [dotfiles]
 "~/Library/Developer/Xcode/UserData/FontAndColorThemes/Catppuccin Latte.xccolortheme" = { source = "~/.local/share/catppuccin/xcode/themes/Catppuccin Latte.xccolortheme" }

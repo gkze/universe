@@ -1,0 +1,118 @@
+{
+  "entries": [
+    {
+      "family": {
+        "id": "catppuccin-frappe",
+        "name": "Catppuccin Frappé",
+        "variants": [
+          {
+            "accent": {
+              "activity": "#ca9ee6",
+              "caret": "#ca9ee6",
+              "glyph": ["#d8b9ec", "#ca9ee6", "#a47ec0"],
+              "on": "#000000",
+              "primary": "#ca9ee6",
+              "selection": "#ca9ee659",
+              "strong": "#ca9ee6",
+              "wash": "#ca9ee638"
+            },
+            "appearance": "dark",
+            "colors": {
+              "active": "#ca9ee62e",
+              "background": "#303446",
+              "border": "#ffffff1a",
+              "borderStrong": "#ffffff2e",
+              "card": "#363a4d",
+              "cursor": "#c6d0f566",
+              "danger": "#e78284",
+              "dangerMuted": "#de969e",
+              "dialog": "#383c50",
+              "diffAdd": "#a6d189",
+              "diffDelete": "#e78284",
+              "diffHunk": "#ca9ee614",
+              "hover": "#ffffff1c",
+              "input": "#414559b8",
+              "onSolid": "#000000",
+              "overlay": "#3a3e52",
+              "raised": "#414559",
+              "shell": "#292c3c",
+              "solid": "#ebebef",
+              "success": "#a6d189",
+              "successMuted": "#b2d39c",
+              "text": "#c6d0f5",
+              "textFaint": "#949cbb",
+              "textMuted": "#a5adce",
+              "warning": "#e5c890",
+              "warningMuted": "#dfd0ae"
+            },
+            "familyId": "catppuccin-frappe",
+            "id": "catppuccin-frappe",
+            "name": "Catppuccin Frappé",
+            "recommendedSurfaceTreatment": "opaque",
+            "syntax": {
+              "attribute": "#f4b8e4",
+              "boolean": "#ef9f76",
+              "comment": "#737994",
+              "constant": "#ef9f76",
+              "constructor": "#e5c890",
+              "embedded": "#b5bfe2",
+              "escape": "#f4b8e4",
+              "function": "#8caaee",
+              "functionBuiltin": "#8caaee",
+              "invalid": "#e78284",
+              "keyword": "#ca9ee6",
+              "label": "#8caaee",
+              "macro": "#ca9ee6",
+              "number": "#ef9f76",
+              "operator": "#ca9ee6",
+              "parameter": "#c6d0f5",
+              "property": "#81c8be",
+              "punctuation": "#b5bfe2",
+              "string": "#a6d189",
+              "stringSpecial": "#f4b8e4",
+              "tag": "#e78284",
+              "type": "#e5c890",
+              "typeBuiltin": "#e5c890",
+              "variable": "#c6d0f5",
+              "variableSpecial": "#ca9ee6"
+            },
+            "terminal": {
+              "ansi": [
+                "#51576d",
+                "#e78284",
+                "#a6d189",
+                "#e5c890",
+                "#8caaee",
+                "#f4b8e4",
+                "#81c8be",
+                "#b5bfe2",
+                "#626880",
+                "#e78284",
+                "#a6d189",
+                "#e5c890",
+                "#8caaee",
+                "#f4b8e4",
+                "#81c8be",
+                "#a5adce"
+              ],
+              "background": "#303446",
+              "foreground": "#c6d0f5",
+              "selection": "#ffffff38"
+            }
+          }
+        ]
+      },
+      "id": "catppuccin-frappe",
+      "name": "Catppuccin Frappé",
+      "reports": {},
+      "selectedVariantIds": ["catppuccin-frappe"],
+      "source": {
+        "importedFrom": "https://github.com/catppuccin/vscode",
+        "kind": "importedSnapshot"
+      },
+      "status": {
+        "kind": "ready"
+      }
+    }
+  ]
+}

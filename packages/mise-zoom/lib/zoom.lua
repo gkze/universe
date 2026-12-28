@@ -142,7 +142,7 @@ end
 --- Unpacks an installer package into dir (pkgutil creates it, and refuses one
 --- that exists) without running any of its scripts, and returns the app bundle
 --- in its payload. A product archive unpacks to one directory per component
---- package, each holding that component's Payload.
+--- package, where each holds that component's Payload.
 ---@param installer string
 ---@param dir string
 ---@param pkg ZoomPackage
@@ -189,8 +189,8 @@ end
 
 --- Whether Zoom's background updater is registered for this user: its
 --- LaunchAgent, labelled <agent>.gui.<uid>, has a property list in
---- ~/Library/LaunchAgents. (Its other agents, such as the login check, come
---- and go with it and don't count on their own.)
+--- ~/Library/LaunchAgents. (Other agents like the login check come and go with
+--- it and don't count on their own.)
 ---@param pkg ZoomPackage
 ---@return boolean
 function M.updater_registered(pkg)
@@ -208,8 +208,8 @@ function M.updater_registered(pkg)
 end
 
 --- Registers Zoom's background updater for this user, as Zoom's installer does
---- once the app is in place: the updater in the bundle adds its LaunchAgents
---- (an hourly update check and a check at login) to ~/Library/LaunchAgents,
+--- once the app is in place. The updater in the bundle adds its LaunchAgents
+--- (an hourly update check and a login check) to ~/Library/LaunchAgents,
 --- pointing into the app. Its command only starts that work, in a launchd job
 --- of its own, so this waits until the agent is there and fails if it never
 --- appears.

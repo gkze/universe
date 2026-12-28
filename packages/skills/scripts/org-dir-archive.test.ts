@@ -49,6 +49,32 @@ void describe("org-dir archives", () => {
     );
   });
 
+  void test("both listing formats refuse unexpected entry kinds at any position", async () => {
+    const checks: Promise<boolean>[] = [];
+    for (const format of ["tar", "zip"] as const) {
+      const target = { archive: `fixture.${format}`, destination: "/tmp/out", format };
+      for (const kind of ["-", "d", "l", "h", "p", "s", "c", "b", "?"]) {
+        for (const position of [0, 1, 2]) {
+          const entries = ["-rw-r--r-- one", "drwxr-xr-x two"];
+          entries.splice(position, 0, `${kind}rw-r--r-- three`);
+          const lines =
+            format === "tar"
+              ? entries
+              : ["Archive: fixture", "Zip file size: 123", ...entries, "Total"];
+          checks.push(
+            inspectArchive(target, {
+              listNames: () => Promise.resolve(ok(["one", "two", "three"])),
+              listEntries: () => Promise.resolve(ok(lines)),
+              extract: () => Promise.resolve(okVoid),
+            }).then((result) => isOk(result) === (kind === "-" || kind === "d")),
+          );
+        }
+      }
+    }
+    const results = await Promise.all(checks);
+    assert.ok(results.every(Boolean));
+  });
+
   void test("createArchiveTool dispatches unzip/tar via fake runner in-process", async () => {
     const calls: CommandArgv[] = [];
     const fakeRunner: CommandRunner = (argv) => {

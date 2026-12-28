@@ -1,0 +1,25 @@
+{
+  "name": "@universe/repository-policy",
+  "private": true,
+  "description": "Repository boundaries and local verification",
+  "bin": {
+    "universe-repository-policy": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*.test": null,
+    "./*.fixture": null,
+    "./*.integration": null,
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1",
+    "effected": "catalog:"
+  },
+  "devDependencies": {
+    "tree-sitter-blood": "github:anomalyco/tree-sitter-blood#53868306130cb4039580b2d12bf9d57684f93ab8"
+  }
+}

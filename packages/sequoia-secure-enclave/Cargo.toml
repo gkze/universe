@@ -1,8 +1,8 @@
-# Keys in the Apple Secure Enclave for Sequoia PGP (macOS only): a library
-# that creates them, presents them as OpenPGP ECDSA keys and signs with them,
-# used by the key store's secure-enclave backend
-# (packages/sequoia-keystore/secure-enclave), and the sq-secure-enclave tool
-# that creates a key for sq.
+# Keys in the Apple Secure Enclave for Sequoia PGP (macOS only). This library
+# creates keys, presents them as OpenPGP ECDSA keys, and signs with them for
+# the key store's secure-enclave backend
+# (packages/sequoia-keystore/secure-enclave), alongside the sq-secure-enclave
+# tool that creates a key for sq.
 #
 # CryptoKit, the only interface to the Secure Enclave that needs no
 # entitlement, is Swift-only: src/Enclave.swift exports C functions, which

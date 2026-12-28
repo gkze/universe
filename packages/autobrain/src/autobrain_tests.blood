@@ -1,0 +1,713 @@
+namespace autobrain
+
+fn file(agent: Agent) -> TranscriptFile {
+    TranscriptFile { agent, session: "${agent.name()}/s", parent: .None, path: "/t/s.jsonl", revision: "r" }
+}
+
+fn read_lines(agent: Agent, lines: Vec<str>) -> Transcript
+    fails { std.json.Bad }
+{
+    let t = Transcript.new(file(agent))
+    for i in 0..lines.len() { t.feed(lines[i], i)? }
+    t
+}
+
+test "claude: prompts, replies and edits are kept; tool output, thinking and app text are not" {
+    let t = read_lines(.Claude, [
+        "{\"type\":\"user\",\"cwd\":\"/w\",\"timestamp\":\"2026-01-01T00:00:00Z\",\"message\":{\"content\":\"hi \\u00e9\"}}",
+        "{\"type\":\"user\",\"isMeta\":true,\"message\":{\"content\":\"injected\"}}",
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-01-02T00:00:00Z\",\"message\":{\"content\":[{\"type\":\"thinking\",\"thinking\":\"x\"},{\"type\":\"text\",\"text\":\"yo\"},{\"type\":\"tool_use\",\"name\":\"Edit\",\"input\":{\"file_path\":\"/w/a\"}},{\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"/w/b\"}}]}}",
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"output\"}]}}",
+        "{\"type\":\"custom-title\",\"customTitle\":\"Named\"}"
+    ])?
+    assert [m.text.clone() for m in t.messages] == ["hi é", "yo"]
+    assert t.project == "/w" && t.started == "2026-01-01T00:00:00Z" && t.ended == "2026-01-02T00:00:00Z"
+    assert [c.path.clone() for c in t.tools if c.edits] == ["/w/a"]
+    assert t.tools.len() == 2 && title_of(t) == "Named"
+}
+
+test "codex: messages, patched files and the parent thread" {
+    let t = read_lines(.Codex, [
+        "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/w\",\"git\":{\"repository_url\":\"git@github.com:o/r.git\"},\"parent_thread_id\":\"p\"}}",
+        "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/ancestor\",\"parent_thread_id\":\"q\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"developer\",\"content\":[{\"text\":\"rules\"}]}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"text\":\"<environment_context>x</environment_context>\"},{\"text\":\"do it\"}]}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"name\":\"exec\",\"input\":\"const p = \\\"*** Begin Patch\\\\n*** Update File: a/b.ts\\\\n@@\\\\n*** Move to: a/d.ts\\\\n*** Add File: /abs/c\\\\n\\\"\"}}",
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call\",\"name\":\"wait\",\"arguments\":\"{}\"}}"
+    ])?
+    assert t.parent is .Some(p) && p == "codex/p"
+    assert t.project == "/w" && t.repo == "o/r"
+    assert [m.text.clone() for m in t.messages] == ["do it"]
+    let edited = [c.path.clone() for c in t.tools if c.edits]
+    edited.sort()
+    assert edited == ["/abs/c", "/w/a/b.ts", "/w/a/d.ts"]
+    assert t.tools.len() == 4
+}
+
+test "a user turn keeps only what follows injected blocks" {
+    assert spoken("<system-reminder>a</system-reminder>\n<skill>\nb</skill>\nreal words") == "real words"
+    assert spoken("<system-reminder>never closed") == ""
+    assert spoken("<bash-input>ls</bash-input><bash-stdout>a\nb</bash-stdout><bash-stderr></bash-stderr>") == ""
+    assert spoken("<div>typed by a person</div>") == "<div>typed by a person</div>"
+    assert spoken("# AGENTS.md instructions for /w\nrules") == ""
+}
+
+test "sessions are identified by path" {
+    assert identify(.Claude, "/c/projects/p/u1.jsonl") is .Some(a) && a.0 == "claude/u1" && a.1 is .None
+    assert identify(.Claude, "/c/projects/p/u1/subagents/workflows/w/agent-x.jsonl") is .Some(b)
+        && b.0 == "claude/u1/agent-x" && b.1 is .Some(up) && up == "claude/u1"
+    assert identify(.Claude, "/c/projects/p/u1/subagents/workflows/w/journal.jsonl") is .None
+    assert identify(.Claude, "/c/projects/p/u1/tool-results/x.txt") is .None
+    let name = "rollout-2026-08-06T10-54-01-019fd835-5bac-7af0-a14d-ff3d72d6378a.jsonl.zst"
+    assert identify(.Codex, "/x/2026/08/06/$name") is .Some(c) && c.0 == "codex/019fd835-5bac-7af0-a14d-ff3d72d6378a"
+}
+
+/// Finds the one planted secret, as gitleaks would.
+layer Planted: autobrain.clean.SecretScanner {
+    fn scan(text: str) -> Vec<autobrain.clean.Secret> { if text.contains("hunter2-hunter2") { [autobrain.clean.Secret { rule: "planted", value: "hunter2-hunter2" }] } else { [] } }
+}
+
+layer Broken: autobrain.clean.SecretScanner {
+    fn scan(_text: str) -> Vec<autobrain.clean.Secret>
+        fails { autobrain.clean.ScanError }
+    { fail autobrain.clean.ScanError.Failed { detail: "down" } }
+}
+
+shareable service Sent {
+    fn note(what: str)
+    fn all() -> Vec<str>
+}
+
+layer Recorder: Sent {
+    let log: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn note(what: str) { std.sync.Shared.with_mutex<Vec<str>, ()>(log, |mut v: Vec<str>| { v.push(what.clone()) }) }
+    fn all() -> Vec<str> { std.sync.Shared.with_mutex<Vec<str>, Vec<str>>(log, |mut v: Vec<str>| { v.clone() }) }
+}
+
+/// Answers like Antfly with one stored session, which has a row from an older
+/// revision and one from the current, and keeps what it was sent.
+layer FakeDb(revision: str, current: str, interrupt: u64): antfly.Api
+    needs { Sent }
+{
+    fn send(method: http.Method, path: str, body: str, _resend: antfly.Resend) -> antfly.Reply {
+        Sent.note("$path $body")
+        if interrupt > 0 && path.ends_with("/batch") && [m.clone() for m in Sent.all() if m.contains("/batch")].len() == interrupt {
+            return antfly.Reply { status: 403, body: "interrupted" }
+        }
+        let answer = if path.ends_with("/items/documents") { "{\"_id\":\"claude/s\",\"id\":\"claude/s\",\"revision\":\"$revision\"}\n" }
+            else if path.ends_with("/documents") { "{\"id\":\"stale\",\"revision\":\"older\"}\n{\"id\":\"fresh\",\"revision\":\"$current\"}\n" }
+            else { "{}" }
+        if method is .Get {
+            // A table is as it was made, and not there before.
+            let made = [m[path.len() + 1..].clone() for m in Sent.all() if m.starts_with("$path {")]
+            return if made.len() == 0 { antfly.Reply { status: 404, body: "" } } else { antfly.Reply { status: 200, body: made[0].clone() } }
+        }
+        antfly.Reply { status: 200, body: answer }
+    }
+}
+
+const SAID: str = "{\"type\":\"user\",\"message\":{\"content\":\"my password is hunter2-hunter2\"}}\n{broken\n"
+
+const ARCHIVE: str = "/data/archive"
+
+fn roots() -> Roots { Roots { claude: "/t", codex: "/x" } }
+
+fn write_session(name: str, text: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    std.sys.Fs.make_dir_all("/t")?
+    std.sys.Fs.write("/t/$name", std.bytes.of_str(text))?
+}
+
+fn collected() -> Report
+    needs { std.sys.Fs, autobrain.clean.SecretScanner }
+    fails { SourceError, ArchiveError, autobrain.clean.ScanError }
+{
+    let r = Report.new()
+    provide { std.tasks.Tasks.Deterministic, Archive.Files(ARCHIVE), Source.Sessions(roots()) } { collect(mut r, mut archived()?, |_now| ())? }
+    r
+}
+
+test "a session is archived without its secret, once, and again when it changes" {
+    provide { std.sys.MemFs, Planted } {
+        write_session("s.jsonl", SAID)?
+        let first = collected()?
+        assert first.kept == 1 && first.secrets == 1 && first.bad_lines == 1 && first.problems.len() == 0
+        let again = collected()?
+        assert again.kept == 0 && again.unchanged == 1
+        write_session("s.jsonl", "$SAID${said("assistant", "changed")}\n")?
+        assert collected()?.kept == 1
+        provide { Archive.Files(ARCHIVE) } {
+            let heads = Archive.heads()?
+            assert heads.len() == 1 && heads[0].id == "claude/s" && heads[0].title == "my password is [redacted planted]"
+            let kept = Archive.get("claude/s")? ?? { return assert false }
+            assert [t.text.clone() for t in kept.item().texts] == ["my password is [redacted planted]", "changed"]
+            assert Archive.get("claude/none")? is .None
+        }
+    }
+}
+
+test "what a source no longer has stays archived" {
+    provide { std.sys.MemFs, Planted } {
+        write_session("s.jsonl", SAID)?
+        let _ = collected()?
+        std.sys.Fs.remove("/t/s.jsonl")?
+        assert collected()?.unchanged == 0
+        provide { Archive.Files(ARCHIVE) } { assert Archive.heads()?.len() == 1 && Archive.get("claude/s")? is .Some(_) }
+    }
+}
+
+test "a shorter copy does not replace what is archived" {
+    provide { std.sys.MemFs, Planted } {
+        write_session("s.jsonl", "${said("user", "one")}\n${said("assistant", "two")}\n")?
+        let _ = collected()?
+        write_session("s.jsonl", "${said("user", "one")}\n")?
+        let r = collected()?
+        assert r.kept == 0 && r.shorter == 1 && r.problems.len() == 0
+        provide { Archive.Files(ARCHIVE) } { assert Archive.get("claude/s")? is .Some(kept) && kept.item().texts.len() == 2 }
+    }
+}
+
+test "a stray file beside the archive's folders is passed over" {
+    provide { std.sys.MemFs, Planted } {
+        write_session("s.jsonl", SAID)?
+        let _ = collected()?
+        std.sys.Fs.write("$ARCHIVE/.DS_Store", std.bytes.of_str("x"))?
+        assert collected()?.unchanged == 1
+    }
+}
+
+test "a failed scan leaves the same collection state ready for retry" {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, Archive.Files(ARCHIVE), Source.Sessions(roots()) } {
+        write_session("s.jsonl", SAID)?
+        let held = archived()?
+        let r = Report.new()
+        provide { Broken } {
+            let failed = try { collect(mut r, mut held, |_now| ())?; false } catch { autobrain.clean.ScanError.Failed { .. } => true, _ => ? }
+            assert failed
+        }
+        assert r.kept == 0 && held.len() == 0 && Archive.heads()?.len() == 0
+        provide { Planted } { collect(mut r, mut held, |_now| ())? }
+        assert r.kept == 1 && held.get_view("claude/s") is .Some(head) && head.title == "my password is [redacted planted]"
+    }
+}
+
+test "a failed middle write leaves only its own item pending for the same collector" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, Planted, Source.Sessions(roots()), Archive.Files(ARCHIVE) } {
+        for name in ["a", "b", "c"] { write_session("$name.jsonl", SAID)? }
+        let held = archived()?
+        let r = Report.new()
+        let blocked = std.path.parent(path_of(ARCHIVE, "claude/b")) ?? fail std.NotFound {}
+        std.sys.Fs.make_dir_all(ARCHIVE)?
+        std.sys.Fs.write(blocked, std.bytes.of_str("not a directory"))?
+        let failed = try { collect(mut r, mut held, |_now| ())?; false } catch { ArchiveError.Failed { .. } => true, _ => ? }
+        assert failed && r.kept == 2 && held.len() == 2
+        assert !held.contains("claude/b")
+        assert [h.id.clone() for h in Archive.heads()?] == ["claude/a", "claude/c"]
+        std.sys.Fs.remove(blocked)?
+        collect(mut r, mut held, |_now| ())?
+        assert r.kept == 3 && r.unchanged == 2 && held.len() == 3
+        assert [h.id.clone() for h in Archive.heads()?] == ["claude/a", "claude/b", "claude/c"]
+        for h in held.values() { assert h.title == "my password is [redacted planted]" }
+    }
+}
+
+test "an unwritable archive leaves the item pending" {
+    provide { std.sys.MemFs, std.tasks.Tasks.Deterministic, Planted, Source.Sessions(roots()), Archive.Files(ARCHIVE) } {
+        write_session("s.jsonl", SAID)?
+        let held = archived()?
+        let r = Report.new()
+        std.sys.Fs.make_dir_all(std.path.parent(ARCHIVE) ?? "/")?
+        std.sys.Fs.write(ARCHIVE, std.bytes.of_str("not a directory"))?
+        let failed = try { collect(mut r, mut held, |_now| ())?; false } catch { ArchiveError.Failed { .. } => true, _ => ? }
+        assert failed && r.kept == 0 && held.len() == 0
+    }
+}
+
+test "archive readers reject misplaced files and mismatched revisions" {
+    provide { std.sys.MemFs, Planted, Archive.Files(ARCHIVE) } {
+        write_session("s.jsonl", SAID)?
+        let _ = collected()?
+        let path = path_of(ARCHIVE, "claude/s")
+        let other = path_of(ARCHIVE, "claude/t")
+        std.sys.Fs.make_dir_all(std.path.parent(other) ?? ARCHIVE)?
+        std.sys.Fs.write(other, std.sys.Fs.read(path)?)?
+        assert (try Archive.heads()) is .Err(_)
+        assert (try Archive.get("claude/t")) is .Err(_)
+        let kept = Archive.get("claude/s")? ?? { return assert false }
+        let stale = kept.item().head()
+        stale.revision = "old"
+        std.sys.Fs.write(path, frames(stale, kept))?
+        assert (try Archive.get("claude/s")) is .Err(_)
+    }
+}
+
+test "one unreadable transcript is reported and does not stop the rest" {
+    provide { std.sys.MemFs, Planted } {
+        write_session("s.jsonl", SAID)?
+        std.sys.Fs.make_dir_all("/x")?
+        std.sys.Fs.write("/x/rollout-2026-08-06T10-54-01-019fd835-5bac-7af0-a14d-ff3d72d6378a.jsonl.zst", std.bytes.of_str("not zstd"))?
+        let r = collected()?
+        assert r.problems.len() == 1 && r.kept == 1
+    }
+}
+
+test "a head longer than one read is read whole, and a damaged file is an error" {
+    provide { std.sys.MemFs, Planted, Archive.Files(ARCHIVE) } {
+        // Digits of a sequence, which do not compress to less than one read.
+        let title = ""
+        let n: u64 = 7
+        for _ in 0..4000 { n = (n * 1_103_515_245 + 12_345) % 2_147_483_648; title.push("$n") }
+        let (clean, _) = autobrain.clean.redact([item_of(read_lines(.Claude, [said("user", title)])?)])?
+        for c in clean { Archive.keep(c)? }
+        assert Archive.heads()?[0].title == title
+        let path = path_of(ARCHIVE, "claude/s")
+        std.sys.Fs.write(path, std.sys.Fs.read(path)?[..100].to_vec())?
+        let unlisted = try { let _ = Archive.heads()?; false } catch { ArchiveError.Failed { .. } => true }
+        let unread = try { let _ = Archive.get("claude/s")?; false } catch { ArchiveError.Failed { .. } => true }
+        assert unlisted && unread
+    }
+}
+
+fn indexed(revision: str, current: str) -> u64
+    needs { std.sys.Fs, std.sys.Clock, Sent }
+    fails { ArchiveError, IndexError }
+{
+    provide { Archive.Files(ARCHIVE), FakeDb(revision, current, 0), Index.Antfly } { publish(archived()?, |_now| ())? }
+}
+
+test "a changed item's rows are stored, its old ones pruned, and its entry comes last" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Planted, Recorder } {
+        write_session("s.jsonl", SAID)?
+        let _ = collected()?
+        let now = provide { Archive.Files(ARCHIVE) } { "$LAYOUT:${Archive.heads()?[0].revision}" }
+        assert indexed("older", now)? == 1
+        let writes = [s.clone() for s in Sent.all() if s.contains("/batch")]
+        assert writes.len() == 5
+        assert writes[0].contains("/items/") && writes[0].contains("\"revision\":\"pending\"")
+        assert writes[1].contains("/texts/") && writes[1].contains("[redacted planted]")
+        assert writes[2].contains("/texts/") && writes[2].contains("\"deletes\":[\"stale\"]")
+        assert writes[3].contains("/tool_calls/") && writes[3].contains("\"deletes\":[\"stale\"]")
+        assert writes[4].contains("/items/") && writes[4].contains("\"revision\":\"$now\"")
+        // Stored under this layout, it is left alone; under another, it is not.
+        assert indexed(now, now)? == 0
+        assert indexed("0${now[1..]}", now)? == 1
+    }
+}
+
+test "compressed transcripts read the same as plain ones" {
+    provide { std.sys.MemFs } {
+        let body = ""
+        for i in 0..5000 { body.push("{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"text\":\"message $i\"}]}}\n") }
+        std.sys.Fs.make_dir_all("/t")?
+        std.sys.Fs.write("/t/a.jsonl.zst", std.compress.zstd.compress(std.bytes.of_str(body)))?
+        let t = read_transcript(TranscriptFile { path: "/t/a.jsonl.zst", ..file(.Codex) })?
+        assert t.messages.len() == 5000 && t.messages[4999].text == "message 4999" && t.messages[4999].line == 4999
+    }
+}
+
+test "a truncated compressed transcript is an error, not a short session" {
+    provide { std.sys.MemFs } {
+        let packed = std.compress.zstd.compress(std.bytes.of_str(SAID.repeat(500)))
+        std.sys.Fs.make_dir_all("/t")?
+        std.sys.Fs.write("/t/a.jsonl.zst", packed[..packed.len() / 2].to_vec())?
+        let failed = try { read_transcript(TranscriptFile { path: "/t/a.jsonl.zst", ..file(.Claude) })?; false } catch { ReadError.Compressed { .. } => true, _ => ? }
+        assert failed
+    }
+}
+
+test "the longest copy of a session wins" {
+    provide { std.sys.MemFs } {
+        for dir in ["/c/a", "/c/b"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write("/c/a/s.jsonl", std.bytes.of_str("short"))?
+        std.sys.Fs.write("/c/b/s.jsonl", std.bytes.of_str("much longer"))?
+        let found = discover(Roots { claude: "/c", codex: "/none" })?
+        assert found.len() == 1 && found[0].path == "/c/b/s.jsonl"
+    }
+}
+
+test "text shown in a terminal cannot control it" {
+    assert one_line("a\u{1b}[2Jb\n c") == "a [2Jb c"
+    assert one_line("a\u{9b}2Jé") == "a 2Jé"
+}
+
+fn said(role: str, text: str) -> str { "{\"type\":\"$role\",\"message\":{\"content\":${std.json.encode(text)}}}" }
+
+test "a title is the first line that says something" {
+    assert title_of(read_lines(.Claude, [said("assistant", "Working"), said("user", "## My request:\n\nFix it\nplease")])?) == "Fix it"
+    assert title_of(read_lines(.Claude, [said("assistant", "Working")])?) == "Working"
+    assert title_of(read_lines(.Claude, [said("user", "# Only a heading")])?) == "# Only a heading"
+    assert title_of(read_lines(.Claude, [])?) == ""
+}
+
+test "a secret found by decoding takes its whole line with it" {
+    let report = "[{\"RuleID\":\"r\",\"Secret\":\"decoded\",\"StartLine\":3,\"EndLine\":3},{\"RuleID\":\"p\",\"Secret\":\"plain\",\"StartLine\":1,\"EndLine\":1}]"
+    let text = "a plain b, decoded\n\nsee ZGVjb2RlZA== here\nmore"
+    assert autobrain.clean.scrub(text, autobrain.clean.parse_report(report, text)?) == "a [redacted p] b, [redacted r]\n\n[redacted r]\nmore"
+}
+
+/// A key that is not one. Put together here, so that no scanner takes this file
+/// to hold a secret.
+fn made_up_key() -> str { "-----BEGIN RSA ${"PRIVATE"} KEY-----\n${std.enc.hex_32(std.crypto.sha256("a"))}\n${std.enc.hex_32(std.crypto.sha256("b"))}\n-----END RSA ${"PRIVATE"} KEY-----" }
+
+fn mention() -> str { "it starts with -----BEGIN ${"PRIVATE"} KEY----- and goes on" }
+
+/// Ends a key at the next `KEY-----`, as gitleaks does.
+layer Hasty: autobrain.clean.SecretScanner {
+    fn scan(text: str) -> Vec<autobrain.clean.Secret> {
+        let from = text.find("-----BEGIN") ?? { return [] }
+        let end = std.text.find_from(text, "KEY-----", from + 40) ?? { return [] }
+        [autobrain.clean.Secret { rule: "private-key", value: text[from..end + 8].clone() }]
+    }
+}
+
+/// What becomes of these messages.
+fn cleaned(messages: Vec<str>) -> Vec<str>
+    needs { autobrain.clean.SecretScanner }
+    fails { autobrain.clean.ScanError, std.json.Bad }
+{
+    let (clean, _) = autobrain.clean.redact([item_of(read_lines(.Claude, [said("assistant", m) for m in messages])?)])?
+    [t.text.clone() for t in clean[0].item().texts]
+}
+
+test "a mentioned key header neither hides a later key nor takes the messages between" {
+    provide { Hasty } {
+        assert cleaned([mention(), "}", "max(x)", "key: ${made_up_key()}\nend"])? == [mention(), "}", "max(x)", "key: [redacted private-key]\nend"]
+        let one = cleaned(["${mention()}\n${made_up_key()}\nend"])?
+        assert one.len() == 1 && one[0].starts_with("it starts with [redacted private-key]") && one[0].ends_with("]\nend") && !one[0].contains(std.enc.hex_32(std.crypto.sha256("b")))
+    }
+}
+
+test "overlapping secrets go as one" {
+    assert autobrain.clean.scrub("unchanged", [autobrain.clean.Secret { rule: "empty", value: "" }]) == "unchanged"
+    let secrets: Vec<autobrain.clean.Secret> = [autobrain.clean.Secret { rule: "a", value: "one two" }, autobrain.clean.Secret { rule: "b", value: "two three" }, autobrain.clean.Secret { rule: "c", value: "wo" }]
+    assert autobrain.clean.scrub("x one two three, two", secrets) == "x [redacted a], t[redacted c]"
+    assert autobrain.clean.scrub("nothing here", secrets) == "nothing here"
+}
+
+test "a report that names an unknown line stops indexing" {
+    let report = "[{\"RuleID\":\"r\",\"Secret\":\"decoded\",\"StartLine\":9,\"EndLine\":9}]"
+    let failed = try { autobrain.clean.parse_report(report, "one line")?; false } catch { autobrain.clean.ScanError.Failed { .. } => true, _ => ? }
+    assert failed
+}
+
+test "a repository is named by its remote, without credentials" {
+    for url in ["git@github.com:o/r.git", "https://token@github.com/o/r", "https://u:p@host/x/o/r.git", "ssh://git@host/o/r.git", "https://host/o/r.git/?token=private", "https://host/o/r#fragment"] {
+        assert repo_name(url) is .Some(name) && name == "o/r"
+    }
+    assert repo_name("nonsense") is .None
+    assert repo_name("https://user:password@host/repo.git") is .None
+    assert repo_name("git@host:repo.git") is .None
+}
+
+test "every worktree of a repository has the same repo" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w/main/.git")?
+        std.sys.Fs.make_dir_all("/x/linked")?
+        std.sys.Fs.make_dir_all("/w/local/.git")?
+        std.sys.Fs.write("/w/main/.git/config", std.bytes.of_str("[remote \"up\"]\n\turl = a@b:no/no\n[remote \"origin\"]\n\turl = a@b:o/r.git\n"))?
+        std.sys.Fs.write("/x/linked/.git", std.bytes.of_str("gitdir: /w/main/.git/worktrees/linked\n"))?
+        std.sys.Fs.write("/w/local/.git/config", std.bytes.of_str("[core]\n"))?
+        for dir in ["/w/main", "/w/main/sub/gone", "/w/main/.claude/worktrees/deleted/sub", "/x/linked"] { assert repo_at(dir) == "o/r" }
+        assert repo_at("/w/local/sub") == "/w/local"
+        assert repo_at("/nowhere/a") == "/nowhere/a"
+        assert repo_at("") == ""
+    }
+}
+
+fn hit(item: str, author: str, text: str) -> Hit {
+    Hit { item: item.clone(), author: author.clone(), text: text.clone(), at: "", project: "", snippet: "", others: [] }
+}
+
+test "the same words in several sessions are one result" {
+    let kept = collapse([hit("a", "user", "x"), hit("b", "user", "x"), hit("a", "user", "x"), hit("b", "assistant", "x"), hit("b", "user", "x"), hit("c", "user", "y")])
+    assert [h.item.clone() for h in kept] == ["a", "b", "c"]
+    assert kept[0].others == ["b"] && kept[1].others.len() == 0
+    assert collapse([hit("a", "first\nsecond", "third"), hit("b", "first", "second\nthird")]).len() == 2
+}
+
+/// One repository with two commits; Git describes only those it is asked for. When
+/// `cut`, the first clone lacks the second.
+layer FakeGit(cut: bool): Git {
+    fn run(dir: str, args: Vec<str>, input: str) -> str {
+        if args.contains("--format=%H") { return "aa\nbb\n" }
+        let out = ""
+        for hash in input.lines() {
+            if cut && dir == "/w" && hash == "bb" { continue }
+            out.push("$RECORD$hash\0Ann\02026-01-02T03:00:00+02:00\0Fix it\n\nWhy: hunter2-hunter2\n\0\na b.txt\0c/d\0")
+        }
+        out
+    }
+}
+
+/// The second commit has no time.
+layer Undated(at: str): Git {
+    fn run(_dir: str, args: Vec<str>, _input: str) -> str {
+        if args.contains("--format=%H") { "aa\nbb\n" } else { "${RECORD}aa\0Ann\0$at\0Fix it\0\0${RECORD}bb\0Ann\0\0Fix it\0\0" }
+    }
+}
+
+fn checkout() -> Checkout { Checkout { dir: "/w", repo: "o/r", since: "2026" } }
+
+fn commits_of(checkouts: Vec<Checkout>) -> Report
+    needs { std.sys.Fs, autobrain.clean.SecretScanner, Git }
+    fails { SourceError, ArchiveError, autobrain.clean.ScanError }
+{
+    let r = Report.new()
+    provide { std.tasks.Tasks.Deterministic, Archive.Files(ARCHIVE), Source.Commits(checkouts) } { collect(mut r, mut archived()?, |_now| ())? }
+    r
+}
+
+test "a commit is an item: its message, author, time and files" {
+    provide { FakeGit(false), Source.Commits([checkout()]) } {
+        let items = Source.read(Source.list()?.found)?.items
+        let first = items[0].clone()
+        assert items.len() == 2 && first.id == "git/o/r/aa" && first.title == "Fix it" && first.author == "Ann"
+        assert first.created == "2026-01-02T01:00:00Z" && first.changed == ["/w/a b.txt", "/w/c/d"]
+        assert first.texts.len() == 1 && first.texts[0].text.starts_with("Fix it\n\nWhy")
+    }
+    assert repo_of("git//w/local/aa") == "/w/local" && hash_of("git//w/local/aa") == "aa"
+}
+
+test "commits are kept without secrets, and once for two clones" {
+    provide { std.sys.MemFs, Planted, FakeGit(false) } {
+        let r = commits_of([checkout(), Checkout { dir: "/copy", ..checkout() }])?
+        assert r.kept == 2 && r.secrets > 0 && r.problems.len() == 0
+        provide { Archive.Files(ARCHIVE) } {
+            let kept = Archive.get("git/o/r/aa")? ?? { return assert false }
+            assert !std.json.encode(kept).contains("hunter2")
+        }
+    }
+}
+
+test "a commit that Git leaves out is reported, and the others are kept" {
+    provide { std.sys.MemFs, Planted, FakeGit(true) } {
+        let r = commits_of([checkout()])?
+        assert r.kept == 1 && r.problems == ["/w: commit bb: Git did not describe it"]
+    }
+}
+
+test "a commit without a readable time is reported, and the others are kept" {
+    let good = "2026-01-02T03:00:00Z"
+    provide { std.sys.MemFs, Planted, Undated(good) } {
+        let r = commits_of([checkout()])?
+        assert r.kept == 1 && r.problems == ["/w: commit bb: git's output has no readable time"]
+    }
+}
+
+test "a second clone can supply commits missing from the first" {
+    provide { std.sys.MemFs, Planted, FakeGit(true) } {
+        let r = commits_of([checkout(), Checkout { dir: "/copy", ..checkout() }])?
+        assert r.kept == 2 && r.problems.len() == 0
+    }
+}
+
+test "commits count from the first session in any directory of their checkout" {
+    provide { std.sys.MemFs, Planted } {
+        std.sys.Fs.make_dir_all("/w/.git")?
+        std.sys.Fs.write("/w/.git/config", std.bytes.of_str("[core]\n"))?
+        for (name, dir, day) in [("a", "/w", "2026-02-02"), ("b", "/w/sub", "2026-01-01"), ("c", "/elsewhere", "2025-01-01")] {
+            write_session("$name.jsonl", "{\"type\":\"user\",\"cwd\":\"$dir\",\"timestamp\":\"$day\",\"message\":{\"content\":\"hi\"}}\n")?
+        }
+        let _ = collected()?
+        let found = provide { Archive.Files(ARCHIVE) } { checkouts(archived()?) }
+        assert found.len() == 1 && found[0].dir == "/w" && found[0].since == "2026-01-01"
+    }
+}
+
+test "a file in a worktree is the file in the main checkout" {
+    assert main_path("/w/.claude/worktrees/a-b/src/x") == "/w/src/x"
+    assert main_path("/w/.claude/worktrees/a-b") == "/w/.claude/worktrees/a-b"
+    assert main_path("/w/.claude/worktrees-old/a-b/src/x") == "/w/.claude/worktrees-old/a-b/src/x"
+    assert main_path("/w/src/x") == "/w/src/x"
+}
+
+test "redaction precedes title truncation and covers commit metadata" {
+    provide { Planted } {
+        let session = item_of(read_lines(.Claude, [said("user", "${"a".repeat(113)}hunter2-hunter2")])?)
+        let commit = parse_commit("aa\0hunter2-hunter2\02026-01-02T03:00:00Z\0Hello\0\0\nhunter2-hunter2\0\nfile\0", "/w", "o/r")?
+        let (clean, _) = autobrain.clean.redact([session, commit])?
+        assert !entry_of(clean[0].item()).entry.title.contains("hunter2")
+        let kept = clean[1].item()
+        assert kept.author == "[redacted planted]" && kept.texts[0].author == "[redacted planted]"
+        assert kept.changed == ["/w/[redacted planted]", "/w/\nfile"]
+    }
+}
+
+/// An index with one answer in every item, as many as it is asked for.
+layer Echo(items: u64): Index {
+    fn open() -> std.Map<str, str> { std.Map.new() }
+    fn store(_items: Vec<autobrain.clean.Clean>) {}
+    fn settle() {}
+    fn search(s: Search) -> Vec<Hit> { [hit("i$i", "user", if i < 50 { "same" } else { "$i" }) for i in 0..std.num.min(items, s.limit)] }
+    fn related(_node: str) -> Vec<str> { [] }
+}
+
+test "the CLI prints snippets while MCP returns the same hits with full text" {
+    provide { std.sys.Stdio.Capture, std.sys.MemFs, Echo(1000), Archive.Files(ARCHIVE) } {
+        let question = Question.Search {
+            words: "w", limit: .None, source: .None, kind: .None, project: .None, author: .None, since: .None
+        }
+        let result = read_for(question)?
+        assert print_reading(result)? == 0
+        let cli_text = std.sys.Stdio.Capture.stdout_text()?
+        let agent_text = told_by(answer(question))
+        assert cli_text.contains("i58 ") && !cli_text.contains("i59 ") && !cli_text.contains("same")
+        assert agent_text.contains("i58 ") && !agent_text.contains("i59 ") && agent_text.contains("same")
+        assert print_reading(read_for(.Show { item: "missing", start: .None })?)? == 1
+        assert print_reading(read_for(.Related { node: "/missing", kind: .None, limit: .None })?)? == 1
+    }
+}
+
+test "a search goes on past repeats until it has enough, or there is no more" {
+    let s = Search { words: "w", limit: 3, source: .None, kind: .None, project: .None, author: .None, since: .None }
+    provide { Echo(1000) } {
+        let hits = search(s)?
+        assert [h.item.clone() for h in hits] == ["i0", "i50", "i51"] && hits[0].others.len() == 49
+    }
+    provide { Echo(20) } { assert search(s)?.len() == 1 }
+    for limit in [0u64, 1001, 5_000_000_000_000_000_000] {
+        let refused = provide { Echo(20) } { try { let _ = search(Search { limit, ..s.clone() })?; false } catch { IndexError.Failed { .. } => true } }
+        assert refused
+    }
+}
+
+/// What an agent is told, failed or not.
+fn told_by(a: mcp.Answer) -> str { match a { .Text { text } => text.clone(), .Failed { why } => "failed: $why" } }
+
+test "an agent reads a long session a part at a time, and misses none of it" {
+    provide { std.sys.MemFs, Planted, Echo(0), Archive.Files(ARCHIVE) } {
+        // The first message is also the title, which every part repeats.
+        let lines: Vec<str> = [said("user", "Begin")]
+        for i in 0..50 { lines.push(said("user", "message $i ${"x".repeat(900)}\u{1b}")) }
+        let (clean, _) = autobrain.clean.redact([item_of(read_lines(.Claude, lines)?)])?
+        for c in clean { Archive.keep(c)? }
+        let read = ""
+        let start: Option<u64> = .None
+        let parts: u64 = 0
+        loop {
+            let part = told_by(answer(.Show { item: "claude/s", start }))
+            assert part.len() < 22_000 && !part.contains("\u{1b}")
+            read.push(part)
+            parts += 1
+            let next = part.rfind("show again with start ") ?? break
+            start = .Some(std.num.parse_u64(part[next + 22..].trim().strip_suffix("]") ?? "")?)
+        }
+        assert parts == 3
+        for i in 0..50 { assert read.split("message $i ").len() == 2 }
+        assert told_by(answer(.Show { item: "claude/none", start: .None })) == "There is no item claude/none."
+        assert told_by(answer(.Related { node: "/w/a", limit: .None, kind: .None })) == "Nothing is linked to /w/a."
+    }
+}
+
+/// An index that cannot be reached.
+layer Gone: Index {
+    fn open() -> std.Map<str, str>
+        fails { IndexError }
+    { fail IndexError.Failed { detail: "gone" } }
+    fn store(_items: Vec<autobrain.clean.Clean>) {}
+    fn settle() {}
+    fn search(_s: Search) -> Vec<Hit>
+        fails { IndexError }
+    { fail IndexError.Failed { detail: "gone" } }
+    fn related(_node: str) -> Vec<str>
+        fails { IndexError }
+    { fail IndexError.Failed { detail: "gone" } }
+}
+
+test "an agent gets whole passages, and is told why a search failed" {
+    let asked = Question.Search { words: "w", limit: .Some(2), source: .None, kind: .None, project: .None, author: .None, since: .None }
+    provide { std.sys.MemFs, Archive.Files(ARCHIVE), Echo(1000) } {
+        let told = told_by(answer(asked))
+        assert told.starts_with("i0  ") && told.contains("(also in 49 more)\nsame\n\ni50  ") && told.ends_with("\n50")
+    }
+    provide { std.sys.MemFs, Archive.Files(ARCHIVE), Gone } { assert told_by(answer(asked)) == "failed: gone" }
+}
+
+fn binary_words(limit: u64) -> Vec<str> {
+    let words = [""]
+    for _ in 0..limit {
+        let next: Vec<str> = []
+        for prefix in words {
+            for suffix in ["a", "b"] { next.push("$prefix$suffix") }
+        }
+        words = next
+    }
+    words
+}
+
+test "redaction covers every matching offset including self overlaps" {
+    for width in 1..4 {
+        for pattern in binary_words(width) {
+            let secrets: Vec<autobrain.clean.Secret> = [autobrain.clean.Secret { rule: "sample", value: pattern.clone() }]
+            for size in 1..7 {
+                for text in binary_words(size) {
+                    let expected = ""
+                    let covered: u64 = 0
+                    for i in 0..text.len() {
+                        if text[i..].starts_with(pattern) {
+                            if i >= covered { expected.push("[redacted sample]") }
+                            covered = i + width
+                        }
+                        if i >= covered { expected.push(text[i..i + 1]) }
+                    }
+                    assert autobrain.clean.scrub(text, secrets) == expected
+                }
+            }
+        }
+    }
+    let hit = autobrain.clean.Secret { rule: "x", value: "éé" }
+    let empty = autobrain.clean.Secret { rule: "unused", value: "" }
+    assert autobrain.clean.scrub("aéééb", [hit.clone(), hit, empty]) == "a[redacted x]b"
+}
+
+test "a secret appearing only in a message author is scanned" {
+    provide { Planted } {
+        let session = item_of(read_lines(.Claude, [said("user", "hello")])?)
+        session.texts[0].author = "hunter2-hunter2"
+        let (clean, _) = autobrain.clean.redact([session])?
+        assert clean[0].item().texts[0].author == "[redacted planted]"
+    }
+}
+
+test "every interrupted index write can be replayed from the archived revision" {
+    for cut in 1..6 {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Planted, Recorder } {
+            write_session("s.jsonl", SAID)?
+            let _ = collected()?
+            provide { Archive.Files(ARCHIVE), FakeDb("older", "partial", cut), Index.Antfly } {
+                let stopped = try { let _ = publish(archived()?, |_now| ())?; false } catch { IndexError.Failed { .. } => true, _ => ? }
+                assert stopped
+            }
+            let before = [s.clone() for s in Sent.all() if s.contains("/batch")]
+            assert before.len() == cut
+            assert !before.any(|s| s.contains("hunter2"))
+            assert indexed("pending", "partial")? == 1
+            let after = [s.clone() for s in Sent.all() if s.contains("/batch")]
+            assert after.len() == cut + 5
+            assert after[cut + 4].contains("/items/")
+            assert before == after[cut..cut + cut].to_vec()
+        }
+    }
+}
+
+test "a finding on a blank separator cannot certify the batch" {
+    let report = "[{\"RuleID\":\"r\",\"Secret\":\"decoded\",\"StartLine\":2,\"EndLine\":2}]"
+    let failed = try { autobrain.clean.parse_report(report, "first\n\nlast")?; false } catch { autobrain.clean.ScanError.Failed { .. } => true, _ => ? }
+    assert failed
+}
+
+test "batching scanner input agrees with scanning each message separately" {
+    provide { Planted } {
+        for a in ["", "hello", "hunter2-hunter2", "a\nhunter2-hunter2"] {
+            for b in ["", "é", "hunter2-hunter2", "hunter2-hunter2hunter2-hunter2"] {
+                let left = cleaned([a.clone()])?
+                let right = cleaned([b.clone()])?
+                let both = cleaned([a.clone(), b.clone()])?
+                left.append_move(right)
+                assert both == left
+            }
+        }
+    }
+}

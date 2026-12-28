@@ -1,0 +1,161 @@
+namespace httpserialization
+
+test "duplex headers preserve query, credentials and explicit streaming media" {
+    let req = http.ClientRequest.new(.Post, "https://example.org:9443/run?q=%2F")
+    req.headers.set("X-API-Key", "example")?
+    req.headers.set("Content-Type", "audio/wav")?
+    req.headers.set("Accept", "text/event-stream")?
+    let fields = duplex_headers(req)?
+    assert http.h2_text(fields, ":method")? == "POST"
+    assert http.h2_text(fields, ":path")? == "/run?q=%2F"
+    assert http.h2_text(fields, ":authority")? == "example.org:9443"
+    assert http.h2_text(fields, "content-type")? == "audio/wav"
+    assert http.h2_text(fields, "accept")? == "text/event-stream"
+    assert http.h2_text(fields, "x-api-key")? == "example" && fields[4].never_index
+}
+
+test "duplex head rejects buffered payloads and ambiguous framing" {
+    let req = http.ClientRequest.new(.Post, "https://example.org/run")
+    assert http.h2_text(duplex_headers(req)?, "content-type")? == "application/octet-stream"
+    for name in ["Host", "Connection", "Transfer-Encoding", "Content-Length", "Expect"] {
+        let copy = req.clone()
+        copy.headers.set(name, "0")?
+        assert (try duplex_headers(copy)) is .Err(.BadRequest)
+    }
+    req.body = .Bytes { data: [1] }
+    assert (try duplex_headers(req)) is .Err(.BadRequest)
+    assert (try duplex_headers(http.ClientRequest.new(.Get, "https://example.org/"))) is .Err(.BadRequest)
+}
+
+test "duplex socket can receive before upload ends without replay" {
+    provide { http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let port = std.sys.Net.local_port(listener)?
+        let address = "http://127.0.0.1:$port/peer"
+        let url = http.parse_url(address)?
+        let deadline = http.read_deadline(std.sys.Clock.now(), 5000)
+        let policy = http.H2Policy { allow_http: true, allow_private_ips: true }
+        let req = http.ClientRequest.new(.Post, address)
+        let client = http.H2Socket.connect(url, policy, tls.TrustStore.new(), http.H2Config.streaming(), deadline)?
+        let d = duplex_post(move req, move client, deadline)?
+        defer Duplex.close(move d)
+        let peer = http.H2Socket.accept(std.sys.Net.accept(listener)?, http.H2Config.streaming())?
+        defer http.H2Socket.close(move peer)
+        let .Some(.Headers { stream, end_stream, .. }) = peer.next_stream(deadline)? else { fail std.NotFound {} }
+        assert stream == 1 && !end_stream
+        peer.send_headers(stream, [http.H2Field.new(":status", "200")], false)?
+        peer.send_data(stream, b"early", true)?
+        peer.flush(deadline)?
+        let early = false
+        for i in 0..16 {
+            if early { break }
+            let step = d.poll(deadline)?
+            if step is .Event(.Data { bytes, end_stream: done, .. }) {
+                assert done && std.bytes.eq(bytes.view_of(), b"early")
+                early = true
+            }
+        }
+        assert early && d.credit() >= 4
+        d.send(b"late", true, deadline)?
+        assert (try d.send(b"again", true, deadline)) is .Err(.Closed)
+        let .Some(.Data { bytes, end_stream: final, .. }) = peer.next_stream(deadline)? else { fail std.NotFound {} }
+        assert final && std.bytes.eq(bytes.view_of(), b"late")
+        assert d.poll(deadline)? is .Eof
+    }
+}
+
+test "duplex POST refuses another authority and returns redirects without replay" {
+    provide { http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 2 })?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let port = std.sys.Net.local_port(listener)?
+        let address = "http://127.0.0.1:$port/audio"
+        let url = http.parse_url(address)?
+        let deadline = http.read_deadline(std.sys.Clock.now(), 5000)
+        let policy = http.H2Policy { allow_http: true, allow_private_ips: true }
+        let wrong = http.H2Socket.connect(url, policy, tls.TrustStore.new(), http.H2Config.streaming(), deadline)?
+        let invalid = http.ClientRequest.new(.Post, "http://example.org/audio")
+        let refused = try {
+            let unexpected = duplex_post(move invalid, move wrong, deadline)?
+            Duplex.close(move unexpected)
+            false
+        } catch { DuplexError.Protocol(_) => true, _ => ? }
+        assert refused
+        std.sys.Net.close(std.sys.Net.accept(listener)?)?
+
+        let req = http.ClientRequest.new(.Post, address)
+        req.headers.set("Content-Type", "audio/wav")?
+        req.headers.set("Accept", "text/event-stream")?
+        let client = http.H2Socket.connect(url, policy, tls.TrustStore.new(), http.H2Config.streaming(), deadline)?
+        let d = duplex_post(move req, move client, deadline)?
+        defer Duplex.close(move d)
+        let cfg = http.H2Config.streaming()
+        cfg.initial_stream_window = 2
+        let peer = http.H2Socket.accept(std.sys.Net.accept(listener)?, cfg)?
+        defer http.H2Socket.close(move peer)
+        let .Some(.Headers { stream, .. }) = peer.next_stream(deadline)? else { fail std.NotFound {} }
+        peer.send_headers(stream, [http.H2Field.new(":status", "307"), http.H2Field.new("location", "/elsewhere")], true)?
+        peer.flush(deadline)?
+        let redirect = false
+        for i in 0..8 {
+            if redirect { break }
+            if d.poll(deadline)? is .Event(.Headers { headers, end_stream, .. }) {
+                assert end_stream && http.h2_text(headers, ":status")? == "307"
+                assert http.h2_text(headers, "location")? == "/elsewhere"
+                redirect = true
+            }
+        }
+        assert redirect && d.credit() == 2
+        assert (try d.send(b"abc", false, deadline)) is .Err(.OverCredit)
+        d.send(b"", true, deadline)?
+        let .Some(.Data { bytes, end_stream, .. }) = peer.next_stream(deadline)? else { fail std.NotFound {} }
+        assert end_stream && bytes.is_empty() && peer.active() == 0
+    }
+}
+
+test "duplex audio upload receives incremental SSE between binary chunks" {
+    provide { http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer { std.sys.Net.close(move listener) ?? () }
+        let port = std.sys.Net.local_port(listener)?
+        let address = "http://127.0.0.1:$port/audio"
+        let url = http.parse_url(address)?
+        let deadline = http.read_deadline(std.sys.Clock.now(), 5000)
+        let policy = http.H2Policy { allow_http: true, allow_private_ips: true }
+        let req = http.ClientRequest.new(.Post, address)
+        req.headers.set("Content-Type", "audio/wav")?
+        req.headers.set("Accept", "text/event-stream")?
+        let client = http.H2Socket.connect(url, policy, tls.TrustStore.new(), http.H2Config.streaming(), deadline)?
+        let d = duplex_post(move req, move client, deadline)?
+        defer Duplex.close(move d)
+        let peer = http.H2Socket.accept(std.sys.Net.accept(listener)?, http.H2Config.streaming())?
+        defer http.H2Socket.close(move peer)
+        let .Some(.Headers { stream, headers, .. }) = peer.next_stream(deadline)? else { fail std.NotFound {} }
+        assert http.h2_text(headers, "content-type")? == "audio/wav"
+        assert http.h2_text(headers, "accept")? == "text/event-stream"
+        let audio: Vec<u8> = [0, 255, 128, 0]
+        d.send(audio.view_of(), false, deadline)?
+        let .Some(.Data { bytes, end_stream, .. }) = peer.next_stream(deadline)? else { fail std.NotFound {} }
+        assert !end_stream && bytes == audio
+        peer.send_headers(stream, [http.H2Field.new(":status", "200"), http.H2Field.new("content-type", "text/event-stream")], false)?
+        peer.send_data(stream, b"data: fir", false)?
+        peer.send_data(stream, b"st\n\n", false)?
+        peer.flush(deadline)?
+        let parser = http.SseParser.new()
+        let transcript = ""
+        for i in 0..16 {
+            if !transcript.is_empty() { break }
+            if d.poll(deadline)? is .Event(.Data { bytes: chunk, .. }) {
+                let at: u64 = 0
+                while at < chunk.len() {
+                    if parser.step(chunk.view_of(), mut at)? is .Some(event) { transcript = event.data.clone() }
+                }
+            }
+        }
+        assert transcript == "first"
+        d.send(audio.view_of(), true, deadline)?
+        let .Some(.Data { bytes: last, end_stream: done, .. }) = peer.next_stream(deadline)? else { fail std.NotFound {} }
+        assert done && last == audio
+    }
+}

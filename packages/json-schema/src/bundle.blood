@@ -1,0 +1,57 @@
+namespace jsonschema
+
+/// Embed an absolute, independently resolvable resource. Reject aliases that
+/// would disappear when the registry is removed.
+priv fn embedded(resource: Resource) -> std.json.Value
+    fails { Error }
+{
+    let value = resource.schema.value
+    let out = std.json.object()
+    out.push("$$id", .Str(resource.uri.clone()))
+    if value.is_bool() {
+        out.push("allOf", std.json.Value.parse("[${value.encode()}]") ?? fail Error.Invalid { detail: "invalid resource" })
+    } else if value is .Object { keys, values } {
+        if schema_name(value, "$$id") is .Some(id) && resolve_uri(resource.uri, id)? != resource.uri {
+            fail Error.Unsupported { detail: "bundling requires matching retrieval and canonical identifiers" }
+        }
+        for i in 0..keys.len() {
+            if keys.get(i) != "$$id" { out.push(keys.get(i), values.get(i)) }
+        }
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn bundle_native(registry: Registry, schema: Schema) -> Schema
+    fails { Error }
+{
+    if schema.value.is_bool() { return schema.clone() }
+    if !(schema_name(schema.value, "$$id") is .Some(id) && has_scheme(id)) {
+        fail Error.Unsupported { detail: "give the bundle root a stable absolute identifier" }
+    }
+    let defs = std.json.object()
+    let out = std.json.object()
+    if schema.value is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i) != "$$defs" { out.push(keys.get(i), values.get(i)) }
+        }
+    }
+    if schema.value.get_view("$$defs") is .Some(.Object { keys, values }) {
+        for i in 0..keys.len() { defs.push(keys.get(i), values.get(i)) }
+    }
+    for resource in registry.resources {
+        if resource.schema.dialect != schema.dialect {
+            fail Error.Unsupported { detail: "keep mixed dialect resources in the registry" }
+        }
+        if schema.value.get_view("$$defs") is .Some(existing) && existing.get_view(resource.uri).is_some() {
+            fail Error.Invalid { detail: "definition name already taken: ${resource.uri}" }
+        }
+        defs.push(resource.uri, embedded(resource)?)
+    }
+    out.push("$$defs", std.json.ObjectBuilder.finish(move defs))
+    let packaged = Schema { value: std.json.ObjectBuilder.finish(move out), dialect: schema.dialect.clone() }
+    let index = native_index(packaged, "", rules_for(registry, packaged))?
+    for ref in index.references {
+        if !index.locations.fixed.contains(ref.destination) { fail Error.Invalid { detail: "unresolved reference ${ref.destination}" } }
+    }
+    packaged
+}

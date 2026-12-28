@@ -1,0 +1,67 @@
+namespace autobrain
+
+/// `owner/name` from a Git remote's URL. Whatever else the URL holds, such as a
+/// token, is left out.
+pub fn repo_name(url: str) -> Option<str> {
+    // Git accepts both scheme URLs and scp-style remotes. Discard the
+    // authority before counting path components, even for a one-name repo.
+    let remote = url.trim().split("?")[0].split("#")[0].clone()
+    let path = remote.clone()
+    if remote.contains("://") {
+        let authority = remote.split("://")[1].clone()
+        path = try { authority.split_once("/")?.after.clone() } catch { std.NotFound { .. } => { return .None } }
+    } else if remote.contains(":") {
+        path = try { remote.split_once(":")?.after.clone() } catch { std.NotFound { .. } => { return .None } }
+    }
+    let trimmed = path.strip_suffix("/") ?? path
+    let parts = (trimmed.strip_suffix(".git") ?? trimmed).split("/")
+    if parts.len() < 2 { return .None }
+    let owner = parts[parts.len() - 2].clone()
+    let name = parts[parts.len() - 1].clone()
+    if owner.len() == 0 || name.len() == 0 || owner.contains("@") || name.contains("@") { return .None }
+    .Some("$owner/$name")
+}
+
+/// The repository a session worked in, the same for every worktree of it. Outside
+/// any repository, the session's own directory.
+pub fn repo_at(project: str) -> str
+    needs { std.sys.Fs }
+{
+    if checkout_at(project) is .Some(found) { found.1.clone() } else { main_path(project) }
+}
+
+/// The main checkout that holds a directory, and its repository: the origin
+/// remote's `owner/name`, or the checkout's directory when there is no origin.
+pub fn checkout_at(project: str) -> Option<(str, str)>
+    needs { std.sys.Fs }
+{
+    let dir = project.split(WORKTREES)[0].clone()
+    while dir.starts_with("/") && dir.len() > 1 {
+        if text_at("$dir/.git/config") is .Some(config) {
+            return .Some((dir.clone(), origin(config) ?? dir))
+        }
+        // In a linked worktree `.git` is a file naming the main checkout's.
+        if text_at("$dir/.git") is .Some(link) && link.starts_with("gitdir: ") && link.contains("/.git/worktrees/") {
+            let main = link.replace("gitdir: ", "").split("/.git/worktrees/")[0].clone()
+            if text_at("$main/.git/config") is .Some(config) { return .Some((main.clone(), origin(config) ?? main)) }
+        }
+        dir = std.path.parent(dir) ?? "/"
+    }
+    .None
+}
+
+fn text_at(path: str) -> Option<str>
+    needs { std.sys.Fs }
+{
+    try { .Some(std.text.from_utf8_lossy(std.sys.Fs.read(path)?)) } catch { std.sys.IoError { .. } => .None }
+}
+
+fn origin(config: str) -> Option<str> {
+    let inside = false
+    for raw in config.lines() {
+        let line = raw.trim()
+        if line.starts_with("[") { inside = line == "[remote \"origin\"]" }
+        else if inside && line.starts_with("url") && line.contains("=") { return repo_name(line.split("=")[1]) }
+    }
+    .None
+}

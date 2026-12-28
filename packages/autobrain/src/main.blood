@@ -1,0 +1,286 @@
+namespace autobrain
+
+/// Search your coding agents' sessions and your commits, indexed in a local Antfly server.
+@derive(cli.Command)
+pub enum Command {
+    /// Run the Antfly server in the foreground (the LaunchAgent does this).
+    @cli.Command(help: "Run the Antfly server in the foreground")
+    Serve,
+    /// Index new and changed sessions and commits.
+    @cli.Command(help: "Index new and changed sessions and commits")
+    Index,
+    /// Find what was said about something.
+    @cli.Command(help: "Find what was said about something")
+    Search {
+        @cli.Command(short: "n", help: "Most results to print", default: "10")
+        limit: u64,
+        @cli.Command(short: "f", help: "Only from this source: claude, codex or git")
+        from: Option<str>,
+        @cli.Command(short: "k", help: "Only this kind: session or commit")
+        kind: Option<str>,
+        @cli.Command(short: "p", help: "Only this directory and below, or this repository, such as owner/name")
+        project: Option<str>,
+        @cli.Command(short: "b", help: "Only what they said: user, assistant or a commit's author")
+        by: Option<str>,
+        @cli.Command(short: "s", help: "Only since this date, such as 2026-12-01")
+        since: Option<str>,
+        @cli.Command(positional: true, value_name: "WORDS", help: "Words to look for")
+        words: Vec<str>,
+    },
+    /// Print a session's conversation or a commit's message.
+    @cli.Command(help: "Print a session's conversation or a commit's message")
+    Show {
+        @cli.Command(positional: true, value_name: "ITEM", help: "An item, as search prints it")
+        item: str,
+    },
+    /// List what is linked to a file or an item.
+    @cli.Command(help: "List items that changed a file, or that share changed files with an item")
+    Related {
+        @cli.Command(short: "n", help: "Most items to print", default: "20")
+        limit: u64,
+        @cli.Command(short: "k", help: "Only this kind: session or commit")
+        kind: Option<str>,
+        @cli.Command(positional: true, value_name: "FILE|ITEM", help: "An absolute path, or an item as search prints it")
+        node: str,
+    },
+    /// Answer an agent's questions over MCP.
+    @cli.Command(help: "Answer an agent's questions over MCP, on standard input and output")
+    Mcp,
+    /// Issue a read-only API key for an agent.
+    @cli.Command(help: "Print a new read-only API key for Antfly itself, SQL included")
+    AgentKey,
+    /// Run one SQL statement.
+    @cli.Command(help: "Run one SQL statement and print its rows, tab-separated")
+    Sql {
+        @cli.Command(positional: true, value_name: "STATEMENT", help: "Tables: items, texts, tool_calls")
+        statement: str,
+    },
+}
+
+pub enum ConfigError { Missing { detail: str } }
+
+struct Config { data: str, server: antfly.Server, roots: Roots }
+
+fn config() -> Config
+    needs { std.sys.Env }
+    fails { ConfigError }
+{
+    let home = std.sys.Env.var_non_empty("HOME") ?? fail ConfigError.Missing { detail: "HOME is not set" }
+    let data = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "$home/.local/share"
+    let claude = std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "$home/.claude"
+    let codex = std.sys.Env.var_non_empty("CODEX_HOME") ?? "$home/.codex"
+    Config {
+        data: "$data/autobrain", server: antfly.Server { home: "$data/autobrain", port: 8791, health_port: 8792 },
+        roots: Roots { claude: "$claude/projects", codex: "$codex/sessions" }
+    }
+}
+
+pub const VERSION: str = "0.1.0"
+
+/// Whom agents' keys belong to in Antfly.
+const READER: str = "autobrain-reader"
+
+/// The server's admin password, from the command a user app chooses, so it is
+/// never in a file or a shell's environment.
+fn password() -> str
+    needs { std.sys.Env, std.sys.Process }
+    fails { ConfigError }
+{
+    let line = std.sys.Env.var_non_empty("AUTOBRAIN_PASSWORD_COMMAND")
+        ?? fail ConfigError.Missing { detail: "AUTOBRAIN_PASSWORD_COMMAND is not set" }
+    let words = line.split_whitespace()
+    if words.len() == 0 { fail ConfigError.Missing { detail: "AUTOBRAIN_PASSWORD_COMMAND is empty" } }
+    let cmd = std.sys.command(words[0])
+    cmd.args = words[1..].to_vec()
+    let out = try { std.sys.Process.run_status(cmd)? } catch {
+        std.sys.IoError { .. } => fail ConfigError.Missing { detail: "AUTOBRAIN_PASSWORD_COMMAND did not run" }
+    }
+    let value = out.stdout.trim()
+    if !(out.status is .Code { code: 0 }) || value.len() == 0 {
+        fail ConfigError.Missing { detail: "AUTOBRAIN_PASSWORD_COMMAND returned no password" }
+    }
+    value
+}
+
+fn Config.endpoint(c: Config) -> antfly.Endpoint
+    needs { std.sys.Env, std.sys.Process }
+    fails { ConfigError }
+{
+    antfly.Endpoint { url: c.server.url(), login: antfly.admin(password()?) }
+}
+
+fn Config.archive(c: Config) -> str { "${c.data}/archive/items" }
+
+/// Becomes Antfly, so whatever supervises this process supervises the server.
+fn serve(config: Config)
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.ProcSys }
+    fails { ConfigError, std.sys.IoError, std.os.Errno, std.Malformed }
+{
+    let env = std.sys.Env.snapshot().set(antfly.PASSWORD_VAR, password()?)?
+    let program = std.sys.which("antfly", .BinaryOnly) ?? fail ConfigError.Missing { detail: "antfly is not on PATH" }
+    prepare(config.data)?
+    let argv: Vec<str> = ["antfly"]
+    argv.append_move(config.server.args())
+    std.sys.exec_replace(program, argv, env)?
+}
+
+/// Creates the data directory for this user alone: it holds their conversations.
+fn prepare(data: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    if std.sys.Fs.exists(data)? { return }
+    std.sys.Fs.make_dir_all(std.path.parent(data) ?? "/")?
+    std.sys.Fs.create_dir_mode(data, 0o700)?
+}
+
+/// Collects before it needs the server or its password: originals disappear, and
+/// the index can wait.
+fn index(config: Config) -> u8
+    needs { std.sys.Host, http.Client, std.tasks.Tasks }
+    fails { ConfigError, SourceError, ArchiveError, IndexError, antfly.Error, autobrain.clean.ScanError, std.sys.IoError }
+{
+    prepare(config.data)?
+    // Two runs at once would each prune what the other just stored.
+    let (r, indexed) = std.sys.Fs.with_lock("${config.data}/index.lock", .Exclusive, || {
+        provide { Archive.Files(config.archive()), autobrain.clean.SecretScanner.Gitleaks, Git.Local } {
+            let r = Report.new()
+            let held = archived()?
+            provide { Source.Sessions(config.roots) } { collect(mut r, mut held, |now| told(now))? }
+            // With this run's sessions.
+            provide { Source.Commits(checkouts(held)) } { collect(mut r, mut held, |now| told(now))? }
+            let endpoint = config.endpoint()?
+            provide { antfly.Api.Http(endpoint) } {
+                // Every item takes several requests.
+                let indexed = antfly.with_key(endpoint, "autobrain index", |quick| {
+                    provide { antfly.Api.Http(quick), Index.Antfly } { publish(held, |now| told(now))? }
+                })?
+                (r, indexed)
+            }
+        }
+    })?
+    std.sys.Stdio.write_out("${r.kept} items new or changed, ${r.unchanged} unchanged, $indexed indexed: ${r.secrets} secrets redacted, ${r.bad_lines} unreadable lines\n")?
+    if r.shorter > 0 { std.sys.Stdio.eprintln("${r.shorter} originals say less than what is archived, which was kept") }
+    for problem in r.problems { std.sys.Stdio.eprintln("not read: ${one_line(problem)}") }
+    if r.problems.len() > 0 { 1 } else { 0 }
+}
+
+fn told(now: str)
+    needs { std.sys.Stdio }
+{ std.sys.Stdio.eprintln(now) }
+
+/// The day in an ISO 8601 time.
+fn date(at: str) -> str { if at.len() < 10 { at.clone() } else { at[..10].clone() } }
+
+/// Prints text from the index, which can quote anything a session saw.
+fn print(text: str)
+    needs { std.sys.Stdio }
+    fails { std.sys.IoError }
+{ std.sys.Stdio.write_out(printable(text))? }
+
+/// An item's heading, and one of its messages, as `show` prints them.
+pub fn about(item: Item) -> str { "${item.title}\n${item.project}\n${item.origin}\n" }
+
+pub fn message(said: Said) -> str { "\n[${said.at} ${said.author}]\n${said.text}\n" }
+
+pub fn heading(h: Hit) -> str {
+    let copies = if h.others.len() == 0 { "" } else { "  (also in ${h.others.len()} more)" }
+    "${h.item}  ${date(h.at)}  ${h.author}  ${h.project}$copies"
+}
+
+pub fn line_of(h: Head) -> str { "${h.id}  ${date(h.created)}  ${one_line(h.title)}  ${h.project}" }
+
+fn print_reading(r: Reading) -> u8
+    needs { std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    match r {
+        .Matches { hits } => {
+            for h in hits { print("${heading(h)}\n    ${h.snippet}\n")? }
+            if hits.len() == 0 { complain("no passage matches") } else { 0 }
+        }
+        .Missing { id } => complain("no item $id")
+        .Found { item, .. } => {
+            print(about(item.item()))?
+            for said in item.item().texts { print(message(said))? }
+            0
+        }
+        .Links { node, heads, all } => {
+            if all == 0 { return complain("nothing is linked to $node") }
+            for h in heads { print("${line_of(h)}\n")? }
+            if heads.len() < all { std.sys.Stdio.eprintln("the ${heads.len()} latest of $all linked items; -n shows more") }
+            0
+        }
+    }
+}
+
+fn shown(v: sql.Val) -> str {
+    match v {
+        .Null => ""
+        .Bool(b) => "$b"
+        .Int(i) => "$i"
+        .Real(r) => "$r"
+        .Text(s) => s.clone()
+        .Bytes(_) | .Ext { .. } => "(binary)"
+    }
+}
+
+fn print_rows(rows: sql.Rows)
+    needs { std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let out = "${std.text.join(rows.columns, "\t")}\n"
+    for row in rows.items { out.push("${std.text.join([shown(v) for v in row.vals], "\t")}\n") }
+    print(out)?
+}
+
+fn run(command: Command) -> u8
+    needs { std.sys.Host, std.sys.ProcSys, http.Client, std.tasks.Tasks }
+    fails { ConfigError, SourceError, ArchiveError, IndexError, antfly.Error, autobrain.clean.ScanError, std.sys.IoError, std.os.Errno, std.Malformed }
+{
+    let config = config()?
+    if command is .Serve { serve(config)? }
+    if command is .Index { return index(config)? }
+    provide {
+        antfly.Api.Http(config.endpoint()?), Index.Antfly, Archive.Files(config.archive())
+    } {
+        match command {
+            .Serve | .Index => 0
+            .Search { limit, from, kind, project, by, since, words } => {
+                if words.len() == 0 { return complain("say what to search for") }
+                print_reading(read_for(.Search {
+                    words: std.text.join(words, " "), limit: .Some(limit), source: from.clone(), kind: kind.clone(), project: project.clone(),
+                    author: by.clone(), since: since.clone()
+                })?)?
+            }
+            .Show { item } => print_reading(read_for(.Show { item: item.clone(), start: .None })?)?
+            .Related { limit, kind, node } => print_reading(read_for(.Related { node: node.clone(), kind: kind.clone(), limit: .Some(limit) })?)?
+            .Mcp => { mcp.serve<Question>(agent_server(), |q| answer(q))?; 0 }
+            .AgentKey => { print("${antfly.reader_key(READER, tables())?}\n")?; 0 }
+            .Sql { statement } => { print_rows(antfly.run_sql(statement)?)?; 0 }
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks, http.Client.Reactor(antfly.loopback()), http.LiteralLookup } {
+        let parsed = try cli.parse_versioned<Command>("autobrain", VERSION, std.os.args())
+        let command = match move parsed { .Ok(c) => c, .Err(u) => { return cli.report(u) } }
+        try { run(command)? } catch {
+            ConfigError.Missing { detail } => complain(detail)
+            SourceError.Failed { detail } | ArchiveError.Failed { detail } | IndexError.Failed { detail } => complain(detail)
+            autobrain.clean.ScanError.Failed { detail } => complain("secret scan failed, so nothing more was kept: $detail")
+            std.sys.IoError { path, .. } => complain("cannot use $path")
+            std.os.Errno { code } => complain("antfly did not start (errno $code)")
+            std.Malformed { .. } => complain("an environment variable is not valid")
+            e => complain(explained(e))
+        }
+    }
+}
+
+fn complain(message: str) -> u8
+    needs { std.sys.Stdio }
+{
+    std.sys.Stdio.eprintln("autobrain: ${one_line(message)}")
+    1
+}

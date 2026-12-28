@@ -13,6 +13,7 @@
 	navigate = true
 	side-by-side = true
 	line-numbers = true
+	pager = ov -F
 [merge]
 	conflictStyle = zdiff3
 [pull]

@@ -146,9 +146,11 @@ function TestVerify.testRejectsWrongBundleId()
     lu.assertErrorMsgContains("expected dev.zed.Zed-Nightly", zed.verify, "/tmp/Zed.app", zed.channel("nightly"))
 end
 
-os.exit(lu.LuaUnit.new():runSuiteByInstances({
+local runner = lu.LuaUnit.new()
+runner:runSuiteByInstances({
     { "TestChannel", TestChannel },
     { "TestTrim", TestTrim },
     { "TestLatest", TestLatest },
     { "TestVerify", TestVerify },
-}))
+})
+os.exit(runner.result.notSuccessCount == 0 and 0 or 1)

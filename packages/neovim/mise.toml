@@ -2,6 +2,10 @@
 
 [tools]
 neovim = "latest"  # aqua: GitHub release, checksums in the lock
+# Apple ships the Pkl language server as a jar. The CLI also formats buffers.
+java = "latest"
+pkl = "latest"
+"github:apple/pkl-lsp" = { version = "latest", bin = "pkl-lsp.jar" }
 # rocks.nvim drives LuaRocks to install plugins for Lua 5.1 (Neovim's LuaJIT
 # ABI). mise's conda backend can't choose a build variant, so conda-forge's
 # luarocks is its Lua 5.5 build; files/nvim/init.lua points it at the LuaJIT

@@ -1,0 +1,57 @@
+namespace antfly
+
+/// As many rows as Antfly returns for one statement. It refuses a statement
+/// that finds more, and assumes 128 unless told otherwise.
+const MOST_ROWS: u64 = 4096
+
+@derive(std.Json)
+struct Statement { statement: str, limit: u64 }
+
+/// Runs one SQL statement. It is sent once, since it may be one that changes data.
+pub fn run_sql(statement: str) -> sql.Rows
+    needs { Api }
+    fails { Error }
+{
+    let reply = call(.Post, "/db/v1/sql", std.json.encode(Statement { statement: statement.clone(), limit: MOST_ROWS }), .Never)?
+    try { rows_in(reply)? } catch { std.json.Bad { .. } => fail unreadable("the reply to an SQL statement"), _ => ? }
+}
+
+fn rows_in(reply: str) -> sql.Rows
+    fails { std.json.Bad, Error }
+{
+    let c = std.json.Cursor.new(reply)
+    let out = sql.Rows { columns: [], items: [] }
+    let types: Vec<str> = []
+    let columns = c.field("columns")?
+    while columns.next_elem()? is .Some(column) {
+        out.columns.push(column.str_or("name", "")?)
+        types.push(column.field("type")?.as_str()?)
+    }
+    let rows = c.field("rows")?
+    while rows.next_elem()? is .Some(row) {
+        let vals: Vec<sql.Val> = []
+        while row.next_elem()? is .Some(cell) {
+            if vals.len() == types.len() { fail Error.Unexpected { detail: "an SQL row has more values than columns" } }
+            vals.push(value(cell, types[vals.len()])?)
+        }
+        out.items.push(sql.Record { vals })
+    }
+    out
+}
+
+/// A value as its column types it: Antfly writes integers as text.
+fn value(cell: std.json.Cursor, kind: str) -> sql.Val
+    fails { std.json.Bad, Error }
+{
+    match cell.kind()? {
+        .Null => .Null
+        .Bool => .Bool(cell.as_bool()?)
+        .Str => {
+            let text = cell.as_str()?
+            if kind != "integer" { return .Text(text) }
+            .Int(try { std.num.parse_i64(text)? } catch { _ => fail Error.Unexpected { detail: "$text is not an integer" } })
+        }
+        .Number => .Real(cell.as_f64()?)
+        .Array | .Object => .Text(std.text.from_utf8_lossy(cell.raw()?))
+    }
+}

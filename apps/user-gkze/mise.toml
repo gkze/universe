@@ -1,21 +1,15 @@
 # user-gkze — everything specific to one person: identity, git profiles,
-# editor and terminal preferences, the Dock, licensed fonts and OpenCode from
-# a personal fork. A device names this user by linking it into its conf.d;
+# editor/terminal preferences, the Dock, licensed fonts, and personal forks of
+# coding tools. A device names this user by linking it into its conf.d;
 # packages stay generic.
 
-# Baseten's API key, which the device's baseten-cli reads. The value lives in
-# the login Keychain as a generic password (service "baseten-api-key", account
-# $USER), seeded from 1Password (`op://Employee/baseten-api-key/credential`), so
-# it never sits in a file or in this repository. `security` reads it from the
-# Keychain whenever mise renders the config (it created the item, so the
-# Keychain trusts it); absolute, since the render context's PATH starts with
-# Rex's own app directory. No exec() cache, which would put the value on disk.
-# This
-# exports it to every activated shell, wider than docs/decisions.md's
-# per-command rule; fnox with the 1Password provider would be the narrower
-# alternative.
+# Read API keys from the login Keychain without caching values on disk.
+# DeepSeek and Particle are optional so an unseeded machine can still
+# activate mise.
 [env]
 BASETEN_API_KEY = { value = "{{ exec(command='/usr/bin/security find-generic-password -s baseten-api-key -w') }}", redact = true }
+DEEPSEEK_API_KEY = { value = "{{ exec(command='/usr/bin/security find-generic-password -s deepseek-api-key -a \"$USER\" -w 2>/dev/null || true') }}", redact = true }
+PARTICLE_API_KEY = { value = "{{ exec(command='/usr/bin/security find-generic-password -s particle-api-key -a \"$USER\" -w 2>/dev/null || true') }}", redact = true }
 
 # The password that encrypts rclone's config (packages/cli-tools), where
 # rclone keeps its Google Drive OAuth token. It lives in the login Keychain as
@@ -25,22 +19,53 @@ BASETEN_API_KEY = { value = "{{ exec(command='/usr/bin/security find-generic-pas
 # command is exported. See docs/decisions.md.
 RCLONE_PASSWORD_COMMAND = "/usr/bin/security find-generic-password -s rclone-config -w"
 
-# OpenCode's CLI from this user's fork (github.com/gkze/opencode, branch
-# gkze/patches: upstream anomalyco/opencode plus personal patches, rebased and
-# built nightly by the fork's CI), not upstream's builds. One person's fork, so
-# it is declared here and not in packages/coding-agents. Every fork release is
-# a prerelease tagged fork-v<version>, which mise lists only with `prerelease`
-# and `version_prefix`; `matching_regex` keeps the desktop app's archives in
-# the same release out of the choice. The fork publishes no attestations: the
-# asset digests (also in each release's SHA256SUMS) recorded in the lock are
-# the guard. Fork builds compile OpenCode's own update check out, so mise owns
-# the version. Its state is XDG already (~/.config/opencode,
-# ~/.local/share/opencode).
+# Code signing identity for local Meerkat.app builds (packages/meerkat):
+# Bundler refuses to guess when more than one Apple Development identity is in
+# the login Keychain.
+MEERKAT_SIGNING_IDENTITY = "Apple Development: George Kontridze (U8ZZMTKLXZ)"
+
+# OpenCodex's CLI (`ocx`) from this user's fork (github.com/gkze/opencodex,
+# branch gkze/patches, maintained nightly by Carry). Fork builds disable
+# upstream self-update, so mise owns the version.
+[tools]
+# oct-git and the ssh-agent don't apply the card's KDF PIN transformation
+# upstream (codeberg.org/openpgp-card/ssh-agent issue 5), so every PIN check
+# fails on a KDF-enabled card. Built from forks pinned to commits on their
+# fix/kdf-pin-verification branches (KDF fix, card-order preference via
+# ~/.config/openpgp-card/card-order / OPENPGP_CARD_ORDER, and oct-git's
+# Secure Enclave sq fallback); return to crates.io releases once upstreamed.
+# oct-git: git commit/tag signing with the card (gpg.program)
+"cargo:gkze/oct-git" = "rev:2832af4a0549d0bf58c3a4a9d318bcaa2683d18d"
+# ssh-agent backed by the card's authentication key
+"cargo:gkze/openpgp-card-ssh-agent" = "rev:5b1ea5c34a26ffee8aa287d4fc075c68aa029594"
+
+# Carry's OpenCode CLI. Only select the command-line archives.
 [tools."github:gkze/opencode"]
-version = "latest"
+version = "2.6.7-gkze.nightly.20261227.65"
 version_prefix = "fork-v"
 prerelease = true
 matching_regex = "^opencode-(darwin|linux|windows)-"
+
+[tools."github:gkze/opencodex"]
+version = "latest"
+version_prefix = "fork-v"
+prerelease = true
+matching_regex = "^ocx-.*-bun-(darwin|linux|windows)-"
+
+# Magpie's terminal-only CLI from this user's fork (github.com/gkze/magpie,
+# branch gkze/patches, maintained nightly by Carry). Release assets are raw
+# per-platform binaries (`magpie-cli-<os>-<arch>`), renamed to `magpie`.
+[tools."github:gkze/magpie"]
+version = "latest"
+version_prefix = "fork-v"
+prerelease = true
+matching_regex = "^magpie-cli-(darwin|linux)-"
+rename_exe = "magpie"
+
+# Carry (github.com/gkze/carry, patch-stack maintainer for personal forks).
+[tools."npm:@gkze/carry"]
+version = "latest"
+allow_low_downloads = true
 
 [dotfiles]
 # Git: signing and per-forge identity, included last by packages/git's
@@ -49,17 +74,22 @@ matching_regex = "^opencode-(darwin|linux|windows)-"
 "~/.config/git/user" = { source = "files/git/user" }
 "~/.config/git/profiles/personal" = { source = "files/git/profiles/personal" }
 "~/.config/git/profiles/town" = { source = "files/git/profiles/town" }
-# SSH client identity: the card's authentication key, read before
+# SSH client identity: cards and Touch ID, read before
 # packages/ssh's defaults.
 "~/.ssh/config.d/user" = { source = "files/ssh/config" }
-# Session environment: point SSH_AUTH_SOCK at openpgp-card-ssh-agent so
+# Session environment: point SSH_AUTH_SOCK at enclave-ssh-agent so
 # ssh-add and GUI apps match IdentityAgent above.
 "~/.config/environment.d/60-user.conf" = { source = "files/environment.d/60-user.conf" }
-# OpenPGP card preference order (dock NFCs -> 5C Nano), read by
+# OpenPGP card preference order (Nano, spare, backup), read by
 # openpgp-card-ssh-agent and oct-git.
 "~/.config/openpgp-card/card-order" = { source = "files/openpgp-card/card-order" }
 "~/.config/zed/settings.json" = { source = "files/zed/settings.json" }
 "~/Library/Application Support/Devin/User/settings.json" = { source = "files/devin/settings.json" }
+# T3 Code rewrites its own files. Render independent themes and merge only UI keys.
+"~/.t3/userdata/themes/catppuccin-soft-fade.json" = { source = "files/t3-code/catppuccin-soft-fade.json.tera", mode = "template" }
+"~/.t3/userdata/themes/catppuccin-soft-fade-motion.json" = { source = "files/t3-code/catppuccin-soft-fade-motion.json.tera", mode = "template" }
+"~/.t3/userdata/settings.json/ui" = { source = "files/t3-code/settings.json", merge = true }
+"~/.t3/userdata/client-settings.json/ui" = { source = "files/t3-code/client-settings.json", merge = true }
 # OpenCode CLI themes per Catppuccin flavor, switched by packages/catppuccin
 # via OPENCODE_CLI_CONFIG_CONTENT in packages/shell's .zshrc (OpenCode's
 # built-in "catppuccin" theme pairs Latte with Mocha rather than Frappé).
@@ -67,45 +97,156 @@ matching_regex = "^opencode-(darwin|linux|windows)-"
 "~/.config/catppuccin/frappe/opencode-cli.json" = { source = "files/opencode/frappe.json" }
 # Berkeley Mono (U.S. Graphics, licensed, not in git). Source of truth is
 # $XDG_DATA_HOME/fonts/berkeley-mono, downloaded from the U.S. Graphics account;
-# copied (not linked) so macOS registers them. Fingerprints: fonts/berkeley-mono.toml.
+# copied (not linked) so macOS registers them. Fingerprints:
+# fonts/berkeley-mono.toml.
 "~/Library/Fonts/BerkeleyMono-Regular.otf" = { source = "~/.local/share/fonts/berkeley-mono/BerkeleyMono-Regular.otf", mode = "copy" }
 "~/Library/Fonts/BerkeleyMono-Oblique.otf" = { source = "~/.local/share/fonts/berkeley-mono/BerkeleyMono-Oblique.otf", mode = "copy" }
 "~/Library/Fonts/BerkeleyMono-Bold.otf" = { source = "~/.local/share/fonts/berkeley-mono/BerkeleyMono-Bold.otf", mode = "copy" }
 "~/Library/Fonts/BerkeleyMono-Bold-Oblique.otf" = { source = "~/.local/share/fonts/berkeley-mono/BerkeleyMono-Bold-Oblique.otf", mode = "copy" }
 
-# OpenCode Dev, the same fork's desktop app (macOS): no cask, so hash-pinned to
-# a fork prerelease (sha256 is the release asset's digest, also in the
-# release's SHA256SUMS). Installs to $MISE_BREW_CASK_OPT_APPDIR
-# (~/Applications); updates itself from the fork's releases (its updater reads
-# the repository's releases.atom feed). The fork's CI has no Apple developer
-# identity, so the app is ad-hoc signed and not notarized, with no Team ID:
-# the hash is the only guard. Bundle ID io.github.gkze.opencode.
+# Nerd Font icons (file types, git, powerline) as a fallback font, not
+# patched into Berkeley Mono: its EULA forbids derivative works, and the
+# symbols-only font (MIT) needs nothing rebuilt when Berkeley Mono updates.
+# Rex already falls back on its own; Zed names it in files/zed/settings.json.
+# A font cask, not an app: Homebrew puts it in ~/Library/Fonts (user-level).
+[bootstrap.packages]
+"brew-cask:font-symbols-only-nerd-font" = "latest"
+
+# OpenCodex desktop app (macOS) from the gkze/opencodex fork: ad-hoc signed
+# personal nightly build with upstream self-update disabled, so mise owns the
+# version (re-pin alongside releases). Installs to ~/Applications.
+[bootstrap.packages."macos-app:opencodex"]
+version = "2.100.0-gkze.nightly.50656903093.1"
+url = "https://github.com/gkze/opencodex/releases/download/fork-v{{version}}/OpenCodex-{{version}}-macos.dmg"
+sha256 = "e92194c0f516aa3784c70420b0377d08493032e21945201f497344169de68b67"
+artifact = "OpenCodex.app"
+os = "macos"
+
+# OpenCode Dev, the gkze/opencode fork's desktop app (macOS), the only OpenCode
+# desktop app here. Bundle ID io.github.gkze.opencode, with its own
+# data folder. No cask, so hash-pinned to a fork
+# prerelease (sha256 is the release asset's digest, also in the release's
+# SHA256SUMS). Installs to ~/Applications; updates itself from the fork's
+# releases (its updater reads the repository's releases.atom feed), so re-pin
+# only matters for a fresh install. The fork's CI has no Apple developer
+# identity, so the app is ad-hoc signed and not notarized, with no Team ID: the
+# hash is the only guard. See docs/decisions.md.
 [bootstrap.packages."macos-app:opencode-dev"]
-version = "2.4.1-gkze.nightly.20261127.71"
+version = "2.6.6-gkze.nightly.20261220.44"
 url = "https://github.com/gkze/opencode/releases/download/fork-v{{version}}/opencode-desktop-mac-arm64.dmg"
-sha256 = "e88e83450e7469d02d4805247a35ec07a601a01f2ad89ad2ab6abb66078df194"
+sha256 = "32486f28dae104f5bb056de084bddc175f8fb5d9028b6e65e38df6dbc3511a74"
 artifact = "OpenCode Dev.app"
 os = "macos"
 
+# Monocode Native (usemono.dev, a GPUI desktop for coding agents) from the
+# gkze/monocode fork: upstream hardbeat920/monocode plus the patches on
+# gkze/patches, built locally with `npm run native:build` and published as a
+# fork-v* prerelease (sha256 is the release asset's digest). Ad-hoc signed
+# personal build, not notarized, so no Team ID; bundle ID dev.usemono.gpui,
+# the same as upstream's app, which is why packages/coding-agents no longer
+# declares it. The updater endpoint is compiled in only for upstream releases,
+# so the build never self-updates: re-pin to update. Installs to
+# ~/Applications. See docs/decisions.md.
+[bootstrap.packages."macos-app:monocode-native"]
+version = "0.16.0-gkze.20261218.df02296f"
+url = "https://github.com/gkze/monocode/releases/download/fork-v{{version}}/MonocodeNative_{{version}}_aarch64.dmg"
+sha256 = "7c40281dd6208ca7a4620078fb16e106bc410187d2a8d7ef1908d9924fc77328"
+artifact = "Monocode Native.app"
+os = "macos"
+
+# Magpie desktop menu-bar app (macOS) from the gkze/magpie fork: ad-hoc signed
+# personal build (built via upstream Makefile `make app`). Installs to
+# ~/Applications; re-pin to update.
+[bootstrap.packages."macos-app:magpie"]
+version = "20261220-838c48162"
+url = "https://github.com/gkze/magpie/releases/download/fork-v{{version}}/magpie-darwin-arm64.app.zip"
+sha256 = "261c5b4594115efc704b3ced7f2a455e5d6d46dd3658932d89848e5ab43623ce"
+artifact = "magpie.app"
+os = "macos"
+
+# GUI apps skip shell activation. Use the system shell at login so this
+# works before mise or project dependencies are available. Only provider
+# names go in the plist. A failed lookup leaves the other provider alone.
+[bootstrap.macos.launchd.agents.credentials-env]
+program = "/bin/zsh"
+args = [
+  "-fc",
+  'for provider in "$@"; do key=$(/usr/bin/security find-generic-password -s "$provider-api-key" -a "$USER" -w) && [[ -n $key ]] && /bin/launchctl setenv "${(U)provider}_API_KEY" "$key"; done',
+  "credentials-env",
+  "baseten",
+  "deepseek",
+  "particle",
+]
+run_at_load = true
+
+# Pin the authentication subkey by fingerprint and OpenPGP creation time.
+# Keep the existing card service independently reachable.
+[bootstrap.macos.launchd.agents.enclave-ssh-agent]
+program = "~/.local/bin/enclave-ssh-agent"
+args = [
+  "--fingerprint",
+  "B81D0DFAD13614750AD29209FE707F8679C8DCC3",
+  "--created",
+  "1796250272",
+  "--backup-card",
+  "0006:38837282",
+  "--socket",
+  "{{ env.HOME }}/.ssh/enclave-agent.sock",
+  "--cards",
+  "{{ env.HOME }}/.ssh/openpgp-card-agent.sock",
+]
+run_at_load = true
+keep_alive = true
+stderr_path = "~/Library/Logs/enclave-ssh-agent.log"
+
+# SSH agent backed by the card's OpenPGP authentication subkey; a user app
+# points ~/.ssh at its socket. Launched directly (not via mise, so macOS
+# attributes the background item to the agent itself), through mise's
+# `rev-latest` install link, which follows the pinned fork commit above. When
+# the agent returns to crates.io, this becomes
+# cargo-openpgp-card-ssh-agent/latest.
+[bootstrap.macos.launchd.agents.openpgp-card-ssh-agent]
+program = "{{ env.MISE_DATA_DIR | default(value=env.HOME ~ '/.local/share/mise') }}/installs/cargo-gkze-openpgp-card-ssh-agent/rev-latest/bin/openpgp-card-ssh-agent"
+args = ["--host", "unix://{{ env.HOME }}/.ssh/openpgp-card-agent.sock"]
+run_at_load = true
+keep_alive = true
+stdout_path = "~/Library/Logs/openpgp-card-ssh-agent.log"
+stderr_path = "~/Library/Logs/openpgp-card-ssh-agent.log"
+
 # The Dock's pinned apps are exactly this list, in order (mise replaces it).
+# Grouped left to right by use in a workday: dictation and messaging, browsers,
+# work, coding agents, editors, terminals, and system apps. Within each group and
+# subgroup, pins sort alphabetically by app name. MDM apps stay inline with the
+# group they serve and are pinned only.
 [bootstrap.settings.macos.dock]
 tilesize = 50
 apps = [
-  "~/Applications/Wispr Flow.app",
+  # Dictation and messaging
   "/System/Applications/Messages.app",
   "/Applications/Slack.app",  # MDM-owned; pinned only, never installed here
+  "~/Applications/Wispr Flow.app",
+  # Browsers
+  "~/Applications/Ardia.app",
   "~/Applications/Aside.app",
+  # Work
   "/Applications/Linear.app",  # MDM-owned; pinned only, never installed here
-  "~/Applications/Grok Bot.app",
-  "/Applications/Claude.app",  # MDM-owned; pinned only, never installed here
+  "~/Applications/Town.app",
+  # Coding agents: chat assistants
   "~/Applications/ChatGPT.app",
-  "~/Applications/OpenCode (Rune).app",
+  "/Applications/Claude.app",  # MDM-owned; pinned only, never installed here
+  "~/Applications/Grok Bot.app",
+  # Coding agents: agent workspaces
+  "~/Applications/Amp.app",
   "~/Applications/Capy.app",
-  "/Applications/Cursor.app",  # MDM-owned; pinned only, never installed here
   "~/Applications/Devin.app",
-  "~/Applications/Antigravity.app",
-  "~/Applications/Zed Nightly.app",
+  "~/Applications/Grok Build.app",
+  "~/Applications/Monocode Native.app",
+  "~/Applications/OpenCode Dev.app",
+  "~/Applications/T3 Code (Nightly).app",
+  # Editor and terminal
   "~/Applications/Rex.app",
+  "~/Applications/Zed Nightly.app",
+  # System
   "/Applications/1Password.app",
   "/System/Applications/System Settings.app",
 ]
@@ -125,4 +266,4 @@ apps = [
 # files/devin/settings.json's Catppuccin Latte / Frappé themes resolve.
 [bootstrap.hooks.final]
 description = "Install Catppuccin theme in Devin"
-run = "{{ vars.run_bun }} {{ config_root }}/../../packages/catppuccin/scripts/editor-theme.ts devin"
+run = "{{ vars.run_bun }} {{ config_root }}/../../packages/catppuccin/src/Bin.ts editor-theme devin"

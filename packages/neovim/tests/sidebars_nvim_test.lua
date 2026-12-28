@@ -38,7 +38,7 @@ local function press(keys)
     vim.api.nvim_feedkeys(vim.keycode(keys), "x", false)
 end
 
---- The window showing a buffer of the given file type, if any.
+--- The window showing a buffer of the given filetype, if any.
 ---@param filetype string
 ---@return integer?
 local function window(filetype)
@@ -49,7 +49,7 @@ local function window(filetype)
     end
 end
 
---- Wait for a window of the given file type to open (neo-tree opens and
+--- Wait for a window of the given filetype to open (neo-tree opens and
 --- renders asynchronously), or to close when `open` is false.
 ---@param filetype string
 ---@param open? boolean
@@ -80,6 +80,19 @@ local function at_right_edge(win)
     return true
 end
 
+-- Neo-tree can create the window before its asynchronous reveal takes focus.
+-- Closing it then lets a pending reveal steal focus from the next test.
+---@return integer
+local function open_explorer()
+    press("<leader>e")
+    local revealed = vim.wait(3000, function()
+        return vim.bo.filetype == "neo-tree"
+            and vim.api.nvim_get_current_line():find("statuscolumn.lua", 1, true) ~= nil
+    end, 20)
+    lu.assertIsTrue(revealed, "expected the explorer to reveal statuscolumn.lua")
+    return vim.api.nvim_get_current_win()
+end
+
 local TestSidebars = {}
 
 -- Every test starts with both sidebars closed
@@ -90,18 +103,14 @@ function TestSidebars.setUp()
 end
 
 function TestSidebars.test_explorer_toggles_on_the_left()
-    press("<leader>e")
-    local tree = await("neo-tree")
-    lu.assertNotIsNil(tree)
-    lu.assertEquals(vim.api.nvim_win_get_position(tree --[[@as integer]])[2], 0)
+    local tree = open_explorer()
+    lu.assertEquals(vim.api.nvim_win_get_position(tree)[2], 0)
     press("<leader>e")
     lu.assertIsNil(await("neo-tree", false))
 end
 
 function TestSidebars.test_explorer_has_source_tabs()
-    press("<leader>e")
-    local tree = await("neo-tree")
-    ---@cast tree integer
+    local tree = open_explorer()
     --- The tabs as drawn: the winbar row across the top of the sidebar,
     --- which neo-tree fills once the tree has rendered.
     ---@return string
@@ -123,9 +132,7 @@ function TestSidebars.test_explorer_has_source_tabs()
 end
 
 function TestSidebars.test_explorer_draws_no_icon_font_glyphs()
-    press("<leader>e")
-    local tree = await("neo-tree")
-    ---@cast tree integer
+    local tree = open_explorer()
     vim.wait(2000, function()
         return vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(tree)) > 3
     end, 20)
@@ -149,14 +156,14 @@ function TestSidebars.test_outline_toggles_on_the_right_with_symbols()
         vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(outline), 0, -1, false),
         { "[F] M.numbers", "[F] M.render" }
     )
-    lu.assertEquals(vim.api.nvim_get_current_win(), code) -- focus stays in the code
+    -- focus stays in the code
+    lu.assertEquals(vim.api.nvim_get_current_win(), code)
     press("<leader>o")
     lu.assertIsNil(window("aerial"))
 end
 
 function TestSidebars.test_both_open_at_once()
-    press("<leader>e")
-    await("neo-tree")
+    open_explorer()
     press("<leader>o")
     local tree, outline = window("neo-tree"), await("aerial")
     lu.assertNotIsNil(tree)
@@ -167,4 +174,4 @@ function TestSidebars.test_both_open_at_once()
     lu.assertIsTrue(at_right_edge(outline))
 end
 
-os.exit(lu.LuaUnit.new():runSuiteByInstances({ { "TestSidebars", TestSidebars } }))
+os.exit(lu.LuaUnit.new():runSuiteByInstancesNoCmdLineParsing({ { "TestSidebars", TestSidebars } }))

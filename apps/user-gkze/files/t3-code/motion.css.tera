@@ -1,0 +1,107 @@
+
+/* Use T3's native panel duration. Keep drag, resize, and instant updates immediate. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --default-transition-duration: 300ms;
+    --default-transition-timing-function: ease-out;
+  }
+
+  html[data-theme-id] :is(
+    [data-slot$="-popup"], [data-slot$="-backdrop"], [data-slot="collapsible-panel"],
+    [data-slot="animated-height"], [data-slot="switch"], [data-slot="switch-thumb"],
+    [data-slot="button"], [data-slot="input"], [data-slot="select-trigger"],
+    [data-slot="tabs-indicator"], [data-slot="scroll-area-thumb"],
+    [data-thread-details-panel="inline"],
+    .transition, .transition-colors, .transition-opacity, .transition-shadow, .transition-transform
+  ):not([data-instant], [data-dragging], [data-resizing], .transition-none, [style*="transition"]) {
+    transition-duration: 300ms;
+    transition-timing-function: ease-out;
+  }
+
+  html[data-theme-id], html[data-theme-id] :is(
+    body, [data-thread-item] [data-sidebar-row], [data-slot="sidebar-inner"],
+    [data-chat-header], [data-slot="composer-host"], [data-workspace-area="conversation"],
+    [data-thread-terminal-drawer]
+  ) {
+    transition: background-color 300ms ease-out, color 300ms ease-out, border-color 300ms ease-out;
+  }
+
+  /* The inline card is mounted on demand. */
+  [data-panel-animations="true"] [data-thread-details-panel="inline"] {
+    animation: ctp-details-in 300ms ease-out;
+  }
+  @keyframes ctp-details-in { from { opacity: 0; } to { opacity: 1; } }
+
+  /* Start fading on press. T3 unmounts the inline aside on click. */
+  [data-panel-animations="true"] [data-thread-details-panel="inline"] [data-thread-details-card] {
+    transition: opacity 300ms ease-out;
+  }
+  [data-panel-animations="true"]:has([data-thread-panel-toggle] button:active)
+    [data-thread-details-panel="inline"] [data-thread-details-card] {
+    opacity: 0;
+    transition-timing-function: cubic-bezier(.08,.8,.2,1);
+  }
+
+  /* T3 briefly suspends panel motion on route changes, even for reused timelines. */
+  [data-panel-animations="false"][style*="--panel-animation-duration: 300ms"] [data-workspace-area="conversation"] .messages-timeline-scroll {
+    animation: ctp-thread-hold 180ms ease-out 40ms backwards;
+  }
+  [data-panel-animations="true"] [data-workspace-area="conversation"] .messages-timeline-scroll {
+    animation: ctp-thread-in 180ms ease-out;
+  }
+  @keyframes ctp-thread-hold { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes ctp-thread-in { from { opacity: 0; } to { opacity: 1; } }
+}
+
+/* Model picker only. Keep the travel shorter than the gap to the viewport edge. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme-id] [data-slot="popover-popup"]:has([data-model-picker-content], [data-model-picker-effort]) {
+    scale: 1 !important;
+    opacity: 1;
+    translate: 0 0;
+    will-change: translate, opacity;
+    transition: opacity 160ms ease-out, translate 160ms cubic-bezier(.2,.7,.3,1) !important;
+  }
+  html[data-theme-id] [data-slot="popover-popup"][data-side="bottom"]:has([data-model-picker-content], [data-model-picker-effort]) {
+    --picker-offset: -10px;
+  }
+  html[data-theme-id] [data-slot="popover-popup"]:has([data-model-picker-content], [data-model-picker-effort]):is([data-starting-style], [data-ending-style]) {
+    opacity: 0 !important;
+    translate: 0 var(--picker-offset, 10px);
+  }
+  /* Settle before the last part of the fade to avoid subpixel drift. */
+  html[data-theme-id] [data-slot="popover-popup"]:has([data-model-picker-content], [data-model-picker-effort])[data-ending-style] {
+    translate: 0 calc(var(--picker-offset, 10px) * .6);
+    transition: opacity 160ms ease-in-out, translate 110ms ease-out !important;
+  }
+}
+
+/* Enter once when mounted at the live end. Don't animate existing rows on scroll. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-panel-animations="true"] [data-chat-column]:not(:has([data-scroll-to-end]))
+  [data-workspace-area="conversation"] .messages-timeline-scroll
+  [data-message-role="user"]:not(:has([data-user-message-attribution]))
+  [data-user-message-bubble] {
+    transition: opacity 160ms ease-out, translate 180ms cubic-bezier(.22,.68,.32,1);
+    @starting-style {
+      opacity: .58;
+      translate: 0 5px;
+    }
+  }
+
+  html[data-theme-id] [data-chat-composer-form] button[type="submit"].bg-message-action {
+    transition: scale 160ms ease-out, background-color 160ms ease-out,
+                color 160ms ease-out, box-shadow 160ms ease-out, opacity 160ms ease-out;
+  }
+  html[data-theme-id] [data-chat-composer-form] button[type="submit"].bg-message-action:enabled:active {
+    scale: .96;
+    transition-duration: 80ms;
+  }
+  [data-chat-composer-form] [data-chat-composer-transition-actions] button > svg:not(.animate-spin) {
+    transition: opacity 160ms ease-out, translate 160ms ease-out;
+    @starting-style {
+      opacity: .5;
+      translate: 0 2px;
+    }
+  }
+}

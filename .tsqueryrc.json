@@ -2,7 +2,14 @@
   "$schema": "https://raw.githubusercontent.com/ribru17/ts_query_ls/refs/heads/master/schemas/config.json",
   "parser_install_directories": [
     "${HOME}/.local/share/nvim/rocks/lib/lua/5.1/parser",
+    "${HOME}/.local/share/nvim/site/pack/rocks/start/tree-sitter-blood/parser",
+    "${HOME}/.local/share/nvim/site/pack/rocks/start/tree-sitter-quint/parser",
     "${HOME}/.local/share/mise/installs/neovim/latest/lib/nvim/parser"
+  ],
+  "language_retrieval_patterns": [
+    "queries/([^/]+)/[^/]+\\.scm$",
+    "tree-sitter-([^/]+)/queries/[^/]+\\.scm$",
+    "zed-blood/languages/([^/]+)/[^/]+\\.scm$"
   ],
   "parser_aliases": {
     "ecma": "javascript"
@@ -47,6 +54,13 @@
     }
   },
   "valid_predicates": {
+    "any-of": {
+      "parameters": [
+        { "type": "capture", "arity": "required" },
+        { "type": "string", "arity": "variadic" }
+      ],
+      "description": "The capture matches one of the listed strings"
+    },
     "eq": {
       "parameters": [
         { "type": "capture", "arity": "required" },
@@ -63,6 +77,10 @@
     }
   },
   "valid_directives": {
+    "strip-comment-marker": {
+      "parameters": [{ "type": "capture", "arity": "required" }],
+      "description": "Excludes the first byte of a line comment from the text object"
+    },
     "offset": {
       "parameters": [
         { "type": "capture", "arity": "required" },

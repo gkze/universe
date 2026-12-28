@@ -1,0 +1,122 @@
+namespace openapi
+
+priv fn text(node: std.json.Value, at: str, key: str) -> str
+    fails { Invalid }
+{
+    let value = field(node, key)
+    if value.is_empty() { fail invalid(child(at, key), "expected nonempty string") }
+    value
+}
+
+priv fn toggle(node: std.json.Value, at: str, key: str) -> Option<bool>
+    fails { Invalid }
+{
+    let .Some(value) = node.get_view(key) else { return .None }
+    let enabled = value.as_bool() ?? fail invalid(child(at, key), "expected boolean")
+    .Some(enabled)
+}
+
+priv fn one_of(value: str, options: [str]) -> bool {
+    for option in options { if option == value { return true } }
+    false
+}
+
+priv fn style_matches(place: str, style: str) -> bool {
+    if place == "path" { return one_of(style, ["", "simple", "label", "matrix"]) }
+    if place == "query" { return one_of(style, ["", "form", "spaceDelimited", "pipeDelimited", "deepObject"]) }
+    if place == "header" { return style.is_empty() || style == "simple" }
+    place == "cookie" && (style.is_empty() || style == "form")
+}
+
+priv fn parameter(root: std.json.Value, origin: str) -> Parameter
+    fails { Invalid }
+{
+    let at = target(root, origin)?
+    let node = lookup(root, at)?
+    let name = text(node, at, "name")?
+    let place = text(node, at, "in")?
+    let required = toggle(node, at, "required")? ?? false
+    if place == "path" && !required { fail invalid(at, "path parameters must be required") }
+    let style = if node.get_view("style").is_some() { text(node, at, "style")? } else { "" }
+    if !style_matches(place, style) { fail invalid(at, "invalid parameter location or style") }
+    let reserved = toggle(node, at, "allowReserved")? ?? false
+    if reserved && place != "query" { fail invalid(at, "allowReserved requires a query parameter") }
+    let explode = toggle(node, at, "explode")?
+    if node.get_view("content").is_some() { fail invalid(at, "content parameters are unsupported") }
+    let schema = schema_at(root, child(at, "schema"))?
+    let kind = text(lookup(root, schema)?, schema, "type")?
+    if !one_of(kind, ["string", "integer", "boolean", "number", "object", "array"]) {
+        fail invalid(schema, "unsupported parameter type")
+    }
+    if style == "deepObject" && (kind != "object" || explode == .Some(false)) {
+        fail invalid(at, "deepObject needs an exploded object")
+    }
+    if (style == "pipeDelimited" || style == "spaceDelimited") && ((kind != "object" && kind != "array") || explode == .Some(true)) {
+        fail invalid(at, "delimited parameters need a non-exploded array or object")
+    }
+    Parameter { name, place, style, explode, reserved, required, schema, kind }
+}
+
+/// Each level must be unique. An operation replaces the matching path
+/// parameter in place. The identity of a header ignores ASCII case.
+priv fn collect(root: std.json.Value, at: str, mut params: Vec<Parameter>, mut positions: Map<str, u64>)
+    fails { Invalid }
+{
+    let node = lookup(root, at)?
+    let .Some(values) = node.get_view("parameters") else { return }
+    let origin = child(at, "parameters")
+    if !values.is_array() { fail invalid(origin, "expected parameter list") }
+    let seen: Set<str> = Set.new()
+    for i in 0..values.len() {
+        let location = child(origin, "$i")
+        let p = parameter(root, location)?
+        let key = if p.place == "header" { std.text.ascii_lower_str(p.name) } else { p.name.clone() }
+        let identity = "${p.place}:$key"
+        if !seen.insert(identity.clone()) { fail invalid(location, "duplicate parameter") }
+        if positions.lookup(identity) is .Some(index) {
+            params[index] = p
+        } else {
+            positions.insert(identity, params.len())
+            params.push(p)
+        }
+    }
+}
+
+priv fn parameters(root: std.json.Value, path: str, item: str, op: str) -> Vec<Parameter>
+    fails { Invalid }
+{
+    let params: Vec<Parameter> = []
+    let positions: Map<str, u64> = Map.new()
+    collect(root, item, mut params, mut positions)?
+    collect(root, op, mut params, mut positions)?
+    let residue = path.clone()
+    for p in params {
+        if p.place != "path" { continue }
+        let slot = std.text.join(["{", p.name.clone(), "}"], "")
+        if !residue.contains(slot) { fail invalid(op, "unused path parameter") }
+        residue = residue.replace(slot, "")
+    }
+    if residue.contains("{") || residue.contains("}") { fail invalid(op, "unbound path expression") }
+    params
+}
+
+/// Paths differing only in the names of their placeholders are ambiguous.
+priv fn template_shape(path: str, at: str) -> str
+    fails { Invalid }
+{
+    let shape = ""
+    let i: u64 = 0
+    while i < path.len() {
+        let start = path.find_from("{", i) ?? path.len()
+        let part = path[i..start]
+        if part.contains("}") { fail invalid(at, "unmatched closing brace") }
+        shape.push(part)
+        if start == path.len() { break }
+        let end = path.find_from("}", start + 1) ?? fail invalid(at, "unmatched opening brace")
+        let name = path[start + 1..end]
+        if name.is_empty() || name.contains("{") || name.contains("/") { fail invalid(at, "invalid path template") }
+        shape.push("{}")
+        i = end + 1
+    }
+    shape
+}

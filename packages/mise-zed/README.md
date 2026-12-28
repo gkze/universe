@@ -10,7 +10,7 @@ The `zed` [mise](https://mise.jdx.dev) package-manager plugin: it installs
 
 Packages are Zed's release channels: `zed:stable` (`Zed.app`), `zed:preview`
 (`Zed Preview.app`) and `zed:nightly` (`Zed Nightly.app`).
-[packages/zed](../zed) declares Nightly. Linking this package into a device's
+[`packages/zed`](../zed) declares Nightly. Linking this package into a device's
 `conf.d` declares the plugin, through its [`mise.toml`](mise.toml)'s
 `[bootstrap.plugins]`; on a fresh machine the plugin must also be linked by
 hand first (the repository's [first run](../../README.md#first-run)).
@@ -33,15 +33,23 @@ A channel counts as installed when its app exists, whatever version Zed's own
 updater has put there. It never replaces an existing app, and its upgrade is
 a no-op.
 
+Each install stages its own copy under the destination directory. A short
+[Swift](https://www.swift.org/) command from Apple's [Command Line Tools](../../README.md#first-run)
+uses `renamex_np` with `RENAME_EXCL` to publish the bundle atomically. Even
+an empty directory at the destination blocks publication and stays intact.
+[The publication helper](lib/publish.lua) supplies the standalone
+[mise-zoom](../mise-zoom) and [mise-zeron](../mise-zeron) plugins.
+The [hk configuration](../../.config/hk.pkl) keeps the copies identical.
+
 ## How it fits together
 
-| Part | Role |
-| --- | --- |
-| [`metadata.lua`](metadata.lua), [`mise.plugin.toml`](mise.plugin.toml) | The plugin's name, and the macOS programs its hooks run |
-| [`hooks/`](hooks) | mise's package-manager hooks: report what is installed, install, and a no-op upgrade |
-| [`lib/zed.lua`](lib/zed.lua) | Channels as data, the release feed and verification |
-| [`tests/`](tests) | LuaUnit tests (hk's `lua-test` step) |
-| [`types/`](types) | EmmyLua types for mise's package-manager API, which [mise-zoom](../mise-zoom) uses too |
+| Part                                                                   | Role                                                                                                                                         |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`metadata.lua`](metadata.lua), [`mise.plugin.toml`](mise.plugin.toml) | The plugin's name, and the macOS programs its hooks run                                                                                      |
+| [`hooks/`](hooks)                                                      | mise's package-manager hooks: report what is installed, install, and a no-op upgrade                                                         |
+| [`lib/zed.lua`](lib/zed.lua)                                           | Channels as data, the release feed and verification                                                                                          |
+| [`tests/`](tests)                                                      | [LuaUnit](https://github.com/bluebird75/luaunit) tests ([hk](https://hk.jdx.dev)'s `lua-test` step)                                          |
+| [`types/`](types)                                                      | [EmmyLua](https://github.com/EmmyLuaLs/emmylua-analyzer-rust) types for mise's package-manager API, which [mise-zoom](../mise-zoom) uses too |
 
-The reasoning is in [decisions.md](../../docs/decisions.md), and the
+The reasoning is in [decisions.md](../../docs/decisions.md#apps-and-packaging), and the
 surprises in [gotchas.md](../../docs/gotchas.md#zed).

@@ -1,0 +1,164 @@
+namespace schematypes
+
+test "bundled models retain open properties and optional nullable values" {
+    let root = std.json.Value.parse(r##"{"type":"object","properties":{"type":{"type":"string","nullable":true},"next":{"$ref":"#"}}}"##)?
+    let roots = Map.new<str, str>()
+    roots.insert("", "Entry")
+    let models = generate(root, roots, "records")?
+    assert models.source.contains("pub r#type: Option<Option<str>>")
+    assert models.source.contains("SchemaLink<Entry>")
+    assert models.source.contains("pub additional: Map<str, std.json.Value>")
+}
+
+test "generated codecs round trip recursion, null, discriminators and open objects" {
+    provide { std.sys.Host } {
+        let document = std.json.Value.parse(r##"{"Arrays":{"oneOf":[{"type":"array","items":{"type":"string"}},{"type":"array","minItems":1,"items":{"type":"boolean"}}]},"AliasTag":{"$ref":"#/TextTag"},"TextTag":{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["text"]}}},"ByTag":{"oneOf":[{"$ref":"#/AliasTag"},{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["data"]}}}]},"NullablePair":{"oneOf":[{"type":"string","nullable":true},{"type":"boolean","nullable":true}]},"Ranges":{"oneOf":[{"type":"object","properties":{"min":{"type":"number","nullable":true}}},{"type":"object","properties":{"min":{"type":"string","nullable":true}}}]},"Inputs":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"array","items":{"$ref":"#/Ranges"}}]},"Entry":{"type":"object","properties":{"type":{"type":"string","nullable":true},"next":{"$ref":"#/Entry"},"choice":{"type":"string","enum":["one","one!","self"]},"id":{"type":"integer"},"requiredNull":{"type":["string","null"]}},"required":["id","requiredNull"]},"Tag":{"type":"object","properties":{"kind":{"type":"string"}},"discriminator":{"propertyName":"kind","mapping":{"entry":"#/Entry"}}},"Mixed":{"oneOf":[{"type":"number"},{"type":"string"}]},"Flag":{"type":"boolean","enum":[true]},"Code":{"type":"integer","enum":[409,422]},"Shade":{"type":"string","nullable":true,"enum":[null,"red","blue"]},"Empty":{"enum":[null]},"Alias":{"allOf":[{"$ref":"#/Code"}]},"Extended":{"allOf":[{"$ref":"#/Entry"},{"type":"object","properties":{"enabled":{"$ref":"#/Flag"}},"required":["enabled"]}]},"Either":{"anyOf":[{"type":"number"},{"type":"integer"}]},"Tagged":{"oneOf":[{"$ref":"#/Entry"},{"$ref":"#/Extras"}],"discriminator":{"propertyName":"kind","mapping":{"entry":"#/Entry","extra":"#/Extras"}}},"Recursive":{"type":"object","properties":{"child":{"allOf":[{"$ref":"#/Recursive"}],"nullable":true}}},"Closed":{"oneOf":[{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":false},{"type":"object","properties":{"b":{"type":"boolean"}},"additionalProperties":false}]},"Count":{"oneOf":[{"type":"object","properties":{"count":{"type":"string","enum":["*"]}}},{"type":"object","properties":{"count":{"type":"string","not":{"enum":["*"]}}}}]},"Nested":{"oneOf":[{"$ref":"#/Closed"},{"type":"array","items":{"type":"boolean"}}]},"Extras":{"type":"object","properties":{"source":{"type":"string"}},"additionalProperties":{"type":"boolean"}}}"##)?
+        let roots = Map.new<str, str>()
+        roots.insert("/Ranges", "Ranges")
+        roots.insert("/Inputs", "Inputs")
+        for key in ["Arrays", "ByTag", "NullablePair"] { roots.insert("/$key", key.clone()) }
+        for key in ["Entry", "Tag", "Mixed", "Extras", "Flag", "Code", "Shade", "Empty", "Alias", "Extended", "Either", "Tagged", "Recursive", "Closed", "Count", "Nested"] { roots.insert("/$key", key.clone()) }
+        let models = generate(document, roots, "rendered")?
+        assert models.dynamic.is_empty()
+        assert models.fallback.len() == 5
+        assert models.overlapping.len() == 2
+        assert models.overlapping.contains("/Either") && models.overlapping.contains("/Inputs")
+        assert models.disjoint.len() == 4
+        for key in ["/Arrays", "/Mixed", "/Nested", "/ByTag"] { assert models.disjoint.contains(key) }
+        assert models.names.lookup("/Entry") == .Some("Entry")
+        assert models.source == generate(document, roots, "rendered")?.source
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        std.sys.write_text(dir.join("package.blood")?, r#"Package { name: "rendered", version: "0.1.0", src: "src", caps: [] }"#)?
+        std.sys.Fs.create_dir(dir.join("src")?)?
+        std.sys.write_text(dir.join("src/models.blood")?, models.source)?
+        std.sys.write_text(dir.join("src/codec_tests.blood")?, ROUND_TRIP)?
+        let cmd = std.sys.command("blood")
+        cmd.cwd = dir.path().clone()
+        cmd.args = ["test"]
+        let result = std.sys.Process.run_status(cmd)?
+        if !(result.status is .Code { code: 0 }) {
+            std.sys.Stdio.write_out(result.stdout)?
+            std.sys.Stdio.write_out(result.stderr)?
+        }
+        assert result.status is .Code { code: 0 }
+    }
+}
+
+priv const ROUND_TRIP: str = r###"namespace rendered
+test "codec" {
+    let input = r#"{"type":null,"next":{"id":1,"requiredNull":null},"choice":"one!","id":123456789012345678901234567890,"requiredNull":"yes","custom":42}"#
+    let record = std.json.decode<Entry>(input)?
+    assert record.r#type == .Some(.None)
+    assert record.next is .Some(link) && link.value.view().r#type.is_none()
+    assert record.choice == .Some(.One2)
+    assert std.json.encode(record) == input
+    assert (try std.json.decode<Entry>(r#"{"id":1}"#)) is .Err(_)
+    let tag = std.json.decode<Tag>(r#"{"kind":"entry","id":1,"requiredNull":null}"#)?
+    assert tag.as_tag_entry()?.required_null.is_none()
+    let unknown = std.json.decode<Tag>(r#"{"kind":"other","id":1,"requiredNull":null}"#)?
+    assert (try unknown.as_tag_entry()) is .Err(_)
+    let mixed = std.json.decode<Mixed>("1.25e+2")?
+    assert mixed is .Part1(_)
+    assert (try std.json.decode<Mixed>("true")) is .Err(_)
+    assert std.json.decode<Arrays>("[]")? is .Part1(_)
+    assert std.json.decode<Arrays>("[true]")? is .Part2(_)
+    assert (try std.json.decode<Arrays>(r#"["a",false]"#)) is .Err(_)
+    assert std.json.decode<ByTag>(r#"{"kind":"text"}"#)? is .AliasTag(_)
+    assert std.json.decode<ByTag>(r#"{"kind":"data"}"#)? is .ByTagPart2(_)
+    assert (try std.json.decode<ByTag>(r#"{"kind":"unknown"}"#)) is .Err(_)
+    assert std.json.decode<NullablePair>("null")? is .Unresolved(_)
+    assert std.json.decode<Ranges>(r#"{"min":1}"#)? is .RangesPart1(_)
+    assert std.json.decode<Ranges>(r#"{"min":"a"}"#)? is .RangesPart2(_)
+    assert std.json.decode<Ranges>(r#"{"min":null}"#)? is .Unresolved(_)
+    assert std.json.decode<Inputs>(r#"["a","b"]"#)? is .Part1(_)
+    assert std.json.decode<Inputs>(r#"[{"min":1}]"#)? is .Part2(_)
+    assert (try std.json.decode<Inputs>(r#"["a",{"min":1}]"#)) is .Err(_)
+    let empty = std.json.decode<Inputs>("[]")?
+    assert empty is .Overlap(item) && item.matches(1) && item.matches(2) && !item.matches(3)
+    assert std.json.encode(empty) == "[]"
+    assert std.json.decode<Flag>("true")? is .True
+    assert std.json.decode<Flag>("false")? is .Unrecognized(false)
+    assert std.json.decode<Empty>("null")? is .Null
+    assert std.json.encode(Empty.Null) == "null"
+    assert std.json.decode<Shade>("null")?.value.is_none()
+    assert std.json.decode<Shade>(r#""red""#)?.value is .Some(.Red)
+    for wire in ["null", r#""blue""#, r#""unknown""#] {
+        assert std.json.encode(std.json.decode<Shade>(wire)?) == wire
+    }
+    assert std.json.decode<Alias>("409")?.value is .N409
+    assert std.json.encode(std.json.decode<Alias>("4.09e2")?) == "4.09e2"
+    let ext = r#"{"id":22,"requiredNull":null,"enabled":true,"extra":"ok"}"#
+    let extended = std.json.decode<Extended>(ext)?
+    assert extended.enabled is .True
+    assert extended.as_entry()?.id.text == "22"
+    assert std.json.encode(extended) == ext
+    let overlap = std.json.decode<Either>("1.00")?
+    assert overlap is .Overlap(item) && item.matches(1) && item.matches(2)
+    assert std.json.encode(overlap) == "1.00"
+    let chosen = Either.from_any_of_2(overlap.as_any_of_2()?)?
+    assert chosen is .Part2(_)
+    assert std.json.encode(chosen) == "1.00"
+    assert overlap.as_any_of_1()?.text == overlap.as_any_of_2()?.text
+    let tagged = std.json.decode<Tagged>(r#"{"id":2,"requiredNull":null,"kind":"entry"}"#)?
+    assert tagged is .Entry(_)
+    let reordered = std.json.decode<Tagged>(r#"{"kind":"entry","next":{"requiredNull":null,"id":3},"requiredNull":null,"id":2.00}"#)?
+    assert reordered is .Entry(_)
+    assert std.json.encode(reordered) == r#"{"next":{"id":3,"requiredNull":null},"id":2.00,"requiredNull":null,"kind":"entry"}"#
+    let original = std.json.Value.parse(r#"{"a":[1.00,null],"b":true}"#)?
+    for changed in [r#"{"b":true,"a":[1,null]}"#, r#"{"b":true,"a":[null,1.00]}"#, r#"{"a":[1.00,null]}"#] {
+        assert !model_same(original, std.json.Value.parse(changed)?)
+    }
+    assert Tagged.from_entry(tagged.as_tag_entry()?)? is .Entry(_)
+    assert tagged.as_tag_entry()?.id.text == "2"
+    assert std.json.decode<Tagged>(r#"{"kind":"unknown"}"#)? is .Unresolved(_)
+    assert mixed.as_one_of_1()?.text == "1.25e+2"
+    assert (try mixed.as_one_of_2()) is .Err(_)
+    let nested = r#"{"child":{"child":null}}"#
+    assert std.json.encode(std.json.decode<Recursive>(nested)?) == nested
+    assert std.json.decode<Closed>(r#"{"a":"test"}"#)? is .ClosedPart1(_)
+    assert std.json.decode<Closed>(r#"{"a":"test","b":false}"#)? is .Unresolved(_)
+    assert std.json.decode<Count>(r#"{"count":"*"}"#)? is .CountPart1(_)
+    assert std.json.decode<Count>(r#"{"count":"group"}"#)? is .CountPart2(_)
+    assert std.json.decode<Nested>(r#"{"a":"test"}"#)? is .Closed(_)
+    let data = std.json.decode<Extras>(r#"{"source":"wire","ok":true}"#)?
+    assert data.additional.lookup("ok") == .Some(true)
+}
+"###
+
+test "only mutually exclusive guarded alternatives shed the raw case" {
+    let document = std.json.Value.parse(r##"{
+        "ClosedKeys":{"oneOf":[
+            {"type":"object","required":["x"],"properties":{"x":{"type":"string"}}},
+            {"type":"object","properties":{"y":{"type":"string"}},"additionalProperties":false}
+        ]},
+        "Pattern":{"anyOf":[
+            {"type":"object","required":["x"],"properties":{"x":{"type":"string"}}},
+            {"type":"object","properties":{"y":{"type":"string"}},"patternProperties":{"^x":{}},"additionalProperties":false}
+        ]},
+        "Composite":{"oneOf":[
+            {"allOf":[{"type":"object","required":["type"]},{"properties":{"type":{"type":"string","enum":["one"]}}}]},
+            {"type":"object","required":["type"],"properties":{"type":{"type":"string","enum":["two"]}}}
+        ]},
+        "Partial":{"oneOf":[
+            {"type":"object","required":["key"],"properties":{"key":{"type":"string","enum":["a","b"]}}},
+            {"type":"object","required":["key"],"properties":{"key":{"type":"string","not":{"enum":["a"]}}}}
+        ]}
+    }"##)?
+    let roots = Map.new<str, str>()
+    for key in ["ClosedKeys", "Pattern", "Composite", "Partial"] { roots.insert("/$key", key.clone()) }
+    let models = generate(document, roots, "cases")?
+    assert models.disjoint.contains("/ClosedKeys")
+    assert models.disjoint.contains("/Composite")
+    assert models.overlapping.contains("/Pattern")
+    assert models.fallback.contains("/Partial")
+}
+
+test "pure aliases do not infinitely recurse at decode time" {
+    let doc = std.json.Value.parse(r##"{"allOf":[{"$ref":"#"}]}"##)?
+    let roots = Map.new<str, str>()
+    roots.insert("", "Cycle")
+    let models = generate(doc, roots, "rendered")?
+    assert models.dynamic.len() == 1
+    assert !models.source.contains("SchemaLink<Cycle>")
+}

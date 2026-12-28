@@ -1,0 +1,433 @@
+/// The native engine reads only the supplied registry and JSON values.
+namespace jsonschema
+
+pub const OPENAPI_30: str = "https://spec.openapis.org/oas/v3.0.3"
+
+priv struct Document {
+    schema: Schema,
+    index: Index,
+    rules: Rules,
+    validation: bool,
+    formats: bool,
+    retrieval: str,
+}
+
+/// A reusable immutable resource index for validating many independent instances.
+pub struct Program {
+    priv docs: Vec<Document> = [],
+    priv direction: Direction = .Both,
+}
+
+priv fn document(registry: Registry, schema: Schema, retrieval: str) -> Document
+    fails { Error }
+{
+    let validation = true
+    let formats = registry.assert_formats
+    let rules = rules_for(registry, schema)
+    if !rules.tuples && schema.dialect != DRAFT_2020_12 && schema.dialect != OPENAPI_30 {
+        let found = false
+        for resource in registry.resources {
+            if resource.uri != schema.dialect { continue }
+            if resource.schema.value.get_view("$$vocabulary") is .Some(vocab) {
+                validation = vocab.get_view("https://json-schema.org/draft/2020-12/vocab/validation").is_some()
+                formats = formats || vocab.get_view("https://json-schema.org/draft/2020-12/vocab/format-assertion").is_some()
+                found = true
+            }
+        }
+        if !found { fail Error.Unsupported { detail: "unsupported dialect ${schema.dialect}" } }
+    }
+    Document { schema: schema.clone(), index: native_index(schema, retrieval, rules)?, rules, validation, formats, retrieval: retrieval.clone() }
+}
+
+pub fn compile(registry: Registry, schema: Schema) -> Program
+    fails { Error }
+{
+    let lib = Program { direction: registry.direction }
+    lib.docs.push(document(registry, schema, "")?)
+    for resource in registry.resources {
+        lib.docs.push(document(registry, resource.schema, resource.uri)?)
+    }
+    let registered: Set<str> = Set.new()
+    for doc in lib.docs {
+        let check = check_document(doc)?
+        if check.errors is .Some(findings) && !findings.is_empty() {
+            fail Error.Invalid { detail: "${findings[0].keyword}: ${findings[0].error}" }
+        }
+        for key in doc.index.locations.fixed.keys_view() {
+            if !registered.insert(key.clone()) { fail Error.Invalid { detail: "duplicate location $key" } }
+        }
+    }
+    lib
+}
+
+pub fn Program.validate(lib: Program, instance: std.json.Value) -> Report
+    fails { Error }
+{
+    if lib.docs.is_empty() { fail Error.Invalid { detail: "missing root document" } }
+    let budget: u64 = 1000000
+    verdict_report(evaluate(lib, Position {}, lib.docs[0].schema.value, instance, mut budget)?)
+}
+
+/// Return zero-based member indices for an anyOf or oneOf at the root,
+/// following root references. This inspects each member independently,
+/// including multiple matches that would invalidate a oneOf. Use validate
+/// for the parent schema and any constraints alongside the alternatives.
+pub fn Program.matching_branches(lib: Program, keyword: str, instance: std.json.Value) -> Vec<u64>
+    fails { Error }
+{
+    if keyword != "oneOf" && keyword != "anyOf" { fail Error.Invalid { detail: "expected oneOf or anyOf" } }
+    let p = Position {}
+    let budget: u64 = 1000000
+    while p.depth <= 128 {
+        let doc = lib.docs.get_view(p.doc) ?? fail Error.Invalid { detail: "missing document" }
+        let pointer = jsonpointer.parse(p.pointer) ?? fail Error.Invalid { detail: "invalid root pointer" }
+        let node = pointer.resolve(doc.schema.value) ?? fail Error.Invalid { detail: "missing root schema" }
+        if p.scope.is_empty() && doc.index.locations.fixed.get_view(doc.retrieval) is .Some(location) { p.scope.push(location.base.clone()) }
+        let reference = node.get_view("$$ref").is_some()
+        if !reference || (!doc.rules.draft7 && doc.schema.dialect != OPENAPI_30) {
+            if node.get_view(keyword) is .Some(.List(parts)) {
+                let matches: Vec<u64> = []
+                for i in 0..parts.len() {
+                    let v = evaluate(lib, p.child(keyword).child("$i"), parts.get(i), instance, mut budget)?
+                    if v.finding.is_none() { matches.push(i) }
+                }
+                return matches
+            }
+        }
+        if !reference { fail Error.Invalid { detail: "missing $keyword" } }
+        let origin = jsonpointer.parse(p.child("$$ref").pointer) ?? fail Error.Invalid { detail: "invalid reference path" }
+        let link = doc.index.resolve(origin)?
+        p = resolve_target(lib, link.destination, false, p)?
+    }
+    fail Error.Unsupported { detail: "reference cycle or schema depth limit" }
+}
+
+/// Paths into the schema and the instance change independently. Scope holds
+/// the enclosing resources in entry order for dynamic anchor lookup.
+priv struct Position {
+    doc: u64 = 0,
+    pointer: str = "",
+    instance: str = "",
+    scope: Vec<str> = [],
+    depth: u64 = 0,
+}
+
+priv fn Position.child(p: Position, key: str) -> Position {
+    let next = p.clone()
+    next.pointer = path_to(p.pointer, key)
+    next.depth += 1
+    next
+}
+
+priv fn Position.member(p: Position, key: str) -> Position {
+    let next = p.clone()
+    next.instance = path_to(p.instance, key)
+    next
+}
+
+priv struct Verdict {
+    finding: Option<Finding> = .None,
+    evaluated: Set<str> = Set.new(),
+}
+
+priv fn invalid(p: Position, keyword: str, message: str) -> Verdict {
+    Verdict { finding: .Some(Finding {
+        keyword: if keyword.is_empty() { p.pointer.clone() } else { path_to(p.pointer, keyword) },
+        instance: p.instance.clone(),
+        error: message.clone(),
+    }) }
+}
+
+priv fn Verdict.merge(mut result: Verdict, other: Verdict) {
+    for key in other.evaluated.items_view() { let _ = result.evaluated.insert(key.clone()) }
+}
+
+priv fn verdict_report(v: Verdict) -> Report {
+    if v.finding is .Some(finding) { return Report { valid: false, errors: .Some([finding.clone()]) } }
+    Report { valid: true }
+}
+
+priv fn resolve_target(lib: Program, uri: str, dynamic: bool, pos: Position) -> Position
+    fails { Error }
+{
+    let target = uri.clone()
+    if dynamic && lib.docs.any(|doc| doc.index.locations.dynamic_anchors.contains(uri)) {
+        let offset = uri.find("#") ?? uri.len()
+        for base in pos.scope {
+            let candidate = "$base${uri[offset..]}"
+            if lib.docs.any(|doc| doc.index.locations.dynamic_anchors.contains(candidate)) {
+                target = candidate
+                break
+            }
+        }
+    }
+    for i in 0..lib.docs.len() {
+        let doc = lib.docs.get_view(i) ?? fail Error.Invalid { detail: "missing document" }
+        if doc.index.locations.fixed.get_view(target) is .Some(location) {
+            let next = pos.clone()
+            next.doc = i
+            next.pointer = location.pointer.clone()
+            if !next.scope.contains(location.base) { next.scope.push(location.base.clone()) }
+            next.depth += 1
+            return next
+        }
+    }
+    // Unrecognized keywords and examples are ordinary data until referenced
+    // explicitly. Only visit the selected schema. Never index anchors in data.
+    let resource = before_fragment(target)
+    if resource.len() < target.len() && (try jsonpointer.fragment(target[resource.len()..])) is .Ok(pointer) {
+        for i in 0..lib.docs.len() {
+            if lib.docs[i].index.locations.fixed.get_view(resource) is .Some(location) {
+                let next = pos.clone()
+                next.doc = i
+                next.pointer = "${location.pointer}${pointer.text()}"
+                if !next.scope.contains(location.base) { next.scope.push(location.base.clone()) }
+                next.depth += 1
+                return next
+            }
+        }
+    }
+    fail Error.Invalid { detail: "unresolved schema reference $target" }
+}
+
+priv fn evaluate(lib: Program, pos: Position, node: std.json.Value, instance: std.json.Value, mut budget: u64) -> Verdict
+    fails { Error }
+{
+    if budget == 0 { fail Error.Unsupported { detail: "evaluation budget exceeded" } }
+    budget -= 1
+    if pos.depth > 128 { fail Error.Unsupported { detail: "reference cycle or schema depth limit" } }
+    if node.as_bool() is .Some(value) {
+        if !value { return invalid(pos, "", "false schema") }
+        return Verdict {}
+    }
+    if !node.is_object() { fail Error.Invalid { detail: "expected schema at ${pos.pointer}" } }
+    let doc = lib.docs.get_view(pos.doc) ?? fail Error.Invalid { detail: "missing document" }
+    let p = pos.clone()
+    if pos.pointer.is_empty() || node.get_view("$$id").is_some() {
+        let uri = uri_for(doc.retrieval, pos.pointer)
+        if doc.index.locations.fixed.get_view(uri) is .Some(location) {
+            if !p.scope.contains(location.base) { p.scope.push(location.base.clone()) }
+        }
+    }
+    let result = Verdict {}
+    let oas = doc.schema.dialect == OPENAPI_30
+    for key in ["$$ref", "$$dynamicRef"] {
+        if !accepts(doc.rules, key) || node.get_view(key).is_none() { continue }
+        let origin = p.child(key).pointer
+        let pointer = jsonpointer.parse(origin) ?? fail Error.Invalid { detail: "bad reference path" }
+        let link = doc.index.resolve(pointer)?
+        let target = resolve_target(lib, link.destination, key == "$$dynamicRef", p)?
+        let target_pointer = jsonpointer.parse(target.pointer) ?? fail Error.Invalid { detail: "bad reference destination" }
+        let sub = target_pointer.resolve(lib.docs[target.doc].schema.value) ?? fail Error.Invalid { detail: "bad reference location" }
+        let v = evaluate(lib, target, sub, instance, mut budget)?
+        if v.finding.is_some() || oas || doc.rules.draft7 { return v }
+        result.merge(v)
+    }
+    if doc.validation {
+        let v = assertions(p, node, instance, doc.rules)?
+        if v.finding.is_some() { return v }
+    }
+    if doc.formats && instance.as_str() is .Some(text) && schema_name(node, "format") is .Some(format) && !assert_format(format, text)? {
+        return invalid(p, "format", "format mismatch")
+    }
+    let combined = compose(lib, p, node, instance, mut budget)?
+    if combined.finding.is_some() { return combined }
+    result.merge(combined)
+    if instance.is_object() { return evaluate_object(lib, p, node, instance, move result, mut budget)? }
+    if instance.is_array() { return evaluate_array(lib, p, node, instance, move result, mut budget)? }
+    result
+}
+
+priv fn compose(lib: Program, p: Position, node: std.json.Value, instance: std.json.Value, mut budget: u64) -> Verdict
+    fails { Error }
+{
+    let result = Verdict {}
+    for key in ["allOf", "anyOf", "oneOf"] {
+        let .Some(.List { items }) = node.get_view(key) else { continue }
+        let matched: u64 = 0
+        for i in 0..items.len() {
+            let v = evaluate(lib, p.child(key).child("$i"), items.get(i), instance, mut budget)?
+            if v.finding.is_none() {
+                result.merge(v)
+                matched += 1
+            } else if key == "allOf" { return v }
+        }
+        if matched == 0 || (key == "oneOf" && matched != 1) { return invalid(p, key, "$matched alternatives matched") }
+    }
+    if node.get_view("not") is .Some(sub) && evaluate(lib, p.child("not"), sub, instance, mut budget)?.finding.is_none() {
+        return invalid(p, "not", "negated schema matched")
+    }
+    if node.get_view("if") is .Some(condition) {
+        let test_result = evaluate(lib, p.child("if"), condition, instance, mut budget)?
+        let yes = test_result.finding.is_none()
+        if yes { result.merge(test_result) }
+        let key = if yes { "then" } else { "else" }
+        if node.get_view(key) is .Some(branch) {
+            let v = evaluate(lib, p.child(key), branch, instance, mut budget)?
+            if v.finding.is_some() { return v }
+            result.merge(v)
+        }
+    }
+    result
+}
+
+pub layer Engine.Native: Engine {
+    fn check(registry: Registry, schema: Schema) -> Report
+        fails { Error }
+    {
+        let doc = document(registry, schema, "")?
+        check_document(doc)?
+    }
+    fn validate(registry: Registry, schema: Schema, instance: std.json.Value) -> Report
+        fails { Error }
+    {
+        compile(registry, schema)?.validate(instance)?
+    }
+    fn inspect(registry: Registry, schema: Schema) -> Index
+        fails { Error }
+    {
+        document(registry, schema, "")?.index
+    }
+    fn bundle(registry: Registry, schema: Schema) -> Schema
+        fails { Error }
+    {
+        bundle_native(registry, schema)?
+    }
+}
+
+/// Reference objects inherit the target's access policy.
+priv fn forbidden(lib: Program, p: Position, node: std.json.Value, key: str) -> bool
+    fails { Error }
+{
+    if lib.direction == .Both || lib.docs[p.doc].schema.dialect != OPENAPI_30 { return false }
+    let .Some(fields) = node.get_view("properties") else { return false }
+    let .Some(field) = fields.get_view(key) else { return false }
+    let intent = if lib.direction == .Request { "readOnly" } else { "writeOnly" }
+    let at = p.child("properties").child(key)
+    if field.get_view("$$ref").is_none() { return flag(field, intent) }
+    for i in 0..128 {
+        let pointer = jsonpointer.parse(at.child("$$ref").pointer) ?? fail Error.Invalid { detail: "invalid property reference" }
+        let link = lib.docs[at.doc].index.resolve(pointer)?
+        at = resolve_target(lib, link.destination, false, at)?
+        let path = jsonpointer.parse(at.pointer) ?? fail Error.Invalid { detail: "invalid property destination" }
+        let target = path.resolve(lib.docs[at.doc].schema.value) ?? fail Error.Invalid { detail: "missing property destination" }
+        if target.get_view("$$ref").is_none() { return flag(target, intent) }
+    }
+    fail Error.Unsupported { detail: "property reference cycle or depth limit" }
+}
+
+priv fn evaluate_object(lib: Program, p: Position, node: std.json.Value, obj: std.json.Value, move result: Verdict, mut budget: u64)
+    -> Verdict
+    fails { Error }
+{
+    let .Object { keys, values } = obj else { return result }
+    let rules = lib.docs[p.doc].rules
+    if lib.docs[p.doc].validation && node.get_view("required") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            let name = items.get(i).as_str() ?? fail Error.Invalid { detail: "invalid required property" }
+            if obj.get_view(name).is_none() && !forbidden(lib, p, node, name)? {
+                return invalid(p, "required", "missing $name")
+            }
+        }
+    }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let value = values.get(i)
+        let at = p.member(key)
+        if forbidden(lib, p, node, key)? { return invalid(at, "properties", "field forbidden in this message direction") }
+        if node.get_view("propertyNames") is .Some(sub) {
+            let v = evaluate(lib, at.child("propertyNames"), sub, std.json.Value.Str(key.clone()), mut budget)?
+            if v.finding.is_some() { return v }
+        }
+        let matched = false
+        if node.get_view("properties") is .Some(fields) && fields.get_view(key) is .Some(sub) {
+            matched = true
+            let v = evaluate(lib, at.child("properties").child(key), sub, value, mut budget)?
+            if v.finding.is_some() { return v }
+        }
+        if node.get_view("patternProperties") is .Some(.Object { keys: patterns, values: schemas }) {
+            for j in 0..patterns.len() {
+                let pattern = patterns.get(j)
+                if !schema_matches(pattern, key)? { continue }
+                matched = true
+                let v = evaluate(lib, at.child("patternProperties").child(pattern), schemas.get(j), value, mut budget)?
+                if v.finding.is_some() { return v }
+            }
+        }
+        if !matched && node.get_view("additionalProperties") is .Some(sub) {
+            matched = true
+            let v = evaluate(lib, at.child("additionalProperties"), sub, value, mut budget)?
+            if v.finding.is_some() { return v }
+        }
+        if matched { let _ = result.evaluated.insert(key.clone()) }
+        for keyword in ["dependentSchemas", "dependencies"] {
+            if !accepts(rules, keyword) { continue }
+            let .Some(deps) = node.get_view(keyword) else { continue }
+            let .Some(sub) = deps.get_view(key) else { continue }
+            if keyword == "dependencies" && sub.is_array() {
+                if missing_property(sub, obj)? is .Some(missing) {
+                    return invalid(p.child(keyword), key, "missing $missing")
+                }
+                continue
+            }
+            let v = evaluate(lib, p.child(keyword).child(key), sub, obj, mut budget)?
+            if v.finding.is_some() { return v }
+            result.merge(v)
+        }
+    }
+    if !rules.draft7 && node.get_view("unevaluatedProperties") is .Some(sub) {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            if result.evaluated.contains(key) { continue }
+            let v = evaluate(lib, p.child("unevaluatedProperties").member(key), sub, values.get(i), mut budget)?
+            if v.finding.is_some() { return v }
+            let _ = result.evaluated.insert(key.clone())
+        }
+    }
+    result
+}
+
+priv fn evaluate_array(lib: Program, p: Position, node: std.json.Value, list: std.json.Value, move result: Verdict, mut budget: u64)
+    -> Verdict
+    fails { Error }
+{
+    let .List { items } = list else { return result }
+    let rules = lib.docs[p.doc].rules
+    let prefix_key = if rules.tuples { "items" } else { "prefixItems" }
+    let tuple = rules.tuples && node.get_view("items") is .Some(v) && v.is_array()
+    let tail_key = if tuple { "additionalItems" } else { "items" }
+    let matches: u64 = 0
+    for i in 0..items.len() {
+        let value = items.get(i)
+        let at = Position.member(p, "$i")
+        if node.get_view(prefix_key) is .Some(prefix) && prefix.at_view(i) is .Some(sub) {
+            let v = evaluate(lib, at.child(prefix_key).child("$i"), sub, value, mut budget)?
+            if v.finding.is_some() { return v }
+            let _ = result.evaluated.insert("$i")
+        } else if node.get_view(tail_key) is .Some(sub) {
+            let v = evaluate(lib, at.child(tail_key), sub, value, mut budget)?
+            if v.finding.is_some() { return v }
+            let _ = result.evaluated.insert("$i")
+        }
+        if node.get_view("contains") is .Some(sub) && evaluate(lib, at.child("contains"), sub, value, mut budget)?.finding.is_none() {
+            matches += 1
+            if !rules.tuples { let _ = result.evaluated.insert("$i") }
+        }
+    }
+    if node.get_view("contains").is_some() {
+        let min = if rules.draft7 { 1 } else { count_bound(node, "minContains", 1)? }
+        let max = if rules.draft7 { std.u64.MAX } else { count_bound(node, "maxContains", std.u64.MAX)? }
+        if matches < min || matches > max {
+            return invalid(p, "contains", "$matches matching items")
+        }
+    }
+    if !rules.draft7 && node.get_view("unevaluatedItems") is .Some(sub) {
+        for i in 0..items.len() {
+            if result.evaluated.contains("$i") { continue }
+            let v = evaluate(lib, p.child("unevaluatedItems").member("$i"), sub, items.get(i), mut budget)?
+            if v.finding.is_some() { return v }
+            let _ = result.evaluated.insert("$i")
+        }
+    }
+    result
+}

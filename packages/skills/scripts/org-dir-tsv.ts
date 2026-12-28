@@ -1,4 +1,7 @@
-/** TSV table parsing, octal mode parsing, and plan/verify error types for `org-dir`. */
+/**
+ * TSV table parsing, octal mode parsing, and plan/verify error types for
+ * `org-dir`.
+ */
 import { OCTAL_RADIX, TSV_EXT_LENGTH } from "#org-dir-rules";
 import { err, isErr, ok } from "#org-dir-result";
 import type { Result } from "#org-dir-result";

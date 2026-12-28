@@ -1,0 +1,158 @@
+namespace autobrain
+
+/// What one run did.
+pub struct Report {
+    pub kept: u64
+    /// Changed originals that say less than what is archived, which stays.
+    pub shorter: u64
+    pub unchanged: u64
+    pub secrets: u64
+    pub bad_lines: u64
+    pub problems: Vec<str>
+}
+
+pub fn Report.new() -> Report { Report { kept: 0, shorter: 0, unchanged: 0, secrets: 0, bad_lines: 0, problems: [] } }
+
+/// Bound the memory that items take on their way. Holding several shares the
+/// cost of starting the scanner.
+const HELD_BYTES: u64 = 4_000_000
+const HELD_ITEMS: u64 = 500
+const ARCHIVE_WRITERS: u64 = 4
+
+fn full(items: u64, bytes: u64) -> bool { items >= HELD_ITEMS || bytes >= HELD_BYTES }
+
+fn size(item: Item) -> u64 {
+    let bytes: u64 = 0
+    for said in item.texts { bytes += said.text.len() }
+    bytes
+}
+
+/// What the archive holds, by ID. Reading it opens every file, so a run does it
+/// once and `collect` keeps it up to date.
+pub fn archived() -> std.Map<str, Head>
+    needs { Archive }
+    fails { ArchiveError }
+{
+    let held: std.Map<str, Head> = std.Map.new()
+    for head in Archive.heads()? { held.insert(head.id.clone(), head.clone()) }
+    held
+}
+
+/// Reads what is new or changed in a source, and archives it without its
+/// secrets. What the source no longer has stays archived.
+pub fn collect(mut r: Report, mut held: std.Map<str, Head>, progress: |str| -> ())
+    needs { Source, autobrain.clean.SecretScanner, Archive, std.tasks.Tasks }
+    fails { SourceError, autobrain.clean.ScanError, ArchiveError }
+{
+    let listing = Source.list()?
+    if listing.at_once == 0 && !listing.found.is_empty() { fail SourceError.Failed { detail: "source batch size must be positive" } }
+    for problem in listing.problems { r.problems.push(problem.clone()) }
+    let wanted = [l.clone() for l in listing.found if !(held.get_view(l.id) is .Some(head) && head.revision == l.revision)]
+    r.unchanged += listing.found.len() - wanted.len()
+    let items: Vec<Item> = []
+    let bytes: u64 = 0
+    let from: u64 = 0
+    while from < wanted.len() {
+        let to = std.num.min(from + listing.at_once, wanted.len())
+        let batch = Source.read(wanted[from..to].to_vec())?
+        from = to
+        r.bad_lines += batch.bad_lines
+        for problem in batch.problems { r.problems.push(problem.clone()) }
+        for item in batch.items {
+            if says_less(item, held)? { r.shorter += 1; continue }
+            bytes += size(item)
+            items.push(item.clone())
+        }
+        if from == wanted.len() || full(items.len(), bytes) {
+            bytes = 0
+            archive(std.mem.take(mut items), mut held, mut r)?
+            progress("collected $from of ${wanted.len()}")
+        }
+    }
+}
+
+/// Whether an item has fewer texts than its archived revision: a shorter copy of
+/// a session whose longer one is gone, or a transcript that was cut. The archive
+/// may hold the only copy of the rest.
+fn says_less(item: Item, held: std.Map<str, Head>) -> bool
+    needs { Archive }
+    fails { ArchiveError }
+{
+    if held.get_view(item.id) is .None { return false }
+    Archive.get(item.id)? is .Some(kept) && item.texts.len() < kept.item().texts.len()
+}
+
+/// Advance the retry cursor only for durable, redacted items.
+fn archive(move items: Vec<Item>, mut held: std.Map<str, Head>, mut r: Report)
+    needs { autobrain.clean.SecretScanner, Archive, std.tasks.Tasks }
+    fails { autobrain.clean.ScanError, ArchiveError }
+{
+    if items.is_empty() { return }
+    let (clean, secrets) = autobrain.clean.redact(move items)?
+    r.secrets += secrets
+    // Source IDs are unique. Drain the writes, then account for every durable
+    // item in source order so a retry skips successes on either side of a gap.
+    let results = std.tasks.for_n_bounded<Result<(), ArchiveError>>(clean.len(), ARCHIVE_WRITERS, |i: u64| -> Result<(), ArchiveError> {
+        try Archive.keep(clean[i])
+    })
+    let first: Option<ArchiveError> = .None
+    for i in 0..clean.len() {
+        if results[i] is .Err(e) {
+            if first.is_none() { first = .Some(e.clone()) }
+            continue
+        }
+        let head = clean[i].item().head()
+        held.insert(head.id.clone(), head)
+        r.kept += 1
+    }
+    if first is .Some(e) { fail e }
+}
+
+/// Brings the index up to date with the archive, and says how many items that took.
+pub fn publish(archived: std.Map<str, Head>, progress: |str| -> ()) -> u64
+    needs { Archive, Index }
+    fails { ArchiveError, IndexError }
+{
+    let held = Index.open()?
+    let wanted = [h.clone() for h in archived.values() if !(held.get_view(h.id) is .Some(revision) && revision == h.revision)]
+    wanted.sort_by(|a, b| a.id.cmp(b.id))
+    let items: Vec<autobrain.clean.Clean> = []
+    let bytes: u64 = 0
+    for i in 0..wanted.len() {
+        let id = wanted[i].id.clone()
+        let item = Archive.get(id)? ?? fail ArchiveError.Failed { detail: "$id is gone from the archive" }
+        bytes += size(item.item())
+        items.push(item)
+        if i + 1 == wanted.len() || full(items.len(), bytes) {
+            bytes = 0
+            Index.store(std.mem.take(mut items))?
+            progress("indexed ${i + 1} of ${wanted.len()}")
+        }
+    }
+    Index.settle()?
+    wanted.len()
+}
+
+/// Every checkout an archived session worked in, from the time of its first
+/// session: older history is the project's and not yours.
+pub fn checkouts(archived: std.Map<str, Head>) -> Vec<Checkout>
+    needs { std.sys.Fs }
+{
+    let first: std.Map<str, str> = std.Map.new()
+    for h in archived.values() {
+        if h.kind != "session" || h.created.len() == 0 { continue }
+        let earlier = first.get_view(h.project) is .Some(other) && other <= h.created
+        if !earlier { first.insert(h.project.clone(), h.created.clone()) }
+    }
+    let found: std.Map<str, Checkout> = std.Map.new()
+    for project in first.keys() {
+        let since = first.get(project) ?? ""
+        if checkout_at(project) is .Some(at) {
+            let earlier = found.get_view(at.0) is .Some(other) && other.since <= since
+            if !earlier { found.insert(at.0.clone(), Checkout { dir: at.0.clone(), repo: at.1.clone(), since: since.clone() }) }
+        }
+    }
+    let all = found.values()
+    all.sort_by(|a, b| a.dir.cmp(b.dir))
+    all
+}

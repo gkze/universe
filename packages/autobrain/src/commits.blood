@@ -1,0 +1,151 @@
+namespace autobrain
+
+/// A checkout, and the time since when its commits are wanted.
+pub struct Checkout { pub dir: str, pub repo: str, pub since: str }
+
+pub enum GitError { Failed { detail: str } }
+
+/// Bump to make every commit be read again after a change to what is kept. A
+/// commit never changes, so this is its whole revision.
+const COMMIT_FORMAT: u64 = 5
+
+fn commit_id(repo: str, hash: str) -> str { "git/$repo/$hash" }
+
+/// The commits of some checkouts. Two clones of one repository hold the same
+/// ones, and what one cannot give, such as a partial clone, another may.
+pub layer Source.Commits(checkouts: Vec<Checkout>): Source
+    needs { Git }
+{
+    fn list() -> Listing {
+        let dirs: std.Map<str, Vec<str>> = std.Map.new()
+        let problems: Vec<str> = []
+        for c in checkouts {
+            try {
+                for hash in commits_in(c)? {
+                    let id = commit_id(c.repo, hash)
+                    let known = dirs.lookup(id) ?? []
+                    known.push(c.dir.clone())
+                    dirs.insert(id, known)
+                }
+            } catch { GitError.Failed { detail } => problems.push("${c.dir}: $detail") }
+        }
+        // As many as one run of Git describes.
+        Listing { found: [Listed { id: e.0.clone(), revision: "$COMMIT_FORMAT", origins: e.1.clone() } for e in dirs.entries()], at_once: 500, problems }
+    }
+    fn read(wanted: Vec<Listed>) -> Batch {
+        let batch = Batch { items: [], bad_lines: 0, problems: [] }
+        let left = wanted.clone()
+        while left.len() > 0 {
+            let groups: std.Map<(str, str), Vec<Listed>> = std.Map.new()
+            for w in left {
+                let place = (w.origins[0].clone(), repo_of(w.id))
+                let group = groups.lookup(place) ?? []
+                group.push(w.clone())
+                groups.insert(place, group)
+            }
+            left = []
+            for (place, group) in groups.into_entries() {
+                let got = read_commits(place.0, place.1, [hash_of(w.id) for w in group])
+                for w in group {
+                    match got.lookup(w.id) {
+                        .Some(.Ok(item)) => batch.items.push(item)
+                        .Some(.Err(GitError.Failed { detail })) => {
+                            if w.origins.len() > 1 { left.push(Listed { origins: w.origins[1..].to_vec(), ..w.clone() }) }
+                            else { batch.problems.push("${place.0}: commit ${hash_of(w.id)}: $detail") }
+                        }
+                        .None => ()
+                    }
+                }
+            }
+        }
+        batch
+    }
+}
+
+fn hash_of(id: str) -> str { std.path.file_name(id) ?? "" }
+
+fn repo_of(id: str) -> str { id["git/".len()..id.len() - hash_of(id).len() - 1].clone() }
+
+/// Git's history, read from one checkout.
+pub service Git {
+    fn run(dir: str, args: Vec<str>, input: str) -> str
+        fails { GitError }
+}
+
+/// The checkout's own settings apply, except those that would run a program or
+/// reach the network: a partial clone fetches what it lacks when asked for it.
+pub layer Git.Local: Git
+    needs { std.sys.Process, std.sys.Env }
+{
+    fn run(dir: str, args: Vec<str>, input: str) -> str
+        fails { GitError }
+    {
+        let cmd = std.sys.command("git")
+        cmd.args = ["-C", dir.clone(), "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"]
+        cmd.args.append_move(args.clone())
+        let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !v.0.starts_with("GIT_")]
+        env.push("GIT_NO_LAZY_FETCH=1")
+        cmd.env = .Some(env)
+        let out = try { fed(cmd, input)? } catch { std.sys.IoError { .. } => fail GitError.Failed { detail: "git did not run to its end" } }
+        if !(out.status is .Code { code: 0 }) { fail GitError.Failed { detail: "git exited unsuccessfully" } }
+        out.stdout
+    }
+}
+
+/// The hashes of the commits on the checked-out branch, except merges, which say nothing new.
+/// None when the branch has no commit yet, which is what `--ignore-missing` is for.
+pub fn commits_in(checkout: Checkout) -> Vec<str>
+    needs { Git }
+    fails { GitError }
+{
+    let hashes = Git.run(checkout.dir, ["log", "--ignore-missing", "--no-merges", "--no-notes", "--no-color", "--since-as-filter=${checkout.since}", "--format=%H", "HEAD", "--"], "")?
+    [h.clone() for h in hashes.lines() if h.len() > 0]
+}
+
+/// Reads commits from one checkout: each one, or why not. Renames count as a
+/// deletion and an addition: finding them would need file contents that a partial
+/// clone lacks. It lacks commits too, which `--ignore-missing` passes over.
+fn read_commits(dir: str, repo: str, hashes: Vec<str>) -> std.Map<str, Result<Item, GitError>>
+    needs { Git }
+{
+    let got: std.Map<str, Result<Item, GitError>> = std.Map.new()
+    let log = try Git.run(dir, [
+        "log", "--no-walk=unsorted", "--ignore-missing", "--stdin", "-z", "--no-renames", "--no-notes", "--no-color", "--no-ext-diff", "--no-textconv", "--name-only", "--format=$RECORD%H%x00%an%x00%aI%x00%B%x00"
+    ], "${std.text.join(hashes, "\n")}\n")
+    let missing = match log { .Ok(_) => "Git did not describe it", .Err(GitError.Failed { detail }) => detail.clone() }
+    for hash in hashes { got.insert(commit_id(repo, hash), .Err(GitError.Failed { detail: missing.clone() })) }
+    if log is .Ok(text) {
+        for record in text.split(RECORD) {
+            let id = commit_id(repo, record.split("\0")[0])
+            if got.contains(id) { got.insert(id, try parse_commit(record, dir, repo)) }
+        }
+    }
+    got
+}
+
+/// Starts each commit in Git's output. Unlike a control character, no message
+/// holds it by accident.
+const RECORD: str = "\u{1e}autobrain-commit\u{1f}"
+
+fn parse_commit(record: str, dir: str, repo: str) -> Item
+    fails { GitError }
+{
+    let parts = record.split("\0")
+    if parts.len() < 5 { fail GitError.Failed { detail: "git's output is not the expected fields" } }
+    let at = try { std.time.format_rfc3339(std.time.parse_rfc3339(parts[2])?) } catch {
+        _ => fail GitError.Failed { detail: "git's output has no readable time" }
+    }
+    let message = parts[3].trim()
+    // Only the first path has Git's separator. Later paths may start with a newline.
+    let files: Vec<str> = []
+    for i in 4..parts.len() {
+        let f = parts[i]
+        if f.len() > 0 { files.push(if files.len() == 0 { f.strip_prefix("\n") ?? f.clone() } else { f.clone() }) }
+    }
+    Item {
+        id: commit_id(repo, parts[0]), source: "git", kind: "commit", title: message.split("\n")[0].clone(), author: parts[1].clone(), parent: .None,
+        project: dir.clone(), repo: repo.clone(), created: at.clone(), updated: at.clone(), origin: dir.clone(),
+        revision: "$COMMIT_FORMAT", changed: [main_path("$dir/$f") for f in files], tools: [],
+        texts: if message.len() == 0 { [] } else { [Said { line: 0, block: 0, at, author: parts[1].clone(), text: message }] }
+    }
+}

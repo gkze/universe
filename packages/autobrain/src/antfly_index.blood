@@ -1,0 +1,190 @@
+namespace autobrain
+
+/// The index as Antfly tables: `schema.blood` declares them.
+pub layer Index.Antfly: Index
+    needs { antfly.Api, std.sys.Clock }
+{
+    fn open() -> std.Map<str, str>
+        fails { IndexError }
+    { try { held()? } catch { e => fail failure(e) } }
+    fn store(items: Vec<autobrain.clean.Clean>)
+        fails { IndexError }
+    { try { store_all(items)? } catch { e => fail failure(e) } }
+    fn settle()
+        fails { IndexError }
+    {
+        for table in tables() { try { antfly.settled(table)? } catch { e => fail failure(e) } }
+    }
+    fn search(s: Search) -> Vec<Hit>
+        fails { IndexError }
+    { try { matches(s)? } catch { e => fail failure(e) } }
+    fn related(node: str) -> Vec<str>
+        fails { IndexError }
+    { try { linked(node)? } catch { e => fail failure(e) } }
+}
+
+fn failure(e: antfly.Error) -> IndexError { IndexError.Failed { detail: explained(e) } }
+
+pub fn explained(e: antfly.Error) -> str { if e.is_down() { "${e.describe()}; is `autobrain serve` running?" } else { e.describe() } }
+
+fn held() -> std.Map<str, str>
+    needs { antfly.Api }
+    fails { antfly.Error }
+{
+    for table in tables() { antfly.ensure(table)? }
+    let held: std.Map<str, str> = std.Map.new()
+    for mark in antfly.scan<LinkedEntry, Mark>("", "")? {
+        let revision = mark.revision.strip_prefix("$LAYOUT:") ?? { continue }
+        held.insert(mark.id.clone(), revision.clone())
+    }
+    held
+}
+
+/// Invalidate the previous revision before replacing any of its rows.
+/// Otherwise an interrupted A to B update followed by a return to A looks
+/// complete, even though some rows already belong to B.
+fn pending(item: Item) -> LinkedEntry {
+    let row = entry_of(item)
+    row.entry.revision = "pending"
+    row
+}
+
+fn store_all(items: Vec<autobrain.clean.Clean>)
+    needs { antfly.Api }
+    fails { antfly.Error }
+{
+    let passages: Vec<Passage> = []
+    let tools: Vec<ToolUse> = []
+    for c in items {
+        passages.append_move(passages_of(c.item()))
+        tools.append_move(tools_of(c.item()))
+    }
+    antfly.put([pending(c.item()) for c in items])?
+    antfly.put(passages)?
+    antfly.put(tools)?
+    for c in items {
+        prune<Passage>(c.item())?
+        prune<ToolUse>(c.item())?
+    }
+    let done = [entry_of(c.item()) for c in items]
+    antfly.put(done)?
+}
+
+/// Bump to make every item be stored again after a change to its rows here.
+const LAYOUT: u64 = 3
+
+/// The revision of an item's rows: the item's own, and how it was laid out.
+fn stamp(item: Item) -> str { "$LAYOUT:${item.revision}" }
+
+/// Deletes an item's rows that did not come from its current revision: those that
+/// a rewritten or shortened original no longer has, or an interrupted run left.
+fn prune<T: antfly.Stored>(item: Item)
+    needs { antfly.Api }
+    fails { antfly.Error }
+{
+    let (from, to) = rows_of(item.id)
+    antfly.delete<T>([mark.id.clone() for mark in antfly.scan<T, Mark>(from, to)? if mark.revision != stamp(item)])?
+}
+
+/// Where a row came from, padded so that key order is the original's order.
+fn key(item: str, line: u64, part: u64, piece: u64) -> str {
+    "$item#${pad(line, 8)}.${pad(part, 4)}.${pad(piece, 4)}"
+}
+
+fn pad(n: u64, width: u64) -> str {
+    let digits = "$n"
+    if digits.len() >= width { digits } else { "${"0".repeat(width - digits.len())}$digits" }
+}
+
+const PASSAGE_BYTES: u64 = 2000
+
+const TITLE_BYTES: u64 = 120
+
+pub fn passages_of(item: Item) -> Vec<Passage> {
+    let rows: Vec<Passage> = []
+    for said in item.texts {
+        let pieces = chunk.split_bytes(said.text, PASSAGE_BYTES)
+        for i in 0..pieces.len() {
+            rows.push(Passage {
+                id: key(item.id, said.line, said.block, i), item: item.id.clone(), source: item.source.clone(), kind: item.kind.clone(),
+                author: said.author.clone(), project: item.project.clone(), repo: item.repo.clone(), at: said.at.clone(), line: said.line,
+                text: pieces[i].clone(), revision: stamp(item)
+            })
+        }
+    }
+    rows
+}
+
+pub fn tools_of(item: Item) -> Vec<ToolUse> {
+    [ToolUse {
+        id: key(item.id, c.line, c.index, 0), session: item.id.clone(), agent: item.source.clone(), project: item.project.clone(),
+        repo: item.repo.clone(), tool: c.tool.clone(), at: c.at.clone(), line: c.line, path: c.path.clone(), edits: c.edits,
+        revision: stamp(item)
+    } for c in item.tools]
+}
+
+fn entry_of(item: Item) -> LinkedEntry {
+    // Truncating before scanning would retain the prefix of a long credential.
+    let title = if item.title.trim().len() > TITLE_BYTES { chunk.first_bytes(item.title, TITLE_BYTES) } else { item.title.clone() }
+    let entry = Entry {
+        id: item.id.clone(), source: item.source.clone(), kind: item.kind.clone(), title, author: item.author.clone(),
+        parent: item.parent.clone() ?? "", project: item.project.clone(), repo: item.repo.clone(), created: item.created.clone(),
+        updated: item.updated.clone(), origin: item.origin.clone(), revision: stamp(item)
+    }
+    LinkedEntry { entry, part_of: match item.parent { .Some(p) => [p.clone()], .None => [] }, changed: item.changed.clone() }
+}
+
+/// The columns of a passage that a result shows.
+@derive(std.Json, sql.Row)
+struct Found { item: str, at: str, author: str, project: str, text: str }
+
+fn query_of(s: Search) -> antfly.Query {
+    let c = Passage.c()
+    let q = antfly.matching(s.words, c.text, s.limit)
+    if s.source is .Some(v) { q.filters.push(antfly.equals(c.source, v)) }
+    if s.kind is .Some(v) { q.filters.push(antfly.equals(c.kind, v)) }
+    if s.author is .Some(v) { q.filters.push(antfly.equals(c.author, v)) }
+    if s.project is .Some(v) {
+        let dir = v.strip_suffix("/") ?? v
+        q.filters.push(antfly.any_of([antfly.equals(c.project, dir), antfly.begins(c.project, "$dir/"), antfly.equals(c.repo, dir)]))
+    }
+    // Times are ISO 8601 text, which sorts in time order.
+    if s.since is .Some(v) { q.filters.push(antfly.at_least(c.at, v)) }
+    q
+}
+
+const SNIPPET_BYTES: u64 = 240
+
+fn matches(s: Search) -> Vec<Hit>
+    needs { antfly.Api }
+    fails { antfly.Error }
+{
+    [Hit {
+        item: h.row.item.clone(), at: h.row.at.clone(), author: h.row.author.clone(), project: h.row.project.clone(), text: h.row.text.clone(),
+        others: [], snippet: one_line(h.excerpt.clone() ?? opening_of(h.row.text))
+    } for h in antfly.search<Passage, Found>(query_of(s))?]
+}
+
+fn opening_of(text: str) -> str { chunk.first_bytes(one_line(text), SNIPPET_BYTES) }
+
+/// Items linked to `node`: for a file, those that changed it; for an item, its
+/// parent and children, and those that changed a file it did.
+fn linked(node: str) -> Vec<str>
+    needs { antfly.Api }
+    fails { antfly.Error }
+{
+    // The second step goes through the files an item changed.
+    let depth: u64 = if is_item(node) { 2 } else { 1 }
+    let walks: Vec<antfly.Walk> = [
+        antfly.Walk { start: node.clone(), edge: "changed", depth }
+        antfly.Walk { start: node.clone(), edge: "part_of", depth: 1 }
+    ]
+    let found: Vec<str> = []
+    for reached in antfly.walk<LinkedEntry>(walks)? {
+        for key in reached { if is_item(key) && !found.contains(key) { found.push(key.clone()) } }
+    }
+    found
+}
+
+/// Graph nodes are items and what items link to. Only a file starts with `/`.
+fn is_item(node: str) -> bool { !node.starts_with("/") }

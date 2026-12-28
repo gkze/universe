@@ -1,4 +1,4 @@
-import * as Testing from "@universe/effect-bun/Testing";
+import * as Testing from "effected/bun/testing";
 import { Effect, FileSystem, Path } from "effect";
 import { describe, expect } from "bun:test";
 import { extractPackageBins, syncWorkspaceBins } from "#WorkspaceBins";
@@ -158,6 +158,29 @@ describe("WorkspaceBins", () => {
       );
       yield* syncWorkspaceBins(root);
       expect(yield* fs.readLink(linkPath)).toBe("../../../../packages/demo/src/NewBin.ts");
+    }),
+  );
+
+  Testing.effect("rejects unsafe workspace patterns before pruning existing bins", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = path.join(yield* Testing.temporaryDirectory, "repo");
+      const stale = path.join(root, ".mise/bin/old");
+      yield* Testing.writeFile(stale, "");
+      yield* Effect.forEach(
+        ["../outside", "packages/../../outside/*", "/absolute", "/*", String.raw`..\escape`, ""],
+        (pattern) =>
+          Effect.gen(function* () {
+            yield* Testing.writeFile(
+              path.join(root, "package.json"),
+              JSON.stringify({ workspaces: [pattern] }),
+            );
+            const error = yield* syncWorkspaceBins(root).pipe(Effect.flip);
+            expect(error._tag).toBe("SchemaError");
+            expect(yield* fs.exists(stale)).toBe(true);
+          }),
+      );
     }),
   );
 });

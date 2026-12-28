@@ -1,0 +1,141 @@
+/// A data model for Blood type declarations. This layer knows nothing about wire formats.
+namespace bloodsource
+
+pub enum Error { InvalidName { name: str }, Duplicate { name: str }, InvalidLiteral, EmptyApplication }
+
+/// Qualified names use dots. A caller can request a raw identifier with r#.
+priv fn identifier(name: str)
+    fails { Error }
+{
+    let first: u64 = if name.starts_with("r#") { 2 } else { 0 }
+    if first == name.len() { fail Error.InvalidName { name: name.clone() } }
+    for i in first..name.len() {
+        let b = name.byte(i)
+        if b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') { continue }
+        if i > first && b >= '0' && b <= '9' { continue }
+        fail Error.InvalidName { name: name.clone() }
+    }
+}
+
+priv fn path(name: str)
+    fails { Error }
+{
+    if name.is_empty() { fail Error.InvalidName { name: "" } }
+    for part in name.split(".") { identifier(part)? }
+}
+
+/// Escape interpolation as well as string delimiters. Refuse unsupported controls.
+pub fn literal(value: str) -> str
+    fails { Error }
+{
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < 32 && b != '\n' && b != '\r' && b != '\t' { fail Error.InvalidLiteral }
+    }
+    let s = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$")
+    let escaped = s.replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    "\"${escaped}\""
+}
+
+@derive(Eq, Show)
+pub enum Type {
+    Named { name: str },
+    Apply { name: str, args: Vec<Type> },
+}
+
+pub fn Type.render(ty: Type) -> str
+    fails { Error }
+{
+    match ty {
+        .Named(name) => { path(name)?; name.clone() }
+        .Apply { name, args } => {
+            path(name)?
+            if args.is_empty() { fail Error.EmptyApplication }
+            let parts: Vec<str> = []
+            for arg in args { parts.push(arg.render()?) }
+            "${name}<${std.text.join(parts, ", ")}>"
+        }
+    }
+}
+
+pub enum Argument {
+    Flag { name: str },
+    Text { name: str, value: str },
+}
+
+pub struct Attribute { pub name: str, pub args: Vec<Argument> = [] }
+
+priv fn attributes(mut out: str, attrs: Vec<Attribute>, indent: str)
+    fails { Error }
+{
+    for attr in attrs {
+        path(attr.name)?
+        out.push("${indent}@${attr.name}")
+        let args: Vec<str> = []
+        for arg in attr.args {
+            match arg {
+                .Flag(name) => { path(name)?; args.push(name.clone()) }
+                .Text { name, value } => { identifier(name)?; args.push("${name}: ${literal(value)?}") }
+            }
+        }
+        if !args.is_empty() { out.push("(${std.text.join(args, ", ")})") }
+        out.push("\n")
+    }
+}
+
+pub struct Field {
+    pub name: str,
+    pub ty: Type,
+    pub attrs: Vec<Attribute> = [],
+    pub public: bool = true,
+}
+
+pub enum Body { Record { fields: Vec<Field> }, Enumeration { variants: Vec<str> } }
+
+pub struct Declaration {
+    pub name: str,
+    pub body: Body,
+    pub attrs: Vec<Attribute> = [],
+    pub public: bool = true,
+}
+
+priv fn unique(mut seen: Set<str>, name: str)
+    fails { Error }
+{
+    identifier(name)?
+    let key: str = if name.starts_with("r#") { name[2..].clone() } else { name.clone() }
+    if seen.contains(key) { fail Error.Duplicate { name: key } }
+    let _ = seen.insert(key)
+}
+
+pub fn render(scope_name: str, declarations: Vec<Declaration>) -> str
+    fails { Error }
+{
+    path(scope_name)?
+    let out = "namespace ${scope_name}\n"
+    let names = Set.new<str>()
+    for decl in declarations {
+        unique(mut names, decl.name)?
+        out.push("\n")
+        attributes(mut out, decl.attrs, "")?
+        out.push(if decl.public { "pub " } else { "priv " })
+        let members = Set.new<str>()
+        match decl.body {
+            .Record(fields) => {
+                out.push("struct ${decl.name} {\n")
+                for field in fields {
+                    unique(mut members, field.name)?
+                    attributes(mut out, field.attrs, "    ")?
+                    let access = if field.public { "pub" } else { "priv" }
+                    out.push("    ${access} ${field.name}: ${field.ty.render()?},\n")
+                }
+            }
+            .Enumeration(variants) => {
+                out.push("enum ${decl.name} {\n")
+                for variant in variants { unique(mut members, variant)?; out.push("    ${variant},\n") }
+            }
+        }
+        out.push("}\n")
+    }
+    out
+}

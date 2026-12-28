@@ -1,8 +1,8 @@
 //! The Secure Enclave, through the C functions `Enclave.swift` (beside this
 //! file) exports.
 //!
-//! Each function writes its result, or on failure an error message, into
-//! `out` and its length into `length`, and returns 0 on success.
+//! Each function returning bytes writes its result, or on failure an error
+//! message, into `out` and its length into `length`, and returns 0 on success.
 
 use anyhow::anyhow;
 use sequoia_openpgp::Result;
@@ -18,7 +18,15 @@ pub const SCALAR_LEN: usize = 32;
 /// is cut to fit.
 const BUFFER_LEN: usize = 4096;
 
+/// `CryptoKit` checks curve membership after Rust checks the encoding.
+pub(crate) fn on_curve(point: &[u8; POINT_LEN]) -> bool {
+    // SAFETY: the array supplies exactly POINT_LEN readable bytes for this
+    // call.
+    unsafe { enclave_validate_point(point.as_ptr()) == 1 }
+}
+
 unsafe extern "C" {
+    fn enclave_validate_point(point: *const u8) -> i32;
     fn enclave_generate(out: *mut u8, capacity: isize, length: *mut isize) -> i32;
     fn enclave_public_point(
         blob: *const u8,
@@ -50,13 +58,12 @@ enum CallError {
     CalleeFailed(Vec<u8>),
 }
 
-/// Calls a C function with a fresh `capacity_len`-byte output buffer, returning
+/// Calls a C function with a fresh `BUFFER_LEN`-byte output buffer, returning
 /// typed [`CallError`] without formatting.
-fn call_raw_with_capacity(
-    capacity_len: usize,
+fn call_raw(
     f: impl FnOnce(*mut u8, isize, *mut isize) -> i32,
 ) -> std::result::Result<Vec<u8>, CallError> {
-    let mut out = vec![0_u8; capacity_len];
+    let mut out = vec![0_u8; BUFFER_LEN];
     let mut length: isize = 0;
     let Ok(capacity) = isize::try_from(out.len()) else {
         return Err(CallError::LengthExceedsCapacity(out.len()));
@@ -66,22 +73,15 @@ fn call_raw_with_capacity(
         return Err(CallError::NegativeLength(length));
     };
     if status == 0 {
-        if written > capacity_len {
+        if written > BUFFER_LEN {
             return Err(CallError::LengthExceedsCapacity(written));
         }
         out.truncate(written);
         Ok(out)
     } else {
-        out.truncate(written.min(capacity_len));
+        out.truncate(written.min(BUFFER_LEN));
         Err(CallError::CalleeFailed(out))
     }
-}
-
-/// Calls a C function with a fresh `BUFFER_LEN`-byte output buffer.
-fn call_raw(
-    f: impl FnOnce(*mut u8, isize, *mut isize) -> i32,
-) -> std::result::Result<Vec<u8>, CallError> {
-    call_raw_with_capacity(BUFFER_LEN, f)
 }
 
 /// Calls a C function with a fresh output buffer.
@@ -189,16 +189,17 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(66)]
     fn call_raw_handles_adversarial_ffi_outputs() {
-        const CAP: usize = 64;
         let status: i32 = kani::any();
         let reported_len: isize = kani::any();
         let sample_byte: u8 = kani::any();
+        let index: usize = kani::any();
+        kani::assume(index < BUFFER_LEN);
 
-        let result = call_raw_with_capacity(CAP, |out, capacity, length_ptr| {
-            assert_eq!(capacity, isize::try_from(CAP).ok().unwrap_or(0));
-            // SAFETY: `call_raw_with_capacity` passes a valid `CAP`-byte buffer.
-            unsafe { *out = sample_byte };
-            // SAFETY: `call_raw_with_capacity` passes a valid writable `length_ptr`.
+        let result = call_raw(|out, capacity, length_ptr| {
+            assert_eq!(capacity, isize::try_from(BUFFER_LEN).ok().unwrap_or(0));
+            // SAFETY: `call_raw` passes a valid `BUFFER_LEN`-byte buffer.
+            unsafe { *out.add(index) = sample_byte };
+            // SAFETY: `call_raw` passes a valid writable `length_ptr`.
             unsafe { *length_ptr = reported_len };
             status
         });
@@ -206,16 +207,27 @@ mod proofs {
         if reported_len < 0 {
             assert_eq!(result, Err(CallError::NegativeLength(reported_len)));
         } else if status != 0 {
-            assert!(matches!(result, Err(CallError::CalleeFailed(bytes)) if bytes.len() <= CAP));
-        } else if usize::try_from(reported_len).is_ok_and(|n| n > CAP) {
-            assert!(matches!(result, Err(CallError::LengthExceedsCapacity(_))));
+            let Err(CallError::CalleeFailed(bytes)) = result else {
+                panic!("callee failure must return error bytes");
+            };
+            assert_eq!(
+                bytes.len(),
+                usize::try_from(reported_len).unwrap().min(BUFFER_LEN)
+            );
+            if index < bytes.len() {
+                assert_eq!(bytes[index], sample_byte);
+            }
+        } else if usize::try_from(reported_len).is_ok_and(|n| n > BUFFER_LEN) {
+            assert!(
+                matches!(result, Err(CallError::LengthExceedsCapacity(n)) if n == usize::try_from(reported_len).unwrap())
+            );
         } else {
             let Ok(bytes) = result else {
                 panic!("valid success response must return Ok");
             };
             assert_eq!(bytes.len(), usize::try_from(reported_len).unwrap_or(0));
-            if !bytes.is_empty() {
-                assert_eq!(bytes[0], sample_byte);
+            if index < bytes.len() {
+                assert_eq!(bytes[index], sample_byte);
             }
         }
     }

@@ -8,9 +8,15 @@
 # moves, so mise keeps the build it installed; `mise install --force
 # github:oven-sh/bun` takes the newest.
 "github:oven-sh/bun" = "canary"
+# For repositories that still use pnpm (this one runs on Bun). PNPM_HOME, in
+# files/environment.d/20-runtimes.conf, keeps its global directory under XDG,
+# and packages/shell's path.zsh puts the bin directory on PATH: pnpm fails
+# every `-g` command, Topgrade's pnpm step included, when it is not there.
+pnpm = "latest"
 python = "latest"
 uv = "latest"
-perl = "latest"  # relocatable-perl (aqua: GitHub release, checksums in the lock)
+# relocatable-perl (aqua: GitHub release, checksums in the lock)
+perl = "latest"
 ruby = "latest"  # precompiled builds (ruby.precompiled_url), not ruby-build
 "conda:tcl" = { version = "latest", os = ["macos", "linux"] }  # tclsh, wish
 mr-boxington = "latest"
@@ -29,18 +35,20 @@ version = "nightly"
 mr_boxington = true
 
 [dotfiles]
-"~/.config/environment.d/20-runtimes.conf" = { source = "files/environment.d/20-runtimes.conf" }  # loaded with packages/xdg's environment.d
-"~/.config/.bunfig.toml" = { source = "files/bunfig.toml" }  # Bun's global config: $XDG_CONFIG_HOME/.bunfig.toml, dot included
+# loaded with packages/xdg's environment.d
+"~/.config/environment.d/20-runtimes.conf" = { source = "files/environment.d/20-runtimes.conf" }
+# Bun's global config: $XDG_CONFIG_HOME/.bunfig.toml, dot included
+"~/.config/.bunfig.toml" = { source = "files/bunfig.toml" }
 
 # Run a Bun TypeScript script in the universe workspace without installing the
-# repo's whole development toolchain: `-C` the repo runs its [deps.bun]
+# repo's whole development toolchain: `-C` the repo runs its `[deps.bun]`
 # provider, and naming Bun installs only Bun. Shared across every package's
 # bootstrap hooks and tasks.
 [vars]
 run_bun = "mise -C {{ config_root }}/../.. exec github:oven-sh/bun -- bun"
 
 # Fetch the universe repo's Bun workspace now, once, rather than on first use
-# (its [deps.bun] provider; this package's config root links into the repo,
+# (its `[deps.bun]` provider; this package's config root links into the repo,
 # two levels below its root). Every package's bootstrap scripts need it.
 # Not `mise deps install`, which first installs every tool the repo declares
 # (its whole development toolchain); `mise exec` naming Bun installs only Bun,

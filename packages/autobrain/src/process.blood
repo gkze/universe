@@ -1,0 +1,16 @@
+namespace autobrain
+
+/// Runs a program to its end with `input` on its standard input, and returns
+/// what it answered. One that stops reading early has failed.
+pub fn fed(cmd: std.sys.Command, input: str) -> std.sys.Output
+    needs { std.sys.Process }
+    fails { std.sys.IoError }
+{
+    let child = std.sys.spawn_stdin(cmd)?
+    let sent = try child.write_all(input)
+    if sent is .Err(e) {
+        std.sys.PipeChild.abort(move child)
+        fail e
+    }
+    std.sys.PipeChild.close(move child)?
+}

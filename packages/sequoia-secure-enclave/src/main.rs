@@ -48,7 +48,8 @@ enum Command {
     /// Saves the key for the key store and writes a certificate for it to
     /// standard output; import that with `sq cert import`. Asks for Touch ID
     /// once, to sign the certificate. Then bind the key to your certificate:
-    /// `sq key subkey bind --cert-file KEY --key FINGERPRINT --can-sign --output NEW-KEY`.
+    /// `sq key subkey bind --cert-file KEY --key FINGERPRINT --can-sign
+    /// --output NEW-KEY`.
     Generate,
 }
 
@@ -62,7 +63,8 @@ fn whole_seconds(time: SystemTime) -> Result<SystemTime> {
 /// within the same nanosecond.
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-/// Removes `path`, reporting any cleanup failure under `label` without masking `primary`.
+/// Removes `path`, reporting any cleanup failure under `label` without masking
+/// `primary`.
 fn remove_file_preserving(path: &Path, label: &str, primary: Result<()>) -> Result<()> {
     match (primary, fs::remove_file(path)) {
         (Ok(()), Ok(())) => Ok(()),
@@ -87,7 +89,8 @@ fn save_blob(path: &Path, blob: &[u8]) -> Result<()> {
     let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!("key.tmp.{}.{nanos}.{seq}", std::process::id()));
 
-    // Create exclusively first so `AlreadyExists` never deletes an unowned file.
+    // Create exclusively first so `AlreadyExists` cannot remove an existing
+    // file.
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -202,7 +205,7 @@ mod tests {
                 "sq-secure-enclave-test-{label}-{}-{nanos}-{seq}",
                 std::process::id()
             ));
-            fs::create_dir_all(&dir)?;
+            fs::create_dir(&dir)?;
             Ok(Self(dir))
         }
 
@@ -251,6 +254,30 @@ mod tests {
             .collect::<io::Result<_>>()?;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0], "test.key");
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_saves_publish_one_complete_blob_and_preserve_foreign_files() -> Result<()> {
+        let dir = TempDir::new("concurrent")?;
+        let target = dir.path().join("shared.key");
+        let foreign = dir.path().join("shared.key.tmp.foreign");
+        fs::write(&foreign, b"unrelated")?;
+        let barrier = std::sync::Barrier::new(2);
+        let publish = |byte| {
+            let payload = vec![byte; 8192];
+            let _ = barrier.wait();
+            save_blob(&target, &payload).map(|()| payload)
+        };
+        let (first, second) = std::thread::scope(|scope| {
+            let other = scope.spawn(|| publish(1));
+            (publish(2), other.join())
+        });
+        let second = second.map_err(|_| anyhow!("publisher panicked"))?;
+        assert_ne!(first.is_ok(), second.is_ok());
+        assert_eq!(fs::read(&target)?, first.or(second)?);
+        assert_eq!(fs::read(&foreign)?, b"unrelated");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 2);
         Ok(())
     }
 

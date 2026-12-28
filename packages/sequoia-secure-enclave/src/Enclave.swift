@@ -1,10 +1,10 @@
-// The Secure Enclave, through CryptoKit, as three C functions for ffi.rs
+// The Secure Enclave, through CryptoKit, as C functions for ffi.rs
 // beside it. CryptoKit is Swift-only, so this is the one part written in
 // Swift.
 //
-// Every function writes its result into the caller's buffer and its length
-// into `length`, returning 0; on failure it writes a UTF-8 error message
-// instead and returns 1.
+// Each operation returning bytes writes its result into the caller's buffer and
+// its length into `length`, returning 0; on failure it writes a UTF-8 error
+// message instead and returns 1.
 
 import CryptoKit
 import Foundation
@@ -13,13 +13,13 @@ import Security
 
 /// The pieces the C functions below share.
 internal enum Enclave {
-  /// A SHA-256 digest OpenPGP already computed.
+  /// Precomputed SHA-256 digest from OpenPGP.
   ///
   /// The Secure Enclave then signs exactly the bytes OpenPGP hashed.
   /// CryptoKit has no public initializer for its own digest types and
   /// accepts any type conforming to `Digest`.
   internal struct PrecomputedDigest: Digest {
-    /// The length of a SHA-256 digest.
+    /// Byte length of the SHA-256 digest.
     internal static let length: Int = 32
 
     internal static var byteCount: Int { length }
@@ -175,6 +175,17 @@ public func enclaveGenerate(
   }
 }
 
+/// Validates an uncompressed point without creating a Secure Enclave key.
+///
+/// - Parameter point: The first of 65 readable X9.63 bytes.
+/// - Returns: 1 if CryptoKit accepts the point on P-256, otherwise 0.
+@_cdecl("enclave_validate_point")
+public func enclaveValidatePoint(_ point: UnsafePointer<UInt8>) -> Int32 {
+  let uncompressedPointLength = 65
+  let bytes = Data(bytes: point, count: uncompressedPointLength)
+  return (try? P256.Signing.PublicKey(x963Representation: bytes)) == nil ? 0 : 1
+}
+
 /// The key's public point, uncompressed (0x04 || x || y, 65 bytes).
 ///
 /// - Parameters:
@@ -197,7 +208,7 @@ public func enclavePublicPoint(
   }
 }
 
-/// Signs a SHA-256 digest after Touch ID.
+/// Signs the SHA-256 digest after Touch ID.
 ///
 /// The result is the raw signature, r || s (64 bytes).
 ///

@@ -1,0 +1,82 @@
+namespace antfly
+
+@derive(std.Json)
+struct Grant { resource: str, resource_type: str, type: str }
+
+@derive(std.Json)
+struct NewUser { password: str, initial_policies: Vec<Grant> }
+
+/// Without permissions, a key can do what its user can.
+@derive(std.Json)
+struct NewKey {
+    name: str
+    @std.Json(omit_empty: true) permissions: Option<Vec<Grant>> = .None
+    @std.Json(omit_empty: true) expires_in: Option<str> = .None
+}
+
+@derive(std.Json)
+struct IssuedKey { key_id: str, encoded: str }
+
+fn issue(user: str, wanted: NewKey) -> IssuedKey
+    needs { Api }
+    fails { Error }
+{
+    let made = call(.Post, "/auth/v1/users/$user/api-keys", std.json.encode(wanted), .Never)?
+    try { std.json.decode<IssuedKey>(made)? } catch { std.json.Bad { .. } => fail unreadable("a new API key") }
+}
+
+/// Runs `body` with a key in place of the password, which makes many small
+/// requests a hundred times as fast. The key is deleted afterwards, whether or not
+/// `body` failed. One that could not be, because this program was killed or the
+/// server is gone, stops working within a day.
+pub fn with_key<T>(endpoint: Endpoint, name: str, body: |Endpoint| -> T from { body } fails E) -> T
+    needs { Api, std.sys.Stdio }
+    fails { Error, E }
+{
+    let user = match endpoint.login { .Password { user, .. } => user.clone(), .Key { .. } => { return body(endpoint)? } }
+    let key = issue(user, NewKey { name: name.clone(), expires_in: .Some("24h") })?
+    defer revoke(user, key.key_id)
+    body(Endpoint { login: .Key { key: key.encoded.clone() }, ..endpoint.clone() })?
+}
+
+@derive(std.Json)
+struct KeySummary { key_id: str }
+
+/// Antfly 0.3.12 can send a 204 with a length that the HTTP client
+/// rejects. Check the key list once after an ambiguous reply. Never
+/// replay the deletion or include any response data in diagnostics.
+fn revoked(user: str, key_id: str) -> bool
+    needs { Api }
+{
+    let path = "/auth/v1/users/$user/api-keys"
+    let answer = try Api.send(.Delete, "$path/$key_id", "", .Never)
+    if answer is .Ok(r) && r.status == 204 { return true }
+    let listed = try { call(.Get, path, "", .Never)? } catch { Error.NoAnswer { .. } | Error.Refused { .. } | Error.Unexpected { .. } => { return false } }
+    let keys = try { std.json.decode<Vec<KeySummary>>(listed)? } catch { std.json.Bad { .. } => { return false } }
+    !keys.any(|k| k.key_id == key_id)
+}
+
+fn revoke(user: str, key_id: str)
+    needs { Api, std.sys.Stdio }
+{
+    if !revoked(user, key_id) {
+        std.sys.Stdio.eprintln("warning: could not confirm temporary Antfly key removal, it may remain valid for up to 24 hours")
+    }
+}
+
+/// Issues an API key that can read these tables and nothing else, as `user`,
+/// who is created if missing. Antfly shows a key once and stores only its hash.
+pub fn reader_key(user: str, tables: Vec<Table>) -> str
+    needs { Api, std.sys.Random }
+    fails { Error }
+{
+    if tables.is_empty() { fail Error.Unexpected { detail: "a reader key requires at least one table" } }
+    let grants = [Grant { resource: t.name.clone(), resource_type: "table", type: "read" } for t in tables]
+    // Nobody signs in as this user, so its password is random and forgotten.
+    let password = try { std.enc.hex_str(std.sys.Random.bytes(24)?) } catch { std.os.Errno { code } => fail Error.Unexpected { detail: "no random bytes for a password (errno $code)" } }
+    let made = Api.send(.Post, "/auth/v1/users/$user", std.json.encode(NewUser { password, initial_policies: grants.clone() }), .Never)?
+    if made.status != 409 { let _ = accepted(move made)? }
+    // The user may be from before some table was.
+    for g in grants { let _ = call(.Post, "/auth/v1/users/$user/permissions", std.json.encode(g), .Safe)? }
+    issue(user, NewKey { name: user.clone(), permissions: .Some(grants) })?.encoded.clone()
+}

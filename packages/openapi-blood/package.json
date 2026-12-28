@@ -1,0 +1,19 @@
+{
+  "name": "@universe/openapi-blood",
+  "private": true,
+  "description": "Build and package the native OpenAPI Blood client generator",
+  "bin": {
+    "universe-openapi-blood": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1",
+    "effected": "catalog:"
+  }
+}

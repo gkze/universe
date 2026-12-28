@@ -2,3 +2,12 @@
 
 [commands.gh]
 run = ["gh", "completion", "--shell", "zsh"]
+
+[commands.delta]
+run = ["delta", "--generate-completion", "zsh"]
+
+[commands.git-lfs]
+run = ["git-lfs", "completion", "zsh"]
+
+[commands.jj]
+run = ["jj", "util", "completion", "zsh"]

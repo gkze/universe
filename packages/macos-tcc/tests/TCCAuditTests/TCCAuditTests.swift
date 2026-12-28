@@ -3,7 +3,8 @@ import SQLite3
 import TCCAuditCore
 import Testing
 
-/// Unit tests for `TCCAuditCore` model, SQLite decoding, bundle indexing, policy, and auditing.
+/// Unit tests for `TCCAuditCore` model, SQLite decoding, bundle indexing,
+/// policy, and auditing.
 internal struct TCCAuditTests {
   private static func makeTempDirectory() throws -> URL {
     let directory = FileManager.default.temporaryDirectory
@@ -28,7 +29,9 @@ internal struct TCCAuditTests {
     for service in TCCService.allCases {
       #expect(service.pane.service == service)
       #expect(service.pane.label == service.pageLabel)
-      #expect(service.pane.deepLinkURL?.absoluteString.contains(service.pane.rawValue) == true)
+      let pane = service.pane
+      let direct = pane == .inputMonitoring || pane == .screenRecording
+      #expect(pane.deepLinkURL?.query == (direct ? pane.rawValue : "Privacy"))
     }
     for pane in TCCPane.allCases {
       #expect(pane.service.pane == pane)

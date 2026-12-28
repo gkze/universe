@@ -1,11 +1,11 @@
 A keystore with some password-protected keys.
 
-  - Alice's key is unlocked.
+- Alice's key is unlocked.
 
-  - Bob's key is provided in two version: unlocked and locked with
-    the password "bar".
+- Bob's key is provided in two version: unlocked and locked with
+  the password "bar".
 
-  - Frank's key is lock with the password "foo".
+- Frank's key is lock with the password "foo".
 
 ```
 sq key generate --userid '<alice@example.org>' -o alice.pgp --expiry never
@@ -15,7 +15,7 @@ sq key generate --userid '<frank@example.org>' -o frank.pgp --expiry never --wit
 ```
 
 Files are named after the recipients (in the order of the PKESKs),
-e.g., `for-alice.pgp`.  The content is the filename without the
+e.g., `for-alice.pgp`. The content is the filename without the
 extension plus a newline:
 
 ```text

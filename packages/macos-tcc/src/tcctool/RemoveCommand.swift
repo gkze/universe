@@ -2,9 +2,10 @@ import ArgumentParser
 import Foundation
 import TCCAuditCore
 
-/// `tcctool remove` — select and remove one row in a System Settings privacy pane.
+/// `tcctool remove` — select and remove one row in a System Settings privacy
+/// pane.
 internal struct RemoveCommand: ParsableCommand {
-  /// CLI argument wrapper around `TCCPane` avoiding retroactive conformances.
+  /// CLI argument wrapper around `TCCPane` avoiding retroactive conformance.
   internal struct PaneArgument: ExpressibleByArgument {
     internal let pane: TCCPane
 
@@ -44,11 +45,12 @@ internal struct RemoveCommand: ParsableCommand {
 
   /// Opens the target pane, attaches via AX, and selects or removes `name`.
   ///
-  /// - Throws: `ExitCode.failure` if System Settings is unreachable or removal does not complete.
+  /// - Throws: `ExitCode.failure` if System Settings is unreachable or removal
+  ///   does not complete.
   internal mutating func run() throws {
     let pane = paneArgument.pane
     guard SystemSettingsProcess.ensureRunning(pane: pane) else {
-      CLIOutput.writeError("System Settings did not start.")
+      CLIOutput.writeError("Could not open the \(pane.label) pane in System Settings.")
       throw ExitCode.failure
     }
     guard let process = SystemSettingsProcess.attach() else {
@@ -79,16 +81,8 @@ internal struct RemoveCommand: ParsableCommand {
       CLIOutput.writeError("'\(name)' is still listed - the prompt was likely cancelled.")
       throw ExitCode.failure
 
-    case .unverified(_, _, let observed, let pressed):
-      let shown = observed.isEmpty ? "<untitled>" : observed
-      let detail =
-        pressed
-        ? "Remove was pressed; no removal is confirmed."
-        : "Remove was not pressed; selection was not revalidated."
-      CLIOutput.writeError(
-        "Removal unverified for '\(name)': expected the \(pane.label) pane (\(pane.rawValue)), "
-          + "but System Settings shows '\(shown)'. \(detail)"
-      )
+    case .unverified, .rowsUnavailable:
+      CLIOutput.reportUnverified(outcome)
       throw ExitCode.failure
 
     case .wrongPane(_, let observed):

@@ -59,17 +59,23 @@ capnpc = "0.25"
 [dev-dependencies]
 env_logger = ">=0.10, <0.12"
 test-log = "0.2.10"
-tracing = {version = "0.1", default-features = false}
-tracing-subscriber = {version = "0.3", default-features = false, features = ["env-filter"]}
+tracing = { version = "0.1", default-features = false }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter"] }
 dircpy = "0.3"
 
 [target.'cfg(not(windows))'.dev-dependencies]
 # Enables a crypto backend for the tests:
-sequoia-openpgp = { version = "2", default-features = false, features = ["crypto-nettle", "__implicit-crypto-backend-for-tests"]  }
+sequoia-openpgp = { version = "2", default-features = false, features = [
+  "crypto-nettle",
+  "__implicit-crypto-backend-for-tests",
+] }
 
 [target.'cfg(windows)'.dev-dependencies]
 # Enables a crypto backend for the tests:
-sequoia-openpgp = { version = "2", default-features = false, features = ["crypto-cng", "__implicit-crypto-backend-for-tests"] }
+sequoia-openpgp = { version = "2", default-features = false, features = [
+  "crypto-cng",
+  "__implicit-crypto-backend-for-tests",
+] }
 
 # Enables a crypto backend for the docs.rs generation:
 [package.metadata.docs.rs]

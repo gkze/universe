@@ -1,0 +1,137 @@
+/// A single HTTP/2 POST over a dedicated, already connected streaming socket.
+/// No redirect or retry layer is involved. All deadlines are absolute.
+namespace httpserialization
+
+pub enum DuplexError {
+    BadRequest,
+    UsedSocket,
+    Closed,
+    OverCredit,
+    Protocol(http.H2Error),
+    Transport(http.FetchError),
+}
+
+/// Call close even after the final response, cancellation or an error.
+pub struct Duplex {
+    priv socket: http.H2Socket,
+    priv id: u32,
+    priv sent: bool = false,
+    priv received: bool = false,
+    priv failed: bool = false,
+}
+
+priv fn duplex_headers(req: http.ClientRequest) -> Vec<http.H2Field>
+    fails { DuplexError }
+{
+    if !(req.method is .Post) || !(req.body is .Empty) { fail DuplexError.BadRequest }
+    let url = http.parse_url(req.url) ?? fail DuplexError.BadRequest
+    let msg = http.H2Message.request(.Post, url) ?? fail DuplexError.BadRequest
+    let typed = false
+    for header in req.headers.entries() {
+        let name = std.text.ascii_lower_str(header.name)
+        match name {
+            "host" | "content-length" | "transfer-encoding" | "connection" | "keep-alive" |
+                "proxy-connection" | "upgrade" | "expect" => fail DuplexError.BadRequest
+            "content-type" => {
+                if typed || media_type(req.headers.get(name) ?? "").is_empty() { fail DuplexError.BadRequest }
+                typed = true
+            }
+            _ => ()
+        }
+        let field = http.H2Field.new(name, header.value.view_of())
+        // A custom header can carry credentials even when its name is unfamiliar.
+        field.never_index = true
+        msg.headers.push(field)
+    }
+    if !typed { msg.headers.push(http.H2Field.new("content-type", "application/octet-stream")) }
+    msg.headers
+}
+
+priv fn duplex_start(req: http.ClientRequest, mut socket: http.H2Socket, deadline: u64) -> u32
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { DuplexError }
+{
+    if socket.active() != 0 || socket.draining() { fail DuplexError.UsedSocket }
+    let fields = duplex_headers(req)?
+    // The socket checks both :authority and :scheme before accepting the head.
+    let id = try { socket.open_stream(move fields, false)? } catch { e => fail DuplexError.Protocol(e) }
+    if id != 1 { fail DuplexError.UsedSocket }
+    try { socket.flush(deadline)? } catch { e => fail DuplexError.Transport(e) }
+    id
+}
+
+/// Pass a POST with an Empty body. The default content type is octet-stream.
+/// Connect with H2Config.streaming(). Failure consumes and closes the socket.
+pub fn duplex_post(move req: http.ClientRequest, move socket: http.H2Socket, deadline: u64) -> Duplex
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { DuplexError }
+{
+    defer http.internal.zeroize_client_request(mut req)
+    let id = try { duplex_start(req, mut socket, deadline)? } catch {
+        e => { http.H2Socket.close(move socket); fail e }
+    }
+    Duplex { socket, id }
+}
+
+/// Bytes that can be sent without waiting for a WINDOW_UPDATE.
+pub fn Duplex.credit(d: Duplex) -> u64 {
+    if d.failed || d.sent { return 0 }
+    let available = d.socket.send_credit(d.id)
+    if available > 0 { std.num.min<u64>(available.to_u64(), http.H2_STREAM_WINDOW.to_u64()) } else { 0 }
+}
+
+/// OverCredit consumes no bytes. Poll to advance flow control before sending
+/// a smaller chunk. An empty final chunk closes just the upload side.
+pub fn Duplex.send(mut d: Duplex, bytes: [u8], end_stream: bool, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { DuplexError }
+{
+    if d.failed || d.sent { fail DuplexError.Closed }
+    if bytes.len() > d.credit() { fail DuplexError.OverCredit }
+    try { d.socket.send_data(d.id, bytes, end_stream)? } catch {
+        e => { d.failed = true; fail DuplexError.Protocol(e) }
+    }
+    d.sent = end_stream
+    try { d.socket.flush(deadline)? } catch {
+        e => { d.failed = true; fail DuplexError.Transport(e) }
+    }
+}
+
+/// One receive step. Hand DATA bytes to the consumer (e.g. SseParser.step)
+/// before polling again. Read timeouts are nonterminal. Continue polling after
+/// response end if the upload still needs send credit.
+pub fn Duplex.poll(mut d: Duplex, deadline: u64) -> http.H2Poll
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { DuplexError }
+{
+    if d.failed { fail DuplexError.Closed }
+    if d.sent && d.received { return .Eof }
+    let result = try { d.socket.poll_stream(deadline)? } catch {
+        http.H2Error { stream, code } => { d.failed = true; fail DuplexError.Protocol(http.H2Error { stream, code }) }
+        e => { d.failed = true; fail DuplexError.Transport(e) }
+    }
+    if result is .Event(event) {
+        match event {
+            .Headers { end_stream, .. } => d.received = end_stream
+            .Data { bytes, end_stream, .. } => {
+                d.received = end_stream
+                try { d.socket.release_stream_capacity(d.id, bytes.len())? } catch {
+                    e => { d.failed = true; fail DuplexError.Protocol(e) }
+                }
+            }
+            .Trailers { .. } => d.received = true
+            .Reset { .. } => d.failed = true
+            .GoAway { last, code } => d.failed = last < d.id || code != 0
+            .Informational { .. } => ()
+        }
+    }
+    if result is .Eof { d.failed = true }
+    result
+}
+
+pub fn Duplex.close(move d: Duplex)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+{
+    let Duplex { socket, .. } = move d
+    http.H2Socket.close(move socket)
+}

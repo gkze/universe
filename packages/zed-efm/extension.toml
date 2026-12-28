@@ -14,6 +14,13 @@ schema_version = 1
 [language_servers.efm]
 name = "efm-langserver"
 languages = [
+  "TypeScript",
+  "TSX",
+  "JavaScript",
+  "JSON",
+  "JSONC",
+  "TOML",
+  "Rust",
   "Lua",
   "EmmyLua",
   "Markdown",
@@ -25,6 +32,13 @@ languages = [
 ]
 
 [language_servers.efm.language_ids]
+"TypeScript" = "typescript"
+"TSX" = "typescriptreact"
+"JavaScript" = "javascript"
+"JSON" = "json"
+"JSONC" = "jsonc"
+"TOML" = "toml"
+"Rust" = "rust"
 "Lua" = "lua"
 "EmmyLua" = "lua"
 "Markdown" = "markdown"

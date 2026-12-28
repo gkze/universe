@@ -1,0 +1,56 @@
+namespace schematypes
+
+/// Only a known OpenAPI dialect with a closed, compilable reference graph
+/// qualifies. A bare schema may use another dialect or reference vocabulary.
+/// Keep the existing lossless fallback for those inputs.
+priv fn emit_validator(mut out: Output, document: std.json.Value, at: str, name: str) -> bool
+    fails { Unsupported }
+{
+    let version = document.get_view("openapi") ?? return false
+    let label = version.as_str() ?? return false
+    if !label.starts_with("3.0.") && !label.starts_with("3.1.") { return false }
+    let node = openapi.lookup(document, at) ?? return false
+    let key = if node.get_view("oneOf").is_some() { "oneOf" } else { "anyOf" }
+    let schema = openapi.bundle_schema(document, at) ?? return false
+    if (try jsonschema.branch_plan(schema, key)) is .Ok(steps) {
+        // A const slice belongs to this generated module. There is no global
+        // cache to invalidate or mutable validation state shared by decoders.
+        let table = "MODEL_PLAN_${name}"
+        let patterns: Vec<str> = []
+        out.precompiled.push(at.clone())
+        out.source.push("\npriv const ${table}: [jsonschema.Step; ${steps.len()}] = [\n")
+        for step in steps {
+            let op = quoted(step.op, at)?
+            let text = quoted(step.text, at)?
+            if step.op == "pattern" && !patterns.contains(text) { patterns.push(text.clone()) }
+            out.source.push("    jsonschema.Step { op: $op, text: $text, arg: ${step.arg} },\n")
+        }
+        out.source.push("]\n")
+        let call = "jsonschema.match_plan(${table}[..], value)"
+        if !patterns.is_empty() {
+            let pool = "MODEL_PATTERNS_${name}"
+            out.source.push("priv const ${pool}: [jsonschema.PlanPattern; ${patterns.len()}] = [\n")
+            for pattern in patterns { out.source.push("    jsonschema.plan_pattern($pattern),\n") }
+            out.source.push("]\n")
+            call = "jsonschema.match_plan_with_patterns(${table}[..], ${pool}[..], value)"
+        }
+        out.source.push("\npriv fn model_matches_${name}(value: std.json.Value) -> Vec<u64> {\n")
+        out.source.push("    let matches = $call ?? return []\n")
+        out.source.push("    [i + 1 for i in matches]\n}\n")
+        return true
+    }
+    // Keep the native evaluator for dialect features outside the instruction
+    // set. Never silently drop an assertion to make a plan fit.
+    if (try jsonschema.compile(jsonschema.Registry.new(), schema)) is .Err(_) { return false }
+    let literal = quoted(schema.value.encode(), at)?
+    out.runtime_validators.push(at.clone())
+    let dialect = quoted(schema.dialect, at)?
+    // One shared reference index for every branch, including recursive
+    // references back to the union. An engine failure cannot select a tag.
+    out.source.push("\npriv fn model_matches_${name}(value: std.json.Value) -> Vec<u64> {\n")
+    out.source.push("    let schema = jsonschema.parse_with(${literal}, ${dialect}) ?? return []\n")
+    out.source.push("    let program = jsonschema.compile(jsonschema.Registry.new(), schema) ?? return []\n")
+    out.source.push("    let matches = program.matching_branches(\"$key\", value) ?? return []\n")
+    out.source.push("    [i + 1 for i in matches]\n}\n")
+    true
+}

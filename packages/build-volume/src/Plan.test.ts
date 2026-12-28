@@ -17,9 +17,11 @@ const convergedState: VolumeState = {
   _tag: "Mounted",
   container: "disk3",
   deviceIdentifier: "disk3s7",
+  volumeUUID: "7E816581-271C-4FAB-9B42-E9FB24FA517C",
   ownedByUser: true,
   spotlightDisabled: true,
   metadataNeverIndexPresent: true,
+  eventsDirectory: "23",
   fseventsNoLogPresent: true,
   timeMachineExcluded: true,
   hidden: true,
@@ -81,20 +83,12 @@ describe("build-volume planner", () => {
     expect(plan(baseSpec, convergedState)).toEqual([]);
   });
 
-  it("plans full creation with APFSX when volume is absent", () => {
+  it("plans only creation with APFSX when volume is absent", () => {
     const steps = plan(baseSpec, {
       _tag: "Absent",
       container: "disk3",
     });
-    expect(steps.map((step) => step._tag)).toEqual([
-      "CreateVolume",
-      "ChownVolume",
-      "DisableSpotlight",
-      "WriteMetadataNeverIndex",
-      "DisableFseventsLog",
-      "ExcludeTimeMachine",
-      "HideVolume",
-    ]);
+    expect(steps.map((step) => step._tag)).toEqual(["CreateVolume"]);
     const [first] = steps;
     expect(first).toBeDefined();
     if (first !== undefined) {
@@ -107,8 +101,14 @@ describe("build-volume planner", () => {
       _tag: "Unmounted",
       container: "disk3",
       deviceIdentifier: "disk3s7",
+      volumeUUID: "7E816581-271C-4FAB-9B42-E9FB24FA517C",
     });
-    expect(steps).toEqual([{ _tag: "MountVolume", deviceIdentifier: "disk3s7" }]);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({
+      _tag: "MountVolume",
+      deviceIdentifier: "disk3s7",
+      basis: { spec: baseSpec },
+    });
   });
 
   it("omits optional fsevents and hidden steps when disabled in spec", () => {
@@ -122,4 +122,33 @@ describe("build-volume planner", () => {
     );
     expect(steps).toEqual([]);
   });
+});
+
+it("repairs exactly the missing mounted properties under every optional policy", () => {
+  const flags = [
+    ["ownedByUser", "ChownVolume"],
+    ["spotlightDisabled", "DisableSpotlight"],
+    ["metadataNeverIndexPresent", "WriteMetadataNeverIndex"],
+    ["fseventsNoLogPresent", "DisableFseventsLog"],
+    ["timeMachineExcluded", "ExcludeTimeMachine"],
+    ["hidden", "HideVolume"],
+  ] as const;
+  for (const hidden of [false, true]) {
+    for (const disableFseventsLog of [false, true]) {
+      const spec = { ...baseSpec, hidden, disableFseventsLog };
+      for (let mask = 0; mask < 2 ** flags.length; mask += 1) {
+        const missing = flags.filter((_flag, index) => Math.floor(mask / 2 ** index) % 2 === 1);
+        const state = {
+          ...convergedState,
+          ...Object.fromEntries(missing.map(([flag]) => [flag, false])),
+        };
+        const expected = missing.filter(
+          ([flag]) =>
+            (hidden || flag !== "hidden") &&
+            (disableFseventsLog || flag !== "fseventsNoLogPresent"),
+        );
+        expect(plan(spec, state).map((step) => step._tag)).toEqual(expected.map(([, tag]) => tag));
+      }
+    }
+  }
 });

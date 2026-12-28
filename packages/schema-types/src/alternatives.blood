@@ -1,0 +1,138 @@
+/// Preserve overlapping alternatives as a single value with independent typed
+/// views. A successful view checks shape; only schema validation proves oneOf.
+namespace schematypes
+
+priv fn emit_choices(mut out: Output, node: std.json.Value, at: str, name: str) -> bool
+    fails { Unsupported }
+{
+    let .Some(.List(choices)) = node.get_view("enum") else { return false }
+    if choices.len() == 0 { return false }
+    // project wraps nullable enums in Option. Keep null out of the inner
+    // homogeneous choices regardless of where it occurs on the wire.
+    let wrapped = nullable(node) && choices.len() > 1
+    let items: Vec<std.json.Value> = []
+    for i in 0..choices.len() {
+        if wrapped && choices.get(i) is .Null { continue }
+        items.push(choices.get(i).clone())
+    }
+    let first = items.get(0) ?? return false
+    if first.as_str().is_none() { return primitive_choices(mut out.source, items, name) }
+    let names = Set.new<str>()
+    for reserved in ["Self", "Unrecognized"] { let _ = names.insert(reserved.clone()) }
+    let members = ""
+    let decode = ""
+    let encode = ""
+    for i in 0..items.len() {
+        let .Some(wire) = (items.get(i) ?? return false).as_str() else { return false }
+        let label = bloodsource.allocate(mut names, bloodsource.pascal(wire))
+        let text = quoted(wire, at)?
+        members.push("    ${label},\n")
+        decode.push("        ${text} => .${label}\n")
+        encode.push("        .${label} => ${text}\n")
+    }
+    out.source.push("\n@derive(Eq, Show)\npub enum $name {\n${members}    Unrecognized { text: str },\n}\n")
+    out.source.push("\npub fn ${name}.from_wire(text: str) -> $name {\n    match text {\n${decode}        _ => .Unrecognized(text.clone())\n    }\n}\n")
+    out.source.push("\npub fn ${name}.to_wire(x: $name) -> str {\n    match x {\n${encode}        .Unrecognized(text) => text.clone()\n    }\n}\n")
+    codec_header(mut out.source, name)
+    out.source.push("        ${name}.from_wire(std.Json.from_json_at<str>(bytes, mut at, depth)?)\n    }\n")
+    out.source.push("    fn to_json(x: Self, mut bytes: [u8], mut at: u64) { std.json.put_str(mut bytes, mut at, x.to_wire()) }\n}\n")
+    true
+}
+
+priv struct Projection {
+    priv owner: str,
+    priv label: str,
+    priv ty: str,
+    priv guard: str = "",
+    priv constructor: Option<str> = .None,
+}
+
+priv fn conversion(mut out: str, p: Projection, direction: str, source: str, target: str) {
+    out.push("\npub fn ${p.owner}.${direction}_${p.label}(x: ${source}) -> ${target} fails { std.json.Bad } {\n")
+    if direction == "from" && p.constructor is .Some(expression) {
+        out.push("    $expression\n}\n")
+        return
+    }
+    out.push("    let wire = std.json.encode(x)\n")
+    out.push(p.guard)
+    out.push("    std.json.decode<${target}>(wire)?\n}\n")
+}
+
+priv fn view_method(mut out: str, p: Projection) {
+    conversion(mut out, p, "as", p.owner, p.ty)
+    conversion(mut out, p, "from", p.ty, p.owner)
+}
+
+priv fn emit_views(mut out: Output, node: std.json.Value, at: str, name: str)
+    fails { Unsupported }
+{
+    let used = Set.new<str>()
+    for keyword in ["oneOf", "anyOf", "allOf"] {
+        if node.get_view(keyword) is .Some(.List(items)) {
+            let base = child(at, keyword)
+            for i in 0..items.len() {
+                let item = items.get(i)
+                let origin = child(base, "$i")
+                let constructor = out.constructors.remove(origin)
+                // Decoding a branch record alone can accept unrelated open
+                // properties. Require the requested branch in both directions.
+                let guard = if out.checked_views.contains(origin) {
+                    "    let value = std.json.Value.parse(wire)?\n    if !model_matches_${name}(value).contains(${i + 1}) { fail std.json.Bad { at: 0, expected: \"$name branch ${i + 1}\", found: .Other } }\n"
+                } else { "" }
+                let ty = field_type(mut out, item, origin, "${name}Part${i + 1}")?
+                let hint = if out.used.contains(ty) { bloodsource.snake(ty) } else { "${bloodsource.snake(keyword)}_${i + 1}" }
+                view_method(mut out.source, Projection { owner: name.clone(), label: bloodsource.allocate(mut used, hint), ty, constructor, guard })
+            }
+        }
+    }
+    if node.get_view("discriminator") is .Some(d) && d.get_view("mapping") is .Some(.Object { keys, values }) {
+        let property = (d.get("propertyName") ?? std.json.Value.Null).as_str() ?? fail Unsupported { pointer: at.clone(), reason: "missing discriminator field" }
+        let field = quoted(property, at)?
+        for i in 0..keys.len() {
+            let .Some(uri) = values.get(i).as_str() else { fail Unsupported { pointer: at.clone(), reason: "invalid discriminator target" } }
+            let pointer = jsonpointer.fragment(uri) ?? fail Unsupported { pointer: at.clone(), reason: "bundle discriminator targets first" }
+            let wire = keys.get(i)
+            let ty = intern(mut out, pointer.text(), "${name}${bloodsource.pascal(wire)}")
+            let label = bloodsource.allocate(mut used, "tag_${bloodsource.snake(wire)}")
+            let text = quoted(wire, at)?
+            let guard = "    let tag = std.json.Cursor.new(std.bytes.of_str(wire))\n    if tag.opt_str(${field})? != .Some(${text}) { fail std.json.Bad { at: 0, field: .Some(${field}), expected: ${text}, found: .Other } }\n"
+            view_method(mut out.source, Projection { owner: name.clone(), label, ty, guard })
+        }
+    }
+}
+
+/// Compare numeric spellings exactly to retain e.g. 1.0 independently of 1.
+/// Noncanonical spellings still have the original typed numeric payload.
+priv fn primitive_choices(mut out: str, items: Vec<std.json.Value>, name: str) -> bool {
+    let first = items.get(0) ?? return false
+    if first is .Null && items.len() == 1 {
+        out.push("\n@derive(Eq, Show)\npub enum $name { Null }\n")
+        codec_header(mut out, name)
+        out.push("        let value = std.Json.from_json_at<std.json.Value>(bytes, mut at, depth)?\n")
+        out.push("        if value is .Null { return .Null }\n        fail std.json.Bad { at, expected: \"null\", found: .Other }\n    }\n")
+        out.push("    fn to_json(x: Self, mut bytes: [u8], mut at: u64) { match x { .Null => std.json.put(mut bytes, mut at, \"null\") } }\n}\n")
+        return true
+    }
+    let boolean = first.is_bool()
+    let ty = if boolean { "bool" } else { "std.json.Number" }
+    let used = Set.new<str>()
+    let members = ""
+    let decode = ""
+    let encode = ""
+    for i in 0..items.len() {
+        let item = items.get(i) ?? return false
+        if !(if boolean { item.is_bool() } else { item.is_number() }) { return false }
+        let text = item.encode()
+        let hint = if text.starts_with("-") { "Negative$text" } else { text.clone() }
+        let label = bloodsource.allocate(mut used, bloodsource.pascal(hint))
+        members.push("    ${label},\n")
+        decode.push("            \"$text\" => .${label}\n")
+        encode.push("            .${label} => std.json.put(mut bytes, mut at, \"$text\")\n")
+    }
+    out.push("\npub enum $name {\n${members}    Unrecognized { value: $ty },\n}\n")
+    codec_header(mut out, name)
+    out.push("        let value = std.Json.from_json_at<${ty}>(bytes, mut at, depth)?\n")
+    out.push("        match std.json.encode(value) {\n${decode}            _ => .Unrecognized(value)\n        }\n    }\n")
+    out.push("    fn to_json(x: Self, mut bytes: [u8], mut at: u64) {\n        match x {\n${encode}            .Unrecognized(value) => std.Json.to_json(value, mut bytes, mut at)\n        }\n    }\n}\n")
+    true
+}

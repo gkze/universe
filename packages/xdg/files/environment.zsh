@@ -3,7 +3,7 @@
 # Loads the session environment from ~/.config/environment.d/*.conf (systemd's
 # environment.d format: KEY=VALUE, values may use ${VAR}) and exports it.
 #
-#   source environment.zsh            ~/.zshenv: every zsh, incl. SSH and cron
+#   source environment.zsh load       ~/.zshenv: every zsh, incl. SSH and cron
 #   source environment.zsh publish    login LaunchAgent: also hand each
 #                                     variable to launchd for GUI apps
 
@@ -23,8 +23,10 @@ for __env_file in $__env_dir/*.conf(N); do
   done
 done
 
-# Directories some of these variables point into, which their tools won't create.
-for __env_line in "$XDG_RUNTIME_DIR" "$XDG_STATE_HOME/python" "$XDG_STATE_HOME/less"; do
+# Directories some of these variables point into, which their tools won't
+# create.
+typeset __env_state=${XDG_STATE_HOME:-$HOME/.local/state}
+for __env_line in "$XDG_RUNTIME_DIR" "$__env_state/python" "$__env_state/less"; do
   [[ -z $__env_line || -d $__env_line ]] || mkdir -p -m 700 "$__env_line"
 done
 
@@ -34,4 +36,4 @@ if [[ $1 == publish ]]; then
   done
 fi
 
-unset __env_dir __env_file __env_line __env_key __env_keys
+unset __env_state __env_dir __env_file __env_line __env_key __env_keys

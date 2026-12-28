@@ -1,0 +1,119 @@
+/// Parse one JSON-compatible YAML document without resolving external input.
+namespace openapi
+
+pub struct Invalid { pub at: str, pub reason: str }
+
+priv fn invalid(at: str, reason: str) -> Invalid { Invalid { at: at.clone(), reason: reason.clone() } }
+
+pub fn child(at: str, token: str) -> str {
+    let p = jsonpointer.Pointer { tokens: [token.clone()] }
+    "$at${p.text()}"
+}
+
+priv fn scalar(doc: yaml.Doc, id: yaml.NodeId, at: str) -> str
+    fails { Invalid }
+{
+    let value = doc.as_str(id) ?? fail invalid(at, "expected scalar")
+    if doc.scalar_style(id) is .Plain {
+        if value.is_empty() { return "null" }
+        if value == "true" || value == "false" || value == "null" { return value }
+        if (value.byte(0) == '-' || std.text.is_ascii_digit(value.byte(0))) && (try std.json.Value.parse(value)) is .Ok(_) { return value }
+    }
+    std.json.encode(value)
+}
+
+priv fn convert(doc: yaml.Doc, id: yaml.NodeId, at: str, depth: u64, mut out: str)
+    fails { Invalid }
+{
+    if depth > 128 || doc.tag(id).is_some() { fail invalid(at, "tagged or deeply nested YAML") }
+    if doc.kind(id) is .Scalar { out.push(scalar(doc, id, at)?); return }
+    let mapping = doc.kind(id) is .Map
+    if !mapping && !(doc.kind(id) is .Seq) { fail invalid(at, "expected JSON-compatible YAML without aliases") }
+    out.push(if mapping { "{" } else { "[" })
+    let seen: Set<str> = Set.new()
+    let current = doc.first_child(id)
+    let index: u64 = 0
+    while current is .Some(key) {
+        if index > 0 { out.push(",") }
+        let item = key
+        let token = "$index"
+        if mapping {
+            if doc.tag(key).is_some() { fail invalid(at, "tagged mapping key") }
+            token = doc.as_str(key) ?? fail invalid(at, "expected string key")
+            if !seen.insert(token.clone()) { fail invalid(child(at, token), "duplicate key") }
+            out.push(std.json.encode(token))
+            out.push(":")
+            item = doc.next_child(id, key) ?? fail invalid(at, "missing value")
+        }
+        convert(doc, item, child(at, token), depth + 1, mut out)?
+        current = doc.next_child(id, item)
+        index += 1
+    }
+    out.push(if mapping { "}" } else { "]" })
+}
+
+pub fn document(source: str) -> std.json.Value
+    fails { Invalid }
+{
+    let doc = yaml.parse_all(source) ?? fail invalid("", "invalid YAML or JSON")
+    if doc.doc_count() != 1 { fail invalid("", "expected one document") }
+    let root = doc.root_id() ?? fail invalid("", "empty document")
+    let out = ""
+    convert(doc, root, "", 0, mut out)?
+    std.json.Value.parse(out) ?? fail invalid("", "invalid JSON projection")
+}
+
+pub fn lookup(root: std.json.Value, at: str) -> view std.json.Value from { root }
+    fails { Invalid }
+{
+    let p = jsonpointer.parse(at) ?? fail invalid(at, "invalid pointer")
+    p.resolve(root) ?? fail invalid(at, "unresolved location")
+}
+
+/// Resolve Reference Objects. Schema recursion is handled separately by schema projection.
+pub fn target(root: std.json.Value, at: str) -> str
+    fails { Invalid }
+{
+    let seen: Set<str> = Set.new()
+    let location = at.clone()
+    while seen.insert(location.clone()) {
+        let node = lookup(root, location)?
+        let .Some(link) = node.get_view("$$ref") else { return location }
+        let text = link.as_str() ?? fail invalid(location, "expected reference string")
+        let p = jsonpointer.fragment(text) ?? fail invalid(location, "expected local reference, bundle external documents first")
+        location = p.text()
+    }
+    fail invalid(location, "cyclic Reference Objects")
+}
+
+priv fn keys(node: std.json.Value, at: str) -> Vec<str>
+    fails { Invalid }
+{
+    let .Object { keys, .. } = node else { fail invalid(at, "expected object") }
+    [keys.get(i).clone() for i in 0..keys.len()]
+}
+
+priv fn field(node: std.json.Value, key: str) -> str {
+    if node.get_view(key) is .Some(value) { return value.as_str() ?? "" }
+    ""
+}
+
+/// In OpenAPI 3.1, validation keywords alongside a schema reference remain
+/// effective. A pointer to the target alone cannot represent those constraints.
+priv fn schema_at(root: std.json.Value, at: str) -> str
+    fails { Invalid }
+{
+    let location = target(root, at)?
+    let schema = lookup(root, location)?
+    let modern = field(root, "openapi").starts_with("3.1.")
+    if !schema.is_object() && !(modern && schema.is_bool()) { fail invalid(at, "expected schema") }
+    if modern && location != at {
+        let original = lookup(root, at)?
+        for key in keys(original, at)? {
+            if !one_of(key, ["$$ref", "title", "description", "deprecated", "examples", "example", "$$comment"]) && !key.starts_with("x-") {
+                fail invalid(child(at, key), "schema reference siblings cannot be flattened")
+            }
+        }
+    }
+    location
+}

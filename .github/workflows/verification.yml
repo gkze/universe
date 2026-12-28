@@ -1,0 +1,64 @@
+---
+env:
+  MISE_AUTO_INSTALL: "false"
+jobs:
+  conformance:
+    runs-on: ubuntu-24.04
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: .schema
+          persist-credentials: false
+          ref: 5010d028b8ad1ae1cce4ee85e495730cd38f374a
+          repository: json-schema-org/JSON-Schema-Test-Suite
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: .pointer
+          persist-credentials: false
+          ref: 3a8ac538d8fc9889c34b82d3743274f7b40aada1
+          repository: zigorou/json-pointer-test-suites
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          install_args: github:anomalyco/blood jsonschema
+          version: 2026.12.6
+      - run: blood pkg fetch
+      - env:
+          JSON_POINTER_SUITE: ${{ github.workspace }}/.pointer/draft-05/tests
+          JSON_SCHEMA_SUITE: ${{ github.workspace }}/.schema/validation/tests
+        run: mise run test:conformance
+    timeout-minutes: 15
+  models:
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          install_args: node npm:@informalsystems/quint
+          version: 2026.12.6
+      - env:
+          MODEL: ${{ matrix.model }}
+          SEED: ${{ github.run_number }}
+        run: |-
+          quint test --backend=typescript --seed="$SEED" \
+            --max-samples=10000 "$MODEL"
+    strategy:
+      fail-fast: false
+      matrix:
+        model:
+          - packages/meerkat/src/invocation.qnt
+          - packages/mise-sparkle/lib/publication.qnt
+          - packages/mise-sparkle/lib/sparkle_trust.qnt
+          - packages/sequoia-keystore/secure-enclave/src/backend_state.qnt
+          - packages/sequoia-secure-enclave/src/save_blob.qnt
+    timeout-minutes: 15
+name: Verification
+"on":
+  schedule:
+    - cron: 37 5 * * 1
+  workflow_dispatch: {}
+permissions:
+  contents: read

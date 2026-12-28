@@ -25,7 +25,8 @@ public struct TCCAuditor: Sendable {
   /// - Parameters:
   ///   - index: Installed application bundle index.
   ///   - isRegistered: Exact LaunchServices registration predicate.
-  ///   - pathExists: Filesystem existence predicate (defaults to `FileManager.default.fileExists`).
+  ///   - pathExists: Filesystem existence predicate (defaults to
+  ///     `FileManager.default.fileExists`).
   ///   - policy: Device/user keep-list policy (defaults to `.neutral`).
   @preconcurrency
   public init(

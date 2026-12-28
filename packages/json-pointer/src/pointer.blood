@@ -1,0 +1,100 @@
+/// RFC 6901. Keep decoded tokens so member names, including empty names, round trip.
+namespace jsonpointer
+
+@derive(Eq, Show)
+pub struct Pointer { pub tokens: Vec<str> }
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    Syntax,
+    Encoding,
+    Index { token: u64 },
+    Missing { token: u64 },
+    Ambiguous { token: u64 },
+    Scalar { token: u64 },
+}
+
+pub fn parse(text: str) -> Pointer
+    fails { Error }
+{
+    let tokens: Vec<str> = []
+    if text.is_empty() { return Pointer { tokens } }
+    if !text.starts_with("/") { fail Error.Syntax }
+    let tail: str = text[1..].clone()
+    for token in tail.split("/") {
+        let i: u64 = 0
+        while i < token.len() {
+            if token.byte(i) == '~' {
+                i += 1
+                if i == token.len() || (token.byte(i) != '0' && token.byte(i) != '1') { fail Error.Syntax }
+            }
+            i += 1
+        }
+        tokens.push(token.replace("~1", "/").replace("~0", "~"))
+    }
+    Pointer { tokens }
+}
+
+/// Decode the fragment before splitting, so %2F is a separator and ~1 a literal slash.
+pub fn fragment(raw: str) -> Pointer
+    fails { Error }
+{
+    if !raw.starts_with("#") { fail Error.Syntax }
+    let text = ""
+    std.enc.push_percent_decode(mut text, raw[1..]) ?? fail Error.Encoding
+    parse(text)?
+}
+
+pub fn Pointer.text(p: Pointer) -> str {
+    let out = ""
+    for t in p.tokens {
+        out.push("/")
+        out.push(t.replace("~", "~0").replace("/", "~1"))
+    }
+    out
+}
+
+pub fn Pointer.fragment(p: Pointer) -> str {
+    let out = "#"
+    std.enc.push_percent(mut out, p.text(), .Path)
+    out
+}
+
+priv fn array_index(key: str, token: u64) -> u64
+    fails { Error }
+{
+    if key.is_empty() || (key.len() > 1 && key.byte(0) == '0') { fail Error.Index { token } }
+    for i in 0..key.len() {
+        if key.byte(i) < '0' || key.byte(i) > '9' { fail Error.Index { token } }
+    }
+    std.num.parse_u64(key) ?? fail Error.Index { token }
+}
+
+/// Walk borrowed values. RFC 6901 leaves selection of a duplicate member undefined.
+pub fn Pointer.resolve(p: Pointer, root: std.json.Value) -> view std.json.Value from { root }
+    fails { Error }
+{
+    loop (token: u64 = 0, node: view std.json.Value = root) {
+        if token == p.tokens.len() { return node }
+        let key = p.tokens[token]
+        match node {
+            .Object { keys, values } => {
+                let found: Option<u64> = .None
+                for i in 0..keys.len() {
+                    if keys.get(i) == key {
+                        if found.is_some() { fail Error.Ambiguous { token } }
+                        found = .Some(i)
+                    }
+                }
+                let at = found ?? fail Error.Missing { token }
+                continue(token + 1, values.get(at))
+            }
+            .List { .. } => {
+                let at = array_index(key, token)?
+                let next = node.at_view(at) ?? fail Error.Missing { token }
+                continue(token + 1, next)
+            }
+            _ => fail Error.Scalar { token }
+        }
+    }
+}

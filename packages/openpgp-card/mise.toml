@@ -10,9 +10,9 @@
 # packages/sequoia-keystore/keystore (which adds the macOS secure-enclave
 # backend), and installed atomically into ~/.local/bin/sq.
 [vars]
-openssl_version = "4.1.0"
+openssl_version = "4.1.1"
 sq_version = "1.5.1"
-bin_allow_openpgp_card = "sq"
+bin_allow_openpgp_card = "sq enclave-ssh-agent"
 
 [env]
 # Point oct-git's Secure Enclave fallback at the mise-managed patched sq.
@@ -22,43 +22,36 @@ OCT_GIT_SQ_FALLBACK = "{{ env.HOME }}/.local/bin/sq"
 "pypi:yubikey-manager" = "latest"  # ykman
 "conda:capnproto" = "latest"  # build dependency of sequoia-sq (keystore)
 "conda:openssl" = "{{ vars.openssl_version }}"
-"cargo:openpgp-card-tools" = "latest"  # oct: OpenPGP card (YubiKey) administration
-# oct-git and the ssh-agent don't apply the card's KDF PIN transformation
-# upstream (codeberg.org/openpgp-card/ssh-agent issue 5), so every PIN check
-# fails on a KDF-enabled card. Built from forks pinned to commits on their
-# fix/kdf-pin-verification branches (KDF fix, card-order preference via
-# ~/.config/openpgp-card/card-order / OPENPGP_CARD_ORDER, and oct-git's
-# Secure Enclave sq fallback); return to crates.io releases once upstreamed.
-"cargo:gkze/oct-git" = "rev:2832af4a0549d0bf58c3a4a9d318bcaa2683d18d"  # oct-git: git commit/tag signing with the card (gpg.program)
-"cargo:gkze/openpgp-card-ssh-agent" = "rev:5b1ea5c34a26ffee8aa287d4fc075c68aa029594"  # ssh-agent backed by the card's authentication key
+# oct: OpenPGP card (YubiKey) administration
+"cargo:openpgp-card-tools" = "latest"
 
 # Build sequoia-sq from crates.io patched with packages/sequoia-keystore and
-# install atomically into ~/.local/bin/sq.
+# install atomically into ~/.local/bin/sq. config_root is this package as
+# conf.d links it (~/.config/mise/conf.d/openpgp-card), so its parent is the
+# conf.d tree, not packages/: resolve the symlink before walking to the
+# sibling package (docs/gotchas.md).
 [bootstrap.hooks]
 post-tools = """
+set -e
+workspace="$(realpath "{{ config_root }}/../..")"
+cargo build --release --locked -p enclave-ssh-agent --manifest-path "$workspace/Cargo.toml"
+/usr/bin/install -d "$HOME/.local/bin"
+/usr/bin/install -S -m 755 "${CARGO_TARGET_DIR:-$workspace/target}/release/enclave-ssh-agent" "$HOME/.local/bin/enclave-ssh-agent"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-PATH="{{ env.HOME }}/.local/share/mise/installs/conda-capnproto/latest/.mise-bins:$PATH" \
-  OPENSSL_DIR="{{ env.HOME }}/.local/share/mise/installs/conda-openssl/{{ vars.openssl_version }}" \
-  RUSTFLAGS="-C link-arg=-Wl,-rpath,{{ env.HOME }}/.local/share/mise/installs/conda-openssl/{{ vars.openssl_version }}/lib" \
+keystore="$workspace/packages/sequoia-keystore/keystore"
+if [ ! -f "$keystore/Cargo.toml" ]; then
+  echo "sq: no keystore package at $keystore (config_root {{ config_root }})" >&2
+  exit 1
+fi
+mise_data="{{ env.MISE_DATA_DIR | default(value=env.HOME ~ '/.local/share/mise') }}"
+PATH="$mise_data/installs/conda-capnproto/latest/.mise-bins:$PATH" \
+  OPENSSL_DIR="$mise_data/installs/conda-openssl/{{ vars.openssl_version }}" \
+  RUSTFLAGS="-C link-arg=-Wl,-rpath,$mise_data/installs/conda-openssl/{{ vars.openssl_version }}/lib" \
   cargo install --root "$tmp" --version "{{ vars.sq_version }}" \
     --no-default-features --features crypto-openssl \
-    --config "patch.crates-io.sequoia-keystore.path=\\"{{ config_root }}/../sequoia-keystore/keystore\\"" \
+    --config "patch.crates-io.sequoia-keystore.path=\\"$keystore\\"" \
     sequoia-sq
 /usr/bin/install -d "$HOME/.local/bin"
 /usr/bin/install -S -m 755 "$tmp/bin/sq" "$HOME/.local/bin/sq"
 """
-
-# SSH agent backed by the card's OpenPGP authentication subkey; a user app
-# points ~/.ssh at its socket. Launched directly (not via mise, so macOS
-# attributes the background item to the agent itself), through mise's
-# `rev-latest` install link, which follows the pinned fork commit above. When
-# the agent returns to crates.io, this becomes
-# cargo-openpgp-card-ssh-agent/latest.
-[bootstrap.macos.launchd.agents.openpgp-card-ssh-agent]
-program = "~/.local/share/mise/installs/cargo-gkze-openpgp-card-ssh-agent/rev-latest/bin/openpgp-card-ssh-agent"
-args = ["--host", "unix://{{ env.HOME }}/.ssh/openpgp-card-agent.sock"]
-run_at_load = true
-keep_alive = true
-stdout_path = "~/Library/Logs/openpgp-card-ssh-agent.log"
-stderr_path = "~/Library/Logs/openpgp-card-ssh-agent.log"

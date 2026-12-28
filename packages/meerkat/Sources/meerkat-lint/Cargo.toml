@@ -1,0 +1,15 @@
+[package]
+name = "meerkat-lint"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "meerkat-lint"
+path = "src/main.rs"
+
+[dependencies]
+oxc = { version = "=0.156.0", features = ["semantic"] }
+
+[lints]
+workspace = true

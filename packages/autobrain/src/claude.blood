@@ -1,0 +1,37 @@
+namespace autobrain
+
+fn edits(tool: str) -> bool { tool == "Edit" || tool == "MultiEdit" || tool == "Write" || tool == "NotebookEdit" }
+
+/// Reads one line of a Claude Code transcript (`~/.claude/projects/**/*.jsonl`).
+fn feed_claude(mut t: Transcript, line: [u8], number: u64)
+    fails { std.json.Bad }
+{
+    let c = std.json.Cursor.new(line)
+    let kind = c.str_or("type", "")?
+    if kind == "custom-title" { t.title = c.str_or("customTitle", "")? }
+    if kind != "user" && kind != "assistant" { return }
+    let at = c.str_or("timestamp", "")?
+    t.saw(at)
+    if t.project.len() == 0 { t.project = c.str_or("cwd", "")? }
+    // Injected by the app, or its own summary of messages already indexed.
+    if c.bool_or("isMeta", false)? || c.bool_or("isCompactSummary", false)? { return }
+    let content = c.field("message")?.field("content")?
+    if content.kind()? is .Str {
+        t.say(number, 0, at, kind, content.as_str()?)
+        return
+    }
+    let block: u64 = 0
+    while content.next_elem()? is .Some(part) {
+        let part_kind = part.str_or("type", "")?
+        if part_kind == "text" { t.say(number, block, at, kind, part.str_or("text", "")?) }
+        if part_kind == "tool_use" {
+            let tool = part.str_or("name", "")?
+            let input = part.field("input")?
+            let path = if input.kind()? is .Object {
+                input.str_or("file_path", input.str_or("notebook_path", "")?)?
+            } else { "" }
+            t.tools.push(ToolCall { line: number, index: block, at: at.clone(), edits: path.len() > 0 && edits(tool), tool, path })
+        }
+        block += 1
+    }
+}

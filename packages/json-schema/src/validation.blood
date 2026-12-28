@@ -1,0 +1,27 @@
+/// Structured validation output shared by both engines. Locations are RFC 6901 pointers.
+namespace jsonschema
+
+@derive(std.Json, Eq, Show)
+pub struct Finding {
+    @std.Json(rename: "keywordLocation") pub keyword: str,
+    @std.Json(rename: "instanceLocation") pub instance: str,
+    pub error: str,
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Report {
+    pub valid: bool,
+    pub errors: Option<Vec<Finding>> = .None,
+}
+
+/// Dialect-aware operations. Callers provide an engine at the application boundary.
+pub service Engine {
+    fn check(registry: Registry, schema: Schema) -> Report
+        fails { Error }
+    fn validate(registry: Registry, schema: Schema, instance: std.json.Value) -> Report
+        fails { Error }
+    fn bundle(registry: Registry, schema: Schema) -> Schema
+        fails { Error }
+    fn inspect(registry: Registry, schema: Schema) -> Index
+        fails { Error }
+}

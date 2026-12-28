@@ -170,6 +170,26 @@ function M.version(short, build)
     return short .. "-" .. build
 end
 
+--- Break build ties by distinct short version, with build-only releases first.
+---@param build_a string
+---@param short_a string|nil
+---@param build_b string
+---@param short_b string|nil
+---@return integer
+function M.compare_release(build_a, short_a, build_b, short_b)
+    local order = M.compare(build_a, build_b)
+    if order ~= 0 then
+        return order
+    end
+    if short_a == nil or short_a == build_a then
+        return (short_b == nil or short_b == build_b) and 0 or -1
+    end
+    if short_b == nil or short_b == build_b then
+        return 1
+    end
+    return M.compare(short_a, short_b)
+end
+
 --- The macOS enclosure of an item: Sparkle feeds that serve several platforms
 --- mark the others with sparkle:os.
 ---@param item table
@@ -271,7 +291,8 @@ function M.installable(r, platform)
     return true
 end
 
---- The releases this Mac can install, oldest first (by build), one per version.
+--- The releases this Mac can install, oldest first (by build), one for each
+--- version.
 ---@param releases SparkleRelease[]
 ---@param platform SparklePlatform
 ---@return SparkleRelease[]
@@ -284,7 +305,7 @@ function M.select(releases, platform)
         end
     end
     table.sort(chosen, function(a, b)
-        local order = M.compare(a.build, b.build)
+        local order = M.compare_release(a.build, a.short, b.build, b.short)
         if order == 0 then
             return a.version < b.version
         end

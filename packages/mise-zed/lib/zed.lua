@@ -106,7 +106,8 @@ function M.latest(name)
 end
 
 --- Verifies an app bundle before it is installed: an intact signature, Zed's
---- Team ID, a notarized Developer ID per Gatekeeper, and the channel's bundle ID.
+--- Team ID, a notarized Developer ID per Gatekeeper, and the channel's bundle
+--- ID.
 ---@param app string
 ---@param channel ZedChannel
 function M.verify(app, channel)

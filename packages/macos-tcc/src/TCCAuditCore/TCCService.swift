@@ -58,7 +58,7 @@ public enum TCCService: String, CaseIterable, Codable, Hashable, Sendable {
       "Send Keystrokes"
 
     case .screenRecording:
-      "Screen Recording"
+      "Screen & System Audio Recording"
     }
   }
 }

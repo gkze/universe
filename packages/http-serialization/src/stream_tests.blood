@@ -1,0 +1,39 @@
+namespace httpserialization
+
+test "NDJSON handles byte-sized chunks, UTF-8, CRLF and no final newline" {
+    provide { http.Client.Stub(.empty()), http.Call.FromClient } {
+        http.ClientStubCtrl.set_chunk_size(1)
+        http.ClientStubCtrl.on_get("/lines", 200, "\"é\"\r\n\nnull")
+        let req = http.ClientRequest.get("https://example.org/lines")
+        let values: Vec<str> = []
+        assert records(open(req)?, 4, |value| { values.push(std.json.encode(value)); true })?
+        assert values == ["\"é\"", "null"]
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "streaming reads close on early cancellation, excessive length and malformed input" {
+    provide { http.Client.Stub(.empty()), http.Call.FromClient } {
+        http.ClientStubCtrl.on_get("/lines", 200, "null\n!\n")
+        let req = http.ClientRequest.get("https://example.org/lines")
+        assert !records(open(req)?, 4, |_| false)?
+        let too_long = try { records(open(req)?, 3, |_| true)?; false } catch { FramingError.RecordTooLong => true, _ => ? }
+        assert too_long
+        let malformed = try { records(open(req)?, 4, |_| true)?; false } catch { FramingError.BadRecord => true, _ => ? }
+        assert malformed
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "SSE dispatches events split over byte-sized chunks and releases cancelled reads" {
+    provide { http.Client.Stub(.empty()), http.Call.FromClient } {
+        http.ClientStubCtrl.set_chunk_size(1)
+        http.ClientStubCtrl.on_get("/events", 200, "event: note\r\ndata: é\r\ndata: blue\r\n\r\ndata: end\n\n")
+        let req = http.ClientRequest.get("https://example.org/events")
+        let values: Vec<str> = []
+        assert events(open(req)?, |item| { values.push("${item.event}=${item.data}"); true })?
+        assert values == ["note=é\nblue", "message=end"]
+        assert !events(open(req)?, |_| false)?
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

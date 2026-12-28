@@ -8,20 +8,36 @@ import Foundation
 /// permission (`kTCCServiceAccessibility`). Never writes to `TCC.db` and never
 /// attempts to automate the Touch ID / password security prompt.
 public final class SystemSettingsProcess: TCCPaneProcess {
+  private struct PendingRemoval {
+    let element: AXUIElement
+    let name: String
+    let survivors: [String]
+  }
+
+  private enum ReadError: Error {
+    case incomplete
+  }
+
   /// Bundle identifier of macOS System Settings.
   public static let bundleID = "com.apple.systempreferences"
   /// Default maximum time in seconds to wait for System Settings to launch.
   public static let defaultLaunchTimeout: TimeInterval = 10.0
-  /// Default polling interval in seconds while waiting for System Settings to launch.
+  /// Default polling interval in seconds while waiting for System Settings to
+  /// launch.
   public static let defaultLaunchPollInterval: TimeInterval = 0.25
-  private static let maxWalkDepth = 14
-  private static let rowPartsWalkDepth = 4
   private static let selectionSettleTimeout: TimeInterval = 0.3
   private static let selectionPollInterval: TimeInterval = 0.02
 
   /// Process identifier of the attached System Settings instance.
   public let pid: pid_t
 
+  private let access: AXAccess
+  private var window: AXUIElement?
+  private var button: AXUIElement?
+  private var snapshotNames: [String] = []
+  private var pressed: PendingRemoval?
+  private var requireInventory = false
+  private var permissionList: AXUIElement?
   private let appElement: AXUIElement
   private let clock: TCCClock
   private var snapshotElements: [Int: AXUIElement] = [:]
@@ -32,13 +48,18 @@ public final class SystemSettingsProcess: TCCPaneProcess {
   ///   - appElement: Root AX application element.
   ///   - pid: Process identifier of System Settings.
   ///   - clock: Clock and sleep hooks for monotonic selection polling.
-  public init(appElement: AXUIElement, pid: pid_t, clock: TCCClock = .system) {
+  public convenience init(appElement: AXUIElement, pid: pid_t, clock: TCCClock = .system) {
+    self.init(appElement: appElement, pid: pid, clock: clock, access: AXAccess())
+  }
+
+  internal init(appElement: AXUIElement, pid: pid_t, clock: TCCClock, access: AXAccess) {
+    self.access = access
     self.appElement = appElement
     self.pid = pid
     self.clock = clock
   }
 
-  /// Opens `pane` in System Settings via `NSWorkspace` without spawning a shell.
+  /// Opens the pane’s entry point, which may be the privacy overview.
   ///
   /// - Parameter pane: Privacy pane to open.
   /// - Returns: `true` if `NSWorkspace` accepted the deep-link URL.
@@ -65,7 +86,7 @@ public final class SystemSettingsProcess: TCCPaneProcess {
   ///   - timeout: Maximum wait time in seconds.
   ///   - interval: Polling interval in seconds.
   ///   - clock: Clock and sleep hooks for monotonic deadlines.
-  /// - Returns: `true` if System Settings launched within `timeout`.
+  /// - Returns: Whether the navigation request was issued within `timeout`.
   public static func ensureRunning(
     pane: TCCPane,
     timeout: TimeInterval = defaultLaunchTimeout,
@@ -76,6 +97,9 @@ public final class SystemSettingsProcess: TCCPaneProcess {
       return false
     }
     let deadline = clock.now() + timeout
+    if pane.usesOverview {
+      return AXPrivacyNavigation.open(pane, deadline: deadline, interval: interval, clock: clock)
+    }
     while clock.now() < deadline {
       if runningPID() != nil {
         return true
@@ -104,16 +128,26 @@ public final class SystemSettingsProcess: TCCPaneProcess {
   ///
   /// - Returns: Window/pane title reported by AX.
   public func paneTitle() -> String {
-    let windowRef =
-      copyAttribute(of: appElement, name: kAXFocusedWindowAttribute)
-      ?? copyAttribute(of: appElement, name: kAXMainWindowAttribute)
-    if let windowRef, CFGetTypeID(windowRef) == AXUIElementGetTypeID() {
-      let windowElement = unsafeDowncast(windowRef, to: AXUIElement.self)
-      if let title = stringAttribute(of: windowElement, name: kAXTitleAttribute) {
-        return title
-      }
+    guard let current = focusedWindow(),
+      let title = access.value(current, kAXTitleAttribute) as? String
+    else {
+      return ""
     }
-    return ""
+    window = current
+    return title
+  }
+
+  internal func focusedWindow() -> AXUIElement? {
+    guard let raw = access.value(appElement, kAXFocusedWindowAttribute),
+      CFGetTypeID(raw) == AXUIElementGetTypeID()
+    else {
+      return nil
+    }
+    let current = unsafeDowncast(raw, to: AXUIElement.self)
+    if let window, !CFEqual(current, window) {
+      return nil
+    }
+    return current
   }
 
   /// Walks the AX tree and returns every toggle-backed application row.
@@ -122,30 +156,57 @@ public final class SystemSettingsProcess: TCCPaneProcess {
   /// descendant and are excluded.
   ///
   /// - Returns: Toggle-backed rows visible in the privacy pane.
-  public func rows() -> [PaneRow] {
+  /// - Throws: An error if the AX tree or a row label is unreadable.
+  public func rows() throws -> [PaneRow] {
+    snapshotElements = [:]
+    button = nil
+    guard let current = focusedWindow() else {
+      throw ReadError.incomplete
+    }
+    let tree = try AXPaneTree(root: current, access: access, depth: 0)
+    let section = try AXPermissionSection.resolve(in: tree, access: access)
+    if permissionList == nil, AXPermissionSection.emptyAccessibility(in: tree, access: access) {
+      return []
+    }
+    let list = try section.permissionList(previous: permissionList, access: access)
+    let inventory = try list.verifiedRows(access: access, requireInventory: requireInventory)
     var found: [PaneRow] = []
-    var elementsByID: [Int: AXUIElement] = [:]
-
-    for (element, role) in walk(from: appElement, maxDepth: Self.maxWalkDepth)
-    where role == kAXRowRole {
-      let parts = extractRowParts(from: element)
-      guard parts.hasToggle else {
-        continue
-      }
+    var elements: [AXUIElement] = []
+    for node in inventory.rows {
+      let element = node.element
+      let parts = try extractRowParts(from: node)
       let rowID = found.count
-      let selected = boolValue(of: element, name: kAXSelectedAttribute)
-      elementsByID[rowID] = element
+      let selection = toggleStateValue(of: element, name: kAXSelectedAttribute)
+      guard selection != .unknown else {
+        throw ReadError.incomplete
+      }
+      elements.append(element)
       found.append(
         PaneRow(
           id: rowID,
           name: parts.name,
           toggleState: parts.toggleState,
-          selected: selected,
+          selected: selection == .allowed,
         )
       )
     }
 
-    snapshotElements = elementsByID
+    guard focusedWindow().map({ CFEqual($0, current) }) == true else {
+      throw ReadError.incomplete
+    }
+    snapshotNames = found.map(\.name)
+    if let pressed, !snapshotNames.contains(pressed.name) {
+      guard !tree.nodes.contains(where: { CFEqual($0.element, pressed.element) }),
+        snapshotNames.sorted() == pressed.survivors
+      else {
+        throw ReadError.incomplete
+      }
+    }
+    window = current
+    requireInventory = inventory.hasInventory
+    permissionList = list.element
+    button = section.removeButton(for: list.element, access: access)
+    snapshotElements = Dictionary(uniqueKeysWithValues: zip(elements.indices, elements))
     return found
   }
 
@@ -157,11 +218,7 @@ public final class SystemSettingsProcess: TCCPaneProcess {
     guard let element = snapshotElements[row.id] else {
       return false
     }
-    let status = AXUIElementSetAttributeValue(
-      element,
-      kAXSelectedAttribute as CFString,
-      kCFBooleanTrue,
-    )
+    let status = access.select(element)
     guard status == .success else {
       return false
     }
@@ -172,93 +229,50 @@ public final class SystemSettingsProcess: TCCPaneProcess {
     return boolValue(of: element, name: kAXSelectedAttribute)
   }
 
-  /// Checks whether an `AXButton` with `title` currently exists in the AX tree.
-  ///
-  /// - Parameter title: Exact button `AXTitle` (for example `"Remove"`).
-  /// - Returns: `true` if a matching button is present.
-  public func hasButton(named title: String) -> Bool {
-    buttonElement(named: title) != nil
-  }
-
-  /// Performs `AXPress` on the `AXButton` with `title`.
-  ///
-  /// - Parameter title: Exact button `AXTitle` (for example `"Remove"`).
-  /// - Returns: `true` when AX confirms the press action succeeded.
-  public func pressButton(named title: String) -> Bool {
-    guard let button = buttonElement(named: title) else {
-      return false
-    }
-    return AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
-  }
-
-  private func buttonElement(named title: String) -> AXUIElement? {
-    for (element, role) in walk(from: appElement, maxDepth: Self.maxWalkDepth)
-    where role == kAXButtonRole {
-      if stringAttribute(of: element, name: kAXTitleAttribute) == title {
-        return element
-      }
-    }
-    return nil
-  }
-
-  private func extractRowParts(from rowElement: AXUIElement) -> RowParts {
-    var name = ""
-    var toggleState: PaneToggleState = .unknown
-    var hasToggle = false
-
-    for (current, role) in walk(from: rowElement, maxDepth: Self.rowPartsWalkDepth) {
-      if role == kAXStaticTextRole, name.isEmpty {
-        // Row labels live in AXValue; AXDescription returns the generic role string.
-        name = stringAttribute(of: current, name: kAXValueAttribute) ?? ""
-      }
-      if role == kAXCheckBoxRole || role == "AXSwitch" {
-        hasToggle = true
-        toggleState = toggleStateValue(of: current, name: kAXValueAttribute)
-      }
-    }
-    return RowParts(name: name, toggleState: toggleState, hasToggle: hasToggle)
-  }
-
-  private func walk(from root: AXUIElement, maxDepth: Int) -> [(AXUIElement, String)] {
-    var visited: [(AXUIElement, String)] = []
-    var stack: [(AXUIElement, Int)] = [(root, 0)]
-
-    while let (current, depth) = stack.popLast() {
-      let role = stringAttribute(of: current, name: kAXRoleAttribute) ?? ""
-      visited.append((current, role))
-      if depth < maxDepth {
-        let children = childElements(of: current)
-        if !children.isEmpty {
-          for child in children.reversed() {
-            stack.append((child, depth + 1))
-          }
-        }
-      }
-    }
-    return visited
-  }
-
-  private func copyAttribute(of element: AXUIElement, name: String) -> CFTypeRef? {
-    var value: CFTypeRef?
-    let status = AXUIElementCopyAttributeValue(element, name as CFString, &value)
-    guard status == .success else {
+  /// Binds the press to the original AX element because snapshot indices can be reused.
+  public func removalAction(named title: String, pane: TCCPane, row: PaneRow) -> (() -> Bool)? {
+    guard title == TCCRemover.removeButtonTitle, let original = snapshotElements[row.id], let button
+    else {
       return nil
     }
-    return value
-  }
-
-  private func childElements(of element: AXUIElement) -> [AXUIElement] {
-    guard
-      let raw = copyAttribute(of: element, name: kAXChildrenAttribute),
-      let array = raw as? [AXUIElement]
-    else {
-      return []
+    return { [self] in
+      guard let current = snapshotElements[row.id], CFEqual(original, current),
+        let refreshed = self.button, CFEqual(button, refreshed),
+        paneTitle() == pane.label, boolValue(of: original, name: kAXSelectedAttribute)
+      else {
+        return false
+      }
+      guard access.press(button) == .success else {
+        return false
+      }
+      pressed = PendingRemoval(
+        element: original,
+        name: row.name,
+        survivors: snapshotNames.filter { $0 != row.name }.sorted(),
+      )
+      return true
     }
-    return array
   }
 
-  private func stringAttribute(of element: AXUIElement, name: String) -> String? {
-    copyAttribute(of: element, name: name) as? String
+  private func extractName(_ node: AXPaneTree) -> String? {
+    guard let label = node.nodes.first(where: { $0.role == kAXStaticTextRole }) else {
+      return nil
+    }
+    return access.value(label.element, kAXValueAttribute) as? String
+  }
+
+  private func extractRowParts(from node: AXPaneTree) throws -> RowParts {
+    let toggles = node.nodes.filter { $0.role == kAXCheckBoxRole || $0.role == "AXSwitch" }
+    guard toggles.count == 1, let toggle = toggles.first,
+      let name = extractName(node), !name.isEmpty
+    else {
+      throw ReadError.incomplete
+    }
+    let state = toggleStateValue(of: toggle.element, name: kAXValueAttribute)
+    guard state != .unknown else {
+      throw ReadError.incomplete
+    }
+    return RowParts(name: name, toggleState: state)
   }
 
   private func boolValue(of element: AXUIElement, name: String) -> Bool {
@@ -266,13 +280,13 @@ public final class SystemSettingsProcess: TCCPaneProcess {
   }
 
   private func toggleStateValue(of element: AXUIElement, name: String) -> PaneToggleState {
-    guard let raw = copyAttribute(of: element, name: name) else {
+    guard let raw = access.value(element, name) else {
       return .unknown
     }
     if let flag = raw as? Bool {
       return flag ? .allowed : .denied
     }
-    if let integer = raw as? Int {
+    if let integer = raw as? Int, integer == 0 || integer == 1 {
       return integer != 0 ? .allowed : .denied
     }
     return .unknown

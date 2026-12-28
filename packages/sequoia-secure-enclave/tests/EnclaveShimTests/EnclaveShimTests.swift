@@ -6,7 +6,8 @@ import Testing
 /// Unit tests for `Enclave.OutputBuffer`, `Enclave.PrecomputedDigest`, and the
 /// C ABI guard rails in `Enclave.swift`.
 internal struct EnclaveShimTests {
-  /// Canary byte placed beyond the declared capacity to catch out-of-bounds writes.
+  /// Canary byte placed beyond the declared capacity to catch out-of-bounds
+  /// writes.
   private static let canary: UInt8 = 0xA5
 
   @Test

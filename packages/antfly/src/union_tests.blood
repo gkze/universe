@@ -1,0 +1,63 @@
+/// Regression inputs shared with the independent OpenAPI overlap checks.
+namespace antfly.testing
+
+priv const UNION_TESTS: str = r####"namespace sdk
+
+test "oneOf rejects seven collisions without discarding the wire response" {
+    // Two open object branches can each accept the other branch's fields.
+    let embedding = r#"{"indices":[],"values":[],"packed_indices":"","packed_values":""}"#
+    assert (try std.json.decode<Embedding>(embedding)) is .Err(_)
+    assert (try std.json.decode<Embedding>(r#"{"indices":[],"values":[]}"#)) is .Ok(.EmbeddingPart2(_))
+    assert (try std.json.decode<Embedding>(r#"{"packed_indices":"","packed_values":""}"#)) is .Ok(.EmbeddingPart4(_))
+
+    let query = r#"{"term":"a","match":"a"}"#
+    assert (try std.json.decode<Query>(query)) is .Err(_)
+    assert (try std.json.decode<Query>(r#"{"match":"a"}"#)) is .Ok(.MatchQuery(_))
+
+    // The enclosing allOf must not flatten away its first part's oneOf.
+    let speech = r#"{"provider":"openai"}"#
+    assert (try std.json.decode<SttConfigPart1>(speech)) is .Err(_)
+    // A non-string language_code excludes Vertex and Apple. The OpenAI
+    // branch permits it as an extra property and needs no model name.
+    let unique = r#"{"provider":"openai","language_code":1}"#
+    assert (try std.json.decode<SttConfigPart1>(unique)) is .Ok(.OpenAisttConfig(_))
+    let chunk = r#"{"id":1,"mime_type":"text/plain","text":"a","start_char":0,"end_char":1}"#
+    assert (try std.json.decode<InferenceChunkPart1>(chunk)) is .Err(_)
+    let binary = r#"{"id":1,"mime_type":"application/octet-stream","data":"YQ=="}"#
+    assert (try std.json.decode<InferenceChunkPart1>(binary)) is .Ok(.InferenceBinaryContent(_))
+
+    let restore = r#"{"job_id":"1","attempt_id":1,"scope":"table","backup_id":"a","phase":"queued","cancel_requested":false,"durability_pending_table_count":0,"published_table_count":0,"completed_table_count":0,"created_at_ms":1,"updated_at_ms":1,"status":"committed_superseded"}"#
+    assert (try std.json.decode<UpdateSchemaResponse202>(restore)) is .Err(_)
+    assert (try std.json.decode<PatchSchemaResponse202>(restore)) is .Err(_)
+    let collision = wire_sample(202, "application/json", restore)?
+    let put = decode_update_schema(collision)
+    let patch = decode_patch_schema(collision)
+    assert put is .Unexpected(_) && put.raw() == collision
+    assert patch is .Unexpected(_) && patch.raw() == collision
+    let committed = wire_sample(202, "application/json", r#"{"status":"committed_superseded"}"#)?
+    assert decode_update_schema(committed) is .Status202(u) && u.body is .CommittedMutationOutcome(_)
+    assert decode_patch_schema(committed) is .Status202(p) && p.body is .CommittedMutationOutcome(_)
+
+    let unreadable = r#"{"code":"table_storage_unreadable","error":"offline","message":"offline","retryable":false}"#
+    assert (try std.json.decode<GlobalQueryResponse500>(unreadable)) is .Err(_)
+    let failure = wire_sample(500, "application/json", unreadable)?
+    let reply = decode_global_query(failure)
+    assert reply is .Unexpected(_) && reply.raw() == failure
+    let offline = wire_sample(500, "application/json", r#"{"error":"offline"}"#)?
+    assert decode_global_query(offline) is .Status500(e) && e.body is .Error(_)
+
+    assert (try std.json.decode<SttConfig>(speech)) is .Err(_)
+    assert (try std.json.decode<InferenceChunk>(chunk)) is .Err(_)
+    let _ = std.json.decode<SttConfig>(unique)?
+    let _ = std.json.decode<InferenceChunk>(binary)?
+
+    // Exercise the nested allOf through an actual generated endpoint decoder.
+    let envelope = r#"{"object":"list","model":"demo","usage":{"prompt_tokens":1,"completion_tokens":0,"total_tokens":1},"cache_hit":false,"data":[ITEM]}"#
+    let fields = r#"{"object":"chunk","index":0,"#
+    let invalid = wire_sample(200, "application/json", envelope.replace("ITEM", chunk.replace("{", fields)))?
+    let rejected = decode_chunk_text(invalid)
+    assert rejected is .Unexpected(_) && rejected.raw() == invalid
+    let valid = wire_sample(200, "application/json", envelope.replace("ITEM", binary.replace("{", fields)))?
+    assert decode_chunk_text(valid) is .Status200ApplicationJson(_)
+}
+"####

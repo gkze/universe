@@ -6,3 +6,6 @@ run = ["luarocks", "completion", "zsh"]
 
 [commands.luarocks-admin]
 run = ["luarocks-admin", "completion", "zsh"]
+
+[commands.tree-sitter]
+run = ["tree-sitter", "complete", "--shell", "zsh"]

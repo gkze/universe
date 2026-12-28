@@ -9,10 +9,11 @@ local lu = require("luaunit")
 -- Each test sets these to control what the fake modules return.
 local fake = {
     ---@type table<string, string | fun(env: table<string, string>): string>
-    exec = {}, -- exact command or pattern -> output, or a function(env) returning it
+    -- exact command or pattern -> output, or a function(env) returning it
+    exec = {},
     commands = {}, -- commands run, in order
     response = nil, -- http.get result
-    downloads = {}, -- { url, dest } recorded by http.download_file
+    downloads = {}, -- `{ url, dest }` recorded by `http.download_file`
     files = {}, -- path -> true for file.exists
     stats = {}, -- path -> { size = integer } for file.stat
     listing = {}, -- file.list result
@@ -68,7 +69,8 @@ package.preload["json"] = function()
         decode = function(body)
             return fake.decoded[(body:gsub("%s+$", ""))]
         end,
-        encode = function(_value)
+        encode = function(value)
+            fake.decoded["{}"] = value
             return "{}"
         end,
     }
@@ -96,9 +98,9 @@ local function at(items, index)
     return item
 end
 
---- A fake for `plutil -extract`: answers each Info.plist key from values,
+--- A fake for `plutil -extract`: answers each `Info.plist` key from values,
 --- and unset keys with nothing (as the real command does through `|| true`).
----@param values table<string, string>
+---@param values table<string, string|nil>
 ---@return fun(env: table<string, string>): string
 local function plist(values)
     ---@param env table<string, string>
@@ -148,10 +150,10 @@ local TOWN = [[<?xml version="1.0" standalone="yes"?>
     </channel>
 </rss>]]
 
--- A feed in the shapes the parser must cope with: a signing comment, CDATA
--- notes, builds sharing a short version, a beta channel, a Sparkle 1 item
--- (versions on the enclosure), deltas, an informational item with no
--- enclosure, a Windows build and a build for newer macOS.
+-- Feed covering all parser edge cases: signing comment, CDATA notes, builds
+-- sharing a short version, beta channel, and a Sparkle 1 item (enclosure
+-- versions). Also includes deltas, an enclosure-less item, a Windows build,
+-- and a build for newer macOS.
 local MIXED = [==[<?xml version="1.0"?>
 <!-- sparkle-sign-warning: signed by Sparkle -->
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
@@ -231,7 +233,8 @@ function TestParse.testMixedFeed()
     lu.assertEquals(at(releases, 1).url, "https://example.com/App-0.1.0-2124.dmg?sig=a&b=c")
     lu.assertEquals(at(releases, 2).created_at, "2026-11-23T10:00:00-08:00")
     lu.assertEquals(at(releases, 3).channel, "beta")
-    lu.assertEquals(at(releases, 4).created_at, nil) -- PST is ambiguous: undated
+    -- PST is ambiguous: undated
+    lu.assertEquals(at(releases, 4).created_at, nil)
 end
 
 function TestParse.testRejectsNonXml()
@@ -317,6 +320,19 @@ function TestSelect.testDefaultChannelOldestFirst()
         versions_of(appcast.select(appcast.parse(MIXED), MAC)),
         { "0.0.9-2000", "0.1.0-2123", "0.1.0-2124" }
     )
+end
+
+function TestSelect.testReusedBuildOrdersShortVersionsNumerically()
+    local releases = {}
+    for _, short in ipairs({ "1.10", "144", "1.9" }) do
+        local release = at(appcast.parse(TOWN), 1)
+        release.short = short
+        release.version = appcast.version(short, release.build)
+        table.insert(releases, release)
+    end
+    lu.assertEquals(versions_of(appcast.select(releases, MAC)), { "144", "1.9-144", "1.10-144" })
+    lu.assertEquals(appcast.compare_release("144", nil, "144", "144"), 0)
+    lu.assertEquals(appcast.compare_release("145", nil, "144", "1.10"), 1)
 end
 
 function TestSelect.testExtraChannel()
@@ -453,6 +469,7 @@ local function trusted_app()
     fake.exec["plutil -extract"] = plist({
         CFBundleIdentifier = "com.town.TownAssistantMac",
         CFBundleVersion = "144",
+        CFBundleShortVersionString = "1.62",
         SUPublicEDKey = "a2V5",
     })
 end
@@ -463,6 +480,7 @@ function TestVerifyApp.testAcceptsTrustedApp()
         path = "/tmp/Town.app",
         bundle_id = "com.town.TownAssistantMac",
         build = "144",
+        short = "1.62",
         team_id = "2RCWSL8M2A",
         ed_key = "a2V5",
     })
@@ -564,6 +582,22 @@ function TestVerifyApp.testRejectsOtherBundleId()
     lu.assertErrorMsgContains("expected com.other", sparkle.verify_app, "/tmp/Town.app", opts, RELEASE)
 end
 
+function TestVerifyApp.testAcceptsMatchingBuildOnlyRelease()
+    trusted_app()
+    local release = at(appcast.parse(TOWN), 1)
+    release.short = nil
+    release.version = release.build
+    for _, short in ipairs({ "", release.build }) do
+        fake.exec["plutil -extract"] = plist({
+            CFBundleIdentifier = "com.town.TownAssistantMac",
+            CFBundleVersion = release.build,
+            CFBundleShortVersionString = short,
+            SUPublicEDKey = "a2V5",
+        })
+        lu.assertEquals(sparkle.verify_app("/tmp/Town.app", TOWN_OPTS, release).build, release.build)
+    end
+end
+
 function TestVerifyApp.testRejectsBuildMismatch()
     trusted_app()
     local r = at(appcast.parse(TOWN), 1)
@@ -574,9 +608,10 @@ end
 local TestSignature = {}
 TestSignature.setUp = reset
 
--- A real Ed25519 key and signature from Town's feed; openssl itself is faked.
-local KEY = "IqoE7AHwtsTZAX7rJI5NuoCXcrUkHnXPueZhUd+1vOI=" -- gitleaks:allow (a public key)
-local SIG = "7TlxkvRAyjb6C3mgUlxnK7MzRq+xA/AqPV+IAJMgXJ0uP6q69aCtz2c6NvAyIzUpMq0eHXKrSihQzi/JTS0VCw==" -- gitleaks:allow (a signature)
+-- A public Ed25519 key and signature from Town's feed; openssl itself is faked.
+local KEY = "IqoE7AHwtsTZAX7rJI5NuoCXcrUkHnXPueZhUd+1vOI=" -- gitleaks:allow
+-- gitleaks:allow (a signature)
+local SIG = "7TlxkvRAyjb6C3mgUlxnK7MzRq+xA/AqPV+IAJMgXJ0uP6q69aCtz2c6NvAyIzUpMq0eHXKrSihQzi/JTS0VCw=="
 
 function TestSignature.testVerifies()
     local work = scratch()
@@ -586,7 +621,8 @@ function TestSignature.testVerifies()
     local handle = assert(io.open(work .. "/ed25519.der", "rb"), "no key file written")
     local der = handle:read("*a")
     handle:close()
-    lu.assertEquals(#der, 44) -- 12-byte SubjectPublicKeyInfo prefix + 32-byte key
+    -- 12-byte SubjectPublicKeyInfo prefix + 32-byte key
+    lu.assertEquals(#der, 44)
     os.execute('rm -rf "' .. work .. '"')
 end
 
@@ -764,21 +800,41 @@ function TestTrust.testIgnoresTamperedInstalledKey()
     lu.assertEquals(sparkle.trusted_key(NEW_APP, TOWN_OPTS), "bmV3")
 end
 
+---@param path string
+local function record(path)
+    lu.assertEquals(path, TOWN_APP)
+end
+
 local TestPlace = {}
 TestPlace.setUp = reset
 
-local STAGING = 'mkdir -p "$DIR" && rm -rf "$STAGING" && ditto "$APP" "$STAGING"'
+local LOCK = 'mkdir -p "$DIR" && mkdir -m 700 "$WORK"'
+local STAGING = 'ditto "$APP" "$STAGING"'
 local VERIFY = 'codesign --verify --deep --strict "$STAGING"'
-local SET_ASIDE = 'rm -rf "$PREVIOUS" && mv "$TARGET" "$PREVIOUS"'
-local SWAP = 'mv "$STAGING" "$TARGET"'
-local RESTORE = 'mv "$PREVIOUS" "$TARGET"'
-local CLEAN_UP = 'rm -rf "$STAGING"'
+local WORK = sparkle.app_dir() .. "/.Town.app.install"
+local INCOMING = WORK .. "/incoming.app"
+local PREVIOUS = WORK .. "/previous.app"
+local SET_ASIDE = TOWN_APP .. " -> " .. PREVIOUS
+local SWAP = INCOMING .. " -> " .. TOWN_APP
+local RESTORE = PREVIOUS .. " -> " .. TOWN_APP
+local CLEAN_UP = 'rm -rf "$WORK/incoming.app" && rmdir "$WORK"'
 local DROP_PREVIOUS = 'rm -rf "$PREVIOUS"'
+
+---@param source string
+---@param destination string
+sparkle.move = function(source, destination)
+    require("cmd").exec(source .. " -> " .. destination, {})
+    fake.files[source] = nil
+    fake.files[destination] = true
+end
 
 --- Fakes for placing NEW_APP (build 145); installed is the build of a Town
 --- already in the app directory, or nil for none.
 ---@param installed string|nil
 local function placing(installed)
+    fake.exec["defaults write"] = ""
+    fake.exec[LOCK] = ""
+    fake.exec[CLEAN_UP] = ""
     fake.exec[STAGING] = ""
     fake.exec[VERIFY] = ""
     fake.exec[SWAP] = ""
@@ -805,25 +861,78 @@ local function position(command)
     return nil
 end
 
+function TestPlace.testBusyInstallDoesNotTouchAnotherWritersFiles()
+    placing("144")
+    fake.exec[LOCK] = function()
+        error("busy")
+    end
+    lu.assertErrorMsgContains("busy", sparkle.place, NEW_APP, TOWN_OPTS, record)
+    lu.assertEquals(fake.commands, { LOCK })
+end
+
 function TestPlace.testFreshInstall()
     placing(nil)
-    lu.assertEquals({ sparkle.place(NEW_APP, false) }, { TOWN_APP, false })
+    lu.assertEquals({ sparkle.place(NEW_APP, TOWN_OPTS, record) }, { TOWN_APP, false })
     lu.assertEquals(position(SET_ASIDE), nil)
     lu.assertEquals(position(SWAP) ~= nil, true)
 end
 
 function TestPlace.testReplacesTheSameApp()
     placing("144")
-    lu.assertEquals({ sparkle.place(NEW_APP, false) }, { TOWN_APP, false })
+    lu.assertEquals({ sparkle.place(NEW_APP, TOWN_OPTS, record) }, { TOWN_APP, false })
     local set_aside, swap, drop = position(SET_ASIDE), position(SWAP), position(DROP_PREVIOUS)
     lu.assertEquals(set_aside ~= nil and swap ~= nil and set_aside < swap, true)
     lu.assertEquals(drop ~= nil and swap < drop, true)
 end
 
+-- Suspend the real placement code at each publication boundary. Abandoning
+-- the coroutine leaves no opportunity for error handlers to roll back.
+function TestPlace.testInterruptedPublication()
+    for _, cut in ipairs({ SET_ASIDE, SWAP, "receipt", DROP_PREVIOUS }) do
+        reset()
+        placing("144")
+        local committed = false
+        if cut ~= "receipt" then
+            ---@async
+            ---@return string
+            local function interrupt()
+                coroutine.yield()
+                return ""
+            end
+            fake.exec[cut] = interrupt
+        end
+        ---@async
+        ---@param path string
+        local function receipt(path)
+            record(path)
+            if cut == "receipt" then
+                coroutine.yield()
+            end
+            committed = true
+        end
+        local installer = coroutine.create(function()
+            sparkle.place(NEW_APP, TOWN_OPTS, receipt)
+        end)
+        local ok, reason = coroutine.resume(installer)
+        lu.assertEquals(ok, true, tostring(reason))
+        lu.assertEquals(coroutine.status(installer), "suspended")
+        lu.assertEquals(committed, cut == DROP_PREVIOUS)
+        lu.assertEquals(fake.files[TOWN_APP] == true, cut ~= SWAP)
+        lu.assertEquals(fake.files[PREVIOUS] == true, cut ~= SET_ASIDE)
+        lu.assertEquals(position(CLEAN_UP), nil)
+        fake.exec[LOCK] = function()
+            error("transaction pending")
+        end
+        local count = #fake.commands
+        lu.assertErrorMsgContains("transaction pending", sparkle.place, NEW_APP, TOWN_OPTS, record)
+        lu.assertEquals(#fake.commands, count + 1)
+    end
+end
+
 function TestPlace.testReportsARunningApp()
     placing("144")
     fake.exec["ps -axo args="] = TOWN_APP .. "/Contents/MacOS/Town\n"
-    lu.assertEquals({ sparkle.place(NEW_APP, false) }, { TOWN_APP, true })
+    lu.assertEquals({ sparkle.place(NEW_APP, TOWN_OPTS, record) }, { TOWN_APP, true })
 end
 
 function TestPlace.testRunningMatchesParenthesesLiterally()
@@ -833,21 +942,25 @@ function TestPlace.testRunningMatchesParenthesesLiterally()
     lu.assertEquals(sparkle.running("/Users/example/Applications/T3 Code (Nightly).app"), false)
 end
 
-function TestPlace.testRefusesADowngrade()
+function TestPlace.testRejectsTamperedNewerApp()
     placing("150")
-    lu.assertErrorMsgContains("build 150, newer than build 145", sparkle.place, NEW_APP, false)
+    fake.exec["codesign --verify"] = function()
+        error("bad signature")
+    end
+    lu.assertErrorMsgContains("bad signature", sparkle.place, NEW_APP, TOWN_OPTS, record)
     lu.assertEquals(position(STAGING), nil)
 end
 
 function TestPlace.testAllowsADowngradeWhenAsked()
     placing("150")
-    lu.assertEquals({ sparkle.place(NEW_APP, true) }, { TOWN_APP, false })
+    local opts = setmetatable({ allow_downgrade = true }, { __index = TOWN_OPTS })
+    lu.assertEquals({ sparkle.place(NEW_APP, opts, record) }, { TOWN_APP, false })
 end
 
 function TestPlace.testRefusesAnotherApp()
     placing("144")
     fake.exec["plutil -extract"] = plist({ CFBundleIdentifier = "com.other.App", CFBundleVersion = "1" })
-    lu.assertErrorMsgContains("is another app (com.other.App", sparkle.place, NEW_APP, false)
+    lu.assertErrorMsgContains("is another app (com.other.App", sparkle.place, NEW_APP, TOWN_OPTS, record)
 end
 
 function TestPlace.testCleansUpStagingWhenCodesignFails()
@@ -856,7 +969,7 @@ function TestPlace.testCleansUpStagingWhenCodesignFails()
         error("codesign failed")
     end
     fake.exec[CLEAN_UP] = ""
-    lu.assertErrorMsgContains("codesign failed", sparkle.place, NEW_APP, false)
+    lu.assertErrorMsgContains("codesign failed", sparkle.place, NEW_APP, TOWN_OPTS, record)
     lu.assertEquals(position(CLEAN_UP) ~= nil, true)
     lu.assertEquals(position(SWAP), nil)
 end
@@ -868,7 +981,7 @@ function TestPlace.testRestoresThePreviousAppWhenTheSwapFails()
     end
     fake.exec[RESTORE] = ""
     fake.exec[CLEAN_UP] = ""
-    lu.assertErrorMsgContains("rename failed", sparkle.place, NEW_APP, false)
+    lu.assertErrorMsgContains("rename failed", sparkle.place, NEW_APP, TOWN_OPTS, record)
     local swap, restore = position(SWAP), position(RESTORE)
     lu.assertEquals(swap ~= nil and restore ~= nil and swap < restore, true)
     lu.assertEquals(position(CLEAN_UP) ~= nil, true)
@@ -884,7 +997,7 @@ function TestPlace.testElevatesRollbackFailureAndKeepsPreviousApp()
         error("mv: restore failed")
     end
     fake.exec[CLEAN_UP] = ""
-    lu.assertErrorMsgContains("previous app kept at", sparkle.place, NEW_APP, false)
+    lu.assertErrorMsgContains("previous app kept at", sparkle.place, NEW_APP, TOWN_OPTS, record)
     lu.assertEquals(position(DROP_PREVIOUS), nil)
 end
 
@@ -894,9 +1007,20 @@ function TestPlace.testFreshInstallCleansUpWhenTheSwapFails()
         error("mv: rename failed")
     end
     fake.exec[CLEAN_UP] = ""
-    lu.assertErrorMsgContains("rename failed", sparkle.place, NEW_APP, false)
+    lu.assertErrorMsgContains("rename failed", sparkle.place, NEW_APP, TOWN_OPTS, record)
     lu.assertEquals(position(RESTORE), nil)
 end
+
+---@param message string
+---@return fun(): string
+local function fail(message)
+    return function()
+        error(message)
+    end
+end
+
+local CODE_ID = string.rep("a", 40)
+local DISPLAY_HASH = 'codesign --display --verbose=4 "$APP" 2>&1'
 
 local TestUninstall = {}
 TestUninstall.setUp = reset
@@ -904,35 +1028,139 @@ TestUninstall.setUp = reset
 --- An install directory holding a receipt for build 144, with the app now at
 --- the given build.
 ---@param build string
+---@param short string|nil
 ---@return string install_path
-local function receipt_for(build)
+local function receipt_for(build, short)
     local install_path = scratch()
     local handle = assert(io.open(install_path .. "/sparkle.json", "wb"), "cannot write the receipt")
     handle:write("receipt\n")
     handle:close()
+    fake.exec[LOCK] = ""
+    fake.exec[CLEAN_UP] = ""
+    local app = sparkle.app_dir() .. "/Fixture.app"
     fake.decoded.receipt = {
-        app = TOWN_APP,
+        app = app,
         bundle_id = "com.town.TownAssistantMac",
         build = "144",
         version = "1.62-144",
         self_update_disabled = true,
     }
-    fake.files[TOWN_APP] = true
-    fake.exec["plutil -extract"] = plist({ CFBundleIdentifier = "com.town.TownAssistantMac", CFBundleVersion = build })
+    fake.files[app] = true
+    fake.exec["plutil -extract"] = plist({
+        CFBundleIdentifier = "com.town.TownAssistantMac",
+        CFBundleVersion = build,
+        CFBundleShortVersionString = short,
+    })
     fake.exec["rm -rf"] = ""
     fake.exec["defaults delete"] = ""
     return install_path
 end
 
 function TestUninstall.testRemovesItsOwnBuild()
-    sparkle.uninstall(receipt_for("144"))
-    lu.assertStrContains(table.concat(fake.commands, "\n"), "rm -rf")
+    sparkle.uninstall(receipt_for("144", "1.62"))
+    lu.assertStrContains(table.concat(fake.commands, "\n"), 'rm -rf "$APP"')
     lu.assertStrContains(table.concat(fake.commands, "\n"), "defaults delete")
 end
 
+---@param install_path string
+local function assert_preserved(install_path)
+    sparkle.uninstall(install_path)
+    local commands = table.concat(fake.commands, "\n")
+    lu.assertNotStrContains(commands, 'rm -rf "$APP"')
+    lu.assertNotStrContains(commands, "defaults delete")
+end
+
 function TestUninstall.testLeavesANewerBuild()
-    sparkle.uninstall(receipt_for("145"))
-    lu.assertNotStrContains(table.concat(fake.commands, "\n"), "rm -rf")
+    assert_preserved(receipt_for("145", "1.62"))
+end
+
+function TestUninstall.testLeavesAReusedBuild()
+    assert_preserved(receipt_for("144", "1.63"))
+end
+
+function TestUninstall.testLeavesAMismatchedReceiptVersion()
+    local path = receipt_for("144", "1.62")
+    fake.decoded.receipt.version = "1.62-145"
+    assert_preserved(path)
+end
+
+function TestUninstall.testLeavesAppWithoutShortVersion()
+    assert_preserved(receipt_for("144"))
+end
+
+function TestUninstall.testLeavesBuildOnlyIdentity()
+    local path = receipt_for("144", "144")
+    fake.decoded.receipt.version = "144"
+    assert_preserved(path)
+end
+
+function TestUninstall.testRejectsInvalidReceiptBeforeInspectingApp()
+    local install_path = receipt_for("144", "1.62")
+    for field, invalid in pairs({
+        app = "/Applications",
+        bundle_id = "",
+        build = 144,
+        version = false,
+        self_update_disabled = "false",
+        cdhash = "bad",
+    }) do
+        local receipt = fake.decoded.receipt
+        local original = receipt[field]
+        receipt[field] = invalid
+        lu.assertErrorMsgContains("invalid Sparkle receipt", sparkle.uninstall, install_path)
+        receipt[field] = original
+    end
+    fake.decoded.receipt = nil
+    lu.assertErrorMsgContains("invalid Sparkle receipt", sparkle.uninstall, install_path)
+    lu.assertEquals(fake.commands, {})
+end
+
+function TestUninstall.testRejectsPathsOutsideDestination()
+    local path = receipt_for("144", "1.62")
+    for _, name in ipairs({
+        "/tmp/Other.app",
+        sparkle.app_dir() .. "/../Other.app",
+        sparkle.app_dir() .. "/dir/Other.app",
+    }) do
+        fake.decoded.receipt.app = name
+        lu.assertErrorMsgContains("invalid Sparkle receipt", sparkle.uninstall, path)
+    end
+    lu.assertEquals(fake.commands, {})
+end
+
+function TestUninstall.testPreservesReplacedOrDamagedBuildOnlyBundle()
+    local path = receipt_for("144", "144")
+    fake.decoded.receipt.version = "144"
+    fake.decoded.receipt.cdhash = CODE_ID
+    fake.exec["codesign --verify"] = ""
+    fake.exec[DISPLAY_HASH] = "CDHash=" .. string.rep("b", 40)
+    assert_preserved(path)
+    fake.exec["codesign --verify"] = fail("signature invalid")
+    fake.exec[DISPLAY_HASH] = "CDHash=" .. CODE_ID
+    assert_preserved(path)
+end
+
+function TestUninstall.testRechecksReceiptAfterLocking()
+    local path = receipt_for("144", "1.62")
+    fake.exec[LOCK] = function()
+        fake.decoded.receipt.skipped_version = "1.62-144"
+        fake.decoded.receipt.installed_build = "150"
+        return ""
+    end
+    assert_preserved(path)
+end
+
+function TestUninstall.testUnreadableReceiptFailsBeforeLocking()
+    local original = getfenv(sparkle.read_receipt)
+    local function denied()
+        return nil, "Permission denied", 13
+    end
+    setfenv(sparkle.read_receipt, setmetatable({ io = { open = denied } }, { __index = original }))
+    local ok, err = pcall(sparkle.uninstall, "/fixture")
+    setfenv(sparkle.read_receipt, original)
+    lu.assertEquals(ok, false)
+    lu.assertStrContains(tostring(err), "Permission denied")
+    lu.assertEquals(fake.commands, {})
 end
 
 function TestUninstall.testWithoutReceipt()
@@ -1006,6 +1234,7 @@ local function install_fixture(ed_signature, size)
     end
     fake.listing = { work .. "/unpacked/Town.app" }
 
+    fake.exec[DISPLAY_HASH] = "CDHash=" .. CODE_ID .. "\n"
     fake.exec["sw_vers"] = "15.4\n"
     fake.exec['rm -rf "$WORK" && mkdir -p "$WORK"'] = ""
     fake.exec['mkdir -p "$DIR"'] = ""
@@ -1021,8 +1250,11 @@ local function install_fixture(ed_signature, size)
     fake.exec["plutil -extract"] = plist({
         CFBundleIdentifier = "com.town.TownAssistantMac",
         CFBundleVersion = "144",
+        CFBundleShortVersionString = "1.62",
         SUPublicEDKey = KEY,
     })
+    fake.exec[LOCK] = ""
+    fake.exec[CLEAN_UP] = ""
     fake.exec[STAGING] = ""
     fake.exec[VERIFY] = ""
     fake.exec[SWAP] = ""
@@ -1033,6 +1265,197 @@ local function install_fixture(ed_signature, size)
         function()
             os.execute('rm -rf "' .. install_path .. '" "' .. download_path .. '"')
         end
+end
+
+function TestInstall.testBuildOnlyReceiptBindsRemovalToSignedCode()
+    for _, short in ipairs({ "", "144" }) do
+        local install_path, download_path, cleanup = install_fixture(SIG, 16850097)
+        fake.response = {
+            status_code = 200,
+            body = install_feed(SIG):gsub("<sparkle:shortVersionString>.-</sparkle:shortVersionString>", ""),
+        }
+        fake.exec["plutil -extract"] = plist({
+            CFBundleIdentifier = "com.town.TownAssistantMac",
+            CFBundleVersion = "144",
+            CFBundleShortVersionString = short,
+            SUPublicEDKey = KEY,
+        })
+        fake.exec['rm -rf "$APP"'] = ""
+        fake.exec["defaults delete"] = ""
+        sparkle.install("144", install_path, download_path, TOWN_OPTS)
+        local receipt = sparkle.read_receipt(install_path)
+        lu.assertEquals(receipt and receipt.cdhash, CODE_ID)
+        sparkle.uninstall(install_path)
+        cleanup()
+        lu.assertEquals(count_matching('rm -rf "$APP"'), 1)
+        lu.assertEquals(count_matching("defaults delete"), 2)
+        reset()
+    end
+end
+
+function TestInstall.testRejectsInstalledKeyChangedAtLockAcquisition()
+    local install_path, download_path, cleanup = install_fixture(SIG, 16850097)
+    fake.exec[LOCK] = function()
+        fake.files[TOWN_APP] = true
+        fake.exec["plutil -extract"] = plist({
+            CFBundleIdentifier = "com.town.TownAssistantMac",
+            CFBundleVersion = "143",
+            SUPublicEDKey = "b2xk",
+        })
+        return ""
+    end
+    local ok, err = pcall(sparkle.install, "1.62-144", install_path, download_path, TOWN_OPTS)
+    cleanup()
+    lu.assertEquals(ok, false)
+    lu.assertStrContains(tostring(err), "different Sparkle public key")
+    lu.assertEquals(position(STAGING), nil)
+    lu.assertEquals(position(CLEAN_UP) ~= nil, true)
+    lu.assertEquals(first_matching("defaults"), nil)
+end
+
+function TestInstall.testRejectsDifferentOrMissingBundleShortVersionBeforePublication()
+    for _, short in ipairs({ "1.63", "" }) do
+        local install_path, download_path, cleanup = install_fixture(SIG, 16850097)
+        fake.exec["plutil -extract"] = plist({
+            CFBundleIdentifier = "com.town.TownAssistantMac",
+            CFBundleVersion = "144",
+            CFBundleShortVersionString = short,
+            SUPublicEDKey = KEY,
+        })
+        local ok, err = pcall(sparkle.install, "1.62-144", install_path, download_path, TOWN_OPTS)
+        local receipt = sparkle.read_receipt(install_path)
+        cleanup()
+        lu.assertEquals(ok, false)
+        lu.assertStrContains(tostring(err), "but the appcast lists 1.62-144")
+        lu.assertEquals(position(LOCK), nil)
+        lu.assertEquals(receipt, nil)
+        lu.assertEquals(first_matching("defaults"), nil)
+    end
+end
+
+function TestInstall.testUninstallCannotInterleaveWithPreferenceWrites()
+    local install_path, download_path, cleanup = install_fixture(SIG, 16850097)
+    local locked = false
+    fake.exec[LOCK] = function()
+        if locked then
+            error("busy")
+        end
+        locked = true
+        return ""
+    end
+    fake.exec[CLEAN_UP] = function()
+        locked = false
+        return ""
+    end
+    fake.exec["defaults write"] = function()
+        lu.assertErrorMsgContains("busy", sparkle.uninstall, install_path)
+        return ""
+    end
+    sparkle.install("1.62-144", install_path, download_path, TOWN_OPTS)
+    lu.assertEquals(count_matching(LOCK), 3)
+    lu.assertEquals(locked, false)
+    lu.assertEquals(fake.files[TOWN_APP], true)
+    fake.exec['rm -rf "$APP"'] = ""
+    fake.exec["defaults delete"] = ""
+    sparkle.uninstall(install_path)
+    cleanup()
+    lu.assertEquals(count_matching('rm -rf "$APP"'), 1)
+    lu.assertEquals(count_matching("defaults delete"), 2)
+end
+
+--- Simulate mise removing its installation directory after a failed hook.
+---@param failure string
+local function assert_committed(failure)
+    local install_path, download_path, cleanup = install_fixture(SIG, 16850097)
+    fake.files[TOWN_APP] = true
+    fake.exec["ps -axo args="] = ""
+    fake.exec[SET_ASIDE] = ""
+    fake.exec[DROP_PREVIOUS] = ""
+    fake.exec[failure] = fail("post-commit failure")
+    if failure == DROP_PREVIOUS then
+        fake.exec[CLEAN_UP] = fail("directory not empty")
+    end
+    local ok, target = pcall(sparkle.install, "1.62-144", install_path, download_path, TOWN_OPTS)
+    if not ok then
+        cleanup()
+    end
+    local receipt = sparkle.read_receipt(install_path)
+    if ok then
+        cleanup()
+    end
+    lu.assertEquals(receipt and receipt.version, "1.62-144")
+    lu.assertEquals(target, TOWN_APP)
+    lu.assertEquals(fake.files[TOWN_APP], true)
+    lu.assertEquals(count_matching(CLEAN_UP), 1)
+    lu.assertEquals(position(RESTORE), nil)
+    lu.assertEquals(first_matching("defaults write") ~= nil, true)
+end
+
+function TestInstall.testPreferenceFailureKeepsCommittedReceipt()
+    assert_committed('defaults write "$ID" SUAutomaticallyUpdate -bool false')
+end
+
+function TestInstall.testBackupCleanupFailureKeepsCommittedReceiptAndConfiguresUpdater()
+    assert_committed(DROP_PREVIOUS)
+    lu.assertEquals(count_matching("defaults write"), 2)
+end
+
+function TestInstall.testLockCleanupFailureKeepsCommittedReceipt()
+    assert_committed(CLEAN_UP)
+end
+
+function TestInstall.testReusedBuildSkipsOlderShortVersionUnlessExplicitlyAllowed()
+    local install_path, download_path, cleanup = install_fixture(SIG, 16850097)
+    fake.files[TOWN_APP] = true
+    fake.exec["plutil -extract"] = function(env)
+        return plist({
+            CFBundleIdentifier = "com.town.TownAssistantMac",
+            CFBundleShortVersionString = env.APP == TOWN_APP and "1.63" or "1.62",
+            CFBundleVersion = "144",
+            SUPublicEDKey = KEY,
+        })(env)
+    end
+    lu.assertEquals(sparkle.install("1.62-144", install_path, download_path, TOWN_OPTS), nil)
+    lu.assertEquals(fake.decoded["{}"].skipped_version, "1.62-144")
+    lu.assertEquals(position(STAGING), nil)
+    lu.assertEquals(first_matching("defaults"), nil)
+    lu.assertEquals(count_matching("spctl --assess"), 2)
+    fake.exec["ps -axo args="] = ""
+    fake.exec[SET_ASIDE] = ""
+    fake.exec[DROP_PREVIOUS] = ""
+    local opts = setmetatable({ allow_downgrade = true }, { __index = TOWN_OPTS })
+    lu.assertEquals(sparkle.install("1.62-144", install_path, download_path, opts), TOWN_APP)
+    lu.assertEquals(fake.decoded["{}"].version, "1.62-144")
+    cleanup()
+end
+
+function TestInstall.testKeepsVerifiedNewerAppWithoutTakingOwnership()
+    local install_path, download_path, cleanup = install_fixture(SIG, 16850097)
+    fake.files[TOWN_APP] = true
+    fake.exec["plutil -extract"] = function(env)
+        return plist({
+            CFBundleIdentifier = "com.town.TownAssistantMac",
+            CFBundleShortVersionString = "1.62",
+            CFBundleVersion = env.APP == TOWN_APP and "150" or "144",
+            SUPublicEDKey = KEY,
+        })(env)
+    end
+    local target = sparkle.install("1.62-144", install_path, download_path, TOWN_OPTS)
+    lu.assertEquals(target, nil)
+    lu.assertEquals(fake.decoded["{}"], {
+        app = TOWN_APP,
+        bundle_id = "com.town.TownAssistantMac",
+        installed_build = "150",
+        skipped_version = "1.62-144",
+    })
+    lu.assertEquals(count_matching("spctl --assess"), 2)
+    lu.assertEquals(position(STAGING), nil)
+    lu.assertEquals(first_matching("defaults"), nil)
+    lu.assertEquals(position('diskutil eject "$DEV"') ~= nil, true)
+    fake.commands = {}
+    sparkle.uninstall(install_path)
+    lu.assertEquals(fake.commands, {})
+    cleanup()
 end
 
 function TestInstall.testRejectsArchiveByteLengthMismatch()
@@ -1079,6 +1502,152 @@ function TestInstall.testPreUnpackRejectsMissingSignature()
     lu.assertEquals(first_matching("diskutil image attach"), nil)
 end
 
+function TestInstall.testRejectsKeylessFirstInstall()
+    local install_path, download_path, cleanup = install_fixture(nil, 16850097)
+    fake.exec["plutil -extract"] = plist({
+        CFBundleIdentifier = "com.town.TownAssistantMac",
+        CFBundleVersion = "144",
+        CFBundleShortVersionString = "1.62",
+    })
+    local ok, err = pcall(sparkle.install, "1.62-144", install_path, download_path, TOWN_OPTS)
+    cleanup()
+    lu.assertEquals(ok, false)
+    lu.assertStrContains(tostring(err), "no SUPublicEDKey")
+    lu.assertEquals(position(STAGING), nil)
+end
+
+local WITHDRAW = TOWN_APP .. " -> " .. INCOMING
+
+--- Fail only the receipt rename, after the new bundle is visible.
+---@param failure string|nil
+---@return string
+local function failed_receipt_rename(failure)
+    local install_path, download_path, cleanup = install_fixture(SIG, 16850097)
+    local path = install_path .. "/sparkle.json"
+    local previous = assert(io.open(path, "wb"))
+    assert(previous:write("prior receipt"))
+    assert(previous:close())
+    fake.files[TOWN_APP] = true
+    fake.exec["ps -axo args="] = ""
+    fake.exec[SET_ASIDE] = ""
+    fake.exec[WITHDRAW] = ""
+    fake.exec[RESTORE] = ""
+    if failure then
+        fake.exec[failure] = fail("move failed")
+    end
+    local writer = require("atomic_file")
+    local original = getfenv(writer)
+    ---@param source string
+    ---@param dest string
+    ---@return boolean|nil
+    ---@return string|nil
+    local function rename(source, dest)
+        if dest == path then
+            return nil, "receipt rename failed"
+        end
+        return os.rename(source, dest)
+    end
+    local proxy = setmetatable({ rename = rename }, { __index = os })
+    setfenv(writer, setmetatable({ os = proxy }, { __index = original }))
+    local ok, err = pcall(sparkle.install, "1.62-144", install_path, download_path, TOWN_OPTS)
+    setfenv(writer, original)
+    local handle = assert(io.open(path, "rb"))
+    local body = handle:read("*a")
+    handle:close()
+    local tmp = io.open(path .. ".tmp", "rb")
+    if tmp then
+        tmp:close()
+    end
+    cleanup()
+    lu.assertEquals(ok, false)
+    lu.assertStrContains(tostring(err), "receipt rename failed")
+    lu.assertEquals(body, "prior receipt")
+    lu.assertEquals(tmp, nil)
+    lu.assertEquals(position(DROP_PREVIOUS), nil)
+    lu.assertEquals(first_matching("defaults"), nil)
+    return tostring(err)
+end
+
+function TestInstall.testReceiptRenameFailureRestoresAppAndPreservesReceipt()
+    failed_receipt_rename(nil)
+    lu.assertEquals(fake.files[TOWN_APP], true)
+    lu.assertEquals(fake.files[PREVIOUS], nil)
+    lu.assertEquals(position(RESTORE) ~= nil, true)
+end
+
+--- Model rmdir refusing a nonempty transaction directory on retry.
+local function assert_recovery_blocked()
+    fake.exec[LOCK] = function()
+        if fake.files[PREVIOUS] then
+            error("transaction directory exists")
+        end
+        return ""
+    end
+    fake.commands = {}
+    lu.assertErrorMsgContains("transaction directory exists", sparkle.place, NEW_APP, TOWN_OPTS, record)
+    lu.assertEquals(fake.commands, { LOCK })
+    lu.assertEquals(fake.files[PREVIOUS], true)
+end
+
+function TestInstall.testFailedWithdrawalRetainsBackup()
+    lu.assertStrContains(failed_receipt_rename(WITHDRAW), "cannot withdraw")
+    lu.assertEquals(fake.files[TOWN_APP], true)
+    lu.assertEquals(fake.files[PREVIOUS], true)
+    lu.assertEquals(position(RESTORE), nil)
+    assert_recovery_blocked()
+end
+
+function TestInstall.testFailedRestorationRetainsBackup()
+    lu.assertStrContains(failed_receipt_rename(RESTORE), "previous app kept at")
+    lu.assertEquals(fake.files[TOWN_APP], nil)
+    lu.assertEquals(fake.files[PREVIOUS], true)
+    assert_recovery_blocked()
+end
+
+function TestInstall.testReceiptCloseFailureRestoresPreviousBundle()
+    local install_path, download_path, cleanup = install_fixture(SIG, 16850097)
+    fake.files[TOWN_APP] = true
+    fake.exec["ps -axo args="] = ""
+    fake.exec[SET_ASIDE] = ""
+    fake.exec[TOWN_APP .. " -> " .. INCOMING] = ""
+    fake.exec[RESTORE] = ""
+    fake.exec[CLEAN_UP] = ""
+    local writer = require("atomic_file")
+    local original = getfenv(writer)
+    ---@param path string
+    ---@param mode "wb"
+    ---@return table|nil
+    ---@return string|nil
+    local function open(path, mode)
+        if path == install_path .. "/sparkle.json.tmp" then
+            return {
+                ---@return boolean
+                write = function()
+                    return true
+                end,
+                ---@return nil, string
+                close = function()
+                    return nil, "disk full"
+                end,
+            },
+                nil
+        end
+        local handle, reason = io.open(path, mode)
+        return handle, reason
+    end
+    setfenv(writer, setmetatable({ io = { open = open } }, { __index = original }))
+    local ok, err = pcall(sparkle.install, "1.62-144", install_path, download_path, TOWN_OPTS)
+    setfenv(writer, original)
+    local receipt = sparkle.read_receipt(install_path)
+    cleanup()
+    lu.assertEquals(ok, false)
+    lu.assertStrContains(tostring(err), "disk full")
+    lu.assertEquals(receipt, nil)
+    lu.assertEquals(position(RESTORE) ~= nil, true)
+    lu.assertEquals(position(DROP_PREVIOUS), nil)
+    lu.assertEquals(first_matching("defaults write"), nil)
+end
+
 function TestInstall.testFirstInstallVerifiesSignaturePostUnpack()
     local install_path, download_path, cleanup = install_fixture(SIG, 16850097)
     local target = sparkle.install("1.62-144", install_path, download_path, TOWN_OPTS)
@@ -1091,14 +1660,6 @@ function TestInstall.testFirstInstallVerifiesSignaturePostUnpack()
     lu.assertEquals(stage_pos ~= nil and verify_pos < stage_pos, true)
     lu.assertEquals(position('diskutil eject "$DEV"') ~= nil, true)
     lu.assertEquals(position('rm -rf "$WORK" "$ARCHIVE"') ~= nil, true)
-end
-
----@param message string
----@return fun(): string
-local function fail(message)
-    return function()
-        error(message)
-    end
 end
 
 function TestInstall.testEjectsAndCleansUpPreservingPrimaryError()
@@ -1114,7 +1675,8 @@ function TestInstall.testEjectsAndCleansUpPreservingPrimaryError()
     lu.assertEquals(position('rm -rf "$WORK" "$ARCHIVE"') ~= nil, true)
 end
 
-os.exit(lu.LuaUnit.new():runSuiteByInstances({
+local runner = lu.LuaUnit.new()
+runner:runSuiteByInstances({
     { "TestParse", TestParse },
     { "TestDates", TestDates },
     { "TestVersions", TestVersions },
@@ -1128,4 +1690,5 @@ os.exit(lu.LuaUnit.new():runSuiteByInstances({
     { "TestPlace", TestPlace },
     { "TestInstall", TestInstall },
     { "TestUninstall", TestUninstall },
-}))
+})
+os.exit(runner.result.notSuccessCount == 0 and 0 or 1)

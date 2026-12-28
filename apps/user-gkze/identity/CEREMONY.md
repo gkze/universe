@@ -15,10 +15,10 @@ subkey fingerprints from step 5.
 Works on macOS and Linux. Where commands differ, both are given; elsewhere they
 use two variables, set once at the start of the session:
 
-| Variable | Meaning | macOS | Linux |
-| --- | --- | --- | --- |
-| `CER` | RAM disk for working files | `/Volumes/ceremony` | `/mnt/ceremony` |
-| `MNT` | Where the USB drives mount | `/Volumes` | `/run/media/$USER` (desktop automount) |
+| Variable | Meaning                    | macOS               | Linux                                  |
+| -------- | -------------------------- | ------------------- | -------------------------------------- |
+| `CER`    | RAM disk for working files | `/Volumes/ceremony` | `/mnt/ceremony`                        |
+| `MNT`    | Where the USB drives mount | `/Volumes`          | `/run/media/$USER` (desktop automount) |
 
 ```sh
 CER=/Volumes/ceremony MNT=/Volumes            # macOS
@@ -138,12 +138,12 @@ sq --home "$CER/sq" inspect out/key.pgp
 
 Expect:
 
-| Key | Algorithm | Key flags |
-| --- | --- | --- |
-| Primary | Ed25519 | `certification` only |
-| Subkey | Ed25519 | `signing` |
-| Subkey | Curve25519 (ECDH) | `transport encryption, data-at-rest encryption` |
-| Subkey | Ed25519 | `authentication` |
+| Key     | Algorithm         | Key flags                                       |
+| ------- | ----------------- | ----------------------------------------------- |
+| Primary | Ed25519           | `certification` only                            |
+| Subkey  | Ed25519           | `signing`                                       |
+| Subkey  | Curve25519 (ECDH) | `transport encryption, data-at-rest encryption` |
+| Subkey  | Ed25519           | `authentication`                                |
 
 Every key shows `Secret key: Encrypted`, and both user IDs are listed. Write
 down the primary fingerprint and the three subkey fingerprints.

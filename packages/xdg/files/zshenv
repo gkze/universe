@@ -12,10 +12,19 @@
 
 export ZDOTDIR="${XDG_CONFIG_HOME:-$HOME/.config}/zsh"
 
-[[ -r $ZDOTDIR/environment.zsh ]] && source "$ZDOTDIR/environment.zsh"
+[[ -r $ZDOTDIR/environment.zsh ]] && source "$ZDOTDIR/environment.zsh" load
 
 # PATH for every zsh, interactive or not (owned by packages/shell).
 [[ -r $ZDOTDIR/path.zsh ]] && source "$ZDOTDIR/path.zsh"
 
 # Apple Terminal's ~/.zsh_sessions; read by /etc/zshrc, so it must be set here.
 export SHELL_SESSIONS_DISABLE=1
+
+# On macOS, /etc/zprofile forks path_helper (~4 ms, which .zprofile then
+# undoes) and /etc/zshrc forks `locale LC_CTYPE` (~4 ms) and sets options and
+# emacs keybindings that .zshrc immediately overrides. Skip them here;
+# path.zsh reads /etc/paths{,.d/*} directly, and .zshrc handles the rest.
+if [[ $OSTYPE == darwin* && -r $ZDOTDIR/path.zsh && -r $ZDOTDIR/.zshrc ]]; then
+  setopt NO_GLOBAL_RCS
+  export LANG=${LANG:-C.UTF-8}
+fi

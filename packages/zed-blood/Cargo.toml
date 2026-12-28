@@ -1,0 +1,19 @@
+# A Zed extension that runs `blood lsp` for Blood sources and provides
+# syntax highlighting through tree-sitter-blood. Zed compiles it to
+# WebAssembly (wasm32-wasip2) when installed as a dev extension; as a workspace
+# member it shares Cargo.lock, .config/deny.toml and the lint levels.
+[package]
+name = "zed-blood"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/blood.rs"
+
+[dependencies]
+zed_extension_api = "0.7"
+
+[lints]
+workspace = true

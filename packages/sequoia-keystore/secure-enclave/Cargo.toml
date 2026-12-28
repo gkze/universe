@@ -29,7 +29,10 @@ tokio = { version = "1.19", features = ["rt-multi-thread"] }
 sequoia-openpgp = {
   version = "2",
   default-features = false,
-  features = ["__implicit-crypto-backend-for-tests", "crypto-nettle"]
+  features = [
+    "__implicit-crypto-backend-for-tests",
+    "crypto-nettle",
+  ]
 }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -43,12 +46,18 @@ openssl = { version = "0.10", features = ["vendored"] }
 sequoia-openpgp = {
   version = "2",
   default-features = false,
-  features = ["__implicit-crypto-backend-for-tests", "crypto-openssl"]
+  features = [
+    "__implicit-crypto-backend-for-tests",
+    "crypto-openssl",
+  ]
 }
 
 [target."cfg(windows)".dev-dependencies]
 sequoia-openpgp = {
   version = "2",
   default-features = false,
-  features = ["__implicit-crypto-backend-for-tests", "crypto-cng"]
+  features = [
+    "__implicit-crypto-backend-for-tests",
+    "crypto-cng",
+  ]
 }

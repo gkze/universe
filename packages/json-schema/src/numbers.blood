@@ -1,0 +1,90 @@
+/// Decimal comparisons and equality operate on JSON number lexemes. Floating
+/// point would lose both integer precision and exact decimal divisibility.
+namespace jsonschema
+
+priv struct Decimal { negative: bool, digits: str, exponent: i64 }
+
+priv fn decimal(text: str) -> Decimal
+    fails { Error }
+{
+    let negative = text.starts_with("-")
+    let start: u64 = if negative { 1 } else { 0 }
+    let end = text.find("e") ?? text.find("E") ?? text.len()
+    let power: i64 = 0
+    if end < text.len() {
+        let rest = text[end + 1..]
+        let value = if rest.starts_with("+") { rest[1..].clone() } else { rest.clone() }
+        power = std.num.parse_i64(value) ?? fail Error.Unsupported { detail: "number exponent too large" }
+        if power < -1000000 || power > 1000000 { fail Error.Unsupported { detail: "number exponent too large" } }
+    }
+    let mantissa = text[start..end].clone()
+    if (try mantissa.find(".")) is .Ok(dot) { power -= (mantissa.len() - dot - 1).to_i64() }
+    let digits = mantissa.replace(".", "")
+    let left: u64 = 0
+    let right = digits.len()
+    while left < right && digits.byte(left) == '0' { left += 1 }
+    if left == right { return Decimal { negative: false, digits: "0", exponent: 0 } }
+    while digits.byte(right - 1) == '0' { right -= 1; power += 1 }
+    Decimal { negative, digits: digits[left..right].clone(), exponent: power }
+}
+
+priv fn compare_decimal(a: Decimal, b: Decimal) -> i64 {
+    if a.negative != b.negative { return if a.negative { -1 } else { 1 } }
+    let direction: i64 = if a.negative { -1 } else { 1 }
+    if a.digits == "0" && b.digits == "0" { return 0 }
+    if a.digits == "0" { return -direction }
+    if b.digits == "0" { return direction }
+    let lhs = a.digits.len().to_i64() + a.exponent
+    let rhs = b.digits.len().to_i64() + b.exponent
+    if lhs != rhs { return if lhs < rhs { -direction } else { direction } }
+    match std.text.cmp(a.digits, b.digits) {
+        .Less => -direction
+        .Greater => direction
+        .Equal => 0
+    }
+}
+
+/// The reduced divisor must fit 18 digits so multiplying its remainder by
+/// ten and adding the next digit is safe in u64.
+priv fn divisible(n: Decimal, by: Decimal) -> bool
+    fails { Error }
+{
+    if by.negative || by.digits == "0" { fail Error.Invalid { detail: "multipleOf must be positive" } }
+    if n.digits == "0" { return true }
+    if n.exponent < by.exponent { return false }
+    if by.digits.len() > 18 { fail Error.Unsupported { detail: "multipleOf divisor exceeds 18 significant digits" } }
+    let d = std.num.parse_u64(by.digits) ?? fail Error.Invalid { detail: "invalid divisor" }
+    let remainder: u64 = 0
+    for i in 0..n.digits.len() { remainder = (remainder * 10 + (n.digits.byte(i) - '0').to_u64()) % d }
+    for i in 0..(n.exponent - by.exponent).to_u64() {
+        if remainder == 0 { break }
+        remainder = remainder * 10 % d
+    }
+    remainder == 0
+}
+
+priv fn same_json(a: std.json.Value, b: std.json.Value) -> bool
+    fails { Error }
+{
+    if a is .Number { value: left } && b is .Number { value: right } {
+        return compare_decimal(decimal(left.text)?, decimal(right.text)?) == 0
+    }
+    if a.kind() != b.kind() || a.len() != b.len() { return false }
+    match a {
+        .List { items } => {
+            for i in 0..items.len() {
+                let .Some(other) = b.at_view(i) else { return false }
+                if !same_json(items.get(i), other)? { return false }
+            }
+            true
+        }
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let .Some(other) = b.get_view(keys.get(i)) else { return false }
+                if !same_json(values.get(i), other)? { return false }
+            }
+            true
+        }
+        _ => a == b
+    }
+}

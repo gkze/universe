@@ -1,0 +1,129 @@
+/// Format is an annotation by default. Assertions use the registry's explicit opt-in.
+namespace jsonschema
+
+priv fn assert_format(format: str, text: str) -> bool
+    fails { Error }
+{
+    match format {
+        "json-pointer" => (try jsonpointer.parse(text)) is .Ok(_)
+        "relative-json-pointer" => relative_pointer(text)
+        "regex" => regex_syntax(text)
+        "date" => calendar_date(text)
+        "time" => clock_time(text)
+        "date-time" => text.len() >= 20 && ascii_only(text) && (text.byte(10) == 'T' || text.byte(10) == 't') &&
+            calendar_date(text[..10]) && clock_time(text[11..])
+        "duration" => duration(text)?
+        "uuid" => pattern_matches(r"^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$", text)?
+        "ipv4" => (try std.sys.Ipv4Addr.parse(text)) is .Ok(_)
+        "ipv6" => (try std.sys.Ipv6Addr.parse(text)) is .Ok(_)
+        "hostname" | "idn-hostname" => hostname(text, format == "idn-hostname")
+        "email" | "idn-email" => email(text, format == "idn-email")
+        "uri" | "uri-reference" | "iri" | "iri-reference" => valid_uri(text, format.starts_with("iri"), format.ends_with("reference"))
+        "uri-template" => uri_template(text)?
+        _ => true
+    }
+}
+
+priv fn ascii_only(text: str) -> bool {
+    for i in 0..text.len() { if text.byte(i) > 127 { return false } }
+    true
+}
+
+priv fn relative_pointer(text: str) -> bool {
+    let i: u64 = 0
+    while i < text.len() && std.text.is_ascii_digit(text.byte(i)) { i += 1 }
+    if i == 0 || (i > 1 && text.starts_with("0")) { return false }
+    text[i..] == "#" || (try jsonpointer.parse(text[i..])) is .Ok(_)
+}
+
+priv fn digits(text: str) -> bool {
+    for i in 0..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return false } }
+    true
+}
+
+priv fn calendar_date(s: str) -> bool {
+    if s.len() != 10 || !ascii_only(s) || s.byte(4) != '-' || s.byte(7) != '-' { return false }
+    if !digits(s[..4]) || !digits(s[5..7]) || !digits(s[8..]) { return false }
+    let year = std.num.parse_u64(s[..4]) ?? return false
+    let month = std.num.parse_u64(s[5..7]) ?? return false
+    let day = std.num.parse_u64(s[8..]) ?? return false
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    let days: u64 = match month {
+        2 => if leap { 29 } else { 28 }
+        4 | 6 | 9 | 11 => 30
+        _ => 31
+    }
+    month >= 1 && month <= 12 && day >= 1 && day <= days
+}
+
+priv fn minute_of_day(s: str) -> Option<i64> {
+    if s.len() != 5 || s.byte(2) != ':' || !digits(s[..2]) || !digits(s[3..]) { return .None }
+    let hours = std.num.parse_i64(s[..2]) ?? return .None
+    let minutes = std.num.parse_i64(s[3..]) ?? return .None
+    if hours > 23 || minutes > 59 { return .None }
+    .Some(hours * 60 + minutes)
+}
+
+priv fn clock_time(s: str) -> bool {
+    if s.len() < 9 || !ascii_only(s) || s.byte(5) != ':' || !digits(s[6..8]) { return false }
+    let minutes = minute_of_day(s[..5]) ?? return false
+    let seconds = std.num.parse_u64(s[6..8]) ?? return false
+    let i: u64 = 8
+    if s.byte(i) == '.' {
+        i += 1
+        while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+        if i == 9 { return false }
+    }
+    let zone = s[i..].clone()
+    let offset: i64 = 0
+    if zone.starts_with("+") || zone.starts_with("-") {
+        offset = minute_of_day(zone[1..]) ?? return false
+        if zone.starts_with("-") { offset = -offset }
+    } else if zone != "Z" && zone != "z" { return false }
+    seconds < 60 || (seconds == 60 && (minutes - offset + 1440) % 1440 == 1439)
+}
+
+/// RFC 3339 appendix A. Units may be omitted from either end of
+/// the date or time part. The middle unit may not be skipped.
+priv fn duration(s: str) -> bool
+    fails { Error }
+{
+    if !s.starts_with("P") || s.len() == 1 { return false }
+    let parts = s[1..].clone().split("T")
+    if parts.len() == 1 && s.ends_with("W") { return pattern_matches(r"^P[0-9]+W$", s)? }
+    if parts.len() > 2 || s.ends_with("T") { return false }
+    if !parts[0].is_empty() && !pattern_matches(r"^([0-9]+Y([0-9]+M([0-9]+D)?)?|[0-9]+M([0-9]+D)?|[0-9]+D)$", parts[0])? { return false }
+    parts.len() == 1 || pattern_matches(r"^([0-9]+H([0-9]+M([0-9]+S)?)?|[0-9]+M([0-9]+S)?|[0-9]+S)$", parts[1])?
+}
+
+priv fn email(s: str, international: bool) -> bool {
+    if !international && !ascii_only(s) { return false }
+    let sep = s.len()
+    while sep > 0 && s.byte(sep - 1) != '@' { sep -= 1 }
+    if sep < 2 || sep > 65 || sep == s.len() { return false }
+    let name = s[..sep - 1]
+    if name.starts_with("\"") {
+        if name.len() < 2 || !name.ends_with("\"") { return false }
+        let escaped = false
+        for i in 1..name.len() - 1 {
+            let c = name.byte(i)
+            if c < 32 || c == 127 || (escaped && c > 127) || (!escaped && c == '"') { return false }
+            escaped = !escaped && c == '\\'
+        }
+        if escaped { return false }
+    } else {
+        if name.starts_with(".") || name.ends_with(".") || name.contains("..") { return false }
+        for i in 0..name.len() {
+            let c = name.byte(i)
+            if c >= 128 || std.text.is_ascii_alnum(c) { continue }
+            if !r"!#$%&'*+-/=?^_`{|}~.".contains(name[i..i + 1]) { return false }
+        }
+    }
+    let domain = s[sep..]
+    if domain.starts_with("[") && domain.ends_with("]") {
+        let ip = domain[1..domain.len() - 1]
+        if ip.starts_with("IPv6:") || ip.starts_with("ipv6:") { return (try std.sys.Ipv6Addr.parse(ip[5..])) is .Ok(_) }
+        return (try std.sys.Ipv4Addr.parse(ip)) is .Ok(_)
+    }
+    hostname(domain, international)
+}

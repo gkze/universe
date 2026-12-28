@@ -5,6 +5,9 @@
 
 # Login shells only, after /etc/zprofile: macOS path_helper has just moved the
 # system directories ahead of everything ~/.zshenv added, so restore the order.
+# When ~/.zshenv sets NO_GLOBAL_RCS (macOS), /etc/zprofile never ran and
+# path.zsh already built the final PATH, so skip this file entirely.
+[[ -o GLOBAL_RCS ]] || return 0
 
 [[ -r $ZDOTDIR/path.zsh ]] && source "$ZDOTDIR/path.zsh"
 

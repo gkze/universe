@@ -5,7 +5,9 @@
 # verified; Bun as npm.package_manager would skip that and trip paranoid).
 node = "latest"  # runtime for npm: CLIs whose launcher is JS (codex.js)
 "npm:@openai/codex" = "latest"
-"npm:@earendil-works/pi-coding-agent" = "latest"  # Pi (pi.dev); config in $XDG_CONFIG_HOME/pi via files/environment.d/20-coding-agents.conf
+# Pi (pi.dev); config in $XDG_CONFIG_HOME/pi via
+# files/environment.d/20-coding-agents.conf
+"npm:@earendil-works/pi-coding-agent" = "latest"
 # Pine (pine.pmnd.re, a reactive agent daemon built on Pi; needs Node 24+). Its
 # home is redirected from ~/.pine by PINE_HOME in
 # files/environment.d/20-coding-agents.conf. Pine.app (below) finds this `pine`
@@ -16,13 +18,22 @@ node = "latest"  # runtime for npm: CLIs whose launcher is JS (codex.js)
 # maintainer is drcmda (Paul Henschel, Pine.app's Team ID below). Drop it once
 # the package is past that age.
 "npm:@pmndre/pine" = { version = "latest", allow_low_downloads = true }
-"github:vercel-labs/fx" = "latest"  # Vercel Labs' fx coding-agent harness (Zig; GitHub release tarballs, checksums in the lock); home redirected by FX_HOME in files/environment.d/20-coding-agents.conf
+# Vercel Labs' fx coding-agent harness (Zig; GitHub release tarballs, checksums
+# in the lock); home redirected by FX_HOME in
+# files/environment.d/20-coding-agents.conf
+"github:vercel-labs/fx" = "latest"
 # aube skips install scripts, so Bun (packages/runtimes) runs Claude Code's
 # postinstall, which copies the platform-native binary over the
 # bin/claude.exe placeholder.
 "npm:@anthropic-ai/claude-code" = { version = "latest", depends = [
   "github:oven-sh/bun",
 ], postinstall = "bun \"$MISE_TOOL_INSTALL_PATH\"/node_modules/.mise/@anthropic-ai+claude-code@*/node_modules/@anthropic-ai/claude-code/install.cjs" }
+# OpenCode CLI (registry default github: backend on anomalyco/opencode's
+# releases; asset digests in the lock). mise owns its version, so its
+# self-updater is off (OPENCODE_DISABLE_AUTOUPDATE in
+# files/environment.d/20-coding-agents.conf). Its state is XDG already
+# (~/.config/opencode, ~/.local/share/opencode).
+opencode = "latest"
 # xAI Grok Build CLI (registry default http: backend; x.ai publishes no
 # checksums or signatures, so the sha256 pinned in mise.lock is the only guard).
 grok = "latest"
@@ -31,19 +42,9 @@ grok = "latest"
 # Team ID V9WTTPBFK9, Meta Platforms, Inc.). Its state is
 # XDG already: ~/.config/muse and ~/.local/share/muse.
 muse = "latest"
-copilot = "latest"  # GitHub Copilot CLI (registry default aqua: GitHub release, checksums in the lock)
-# Cursor's agent CLI (registry default http: backend, Cursor's download; the
-# sha256 pinned in mise.lock guards it). Cursor.app itself is MDM-owned
-# (device config.toml), so it is not declared here. Cursor publishes no
-# Windows build of it, so os keeps the lock from asking for one. It has no env
-# var to disable its background auto-updater (which writes a second copy under
-# ~/.local/share/cursor-agent and shims into ~/.local/bin); `set-channel static`
-# writes `"channel": "static"` to $XDG_CONFIG_HOME/cursor/cli-config.json, its
-# built-in switch to turn auto-updates off (docs/gotchas.md).
-cursor-agent = { version = "latest", os = [
-  "linux",
-  "macos",
-], postinstall = "\"$MISE_TOOL_INSTALL_PATH\"/dist-package/cursor-agent set-channel static" }
+# GitHub Copilot CLI (registry default aqua: GitHub release, checksums in the
+# lock)
+copilot = "latest"
 # Cursor's Origin CLI (Git hosting at origin.cursor.com: SSH keys, auth,
 # `origin push local`). Not in mise's registry, so the http: backend on the
 # tarball Cursor's installer (https://downloads.cursor.com/origin/install.sh)
@@ -73,6 +74,17 @@ cursor-agent = { version = "latest", os = [
   "linux",
   "macos",
 ] }
+# Tembo CLI (tembo.io, coding agents in cloud sandboxes; pairs this machine as a
+# device). Not in mise's registry, so the http: backend on the tarball Tembo's
+# installer (https://cli.tembo.sh) fetches, with the newest version read from
+# its latest/VERSION; Tembo publishes each tarball's sha256 beside it, and the
+# one pinned in mise.lock guards it. Builds are darwin|linux (static musl),
+# aarch64|x86_64; Windows ships only a zip. State is XDG already:
+# $XDG_CONFIG_HOME/tembo-device.
+"http:tembo" = { version = "latest", url = "https://cli.tembo.sh/releases/v{{ version }}/tembo-{{ arch(arm64='aarch64', x64='x86_64') }}-{{ os(macos='apple-darwin', linux='unknown-linux-musl') }}.tar.gz", version_list_url = "https://cli.tembo.sh/latest/VERSION", version_regex = "([0-9][0-9A-Za-z.+-]*)", bin = "tembo", os = [
+  "linux",
+  "macos",
+] }
 # Nanocode (nanocode.xyz): built from Git at a pinned commit, the crate
 # nanocode-cli of its workspace (nanocode and nanocode-exec). It isn't on
 # crates.io, its version tags trail master, and its only prebuilt binaries are
@@ -80,7 +92,10 @@ cursor-agent = { version = "latest", os = [
 # ~/.nanocode/bin, which nothing here can pin. Re-pin by hand. Home redirected
 # by NANOCODE_HOME in files/environment.d/20-coding-agents.conf.
 "cargo:nanocodexyz/nanocode" = { version = "rev:bc6630d74aa69514b82c136e6ea55902444621da", crate = "nanocode-cli" }
-agy = "latest"  # Google Antigravity CLI (aqua: GitHub release, checksums in the lock); its self-updater is off in files/environment.d/20-coding-agents.conf; it writes ~/.gemini (hardcoded, allowed by home_allow_coding_agents below)
+# Google Antigravity CLI (aqua: GitHub release, checksums in the lock); its
+# self-updater is off in files/environment.d/20-coding-agents.conf; it writes
+# ~/.gemini (hardcoded, allowed by home_allow_coding_agents below)
+agy = "latest"
 # Omnigent (omnigent.ai, Databricks): a meta-harness that drives the agent CLIs
 # above. Not in mise's registry, so the PyPI distribution, which installs the
 # `omnigent` and `omni` commands (the npm package of that name is unrelated).
@@ -89,25 +104,99 @@ agy = "latest"  # Google Antigravity CLI (aqua: GitHub release, checksums in the
 # (databricks, modal, e2b, ...) install through `with` when needed. State is
 # ~/.omnigent (hardcoded, allowed by home_allow_coding_agents below).
 "pypi:omnigent" = { version = "latest", python = "3.13" }
+# CodeGraff CLI (`graff`, codegraff.com; Zig, GitHub release tarballs,
+# checksums in the lock). Its state (~/.codegraff, ~/.graff, ~/.harness,
+# ~/.simple-harness-install-id) is hardcoded in $HOME (allowed by
+# home_allow_coding_agents below).
+"github:justrach/codegraff" = "latest"
+# Herdr Core CLI (`herdr-core`, herdr.dev; headless terminal runtime backend
+# for Herdr.app). Not in mise's registry, so the http: backend on the release
+# tarball named by https://releases.herdr.dev/core/latest.json; the sha256
+# pinned in mise.lock guards it.
+"http:herdr-core" = { version = "latest", url = "https://releases.herdr.dev/core/{{ version }}/herdr-core-{{ os() }}-{{ arch(arm64='aarch64', x64='x86_64') }}.tar.gz", version_list_url = "https://releases.herdr.dev/core/latest.json", version_regex = '"version"\s*:\s*"([^"]+)"', bin = "herdr-core", os = [
+  "linux",
+  "macos",
+] }
 
 [dotfiles]
+"~/.claude/themes/catppuccin-latte.json" = { source = "files/claude/themes/catppuccin-latte.json" }
+"~/.claude/themes/catppuccin-frappe.json" = { source = "files/claude/themes/catppuccin-frappe.json" }
+"~/.config/pi/agent/themes/catppuccin-latte.json" = { source = "~/.local/share/catppuccin/pi/catppuccin-latte.json" }
+"~/.config/pi/agent/themes/catppuccin-frappe.json" = { source = "~/.local/share/catppuccin/pi/catppuccin-frappe.json" }
+"~/.config/pi/agent/settings.json/theme" = { source = "files/pi/settings.json", merge = true }
+# CodeGraff desktop (CodeGraff.app): Catppuccin Latte (light, built-in) and
+# Frappé (dark, supplied via theme-library.json since built-in Catppuccin pairs
+# Latte with Mocha), following macOS system appearance.
+"~/.harness/theme-library.json" = { source = "files/codegraff/theme-library.json" }
+"~/.harness/nano-ui-settings.json/theme" = { source = "files/codegraff/nano-ui-settings.json", merge = true }
 "~/.config/environment.d/20-coding-agents.conf" = { source = "files/environment.d/20-coding-agents.conf" }
+
+[bootstrap.repos]
+"{{ vars.catppuccin_pi }}" = { url = "https://github.com/otahontas/pi-coding-agent-catppuccin", ref = "9a716a630c911a4d29d9520a8d5f87e3b8867f93" }
 
 # Desktop apps (macOS). User-level: appdir on every cask.
 [bootstrap.packages]
-"brew-cask:chatgpt" = { appdir = "~/Applications", os = "macos" }  # self-updating; Team ID 2DC432GLL2 (OpenAI OpCo); bundle ID com.openai.codex
-"brew-cask:antigravity" = { appdir = "~/Applications", os = "macos" }  # Google Antigravity (agent hub); self-updating; Team ID EQHXZ8M8AV (Google LLC)
-"brew-cask:grok-bot" = { appdir = "~/Applications", os = "macos" }  # xAI Grok Bot (built by Anysphere); self-updating; Team ID DCNK4UB866 (Anysphere Inc.); bundle ID com.anysphere.sand
-"brew-cask:amp-app" = { appdir = "~/Applications", os = "macos" }  # Amp desktop; self-updating; Team ID PZT9BJUAA5 (Amp Frontier Corporation); bundle ID com.ampcode.amp.macos
-"brew-cask:factory" = { appdir = "~/Applications", os = "macos" }  # Factory desktop (Droid); self-updating; Team ID SW6TL4V6Q5 (The San Francisco AI Factory Inc.); bundle ID com.electron.factory; runs its own bundled droid, sharing ~/.factory with the CLI
-"brew-cask:aside" = { appdir = "~/Applications", os = "macos" }  # Aside (agentic browser); self-updating; Team ID 8CPD4K4TBB (At Inc.); bundle ID at.studio.AsideBrowser; installs its `aside` CLI into ~/.aside/cli itself and keeps its state in ~/.aside (hardcoded, allowed by home_allow_coding_agents below)
-"brew-cask:devin-desktop" = { appdir = "~/Applications", os = "macos" }  # Cognition's Devin (Windsurf-based agentic IDE); self-updating; Team ID 83Z2LHX6XW (Exafunction, Inc.); bundle ID com.exafunction.windsurf; writes ~/.devin and ~/.codeium (hardcoded, allowed by home_allow_coding_agents below)
-"brew-cask:bb" = { appdir = "~/Applications", os = "macos" }  # bb (getbb.app, agentic IDE running coding agents in one workspace); self-updating; Team ID 9QCU24SXK5 (Sawyer Hood); bundle ID dev.bb.desktop; state redirected from ~/.bb by BB_DATA_DIR in files/environment.d/20-coding-agents.conf
-"brew-cask:leepokai/codync/codync" = { appdir = "~/Applications", os = "macos" }  # Codync (codync.dev: coding agents as bots, driven from the phone); from the vendor's own tap (github.com/leepokai/homebrew-codync), as homebrew/cask has none; also links its `codync-host` CLI into /opt/homebrew/bin; self-updating; Team ID 7FUM8A8H72 (Pokai Lee); bundle ID com.pokai.Codync; keeps its state in ~/.codync (hardcoded, allowed by home_allow_coding_agents below)
+# self-updating; Team ID 2DC432GLL2 (OpenAI OpCo); bundle ID com.openai.codex
+"brew-cask:chatgpt" = { appdir = "~/Applications", os = "macos" }
+# Google Antigravity (agent hub); self-updating; Team ID EQHXZ8M8AV (Google LLC)
+"brew-cask:antigravity" = { appdir = "~/Applications", os = "macos" }
+# xAI Grok Bot (built by Anysphere); self-updating; Team ID DCNK4UB866
+# (Anysphere Inc.); bundle ID com.anysphere.sand
+"brew-cask:grok-bot" = { appdir = "~/Applications", os = "macos" }
+# xAI Grok Build (formerly Cursor); self-updating; Team ID VDXQ22DGB9 (Hilary
+# Stout); bundle ID com.todesktop.230313mzl4w4u92; also links `grok-build` and
+# `cursor` CLIs; writes ~/.cursor (allowed by home_allow_coding_agents below)
+"brew-cask:grok-build-app" = { appdir = "~/Applications", os = "macos" }
+# Amp desktop; self-updating; Team ID PZT9BJUAA5 (Amp Frontier Corporation);
+# bundle ID com.ampcode.amp.macos
+"brew-cask:amp-app" = { appdir = "~/Applications", os = "macos" }
+# Factory desktop (Droid); self-updating; Team ID SW6TL4V6Q5 (The San Francisco
+# AI Factory Inc.); bundle ID com.electron.factory; runs its own bundled droid,
+# sharing ~/.factory with the CLI
+"brew-cask:factory" = { appdir = "~/Applications", os = "macos" }
+# Aside (agentic browser); self-updating; Team ID 8CPD4K4TBB (At Inc.); bundle
+# ID at.studio.AsideBrowser; installs its `aside` CLI into ~/.aside/cli itself
+# and keeps its state in ~/.aside (hardcoded, allowed by
+# home_allow_coding_agents below)
+"brew-cask:aside" = { appdir = "~/Applications", os = "macos" }
+# Cognition's Devin (Windsurf-based agentic IDE); self-updating; Team ID
+# 83Z2LHX6XW (Exafunction, Inc.); bundle ID com.exafunction.windsurf; writes
+# ~/.devin and ~/.codeium (hardcoded, allowed by home_allow_coding_agents below)
+"brew-cask:devin-desktop" = { appdir = "~/Applications", os = "macos" }
+# bb (getbb.app, agentic IDE running coding agents in one workspace);
+# self-updating; Team ID 9QCU24SXK5 (Sawyer Hood); bundle ID dev.bb.desktop;
+# state redirected from ~/.bb by BB_DATA_DIR in
+# files/environment.d/20-coding-agents.conf
+"brew-cask:bb" = { appdir = "~/Applications", os = "macos" }
+# Codync (codync.dev: coding agents as bots, driven from the phone); from the
+# vendor's own tap (github.com/leepokai/homebrew-codync), as homebrew/cask has
+# none; also links its `codync-host` CLI into /opt/homebrew/bin; self-updating;
+# Team ID 7FUM8A8H72 (Pokai Lee); bundle ID com.pokai.Codync; keeps its state in
+# ~/.codync (hardcoded, allowed by home_allow_coding_agents below)
+"brew-cask:leepokai/codync/codync" = { appdir = "~/Applications", os = "macos" }
+# Athas (GPUI code editor, athas.dev); self-updating; Team ID N43BXFX4H4
+# (Mehmet Ozgul); bundle ID com.code.athas
+"brew-cask:athas" = { appdir = "~/Applications", os = "macos" }
+# DeepSeek Harness desktop; self-updating (electron-updater); Team ID
+# NAN929V4UM (Hangzhou DeepSeek Artificial Intelligence Co., Ltd); bundle ID
+# com.deepseek.dsh; writes ~/.dsh (allowed by home_allow_coding_agents below)
+"brew-cask:deepseek-harness" = { appdir = "~/Applications", os = "macos" }
+# diri (agent workspace, github.com/cristicretu/diri); self-updating (Sparkle);
+# needs macOS 14+; Team ID A56RVNJ69X (CRISTIAN EMANUEL CRETU); bundle ID
+# com.dirijor.diri; writes ~/.diri-odin (allowed by home_allow_coding_agents
+# below)
+"brew-cask:diri" = { appdir = "~/Applications", os = "macos" }
+# Herdr desktop (herdr.dev); pairs with http:herdr-core above; self-updating;
+# Team ID 2W9652Q7QR (Herdr, Inc.); bundle ID dev.herdr.app
+"brew-cask:herdr-app" = { appdir = "~/Applications", os = "macos" }
+# GitHub Copilot app (agent-native desktop app for GitHub repositories);
+# self-updating (Tauri updater); Team ID VEKTX9H2N7 (GitHub, Inc.); bundle ID
+# com.github.githubapp; shares COPILOT_HOME with the copilot CLI above
+"brew-cask:github-copilot-app" = { appdir = "~/Applications", os = "macos" }
 
 # Capy (capy.ai, parallel coding agents): no cask, so hash-pinned to the stable
 # DMG named in its electron-updater feed
-# (https://downloads.capy.ai/stable/latest-mac.yml, which also carries a SHA-512).
+# (https://downloads.capy.ai/stable/latest-mac.yml, which also lists SHA-512).
 # Installs to $MISE_BREW_CASK_OPT_APPDIR (~/Applications); self-updates via
 # electron-updater. Team ID 9YWUN5FK23 (Developer ID: Yingting Sun), bundle ID
 # ai.capy.desktop.
@@ -122,49 +211,21 @@ os = "macos"
 # release asset's digest). Tracks the newest nightly, exempt from the 24-hour
 # minimum release age (device config.toml):
 # https://github.com/pingdotgg/t3code/releases. Installs to
-# $MISE_BREW_CASK_OPT_APPDIR (~/Applications); self-updates via electron-updater.
-# Team ID ARK85ZXQ4Z (T3 Tools, Inc.), bundle ID com.t3tools.t3code.
+# $MISE_BREW_CASK_OPT_APPDIR (~/Applications); self-updates via
+# electron-updater. Team ID ARK85ZXQ4Z (T3 Tools, Inc.), bundle ID
+# com.t3tools.t3code.
 [bootstrap.packages."macos-app:t3code-nightly"]
-version = "0.1.12-nightly.20261122.5085"
+version = "0.1.18-nightly.20261223.6683"
 url = "https://github.com/pingdotgg/t3code/releases/download/v{{version}}/T3-Code-{{version}}-arm64.dmg"
-sha256 = "14269d74aa397fdaf0801a4aefbbf55de7eecb831ed2ec570fa9237b12d6fa5a"
+sha256 = "4cc5b1c709202c1e74b097413b214b0efabf5f8c77cc0a6f7936bed1bfb6b007"
 artifact = "T3 Code (Nightly).app"
-os = "macos"
-
-# Monocode Native (usemono.dev, a GPUI desktop for coding agents): no cask, so
-# hash-pinned to the newest native-v* GitHub prerelease (sha256 is the release
-# asset's digest): https://github.com/hardbeat920/monocode/releases. Installs to
-# $MISE_BREW_CASK_OPT_APPDIR (~/Applications); notarized. Team ID JY692ZSF7B
-# (Nikolay Petkov), bundle ID dev.usemono.gpui.
-[bootstrap.packages."macos-app:monocode-native"]
-version = "0.16.0-preview.14"
-url = "https://github.com/hardbeat920/monocode/releases/download/native-v{{version}}/MonocodeNative_{{version}}_aarch64.dmg"
-sha256 = "99bb352afe1e4690a760b64966eddc45ce5f5e5cdda8d616049caf8ca200e856"
-artifact = "Monocode Native.app"
-os = "macos"
-
-# OpenCode (Rune), upstream anomalyco's desktop app (a user app's OpenCode Dev is
-# the fork's own build). No cask and no Sparkle appcast, so hash-pinned to a
-# dev-channel GitHub prerelease; sha256 is the release asset's digest, which its
-# JSON release registry also serves as `sha256`
-# (https://anoma.ly/release/opencode/desktop-rune/dev/macos-arm64/info). `dev`
-# is the only channel. Installs to $MISE_BREW_CASK_OPT_APPDIR (~/Applications);
-# updates itself from that registry, and a signed build ignores
-# OPENCODE_RUNE_UPDATE_FEED (debug builds only), so mise cannot own the version:
-# re-pin by hand. Notarized. Team ID 5NZ4Q7NXJ4 (Anomaly Innovations, Inc.),
-# bundle ID anomaly.opencode-rune.
-[bootstrap.packages."macos-app:opencode-rune"]
-version = "0.0.0-dev-502"
-url = "https://github.com/anomalyco/opencode-rune/releases/download/v{{version}}/OpenCode-Rune-{{version}}-macos-arm64.dmg"
-sha256 = "d54e62b173dae72aa5041495b7ef9c789fcb057957df83232b6de22b490d34c6"
-artifact = "OpenCode (Rune).app"
 os = "macos"
 
 # Pine.app, the desktop client of the Pine daemon (npm:@pmndre/pine above). The
 # vendor's cask (pmndre-pine) lives in its source repo, tapped by URL
 # (github.com/pmndre/pine), which mise's brew-cask names can't express (they
 # resolve <owner>/<tap> to github.com/<owner>/homebrew-<tap>, which doesn't
-# exist), so hash-pinned to a GitHub release like the cask itself; sha256 is the
+# exist). Hash-pinned to a GitHub release like the cask itself; sha256 is the
 # release asset's digest. Installs to $MISE_BREW_CASK_OPT_APPDIR
 # (~/Applications); updates itself via electron-updater, so re-pin by hand.
 # It attaches to a running daemon of PINE_HOME or starts its own bundled one.
@@ -179,7 +240,7 @@ os = "macos"
 # Omnigent desktop (Databricks), the GUI of the omnigent CLI (pypi:omnigent
 # above). No cask, and its GitHub releases carry no assets, so hash-pinned to
 # the DMG its electron-updater feed names
-# (https://omnigent.ai/_desktop/updates/latest-mac.yml, which also carries a
+# (https://omnigent.ai/_desktop/updates/latest-mac.yml, which also lists
 # SHA-512). Installs to $MISE_BREW_CASK_OPT_APPDIR (~/Applications); updates
 # itself via electron-updater, so re-pin by hand alongside the CLI. Notarized.
 # Team ID 8RMX4WU6F8 (Databricks, Inc.), bundle ID ai.omnigent.desktop.
@@ -190,15 +251,72 @@ sha256 = "9f1d89c17e9e4b21e88b7aaf5f9efcdacb490eeb3e23afd39aafc3ed03a2250d"
 artifact = "Omnigent.app"
 os = "macos"
 
-# State these agents hardcode in $HOME (Aside's ~/.aside; Claude Code; Codync's
-# ~/.codync; Cursor Agent's ~/.cursor, shared with the MDM-owned Cursor.app;
-# Droid's ~/.factory; Antigravity's ~/.gemini and ~/.antigravity; Devin's
-# ~/.devin and ~/.codeium, the latter built from os.homedir(), and
-# VSCODE_PORTABLE would reach every VS Code fork through launchd; Omnigent's
-# ~/.omnigent, which OMNIGENT_DATA_DIR and OMNIGENT_CONFIG_HOME move only part
-# of); allowed there (see packages/xdg).
+# Tembo desktop, the GUI of the tembo CLI (http:tembo above; it bundles its own
+# copy and links none onto PATH). No cask; the download page serves only an
+# unversioned latest/ DMG, so hash-pinned to the versioned DMG its
+# Squirrel.Mac updater's JSON manifest names, which also carries each
+# artifact's sha256
+# (https://tembo-desktop-releases-844506114394.s3.us-east-1.amazonaws.com/releases/manifest.json).
+# Installs to $MISE_BREW_CASK_OPT_APPDIR (~/Applications); updates itself from
+# that manifest, so re-pin by hand. Notarized. Team ID CVWJA9C4T3 (Tembo Data
+# Systems, Inc.), bundle ID com.tembo.desktop.
+[bootstrap.packages."macos-app:tembo"]
+version = "0.2.911"
+url = "https://tembo-desktop-releases-844506114394.s3.us-east-1.amazonaws.com/releases/{{version}}/Tembo-{{version}}-arm64.dmg"
+sha256 = "b1b4207916e6a83d9b99807e1887e2f7143cd4d7aa2e678e36b3bf4946ff43d5"
+artifact = "Tembo.app"
+os = "macos"
+
+# CodeGraff desktop (formerly Harness, codegraff.com), the GUI of the graff CLI
+# (github:justrach/codegraff above). No cask; hash-pinned to the arm64 DMG in
+# its GitHub release (sha256 is the release asset's digest, also in its
+# manifest.json): https://github.com/justrach/nanoharness/releases. Installs to
+# $MISE_BREW_CASK_OPT_APPDIR (~/Applications); updates itself, so re-pin by
+# hand alongside releases. Notarized. Team ID WWP9DLJ27P (Rachit Pradhan),
+# bundle ID harness.codegraff.app.
+[bootstrap.packages."macos-app:codegraff"]
+version = "0.2.292"
+url = "https://github.com/justrach/nanoharness/releases/download/v{{version}}/CodeGraff-macos-arm64.dmg"
+sha256 = "d48abfaddffaa6d0fd3a5fb08c67f340757b0797fcade658a40efc9516884d8b"
+artifact = "CodeGraff.app"
+os = "macos"
+
+# cmdy (github.com/suprb/cmdy, browser-bundled variant): no cask; hash-pinned to
+# the arm64 DMG in its GitHub release (sha256 is the release asset's digest).
+# Installs to $MISE_BREW_CASK_OPT_APPDIR (~/Applications); re-pin by hand
+# alongside releases. Notarized. Team ID 43V3B5NSZN (Andreas Pihlstrom), bundle
+# ID com.cmdy.app.
+[bootstrap.packages."macos-app:cmdy"]
+version = "1.0.15"
+url = "https://github.com/suprb/cmdy/releases/download/v{{version}}/cmdy-{{version}}-browser-2.2.0-macOS-arm64.dmg"
+sha256 = "4a167356e32eeee6f0151d4a736a72f375677ae3331a840a6f9cdf2beee87697"
+artifact = "cmdy.app"
+os = "macos"
+
+# Multica desktop (github.com/multica-ai/multica): no cask; hash-pinned to the
+# arm64 DMG in its GitHub release (sha256 is the release asset's digest).
+# Installs to $MISE_BREW_CASK_OPT_APPDIR (~/Applications); self-updates via
+# electron-updater. Notarized. Team ID Q85ULLN279 (Shanghai Yanran Culture
+# Media Co., Ltd), bundle ID ai.multica.desktop; writes ~/.multica (allowed by
+# home_allow_coding_agents below).
+[bootstrap.packages."macos-app:multica"]
+version = "0.17.3"
+url = "https://github.com/multica-ai/multica/releases/download/v{{version}}/multica-desktop-{{version}}-mac-arm64.dmg"
+sha256 = "4c236937f3f841682c163ebf2aa461a4fde434a160974f4bb1f4eae3572e7952"
+artifact = "Multica.app"
+os = "macos"
+
+# State these agents hardcode in $HOME (Aside's ~/.aside; Claude Code;
+# CodeGraff's ~/.codegraff, ~/.graff, ~/.harness and
+# ~/.simple-harness-install-id; Codync's ~/.codync; Grok Build's ~/.cursor;
+# T3 Code's ~/.t3; Droid's ~/.factory; Antigravity's
+# ~/.gemini and ~/.antigravity; Devin's ~/.devin and ~/.codeium, the latter
+# built from os.homedir(), and VSCODE_PORTABLE would reach every VS Code fork
+# through launchd; Omnigent's ~/.omnigent, which OMNIGENT_DATA_DIR and
+# OMNIGENT_CONFIG_HOME move only part of); allowed there (see packages/xdg).
 [vars]
-home_allow_coding_agents = ".aside .antigravity .claude .claude.json .claude.json.backup .codeium .codync .cursor .devin .factory .gemini .omnigent"
+catppuccin_pi = "{{ env.HOME }}/.local/share/catppuccin/pi"
+home_allow_coding_agents = ".aside .antigravity .claude .claude.json .claude.json.backup .codegraff .codeium .codync .cursor .devin .diri-odin .dsh .factory .gemini .graff .harness .multica .omnigent .simple-harness-install-id .t3"
 # Aside.app links its own CLI (in ~/.aside/cli) into ~/.local/bin; allowed
 # there (see packages/xdg).
 bin_allow_coding_agents = "aside"

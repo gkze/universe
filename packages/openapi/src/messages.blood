@@ -1,0 +1,88 @@
+/// Validate logical parameter values before encoding, and JSON bodies after
+/// selecting the operation's most specific representation.
+namespace openapi
+
+priv fn rejected(keyword: str, reason: str) -> jsonschema.Report {
+    let issue = jsonschema.Finding { keyword: keyword.clone(), instance: "", error: reason.clone() }
+    jsonschema.Report { valid: false, errors: .Some([issue]) }
+}
+
+/// The input is one decoded scalar, distinct from an omitted parameter.
+/// Use prepare directly to check structured array and object parameters.
+pub fn Api.check_parameter(api: Api, parameter: Parameter, raw: str) -> jsonschema.Report
+    fails { jsonschema.Error }
+{
+    let value = match parameter.kind {
+        "string" => std.json.Value.Str(raw.clone())
+        "integer" | "number" | "boolean" => {
+            let decoded = std.json.Value.parse(raw) ?? return rejected(parameter.schema, "invalid scalar")
+            if !decoded.is_number() && !decoded.is_bool() { return rejected(parameter.schema, "expected a number or boolean") }
+            decoded
+        }
+        _ => fail jsonschema.Error.Unsupported { detail: "expected a scalar parameter" }
+    }
+    api.prepare(parameter.schema, .Request)?.validate(value)?
+}
+
+/// Status code > status range > default, independently of declaration order.
+pub fn Operation.response_for(op: Operation, status: u16) -> Option<Response> {
+    if status < 100 || status > 599 { return .None }
+    let exact = "$status"
+    let range = "${status / 100}XX"
+    for choice in [exact, range, "default"] {
+        for i in 0..op.responses.len() {
+            if op.responses[i].status == choice { return op.responses.get_cloned(i) }
+        }
+    }
+    .None
+}
+
+priv fn bare(name: str) -> str { std.text.ascii_lower_str(name.splitn(";", 2)[0].trim()) }
+
+/// Exact Content-Type > structured suffix > type wildcard > wildcard.
+priv fn representation(choices: Vec<Media>, actual: str) -> Option<str> {
+    let parts = actual.split("/")
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() { return .None }
+    let full = actual.clone()
+    let prefix = parts[0]
+    for expression in [full, "$prefix/*+json", "$prefix/*", "*/*"] {
+        if expression.ends_with("*+json") && !parts[1].ends_with("+json") { continue }
+        for i in 0..choices.len() {
+            if bare(choices[i].name) == expression { return .Some(choices[i].schema.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn payload(api: Api, choices: Vec<Media>, media: str, value: std.json.Value, direction: Direction) -> jsonschema.Report
+    fails { jsonschema.Error }
+{
+    let actual = bare(media)
+    let choice = representation(choices, actual) ?? return rejected("", "undeclared content type")
+    if actual != "application/json" && !actual.ends_with("+json") {
+        fail jsonschema.Error.Unsupported { detail: "expected a JSON representation" }
+    }
+    api.prepare(choice, direction)?.validate(value)?
+}
+
+/// None omits the body. Some(Null) validates a JSON null.
+pub fn Api.check_request(api: Api, op: Operation, media: str, body: Option<std.json.Value>) -> jsonschema.Report
+    fails { jsonschema.Error }
+{
+    if body is .Some(value) { return payload(api, op.body, media, value, .Request)? }
+    if op.required_body { return rejected("", "missing required request body") }
+    jsonschema.Report { valid: true }
+}
+
+pub fn Api.check_response(api: Api, op: Operation, status: u16, media: str, body: Option<std.json.Value>) -> jsonschema.Report
+    fails { jsonschema.Error }
+{
+    let response = op.response_for(status) ?? return rejected("", "undeclared response status")
+    if op.method == "head" || status == 204 || status == 205 || status == 304 || status < 200 {
+        if body.is_some() { return rejected("", "unexpected response body") }
+        return jsonschema.Report { valid: true }
+    }
+    if body is .Some(value) { return payload(api, response.media, media, value, .Response)? }
+    if !response.media.is_empty() { return rejected("", "missing documented response body") }
+    jsonschema.Report { valid: true }
+}

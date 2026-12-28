@@ -179,7 +179,10 @@ impl Backend {
             device: None,
         };
 
-        let _ = inner.scan_internal(true).await;
+        // Keep the backend available for retries after a failed initial scan.
+        if let Err(err) = inner.scan_internal().await {
+            log::debug!("Scanning Secure Enclave keys: {err:#}");
+        }
 
         Ok(Backend {
             inner: Arc::new(Mutex::new(inner)),
@@ -223,7 +226,7 @@ fn null_openpgp_key(point: &[u8; POINT_LEN]) -> Result<packet::Key<PublicParts, 
 }
 
 impl BackendInternal {
-    async fn scan_internal(&mut self, _force: bool) -> Result<()> {
+    async fn scan_internal(&mut self) -> Result<()> {
         log::trace!("Backend::scan");
 
         let entries = match self.home.read_dir() {
@@ -243,31 +246,23 @@ impl BackendInternal {
         > = BTreeMap::new();
 
         for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(err) => {
-                    log::debug!("While listing {:?}: {}", self.home.display(), err);
-                    continue;
-                }
-            };
-
+            let entry = entry.with_context(|| format!("Listing {}", self.home.display()))?;
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("key") {
                 log::debug!("Ignoring {:?}", path);
                 continue;
             }
-            if !path.is_file() {
+            if !path
+                .metadata()
+                .with_context(|| format!("Inspecting {}", path.display()))?
+                .is_file()
+            {
                 log::debug!("Ignoring non-file {:?}", path);
                 continue;
             }
 
-            let blob = match std::fs::read(&path) {
-                Ok(blob) => blob,
-                Err(err) => {
-                    log::debug!("Failed to read {}: {}", path.display(), err);
-                    continue;
-                }
-            };
+            let blob =
+                std::fs::read(&path).with_context(|| format!("Reading {}", path.display()))?;
 
             let point = match self.provider.public_point(&blob) {
                 Ok(point) => point,
@@ -301,16 +296,9 @@ impl BackendInternal {
                 }
             };
 
-            let public_key = match self.certd.find(&keygrip).await {
-                Ok(key) => key,
-                Err(err) => {
-                    log::debug!(
-                        "{}: Looking up OpenPGP key in cert-d: {}",
-                        path.display(),
-                        err
-                    );
-                    continue;
-                }
+            let Some(public_key) = self.certd.find(&keygrip).await.context("Reading cert-d")?
+            else {
+                continue;
             };
 
             let fingerprint = public_key.fingerprint();
@@ -366,7 +354,7 @@ impl backend::Backend for Backend {
 
     async fn scan(&mut self) -> Result<()> {
         let mut backend = self.inner.lock().await;
-        backend.scan_internal(false).await
+        backend.scan_internal().await
     }
 
     async fn list<'a>(
@@ -377,8 +365,8 @@ impl backend::Backend for Backend {
         log::trace!("Backend::list");
 
         let mut backend = self.inner.lock().await;
-        if let Err(err) = backend.scan_internal(false).await {
-            log::debug!("Scanning Secure Enclave keys: {}", err);
+        if let Err(err) = backend.scan_internal().await {
+            log::debug!("Scanning Secure Enclave keys: {err:#}");
         }
 
         let devices: Vec<Box<dyn backend::DeviceHandle + Send + Sync>> = backend
@@ -401,9 +389,7 @@ impl backend::Backend for Backend {
         for scan in [false, true] {
             if scan {
                 log::trace!("Rescanning");
-                if let Err(err) = backend.scan_internal(true).await {
-                    log::debug!("Scanning Secure Enclave keys: {}", err);
-                }
+                backend.scan_internal().await?;
             }
 
             if let Some(device) = backend.device.as_ref() {
@@ -429,9 +415,7 @@ impl backend::Backend for Backend {
         for scan in [false, true] {
             if scan {
                 log::trace!("Rescanning");
-                if let Err(err) = backend.scan_internal(true).await {
-                    log::debug!("Scanning Secure Enclave keys: {}", err);
-                }
+                backend.scan_internal().await?;
             }
 
             if let Some(device) = backend.device.as_ref() {
@@ -647,10 +631,8 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
 
     use backend::Backend as _;
-    use openpgp::cert::CertBuilder;
     use openpgp::serialize::SerializeInto;
 
     use super::*;
@@ -666,7 +648,7 @@ mod tests {
                 "sequoia-keystore-se-test-{label}-{}-{seq}",
                 std::process::id()
             ));
-            fs::create_dir_all(&dir)?;
+            fs::create_dir(&dir)?;
             Ok(Self(dir))
         }
 
@@ -726,18 +708,21 @@ mod tests {
         }
     }
 
-    fn make_p256_cert_and_point() -> Result<(Cert, [u8; POINT_LEN])> {
-        let (cert, _) = CertBuilder::new()
-            .set_cipher_suite(openpgp::cert::CipherSuite::P256)
-            .set_creation_time(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
-            .generate()?;
-        let mpi::PublicKey::ECDSA { q, .. } = cert.primary_key().key().mpis() else {
-            anyhow::bail!("expected ECDSA key");
-        };
-        let point: [u8; POINT_LEN] = q
-            .value()
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("expected 65-byte uncompressed P-256 point"))?;
+    pub(super) fn make_p256_cert_and_point() -> Result<(Cert, [u8; POINT_LEN])> {
+        // A bare public certificate suffices for discovery. Use the public
+        // P-256 generator and a creation time distinct from the lookup key.
+        let point = openpgp::fmt::hex::decode(concat!(
+            "04",
+            "6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296",
+            "4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5",
+        ))?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("invalid fixture length"))?;
+        let mut key = null_openpgp_key(&point)?.role_into_primary();
+        key.set_creation_time(
+            SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000),
+        )?;
+        let cert = Cert::from_packets(std::iter::once(openpgp::Packet::from(key)))?;
         Ok((cert, point))
     }
 
@@ -916,6 +901,18 @@ mod tests {
         assert!(backend.find_key(&fingerprint.to_string()).await.is_ok());
 
         fs::remove_file(&key_path)?;
+        #[cfg(unix)]
+        {
+            // A symlink loop makes metadata fail even for a privileged test runner.
+            std::os::unix::fs::symlink(&key_path, &key_path)?;
+            assert!(backend.scan().await.is_err());
+            assert_eq!(backend.list().await.count(), 1);
+            let Some(error) = backend.find_key("missing").await.err() else {
+                anyhow::bail!("unexpected key");
+            };
+            assert!(error.downcast_ref::<std::io::Error>().is_some());
+            fs::remove_file(&key_path)?;
+        }
         backend.scan().await?;
         assert_eq!(backend.list().await.count(), 0);
         assert!(backend.find_key(&fingerprint.to_string()).await.is_err());

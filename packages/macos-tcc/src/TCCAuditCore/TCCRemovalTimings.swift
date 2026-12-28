@@ -23,7 +23,8 @@ public struct TCCRemovalTimings: Sendable {
   public let authTimeout: TimeInterval
   /// Delay in seconds between disappearance polls.
   public let pollInterval: TimeInterval
-  /// Maximum wait in seconds for System Settings to switch to the expected pane.
+  /// Maximum wait in seconds for System Settings to switch to the expected
+  /// pane.
   public let paneTimeout: TimeInterval
   /// Delay in seconds between pane-title polls.
   public let paneInterval: TimeInterval

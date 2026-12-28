@@ -1,0 +1,131 @@
+namespace mcp
+
+@derive(std.Json, Tools)
+enum Demo {
+    /// Adds numbers.
+    AddUp {
+        /// What to add.
+        numbers: Vec<i64>
+        /// Said before the sum.
+        label: Option<str>
+    }
+    /// Always fails.
+    Break
+}
+
+test "an enum says what its tools are" {
+    let tools = Demo.tools()
+    assert [t.name.clone() for t in tools] == ["add_up", "break"]
+    assert tools[0].description == "Adds numbers." && tools[0].params.len() == 2 && tools[1].params.len() == 0
+    assert tools[0].params[0].type == "array" && tools[0].params[0].item == "integer" && tools[0].params[0].required
+    assert tools[0].params[1].description == "Said before the sum." && !tools[0].params[1].required
+}
+
+/// Answers for `Demo`, one call at a time.
+fn demo(call: Demo) -> Answer {
+    match call {
+        .AddUp { numbers, label } => {
+            let sum: i64 = 0
+            for n in numbers { sum += n }
+            .Text { text: "${label ?? ""}$sum" }
+        }
+        .Break => .Failed { why: "it broke\nas usual" }
+    }
+}
+
+const SERVER: Server = Server { name: "demo", version: "1", instructions: "Add things." }
+
+/// The reply to one message, or null for none.
+fn sent(mut session: Session, message: str) -> std.json.Value
+    fails { std.json.Bad }
+{
+    let reply = reply_to<Demo>(SERVER, mut session, message, |call| demo(call)) ?? "null"
+    assert !reply.contains("\n")
+    std.json.decode<std.json.Value>(reply)?
+}
+
+const MODERN: str = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}"
+
+fn at(reply: std.json.Value, path: str) -> str {
+    let v = reply.clone()
+    for step in path.split(".") {
+        let index: Option<u64> = try std.num.parse_u64(step)
+        v = try { if index is .Some(i) { v.at(i)? } else { v.get(step)? } } catch { std.NotFound { .. } => { return "" } }
+    }
+    std.json.encode(v)
+}
+
+test "a client without a handshake finds the server, lists its tools and calls them" {
+    let s = Session.new()
+    let found = sent(mut s, "{\"jsonrpc\":\"2.0\",\"id\":\"d\",\"method\":\"server/discover\",\"params\":{$MODERN}}")?
+    assert at(found, "id") == "\"d\"" && at(found, "result.resultType") == "\"complete\"" && at(found, "result.supportedVersions.0") == "\"2026-07-28\""
+    assert at(found, "result.capabilities.tools") == "{}" && at(found, "result.instructions") == "\"Add things.\"" && at(found, "result.cacheScope") == "\"private\""
+    let listed = sent(mut s, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{$MODERN}}")?
+    assert at(listed, "result.tools.0.name") == "\"add_up\"" && at(listed, "result.tools.0.inputSchema.required") == "[\"numbers\"]"
+    assert at(listed, "result.tools.0.inputSchema.properties.numbers") == "{\"type\":\"array\",\"description\":\"What to add.\",\"items\":{\"type\":\"integer\"}}"
+    assert at(listed, "result.tools.1.inputSchema.type") == "\"object\"" && at(listed, "result.ttlMs").len() > 0
+    let called = sent(mut s, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"add_up\",\"arguments\":{\"numbers\":[2,3]},$MODERN}}")?
+    assert at(called, "result.content.0") == "{\"type\":\"text\",\"text\":\"5\"}" && at(called, "result.isError") == "false" && at(called, "result.resultType") == "\"complete\""
+}
+
+test "a client with a handshake gets its version, if this server speaks it" {
+    for (asked, given) in [("2025-06-18", "2025-06-18"), ("2025-11-25", "2025-11-25"), ("2024-11-05", "2025-11-25")] {
+        let s = Session.new()
+        let hello = sent(mut s, "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"$asked\",\"capabilities\":{},\"clientInfo\":{\"name\":\"c\",\"version\":\"1\"}}}")?
+        assert at(hello, "result.protocolVersion") == "\"$given\"" && at(hello, "result.serverInfo.name") == "\"demo\"" && at(hello, "result.resultType") == ""
+        assert at(sent(mut s, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")?, "id") == ""
+        assert at(sent(mut s, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}")?, "result") == "{}"
+        assert at(sent(mut s, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")?, "result.tools.1.name") == "\"break\""
+    }
+}
+
+test "what a model can put right is a failed call, and the rest are protocol errors" {
+    let s = Session.new()
+    let broke = sent(mut s, calling("break", "{}"))?
+    assert at(broke, "result.isError") == "true" && at(broke, "result.content.0.text") == "\"it broke\\nas usual\""
+    for arguments in ["{}", "{\"numbers\":\"x\"}", "{\"numbers\":[1],\"heading\":\"x\"}"] {
+        assert at(sent(mut s, calling("add_up", arguments))?, "result.isError") == "true"
+    }
+    assert at(sent(mut s, calling("nothing", "{}"))?, "error.code") == "-32602"
+    assert at(sent(mut s, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"prompts/list\",\"params\":{$MODERN}}")?, "error.code") == "-32601"
+    assert at(sent(mut s, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")?, "error.code") == "-32602"
+    let future = sent(mut s, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{${MODERN.replace("2026-07-28", "2099-01-01")}}}")?
+    assert at(future, "error.code") == "-32022" && at(future, "error.data.requested") == "\"2099-01-01\"" && at(future, "error.data.supported.0") == "\"2026-07-28\""
+    assert at(sent(mut s, "{nonsense")?, "error.code") == "-32700" && at(sent(mut s, "[]")?, "error.code") == "-32600"
+}
+
+fn calling(name: str, arguments: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$arguments,$MODERN}}"
+}
+
+test "messages are lines, however they arrive, until the input ends" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n\n{\"jsonrpc\":\"2.0\",\"id\":2,")
+        std.sys.Stdio.Capture.feed_text("\"method\":\"ping\"}\r\n")
+        serve<Demo>(SERVER, |call| demo(call))?
+        let lines = std.sys.Stdio.Capture.stdout_text()?.lines()
+        assert lines.len() == 2 && lines[0].contains("\"id\":1") && lines[1].contains("\"id\":2")
+    }
+}
+
+test "a modern request or notification cannot initialize a legacy session" {
+    let events = ["initialize", "ping", "notifications/initialized", "modern", "tools/list"]
+    for first in events {
+        for second in events {
+            let session = Session.new()
+            let ready = false
+            for method in [first.clone(), second.clone(), "tools/list"] {
+                let modern = method == "modern"
+                let name = if modern { "tools/list" } else { method.clone() }
+                let params = if modern { MODERN.clone() } else { "" }
+                let notification = method == "notifications/initialized"
+                let id = if notification { "" } else { "\"id\":7," }
+                let response = sent(mut session, "{\"jsonrpc\":\"2.0\",${id}\"method\":\"$name\",\"params\":{$params}}")?
+                if notification { assert response.encode() == "null"; continue }
+                assert at(response, "id") == "7"
+                if method == "initialize" { ready = true }
+                if name == "tools/list" { assert (at(response, "result.tools") != "") == (ready || modern) }
+            }
+        }
+    }
+}

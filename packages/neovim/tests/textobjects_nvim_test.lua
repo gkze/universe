@@ -1,6 +1,7 @@
 -- Tree-sitter text object coverage, per language. Runs inside Neovim (it needs
--- vim.treesitter): nvim --clean -l packages/neovim/tests/textobjects_nvim_test.lua
--- with LuaUnit on LUA_PATH (hk's nvim-test step).
+-- vim.treesitter): nvim --clean -l
+-- packages/neovim/tests/textobjects_nvim_test.lua with LuaUnit on LUA_PATH
+-- (hk's nvim-test step).
 --
 -- Each language lists the construct groups it lacks, with the reason; every
 -- other group is required. For each language the textobjects query must load
@@ -15,15 +16,18 @@ local package_dir = vim.fs.dirname(vim.fs.dirname(vim.fn.fnamemodify(source, ":p
 local data = vim.fn.stdpath("data") --[[@as string]]
 local rocks_parsers = vim.fs.joinpath(data, "rocks", "lib", "lua", "5.1")
 local textobjects = vim.fs.joinpath(data, "site", "pack", "rocks", "start", "nvim-treesitter-textobjects")
+local git_parsers = vim.fs.joinpath(data, "site", "pack", "rocks", "start", "tree-sitter-*")
 
--- Our queries (files/nvim/queries), upstream's, and the parser rocks' parsers
+-- Our queries (files/nvim/queries), upstream's, and the parsers from rocks and
+-- from git (Blood, Quint)
 vim.opt.runtimepath:prepend(vim.fs.joinpath(package_dir, "files", "nvim"))
 vim.opt.runtimepath:append(textobjects)
 vim.opt.runtimepath:append(rocks_parsers)
+vim.opt.runtimepath:append(git_parsers)
+dofile(vim.fs.joinpath(package_dir, "files", "nvim", "lua", "plugins", "nvim-treesitter-textobjects.lua"))
 
 --- Construct groups and their captures, as nvim-treesitter-textobjects names
---- them. frame (LaTeX) and scopename (a scope's name in a few languages) apply
---- to none of ours.
+--- them. Language-specific captures are listed with their samples.
 ---@type table<string, string[]>
 local GROUPS = {
     assignment = { "assignment.inner", "assignment.lhs", "assignment.outer", "assignment.rhs" },
@@ -63,6 +67,7 @@ local NO_TEXTOBJECTS = {
 ---@class TextobjectsLanguage
 ---@field lang string
 ---@field lacks table<string, string> group or capture -> reason
+---@field extra? string[] language-specific captures
 ---@field sample string
 
 ---@param extra table<string, string>
@@ -71,11 +76,59 @@ local function data_format(extra)
     return vim.tbl_extend("error", DATA, extra)
 end
 
--- The samples are other languages' source, indented their way (a diff's
--- one-space context lines, git config's tabs), not this file's.
+-- Samples use each language's own indentation (a diff's one-space context
+-- lines, git config's tabs), not this file's.
 -- editorconfig-checker-disable
+---@param lang string
+---@return TextobjectsLanguage
+local function shell_language(lang)
+    return {
+        lang = lang,
+        lacks = {
+            attribute = "no attributes",
+            class = "no classes",
+        },
+        sample = [==[
+# comment
+greet() {
+    local name=$1
+    echo "hi $name" | tr a-z A-Z
+    if [[ $name =~ ^a ]]; then return 0; fi
+    for x in a b; do echo $x; done
+    while true; do break; done
+    case $1 in a) echo a ;; esac
+    { echo grouped; }
+    return 1
+}
+greet world 42
+]==],
+    }
+end
+
 ---@type TextobjectsLanguage[]
 local LANGUAGES = {
+    shell_language("bash"),
+    {
+        lang = "blood",
+        lacks = { regex = "no regex literals" },
+        sample = [==[
+namespace demo
+// line comment
+/// doc comment
+@derive(Clone)
+pub struct Point { pub x: u64, y: u64 }
+fn add(a: u64, b: u64) -> u64 {
+    let c: u64 = a + 1
+    c = c * 2
+    if c > 1 { return c } else { c = 0 }
+    for i in 0..3 { print(i, c) }
+    while c > 0 { c = c - 1 }
+    match c { 0 => add(c, b), _ => c }
+    let f = |v, w| v + w
+    c
+}
+]==],
+    },
     {
         lang = "c",
         lacks = { regex = "no regex literals" },
@@ -217,6 +270,26 @@ function f(a, b) {
 ]==],
     },
     {
+        lang = "latex",
+        lacks = {
+            attribute = "no decorators",
+            conditional = "TeX conditionals parse as separate commands",
+            loop = "loop macros have no dedicated syntax",
+            regex = "no regex literals",
+            ["return"] = "macros expand in place",
+        },
+        extra = { "frame.inner", "frame.outer" },
+        sample = [==[
+% A slide
+\newcommand{\greet}[1]{Hello #1}
+\setcounter{page}{3}
+\section{Welcome}
+\begin{frame}
+\greet{world}
+\end{frame}
+]==],
+    },
+    {
         lang = "lua",
         lacks = {
             attribute = "no attributes in Lua 5.1 (LuaJIT)",
@@ -311,6 +384,31 @@ items { for (x in list) { x } when (n == 42) { extra = true } }
   name: (identifier) @name) @function.outer
 ((identifier) @x
   (#eq? @x "y"))
+]==],
+    },
+    {
+        lang = "quint",
+        lacks = {
+            attribute = "no attributes",
+            loop = "no loops",
+            regex = "no regex literals",
+            ["return"] = "no returns",
+        },
+        sample = [==[
+// line comment
+/// doc comment
+module demo {
+  /* block comment */
+  var n: int
+  pure val two = 1 + 1
+  pure def add(a: int, b: int): int = a + b
+  action init = n' = 0
+  action step = any {
+    n' = add(n, two),
+    all { n > 3, n' = if (n > 5) 0 else 1 },
+  }
+  val doubled = Set(1, 2).map(x => x * 2)
+}
 ]==],
     },
     {
@@ -432,27 +530,7 @@ map: { a: 1, b: 2 }
 seq: [1, 2]
 ]==],
     },
-    {
-        lang = "zsh",
-        lacks = {
-            attribute = "no attributes",
-            class = "no classes",
-        },
-        sample = [==[
-# comment
-greet() {
-    local name=$1
-    echo "hi $name" | tr a-z A-Z
-    if [[ $name =~ ^a ]]; then return 0; fi
-    for x in a b; do print $x; done
-    while true; do break; done
-    case $1 in a) echo a ;; esac
-    { echo grouped; }
-    return 1
-}
-greet world 42
-]==],
-    },
+    shell_language("zsh"),
 }
 -- editorconfig-checker-enable
 
@@ -460,7 +538,7 @@ greet world 42
 ---@param language TextobjectsLanguage
 ---@return string[]
 local function required(language)
-    local captures = {}
+    local captures = vim.list_extend({}, language.extra or {})
     for group, members in pairs(GROUPS) do
         if not language.lacks[group] then
             vim.list_extend(
@@ -486,7 +564,7 @@ local function coverage(language)
         defined[name] = true
     end
     local trees = vim.treesitter.get_string_parser(language.sample, language.lang):parse()
-    assert(trees and trees[1], language.lang .. ": the sample doesn't parse")
+    assert(trees and #trees > 0, language.lang .. ": the sample doesn't parse")
     local root = trees[1]:root()
     assert(not root:has_error(), language.lang .. ": the sample doesn't parse cleanly")
     local matched = {} ---@type table<string, boolean>
@@ -497,6 +575,22 @@ local function coverage(language)
 end
 
 local TestTextobjects = {}
+
+-- Check the plugin’s selection too. A capture can match but still include the marker.
+function TestTextobjects.test_comment_ranges()
+    local shared = require("nvim-treesitter-textobjects.shared")
+    for lang, marker in pairs({ bash = "#", zsh = "#", latex = "%" }) do
+        local buf = vim.api.nvim_create_buf(false, true)
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, { marker .. " hello" })
+        vim.bo[buf].filetype = lang
+        assert(vim.treesitter.get_parser(buf, lang)):parse()
+        local inner = shared.textobject_at_point("@comment.inner", "textobjects", buf, { 1, 3 })
+        local outer = shared.textobject_at_point("@comment.outer", "textobjects", buf, { 1, 3 })
+        vim.api.nvim_buf_delete(buf, { force = true })
+        lu.assertEquals(inner, { 0, 1, 1, 0, 7, 7 }, lang)
+        lu.assertEquals(outer, { 0, 0, 0, 0, 7, 7 }, lang)
+    end
+end
 
 for _, language in ipairs(LANGUAGES) do
     TestTextobjects["test_" .. language.lang] = function()
@@ -540,6 +634,8 @@ function TestTextobjects.test_every_parser_is_covered()
     lu.assertEquals(uncovered, {}, "parsers without a coverage entry")
 end
 
-os.exit(lu.LuaUnit.new():runSuiteByInstances({
+local runner = lu.LuaUnit.new()
+runner:runSuiteByInstances({
     { "TestTextobjects", TestTextobjects },
-}))
+})
+os.exit(runner.result.notSuccessCount == 0 and 0 or 1)

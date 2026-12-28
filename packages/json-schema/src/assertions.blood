@@ -1,0 +1,124 @@
+namespace jsonschema
+
+priv fn pattern_matches(pattern: str, text: str) -> bool
+    fails { Error }
+{
+    let m = regex.Matcher.compile(pattern, regex.CompileOptions {}) ?? fail Error.Unsupported { detail: "unsupported pattern $pattern" }
+    regex.is_match(m, text)
+}
+
+priv fn count_bound(node: std.json.Value, key: str, fallback: u64) -> u64
+    fails { Error }
+{
+    let .Some(limit) = node.get_view(key) else { return fallback }
+    if limit.as_u64() is .Some(n) { return n }
+    let .Number { value } = limit else { fail Error.Invalid { detail: "expected count for $key" } }
+    let n = decimal(value.text)?
+    if n.negative || n.exponent < 0 { fail Error.Invalid { detail: "expected nonnegative count for $key" } }
+    if n.exponent > 19 { return std.u64.MAX }
+    let digits = n.digits.clone()
+    for i in 0..n.exponent.to_u64() { digits.push("0") }
+    std.num.parse_u64(digits) ?? std.u64.MAX
+}
+
+priv fn type_matches(tag: str, value: std.json.Value) -> bool
+    fails { Error }
+{
+    match tag {
+        "null" => value.is_null()
+        "boolean" => value.is_bool()
+        "number" => value.is_number()
+        "integer" => if value is .Number { value: n } { decimal(n.text)?.exponent >= 0 } else { false }
+        "string" => value.is_str()
+        "object" => value.is_object()
+        "array" => value.is_array()
+        _ => fail Error.Invalid { detail: "unknown type $tag" }
+    }
+}
+
+priv fn missing_property(names: std.json.Value, obj: std.json.Value) -> Option<str>
+    fails { Error }
+{
+    let .List { items } = names else { fail Error.Invalid { detail: "expected property names" } }
+    for i in 0..items.len() {
+        let key = items.get(i).as_str() ?? fail Error.Invalid { detail: "expected property name" }
+        if obj.get_view(key).is_none() { return .Some(key) }
+    }
+    .None
+}
+
+priv fn flag(node: std.json.Value, key: str) -> bool {
+    node.get_view(key) is .Some(raw) && raw.as_bool() == .Some(true)
+}
+
+priv fn assertions(p: Position, node: std.json.Value, value: std.json.Value, rules: Rules)
+    -> Verdict
+    fails { Error }
+{
+    let oas = rules.dialect == OPENAPI_30
+    if node.get_view("type") is .Some(kind) {
+        let accepted = oas && flag(node, "nullable") && value.is_null()
+        if kind is .List { items } {
+            for i in 0..items.len() {
+                if type_matches(items.get(i).as_str() ?? "", value)? { accepted = true }
+            }
+        } else if type_matches(kind.as_str() ?? "", value)? { accepted = true }
+        if !accepted { return invalid(p, "type", "unexpected instance type") }
+    }
+    if node.get_view("const") is .Some(expected) && !same_json(value, expected)? {
+        return invalid(p, "const", "different value")
+    }
+    if node.get_view("enum") is .Some(.List { items }) {
+        let hit = for i in 0..items.len() {
+            if same_json(items.get(i), value)? { break true }
+        } else { false }
+        if !hit { return invalid(p, "enum", "value outside enum") }
+    }
+    if value is .Number { value: n } {
+        let actual = decimal(n.text)?
+        for key in ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"] {
+            let .Some(.Number { value: bound }) = node.get_view(key) else { continue }
+            let limit = decimal(bound.text)?
+            let cmp = compare_decimal(actual, limit)
+            let ok = match key {
+                "minimum" => cmp > 0 || (cmp == 0 && !(oas && flag(node, "exclusiveMinimum")))
+                "maximum" => cmp < 0 || (cmp == 0 && !(oas && flag(node, "exclusiveMaximum")))
+                "exclusiveMinimum" => cmp > 0
+                "exclusiveMaximum" => cmp < 0
+                _ => divisible(actual, limit)?
+            }
+            if !ok { return invalid(p, key, "numeric constraint failed") }
+        }
+    }
+    if value.as_str() is .Some(text) {
+        let length = std.text.char_count(text)
+        if length < count_bound(node, "minLength", 0)? { return invalid(p, "minLength", "string too short") }
+        if length > count_bound(node, "maxLength", std.u64.MAX)? { return invalid(p, "maxLength", "string too long") }
+        if schema_name(node, "pattern") is .Some(pattern) && !schema_matches(pattern, text)? {
+            return invalid(p, "pattern", "pattern mismatch")
+        }
+    }
+    if value is .List { items } {
+        if items.len() < count_bound(node, "minItems", 0)? { return invalid(p, "minItems", "array too short") }
+        if items.len() > count_bound(node, "maxItems", std.u64.MAX)? { return invalid(p, "maxItems", "array too long") }
+        if flag(node, "uniqueItems") {
+            for i in 0..items.len() {
+                for j in 0..i {
+                    if same_json(items.get(i), items.get(j))? { return invalid(p, "uniqueItems", "duplicate item") }
+                }
+            }
+        }
+    }
+    if value is .Object { keys, .. } {
+        if keys.len() < count_bound(node, "minProperties", 0)? { return invalid(p, "minProperties", "too few properties") }
+        if keys.len() > count_bound(node, "maxProperties", std.u64.MAX)? { return invalid(p, "maxProperties", "too many properties") }
+        if !rules.draft7 && node.get_view("dependentRequired") is .Some(deps) {
+            for i in 0..keys.len() {
+                if deps.get_view(keys.get(i)) is .Some(names) && missing_property(names, value)? is .Some(key) {
+                    return invalid(p, "dependentRequired", "missing $key")
+                }
+            }
+        }
+    }
+    Verdict {}
+}

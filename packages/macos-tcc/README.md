@@ -27,6 +27,30 @@ auditor and System Settings pane cleaner. macOS only.
   LaunchServices parsing, classification, fail-closed removal state transitions,
   and CLI exit codes.
 
+[Pane navigation](src/TCCAuditCore/AXPrivacyNavigation.swift) uses the Privacy
+& Security overview when a direct link is unreliable. On macOS 27.3 the old
+Accessibility link opens System & App Protection Override. Navigation requires
+a unique matching button and verifies the destination title before selection.
+Send Keystrokes stays unavailable when no matching navigator exists.
+
+[The Accessibility reader](src/TCCAuditCore/AXPaneTree.swift) scopes rows to
+one list in the focused window. It checks row identities against `AXRows`
+regardless of order. Only a list that does not support that attribute can
+use a matching `AXRowCount` instead. Once observed, `AXRows` stays required.
+Unreadable or mixed toggle values block selection. A unique Remove button
+must share the list's control group. The reader accepts the button's
+`AXDescription` when it has no title. The [section resolver](src/TCCAuditCore/AXPermissionSection.swift)
+restricts screen capture to the Screen & System Audio Recording heading,
+excluding the separate audio-only list. It recognizes the Accessibility
+empty-state message only before binding a list. Incomplete initial reads
+retry within the pane timeout while the title matches.
+
+[Removal verification](src/TCCAuditCore/TCCRemover.swift) requires two
+consecutive complete observations in the same window and list. The original
+element and name must disappear while the other row names remain. An
+interrupted or incomplete confirmation at the deadline yields `RowsUnavailable`.
+Verification covers the displayed list only.
+
 ## How it fits in
 
 Devices that run macOS link this package in `mise-config/conf.d/` and optionally

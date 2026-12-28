@@ -1,0 +1,20 @@
+{
+  "name": "@universe/antfly",
+  "private": true,
+  "description": "Build and verify the standalone generated Antfly SDK",
+  "bin": {
+    "universe-antfly": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@universe/openapi-blood": "workspace:*",
+    "effect": "4.2.1",
+    "effected": "catalog:"
+  }
+}

@@ -1,0 +1,167 @@
+/// Compile the closed, numbered reference graph produced by OpenAPI bundling
+/// into read-only instructions. Offsets are absolute, so cycles need neither
+/// recursive expansion nor a per-instance reference index.
+namespace jsonschema
+
+pub struct Step {
+    pub op: str,
+    pub text: str = "",
+    pub arg: u64 = 0,
+}
+
+priv struct PlanBuilder {
+    nodes: Vec<std.json.Value> = [],
+    indices: Map<str, u64> = Map.new(),
+    edges: Vec<u64> = [],
+    steps: Vec<Step> = [],
+}
+
+priv fn PlanBuilder.link(mut plan: PlanBuilder, edge: Step, node: std.json.Value) {
+    // Only normalized local references are supported, so identical subtrees
+    // have identical meaning regardless of their original schema locations.
+    let wire = node.encode()
+    let index = plan.indices.lookup(wire) ?? plan.nodes.len()
+    if index == plan.nodes.len() {
+        plan.indices.insert(wire, index)
+        plan.nodes.push(node.clone())
+    }
+    plan.edges.push(plan.steps.len())
+    plan.steps.push(Step { op: edge.op.clone(), text: edge.text.clone(), arg: index })
+}
+
+priv fn PlanBuilder.alternatives(mut plan: PlanBuilder, node: std.json.Value, keyword: str, op: str)
+    fails { Error }
+{
+    let .Some(.List(parts)) = node.get_view(keyword) else { fail Error.Invalid { detail: "missing $keyword" } }
+    plan.steps.push(Step { op: op.clone(), arg: parts.len() })
+    for i in 0..parts.len() { plan.link(Step { op: "branch" }, parts.get(i)) }
+}
+
+priv fn PlanBuilder.literals(mut plan: PlanBuilder, values: std.json.Value)
+    fails { Error }
+{
+    let .List(items) = values else { fail Error.Invalid { detail: "expected enum array" } }
+    plan.steps.push(Step { op: "enum", arg: items.len() })
+    for i in 0..items.len() {
+        let item = items.get(i)
+        if item.as_str() is .Some(s) {
+            plan.steps.push(Step { op: "string", text: s.clone() })
+        } else if item.is_number() {
+            plan.steps.push(Step { op: "number", text: item.encode() })
+        } else if item.is_bool() {
+            plan.steps.push(Step { op: "boolean", text: item.encode() })
+        } else if item.is_null() {
+            plan.steps.push(Step { op: "null" })
+        } else { fail Error.Unsupported { detail: "compound enum literal" } }
+    }
+}
+
+priv fn PlanBuilder.assertions(mut plan: PlanBuilder, node: std.json.Value, oas: bool)
+    fails { Error }
+{
+    if node.get_view("type") is .Some(kind) {
+        let tag = kind.as_str() ?? fail Error.Unsupported { detail: "type list" }
+        plan.steps.push(Step { op: "type", text: tag.clone(), arg: if oas && flag(node, "nullable") { 1 } else { 0 } })
+    }
+    if node.get_view("enum") is .Some(items) { plan.literals(items)? }
+    for key in ["minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"] {
+        let .Some(.Number { value }) = node.get_view(key) else { continue }
+        let lower = key == "minimum" || key == "exclusiveMinimum"
+        let modifier = if lower { "exclusiveMinimum" } else { "exclusiveMaximum" }
+        let exclusive = key == modifier || (oas && flag(node, modifier))
+        plan.steps.push(Step { op: if lower { "minimum" } else { "maximum" }, text: value.text.clone(), arg: if exclusive { 1 } else { 0 } })
+    }
+    for key in ["minLength", "maxLength", "minItems", "maxItems", "minProperties", "maxProperties"] {
+        if node.get_view(key).is_some() { plan.steps.push(Step { op: key.clone(), arg: count_bound(node, key, 0)? }) }
+    }
+    if schema_name(node, "pattern") is .Some(pattern) { plan.steps.push(Step { op: "pattern", text: pattern.clone() }) }
+}
+
+priv fn PlanBuilder.emit_node(mut plan: PlanBuilder, defs: std.json.Value, node: std.json.Value, oas: bool)
+    fails { Error }
+{
+    if node.is_bool() {
+        plan.steps.push(Step { op: if node.as_bool() == .Some(false) { "false" } else { "true" } })
+        return
+    }
+    let .Object { keys, .. } = node else { fail Error.Invalid { detail: "expected schema" } }
+    if schema_name(node, "$$ref") is .Some(link) {
+        let prefix = "#/$$defs/"
+        if !link.starts_with(prefix) { fail Error.Unsupported { detail: "expected numbered local reference" } }
+        let id = link[prefix.len()..]
+        let index = std.num.parse_u64(id) ?? fail Error.Unsupported { detail: "expected definition index" }
+        if "$index" != id { fail Error.Unsupported { detail: "noncanonical definition index" } }
+        let target = defs.get_view(id) ?? fail Error.Invalid { detail: "missing definition $id" }
+        plan.link(Step { op: if oas { "alias" } else { "ref" } }, target)
+        if oas { return }
+    }
+    // Unknown assertions must use the full engine. Extension attributes and
+    // these annotations have no effect under the default registry.
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if key.starts_with("x-") { continue }
+        match key {
+            "$$ref" | "type" | "nullable" | "enum" | "minimum" | "maximum" |
+                "exclusiveMinimum" | "exclusiveMaximum" | "minLength" | "maxLength" |
+                "minItems" | "maxItems" | "minProperties" | "maxProperties" | "pattern" |
+                "allOf" | "anyOf" | "oneOf" | "not" | "required" | "properties" | "additionalProperties" | "items" |
+                "title" | "description" | "format" | "default" | "example" | "examples" | "discriminator" |
+                "readOnly" | "writeOnly" | "deprecated" | "$$comment" => ()
+            _ => fail Error.Unsupported { detail: "branch instruction unavailable for $key" }
+        }
+    }
+    plan.assertions(node, oas)?
+    for key in ["allOf", "anyOf", "oneOf"] {
+        if node.get_view(key).is_some() { plan.alternatives(node, key, key)? }
+    }
+    if node.get_view("not") is .Some(sub) { plan.link(Step { op: "not" }, sub) }
+    if node.get_view("required") is .Some(.List(names)) {
+        for i in 0..names.len() {
+            let key = names.get(i).as_str() ?? fail Error.Invalid { detail: "expected required name" }
+            plan.steps.push(Step { op: "required", text: key.clone() })
+        }
+    }
+    if node.get_view("properties") is .Some(.Object { keys: names, values }) {
+        for i in 0..names.len() {
+            plan.link(Step { op: "property", text: names.get(i).clone() }, values.get(i))
+        }
+    }
+    for key in ["additionalProperties", "items"] {
+        if node.get_view(key) is .Some(child) { plan.link(Step { op: key.clone() }, child) }
+    }
+}
+
+/// Produces a plan for branch selection under the default registry. Like
+/// Program.matching_branches, this does not validate parent constraints.
+pub fn branch_plan(schema: Schema, keyword: str) -> Vec<Step>
+    fails { Error }
+{
+    let _ = compile(Registry.new(), schema)?
+    if keyword != "oneOf" && keyword != "anyOf" { fail Error.Invalid { detail: "expected oneOf or anyOf" } }
+    let oas = schema.dialect == OPENAPI_30
+    if !oas && schema.dialect != DRAFT_2020_12 { fail Error.Unsupported { detail: "unsupported plan dialect" } }
+    if schema_name(schema.value, "$$ref") != .Some("#/$$defs/0") || schema.value.len() != 2 {
+        fail Error.Unsupported { detail: "expected normalized bundle" }
+    }
+    let defs = schema.value.get_view("$$defs") ?? fail Error.Invalid { detail: "missing bundle definitions" }
+    let root = defs.get_view("0") ?? fail Error.Invalid { detail: "missing bundle root" }
+    if root.get_view("$$ref").is_some() { fail Error.Unsupported { detail: "indirect union root" } }
+    let plan = PlanBuilder {}
+    plan.alternatives(root, keyword, "branches")?
+    let offsets: Vec<u64> = []
+    while offsets.len() < plan.nodes.len() {
+        let index = offsets.len()
+        let start = plan.steps.len()
+        offsets.push(start)
+        plan.steps.push(Step { op: "node" })
+        let node = plan.nodes[index].clone()
+        plan.emit_node(defs, node, oas)?
+        let end = plan.steps.len()
+        plan.steps[start].arg = end
+    }
+    for slot in plan.edges {
+        let target = plan.steps[slot].arg
+        plan.steps[slot].arg = offsets[target]
+    }
+    plan.steps
+}

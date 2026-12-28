@@ -14,8 +14,20 @@
     "./WorkspaceBins": "./src/WorkspaceBins.ts"
   },
   "dependencies": {
+    "@universe/antfly": "workspace:*",
+    "@universe/blood-effect": "workspace:*",
     "@universe/build-volume": "workspace:*",
-    "@universe/effect-bun": "workspace:*",
-    "effect": "4.1.5"
+    "@universe/catppuccin": "workspace:*",
+    "@universe/macos-desktop": "workspace:*",
+    "@universe/meerkat": "workspace:*",
+    "@universe/openapi-blood": "workspace:*",
+    "@universe/oxlint-effect": "workspace:*",
+    "@universe/repository-policy": "workspace:*",
+    "@universe/rex": "workspace:*",
+    "@universe/shell": "workspace:*",
+    "@universe/xcode": "workspace:*",
+    "@universe/xdg": "workspace:*",
+    "effect": "4.2.1",
+    "effected": "catalog:"
   }
 }

@@ -1,0 +1,97 @@
+/// An MCP server for tools, over standard input and output.
+///
+/// One enum declares a server's tools: a variant is a tool, its fields are the
+/// arguments, and their doc comments are what the model reads.
+namespace mcp
+
+pub struct Tool {
+    /// As the enum spells it.
+    pub variant: str
+    /// As the model sees it, in snake case.
+    pub name: str
+    pub description: str
+    pub params: Vec<Param>
+}
+
+/// `type` is JSON Schema's name for it. A list also has an `item`, which is empty
+/// for anything else.
+pub struct Param { pub name: str, pub description: str, pub type: str, pub item: str, pub required: bool }
+
+/// Derived from an enum that also derives `std.Json`, which decodes the calls.
+@deriver(mcp.derive_tools, uses: [mcp.Tool, mcp.Param])
+pub trait Tools {
+    fn tools() -> Vec<Tool>
+}
+
+fn snake_case(name: str) -> str {
+    let out = ""
+    let bytes: [u8] = name
+    for i in 0..bytes.len {
+        let b = bytes[i]
+        let upper = b >= 'A' && b <= 'Z'
+        if upper && i > 0 { out.push("_") }
+        out.push(std.text.from_utf8_lossy([if upper { b + 32 } else { b }]))
+    }
+    out
+}
+
+fn refuse(field: str, reason: str) -> std.meta.Refused { std.meta.Refused { field: field.clone(), reason: reason.clone() } }
+
+/// The JSON Schema type of an argument.
+fn json_type(s: std.meta.Schema, field: str, ty: std.meta.Ty) -> str
+    fails { std.meta.Refused }
+{
+    match std.meta.ty_node(s, ty) {
+        .Str => "string"
+        .Bool => "boolean"
+        .Scalar { kind } => match kind { .Bool => "boolean", .F16 | .F32 | .F64 => "number", _ => "integer" }
+        _ => fail refuse(field, "mcp.Tools takes text, numbers, booleans, lists of them, and options of all these")
+    }
+}
+
+/// What a field's type is made of: the type inside, whether it is a list, and
+/// whether a call must give it.
+fn unwrapped(s: std.meta.Schema, ty: std.meta.Ty) -> (std.meta.Ty, bool, bool) {
+    if std.meta.instance_item(s, ty, "std.Option") is .Some(inner) {
+        if std.meta.instance_item(s, inner, "std.Vec") is .Some(item) { return (item, true, false) }
+        return (inner, false, false)
+    }
+    if std.meta.instance_item(s, ty, "std.Vec") is .Some(item) { return (item, true, true) }
+    (ty, false, true)
+}
+
+fn plan(s: std.meta.Schema) -> std.meta.DerivePlan
+    fails { std.meta.Refused }
+{
+    let tool = std.meta.declared_use(s, "mcp.Tool")?
+    let param = std.meta.declared_use(s, "mcp.Param")?
+    if !(std.meta.def_info(s, s.target).shape is .Enum { .. }) { fail refuse("", "mcp.Tools is derived from an enum") }
+    let b = std.meta.builder(s)
+    let tools: Vec<std.meta.Expr> = []
+    for v in s.variants() {
+        if v.doc.trim().len() == 0 { fail refuse(v.name, "a tool needs a doc comment: it is what the model reads") }
+        if v.positional { fail refuse(v.name, "a tool's arguments need names") }
+        let params: Vec<std.meta.Expr> = []
+        for f in v.fields {
+            if f.doc.trim().len() == 0 { fail refuse(f.name, "an argument needs a doc comment: it is what the model reads") }
+            let (inner, list, needed) = unwrapped(s, f.ty)
+            let kind = json_type(s, f.name, inner)?
+            let name = std.meta.str_lit(mut b, f.name)
+            let about = std.meta.str_lit(mut b, f.doc.trim())
+            let outer = std.meta.str_lit(mut b, if list { "array" } else { kind })
+            let item = std.meta.str_lit(mut b, if list { kind } else { "" })
+            let required = std.meta.bool_lit(mut b, needed)
+            params.push(quote { $param { name: $name, description: $about, type: $outer, item: $item, required: $required } })
+        }
+        let variant = std.meta.str_lit(mut b, v.name)
+        let name = std.meta.str_lit(mut b, snake_case(v.name))
+        let about = std.meta.str_lit(mut b, v.doc.trim())
+        tools.push(quote { $tool { variant: $variant, name: $name, description: $about, params: [..$params] } })
+    }
+    let body: std.meta.Expr = quote { [..$tools] }
+    std.meta.emit_one(b, "tools", std.meta.OverflowMode.Default, body)
+}
+
+pub fn derive_tools(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}

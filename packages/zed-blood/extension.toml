@@ -1,0 +1,20 @@
+# Zed reads this manifest beside Cargo.toml at the extension's root.
+# The server defaults to `blood lsp` on the project shell PATH.
+id = "blood"
+name = "Blood"
+description = "Blood syntax highlighting and language server (`blood lsp`)"
+version = "0.0.0"
+schema_version = 1
+
+# Generated from packages/repository-policy/package.json by repository-policy grammars.
+[grammars.blood]
+repository = "https://github.com/anomalyco/tree-sitter-blood"
+rev = "53868306130cb4039580b2d12bf9d57684f93ab8"
+# End generated grammar.
+
+[language_servers.blood]
+name = "Blood"
+languages = ["Blood"]
+
+[language_servers.blood.language_ids]
+"Blood" = "blood"

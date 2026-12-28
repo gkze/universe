@@ -1,0 +1,119 @@
+namespace antfly
+
+fn local() -> Endpoint { Endpoint { url: "http://127.0.0.1:1", login: admin("p") } }
+
+test "a busy server is asked again, except where that could repeat an effect" {
+    provide { std.sys.Clock.Test, http.Client.Stub(http.ClientStubConfig.empty()), Api.Http(local()) } {
+        http.ClientStubCtrl.on_post("/x", 503, "busy")
+        assert Api.send(.Post, "/x", "{}", .Never)?.status == 503
+        assert http.ClientStubCtrl.request_count() == 1
+        http.ClientStubCtrl.clear_requests()
+        assert Api.send(.Post, "/x", "{}", .Safe)?.status == 503
+        assert http.ClientStubCtrl.request_count() == 5
+    }
+}
+
+/// Keeps the last request.
+shareable service Asked {
+    fn note(body: str)
+    fn last() -> str
+}
+
+layer Asked.Memory: Asked {
+    let held: std.sync.Shared<std.sync.Mutex<str>> = std.sync.Shared.new_mutex<str>("")
+    fn note(body: str) { std.sync.Shared.with_mutex<str, ()>(held, |mut v: str| { v = body.clone() }) }
+    fn last() -> str { std.sync.Shared.with_mutex<str, str>(held, |mut v: str| { v.clone() }) }
+}
+
+/// Answers every request with one reply.
+layer Canned(status: u16, body: str): Api
+    needs { Asked }
+{
+    fn send(_method: http.Method, _path: str, sent: str, _resend: Resend) -> Reply {
+        Asked.note(sent)
+        Reply { status, body: body.clone() }
+    }
+}
+
+@derive(std.Json, sql.Table)
+@sql.Table(name: "pages")
+struct Page { id: str, site: str, at: str, @sql.Table(sql_type: "TSVECTOR") text: str }
+
+impl Stored for Page {
+    fn stored_as() -> Table { table_of<Page>([]) }
+    fn row_key(row: Page) -> str { row.id.clone() }
+}
+
+@derive(std.Json, sql.Row)
+struct Found { id: str }
+
+test "an empty reader scope fails before creating the user" {
+    provide { std.sys.Host, Asked.Memory, Canned(200, "{}") } {
+        assert (try reader_key("reader", [])) is .Err(.Unexpected { .. })
+        assert Asked.last().is_empty()
+    }
+}
+
+test "a search sends its words and filters escaped, and reads hits with their excerpts" {
+    let hits = "[{\"_source\":{\"id\":\"a\"},\"_highlights\":{\"text\":[{\"text\":\"the <em>q</em>\"}]}},{\"_source\":{\"id\":\"b\"}}]"
+    provide { Asked.Memory, Canned(200, "{\"responses\":[{\"hits\":{\"hits\":$hits}}]}") } {
+        let c = Page.c()
+        let q = matching("a\"}", c.text, 10_000)
+        q.filters = [equals(c.site, "s\""), any_of([begins(c.site, "x"), at_least(c.at, "2026")])]
+        let found = search<Page, Found>(q)?
+        let refused = try { let _ = search<Page, Found>(matching("a", c.text, 10_001))?; false } catch { Error.Unexpected { .. } => true, _ => ? }
+        assert refused
+        assert found.len() == 2 && found[0].row.id == "a" && found[0].excerpt == .Some("the <em>q</em>") && found[1].excerpt is .None
+        let sent = std.json.Cursor.new(Asked.last())
+        assert sent.field("full_text_search")?.field("match")?.as_str()? == "a\"}"
+        assert sent.field("limit")?.as_u64()? == 10_000
+        let both = sent.field("filter_query")?.field("conjuncts")?
+        assert both.index(0)?.field("term")?.as_str()? == "s\"" && both.index(1)?.field("disjuncts")?.index(1)?.field("min")?.as_str()? == "2026"
+    }
+}
+
+test "a walk gives each start's nodes without it, and a cut-off one is an error" {
+    for cut in [false, true] {
+        let result = "{\"nodes\":[{\"key\":\"a\"},{\"key\":\"b\"}],\"stats\":{\"truncated\":$cut}}"
+        provide { Asked.Memory, Canned(200, "{\"responses\":[{\"graph_results\":{\"0\":$result,\"1\":{\"nodes\":[],\"stats\":{\"truncated\":false}}}}]}") } {
+            let walks: Vec<Walk> = [Walk { start: "a", edge: "e", depth: 1 }, Walk { start: "c", edge: "f", depth: 2 }]
+            let none: Vec<Vec<str>> = []
+            let got = try { walk<Page>(walks)? } catch { Error.Unexpected { .. } => none, _ => ? }
+            assert if cut { got.len() == 0 } else { got.len() == 2 && got[0] == ["b"] && got[1].len() == 0 }
+        }
+    }
+}
+
+test "rows that Antfly stored but will not index are an error, and so is a reply of another shape" {
+    for reply in ["{\"status\":\"committed_repair_required\"}", "nonsense"] {
+        provide { Asked.Memory, Canned(200, reply) } {
+            let failed = try { delete<Page>(["a"])?; false } catch { Error.Unexpected { .. } => true, _ => ? }
+            assert failed
+        }
+    }
+}
+
+test "a slow answer is waited for as long as this client allows" {
+    provide { std.sys.Clock.Test, http.Client.Stub(http.ClientStubConfig.empty()), Api.Http(local()) } {
+        http.ClientStubCtrl.on_post("/x", 200, "{}")
+        for resend in [Resend.Safe, Resend.Never] { let _ = Api.send(.Post, "/x", "{}", resend)? }
+        for r in http.ClientStubCtrl.requests() { assert r.timeout.total_ms == SLOWEST_MS && r.timeout.headers_ms == SLOWEST_MS && r.timeout.idle_ms == SLOWEST_MS }
+    }
+}
+
+test "ambiguous deletion needs a readable list without the issued key" {
+    let cases: Vec<(u16, str, bool)> = [
+        (204, "", true),
+        (200, "[]", true),
+        (200, "[{\"key_id\":\"other\"}]", true),
+        (200, "[{\"key_id\":\"issued\"}]", false),
+        (200, "[{}]", false),
+        (200, "unreadable", false),
+        (503, "[]", false)
+    ]
+    for (code, body, expected) in cases {
+        provide { Asked.Memory, Canned(code, body) } {
+            assert revoked("reader", "issued") == expected
+        }
+    }
+}

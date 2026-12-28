@@ -49,7 +49,7 @@
 
 ; comment: the text after #
 ((comment) @comment.inner
-  (#offset! @comment.inner "0" "1" "0" "0"))
+  (#strip-comment-marker! @comment.inner))
 
 ; regex: =~ patterns have no delimiters, so outer is the pattern too
 (regex) @regex.outer

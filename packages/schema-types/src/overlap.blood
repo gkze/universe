@@ -1,0 +1,24 @@
+/// anyOf accepts multiple shapes. Keep just one typed source for encoding
+/// so two independently mutable projections cannot silently diverge.
+namespace schematypes
+
+priv struct OverlapCodec {
+    priv members: str,
+    priv projections: str,
+    priv encode: str,
+}
+
+priv fn emit_overlap(mut out: Output, name: str, codec: OverlapCodec) {
+    let overlap = bloodsource.allocate(mut out.used, "${name}Overlap")
+    out.source.push("\npub struct $overlap { priv source: SchemaLink<${name}>, priv indices: Vec<u64> }\n")
+    out.source.push("pub fn ${overlap}.matches(x: $overlap, branch: u64) -> bool { x.indices.contains(branch) }\n")
+    out.source.push("\npub enum $name {\n${codec.members}    Overlap { value: $overlap },\n}\n")
+    codec_header(mut out.source, name)
+    out.source.push("        let value = std.Json.from_json_at<std.json.Value>(bytes, mut at, depth)?\n")
+    out.source.push("        let wire = value.encode()\n        let first: Option<${name}> = .None\n")
+    out.source.push(codec.projections)
+    out.source.push("        let item = first ?? fail std.json.Bad { at, expected: \"$name\", found: .Other }\n")
+    out.source.push("        if indices.len() == 1 { return item }\n")
+    out.source.push("        .Overlap($overlap { source: SchemaLink { value: Box.new(item) }, indices })\n    }\n")
+    out.source.push("    fn to_json(x: Self, mut bytes: [u8], mut at: u64) {\n        match x {\n${codec.encode}            .Overlap(item) => std.Json.to_json(item.source, mut bytes, mut at)\n        }\n    }\n}\n")
+}

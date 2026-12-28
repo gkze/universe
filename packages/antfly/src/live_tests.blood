@@ -1,0 +1,440 @@
+/// Exercise only the disposable standalone server created by this test.
+/// The report never includes response bodies, URLs, credentials or headers.
+namespace antfly.testing
+
+test "all pinned operations against a disposable live server" {
+    assert std.json.Value.parse(DATABASE_CASES)? is .List(_)
+    assert std.json.Value.parse(SERVICE_CASES)? is .List(_)
+    assert std.json.Value.parse(MEMORY_CASES)? is .List(_)
+    assert std.json.Value.parse(LOCAL_CASES)? is .List(_)
+    assert std.json.Value.parse(MODEL_CASES)? is .List(_)
+    provide { std.sys.Host } {
+        let .Some(report) = std.sys.Env.var_non_empty("ANTFLY_LIVE_REPORT") else { return }
+        if std.sys.Fs.exists(report)? { fail Unmet.Contract }
+        let spec = std.sys.Fs.read(std.sys.Env.var_non_empty("ANTFLY_OPENAPI_SPEC") ?? fail Unmet.Contract)?
+        let program = std.sys.Fs.resolve(std.sys.Env.var_non_empty("ANTFLY_OPENAPI_BIN") ?? fail Unmet.Contract)?
+        assert std.enc.hex_32(std.crypto.sha256(spec)) == SPEC_SHA256
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        fixture(dir)?
+        std.sys.Fs.write("$dir/openapi.yaml", spec)?
+        std.sys.write_text("$dir/oracle/src/wire_tests.blood", LIVE_ORACLE)?
+        std.sys.write_text("$dir/database.json", DATABASE_CASES)?
+        std.sys.write_text("$dir/services.json", SERVICE_CASES)?
+        std.sys.write_text("$dir/memory.json", MEMORY_CASES)?
+        let probes = std.sys.Env.var_non_empty("ANTFLY_ERROR_PROBES") == .Some("1")
+        std.sys.write_text("$dir/local.json", if probes { "[]" } else { LOCAL_CASES })?
+        std.sys.write_text("$dir/models.json", if probes || std.sys.Env.var_non_empty("ANTFLY_TEST_MODELS").is_none() { "[]" } else { MODEL_CASES })?
+        run_in(dir, program, ["openapi.yaml", "sdk", "sdk", "--package"])?
+        // Keep the reader out of the distributed client. Only this disposable
+        // test workspace needs it to validate responses independently.
+        let manifest = "$dir/sdk/package.blood"
+        let original = std.sys.Fs.read_text(manifest)?
+        std.sys.write_text(manifest, original.replace("deps: [", "deps: [\n        Dep { name: \"openapi\", caps: [] }"))?
+        run_in(dir, "blood", ["pkg", "lock", "--offline"])?
+        run_in(dir, "blood", ["test", "oracle", "--show-output"])?
+        run_server(true) { home, endpoint =>
+            std.sys.write_text("$dir/sdk/src/live_tests.blood", LIVE_SDK.replace("LIVE_URL", endpoint.url).replace("LIVE_PASSWORD", PASSWORD).replace("LIVE_HOME", std.json.encode("$home/server")))?
+            run_in(dir, "blood", ["test", "sdk/src", "--timeout", "300", "--show-output"])?
+            let rows = std.sys.Fs.read_text("$dir/report.tsv")?
+            std.sys.write_text(report, rows)?
+            let reached = Set.new<str>()
+            for line in rows.split("\n") {
+                let fields = line.split("\t")
+                if fields.len() == 10 && fields[3] != "status" && fields[3] != "0" {
+                    let _ = reached.insert(fields[0].clone())
+                }
+            }
+            expect(reached.len() == 372, "received HTTP responses for ${reached.len()} of 372 operations")?
+        }?
+    }
+}
+
+priv const LIVE_ORACLE: str = r####"namespace oracle
+
+priv fn binding(p: openapi.Parameter) -> str {
+    let name = "${p.place}_${bloodsource.snake(p.name)}"
+    let v = "params.lookup(\"$name\")"
+    let number = p.kind == "integer" || p.kind == "number"
+    if p.required {
+        let value = "($v ?? \"probe\")"
+        if number { value = "std.json.decode<std.json.Number>($v ?? \"1\")?" }
+        if p.kind == "boolean" { value = "($v == .Some(\"true\"))" }
+        return "$name: $value, "
+    }
+    let value = v.clone()
+    if number { value = "match $v { .Some(x) => .Some(std.json.decode<std.json.Number>(x)?), .None => .None }" }
+    if p.kind == "boolean" { value = "match $v { .Some(x) => .Some(x == \"true\"), .None => .None }" }
+    "$name: $value, "
+}
+
+test "emit one live exchange for every operation" {
+    provide { std.sys.Host } {
+        let api = openapi.parse(std.sys.Fs.read_text("openapi.yaml")?)?
+        assert api.operations.len() == 372
+        let build = ""
+        let check = ""
+        let ids: Vec<str> = []
+        let once: Vec<str> = []
+        for op in api.operations {
+            let key = bloodsource.snake(op.id)
+            let prefix = "ApiGen${bloodsource.pascal(op.id)}"
+            let id = bloodsource.literal(op.id)?
+            ids.push(id.clone())
+            if op.responses.any(|r| r.status == "204") { once.push(id.clone()) }
+            let params = ""
+            for p in op.parameters { params.push(binding(p)) }
+            let media = if op.body.is_empty() { "" } else { op.body[0].name.clone() }
+            if op.body.any(|m| m.name == "application/json") { media = "application/json" }
+            build.push("        $id => client.raw_$key(${prefix}Parameters { $params}, payload(item, \"${media}\", ${op.required_body}))?\n")
+            check.push("        $id => { let result = decode_${key}(res); assert result.raw() == res; !(result is .Unexpected(_)) }\n")
+        }
+        let code = "namespace sdk\n\npriv const IDS: Vec<str> = [${std.text.join(ids, ", ")}]\n"
+        code.push("priv const ONCE: Vec<str> = [${std.text.join(once, ", ")}]\n")
+        code.push("\npriv fn build(client: ApiGenClient, item: Case) -> http.ClientRequest fails { httpserialization.Error, std.json.Bad } {\n    let params = item.p ?? Map.new<str, str>()\n    match item.op {\n${build}        _ => fail httpserialization.Error.BadPath\n    }\n}\n")
+        code.push("\npriv fn matches(op: str, res: http.ClientResponse) -> bool {\n    match op {\n${check}        _ => false\n    }\n}\n")
+        std.sys.write_text("sdk/src/dispatch_tests.blood", code)?
+    }
+}
+"####
+
+priv const LIVE_SDK: str = r####"namespace sdk
+
+@derive(std.Json)
+priv struct Case {
+    op: str
+    p: Option<Map<str, str>> = .None
+    b: Option<std.json.Value> = .None
+    media: Option<str> = .None
+    save: Option<str> = .None
+    pause: Option<i64> = .None
+    silent_bytes: Option<u64> = .None
+}
+
+priv fn payload(item: Case, media: str, required: bool) -> httpserialization.Body {
+    if item.silent_bytes is .Some(size) {
+        let bytes: Vec<u8> = []
+        for _ in 0..size { bytes.push(0) }
+        return .Bytes { media: "application/octet-stream", data: bytes }
+    }
+    if media.is_empty() || (!required && item.b.is_none()) { return .Absent }
+    let content = item.media ?? media.clone()
+    let text = if item.b is .Some(v) { v.encode() } else { "{}" }
+    if content == "application/json" { return .Json(text) }
+    .Bytes { media: content.clone(), data: std.bytes.of_str(text) }
+}
+
+priv fn resolve(values: Map<str, std.json.Value>, key: str) -> std.json.Value {
+    if key == "fixture.home" { return .Str(LIVE_HOME) }
+    let path = key.split(".")
+    if path.len() == 2 && path[1] == "etag" && values.lookup("etag_${path[0]}") is .Some(tag) { return tag }
+    let fallback = std.json.Value.Str("probe")
+    let item = values.lookup(path[0]) ?? return fallback
+    for i in 1..path.len() {
+        if item is .List(xs) {
+            let index = std.num.parse_u64(path[i]) ?? return fallback
+            if index >= xs.len() { return fallback }
+            item = xs.get(index).clone()
+        } else { item = item.get(path[i]) ?? return fallback }
+    }
+    item
+}
+
+priv fn expand(text: str, values: Map<str, std.json.Value>) -> str {
+    let out = ""
+    let i: u64 = 0
+    loop {
+        let start = text.find_from("{{", i) ?? break
+        let end = text.find_from("}}", start + 2) ?? break
+        let key = text[start + 2..end]
+        if key.starts_with(" ") || !key.contains(".") {
+            out.push(text[i..end + 2])
+            i = end + 2
+            continue
+        }
+        let value = resolve(values, key)
+        out.push(text[i..start])
+        out.push(value.as_str() ?? value.encode())
+        i = end + 2
+    }
+    out.push(text[i..])
+    out
+}
+
+priv fn fill(v: std.json.Value, values: Map<str, std.json.Value>) -> std.json.Value {
+    if v is .Object { keys, values: fields } {
+        let obj = std.json.object()
+        for i in 0..keys.len() { obj.push(keys.get(i), fill(fields.get(i), values)) }
+        return std.json.ObjectBuilder.finish(move obj)
+    }
+    if v is .List(xs) {
+        let entries: Vec<std.json.Value> = []
+        for i in 0..xs.len() { entries.push(fill(xs.get(i), values)) }
+        return std.json.Value.parse(std.json.encode(entries)) ?? v.clone()
+    }
+    if v is .Str(text) {
+        if text.starts_with("{{") && text.ends_with("}}") && !text.starts_with("{{ ") && text.contains(".") {
+            return resolve(values, text[2..text.len() - 2])
+        }
+        return .Str(expand(text, values))
+    }
+    v.clone()
+}
+
+priv fn substitute(input: Case, values: Map<str, std.json.Value>) -> Case {
+    let result = input.clone()
+    if input.p is .Some(params) {
+        let fields = Map.new<str, str>()
+        for k in params.keys_view() { fields.insert(k.clone(), expand(params.lookup(k) ?? "", values)) }
+        result.p = .Some(fields)
+    }
+    if input.b is .Some(v) { result.b = .Some(fill(v, values)) }
+    result
+}
+
+priv fn guarded(op: str) -> bool {
+    let protected_ops: Vec<str> = ["authorizeChatGPT", "disconnectChatGPT", "installExtension", "updateInstalledExtension", "enableInstalledExtension", "loadModelInstance", "invokeInferenceConnection"]
+    protected_ops.contains(op)
+}
+
+/// Use a dedicated connection for operations that can return 204. A
+/// rejected response to a mutation is never grounds for sending it again.
+/// Accept only Antfly's exact extra zero-length header on an empty 204,
+/// checked through EOF. Keep the original header for the SDK decoder.
+priv fn receive_once(req: http.ClientRequest) -> http.ClientResponse
+    needs { std.sys.Net }
+    fails { std.sys.IoError, http.BadUrl, http.BadReply, http.BodyTooLarge, http.InvalidHeader, std.Malformed, std.NotFound }
+{
+    let url = http.parse_url(req.url)?
+    if url.host != "127.0.0.1" || !req.url.starts_with("LIVE_URL/") { fail std.NotFound {} }
+    let headers = ""
+    for h in req.headers.entries() {
+        headers.push(h.name)
+        headers.push(": ")
+        std.text.push_utf8(mut headers, h.value.view_of())?
+        headers.push("\r\n")
+    }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(url.port), .Some(std.os.Timespec { sec: 2, nsec: 0 }))?
+    defer std.sys.Net.close_quiet(move fd)
+    let head = http.format_request_head(req.method, url, "*/*", headers, req.body.len(), false)?
+    std.sys.Net.send(fd, head)?
+    match req.body {
+        .Json(text) | .Text(text) => std.sys.Net.send(fd, text)?
+        .Bytes(bytes) => std.sys.Net.send(fd, bytes.view_of())?
+        .Empty => ()
+    }
+    let bytes = std.bytes.Bytes.new()
+    while std.sys.Net.recv(fd, mut bytes)? > 0 {
+        if bytes.len() > 1048576 { fail std.NotFound {} }
+    }
+    let reply = try { http.parse_reply(bytes.view_of(), false)? } catch {
+        http.BadReply { .. } => {
+            let text = bytes.to_str()?
+            let prefix = "HTTP/1.1 204 No Content\r\n"
+            if !text.starts_with(prefix) || text.find("\r\n\r\n")? + 4 != text.len() { fail std.NotFound {} }
+            let length = "\r\nContent-Length: 0\r\n"
+            let at = text.find(length)?
+            let clean = text[..at].clone()
+            clean.push(text[at + length.len() - 2..])
+            let parsed = http.parse_reply(std.bytes.of_str(clean).view_of(), false)?
+            let remaining = http.ClientHeaders.new()
+            for line in parsed.headers.split("\r\n") {
+                if line.is_empty() { continue }
+                let colon = line.find(":")?
+                remaining.append(line[..colon].clone(), line[colon + 1..].trim().clone())?
+            }
+            if remaining.contains("Content-Length") || remaining.contains("Transfer-Encoding") { fail std.NotFound {} }
+            parsed.headers = text[prefix.len()..text.len() - 2].clone()
+            parsed
+        }
+        e => fail e
+    }
+    let fields = http.ClientHeaders.new()
+    for line in reply.headers.split("\r\n") {
+        if line.is_empty() { continue }
+        let colon = line.find(":")?
+        fields.append(line[..colon].clone(), line[colon + 1..].trim().clone())?
+    }
+    http.ClientResponse { status: reply.status, headers: fields, body: reply.body, url: req.url.clone(), method: req.method }
+}
+
+priv fn assessment(api: openapi.Api, operation: openapi.Operation, res: http.ClientResponse, media: str, mut keyword: str) -> str {
+    let response = operation.response_for(res.status) ?? return "undeclared-status"
+    let empty = res.body.is_empty()
+    let stream = media == "application/x-ndjson" || media == "text/event-stream" || media == "text/plain"
+    if !empty {
+        if response.media.is_empty() { return "unexpected-body" }
+        if !response.media.any(|m| httpserialization.matches_media(m.name, media)) { return "undeclared-media" }
+        if !stream && media != "application/json" && !media.ends_with("+json") { return "non-json" }
+    }
+    let body: Option<std.json.Value> = if stream && !response.media.is_empty() {
+        // The contract describes the whole stream as a string. Check record
+        // framing separately without inventing a schema for individual rows.
+        let text = res.text() ?? return "invalid-encoding"
+        if media == "text/event-stream" {
+            // Transcription declares the JSON payload of each SSE message.
+            // Other operations can instead declare the entire stream as text.
+            let messages = operation.id == "streamTranscriptionAudio" || operation.id == "streamTranscriptionSessionEvents"
+            let done = false
+            let parser = http.SseParser.new()
+            let bytes = std.bytes.of_str(text)
+            let at: u64 = 0
+            let seen = false
+            while at < bytes.len() {
+                let event = parser.step(bytes.view_of(), mut at) ?? return "invalid-sse"
+                if event is .Some(frame) {
+                    if frame.event == "error" { return "error-event" }
+                    if messages {
+                        if done { return "after-done" }
+                        if frame.data == "[DONE]" {
+                            done = true
+                            continue
+                        }
+                        let value = std.json.Value.parse(frame.data) ?? return "invalid-event"
+                        let kind = value.get_view("type") ?? return "missing-event-type"
+                        if kind.as_str() == .Some("error") { return "error-event" }
+                        if !seen && kind.as_str() != .Some("session.open") { return "missing-open" }
+                        let schema = ""
+                        for entry in response.media {
+                            if entry.name == media { schema = entry.schema.clone() }
+                        }
+                        let prepared = api.prepare(schema, .Response) ?? return "unsupported"
+                        let checked = prepared.validate(value) ?? return "unsupported"
+                        if !checked.valid { return "schema-mismatch" }
+                    }
+                    seen = true
+                }
+            }
+            if !seen { return "no-events" }
+            if operation.id == "streamTranscriptionAudio" && !done { return "missing-done" }
+            if messages { return "valid" }
+        } else if media == "application/x-ndjson" {
+            for line in text.split("\n") {
+                if line.is_empty() || line == "\r" { continue }
+                let _ = std.json.Value.parse(line) ?? return "invalid-ndjson"
+            }
+        }
+        .Some(.Str(text.clone()))
+    } else if empty { .None } else {
+        let text = res.text() ?? return "invalid-encoding"
+        .Some(std.json.Value.parse(text) ?? return "invalid-json")
+    }
+    if operation.id == "researchAgent" && res.status == 200 && body is .Some(research) {
+        let state = research.get_view("status") ?? return "incomplete-research"
+        if state.as_str() != .Some("completed") { return "incomplete-research" }
+    }
+    if operation.id == "generateBatchContent" && res.status == 200 && body is .Some(batch) {
+        if batch.get_view("summary") is .Some(summary) && summary.get_view("failed") is .Some(count) && count.encode() != "0" { return "failed-items" }
+    }
+    let report = if stream && body is .Some(value) {
+        // check_response accepts JSON media only. Here the wire format has
+        // already been checked and the schema describes a string.
+        let schema = ""
+        for entry in response.media {
+            if entry.name == media { schema = entry.schema.clone() }
+        }
+        let prepared = api.prepare(schema, .Response) ?? return "unsupported"
+        prepared.validate(value) ?? return "unsupported"
+    } else { api.check_response(operation, res.status, media, body) ?? return "unsupported" }
+    if report.valid { return "valid" }
+    if report.errors is .Some(errors) && !errors.is_empty() {
+        keyword.push(std.json.encode(errors[0].keyword))
+    }
+    "schema-mismatch"
+}
+
+/// Sample a complete event from a persistent session and release the stream.
+priv fn first_event(req: http.ClientRequest) -> http.ClientResponse
+    needs { http.Call }
+    fails { http.ClientError, http.BadReply }
+{
+    let opened = httpserialization.open(req)?
+    let (status, headers, body) = http.OpenedResponse.into_parts(move opened)
+    defer http.Call.close_body_quiet(move body)
+    let parser = http.SseParser.new()
+    let data: Vec<u8> = []
+    loop {
+        let chunk = http.Call.read_body(mut body, http.CLIENT_READ_CHUNK_BYTES)?
+        for b in chunk.data { data.push(b) }
+        let at: u64 = 0
+        while status == 200 && at < chunk.data.len() {
+            if parser.step(chunk.data.view_of(), mut at)? is .Some(_) {
+                return http.ClientResponse { status, headers, body: data, url: req.url.clone(), method: req.method }
+            }
+        }
+        if chunk.done || data.len() >= 65536 { break }
+    }
+    http.ClientResponse { status, headers, body: data, url: req.url.clone(), method: req.method }
+}
+
+test "live contract sweep" {
+    let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+        let api = openapi.parse(std.sys.Fs.read_text("openapi.yaml")?)?
+        let indices = Map.new<str, u64>()
+        for i in 0..api.operations.len() { indices.insert(api.operations[i].id.clone(), i) }
+        let cases: Vec<Case> = []
+        let planned = Set.new<str>()
+        for file in ["database.json", "services.json", "memory.json", "local.json", "models.json"] {
+            let group = std.json.decode<Vec<Case>>(std.sys.Fs.read_text(file)?)?
+            for item in group {
+                assert IDS.contains(item.op)
+                let _ = planned.insert(item.op.clone())
+                cases.push(item.clone())
+            }
+        }
+        for id in IDS {
+            if !planned.contains(id) { cases.push(Case { op: id.clone() }) }
+        }
+        let values = Map.new<str, std.json.Value>()
+        let diagnostic = std.sys.Env.var_non_empty("ANTFLY_DIAGNOSTIC_204") == .Some("1")
+        let report = "operation\tfixture\tauth\tstatus\tmedia\tdecoded\tbytes\ttransport\tvalidation\tkeyword\n"
+        for input in cases {
+            let item = substitute(input, values)
+            let op = item.op.clone()
+            let denied = guarded(op) && !planned.contains(op)
+            let auth: httpserialization.Auth = if denied { .Bearer("invalid-fixture") } else { .Basic { user: "admin", password: "LIVE_PASSWORD" } }
+            let client = ApiGenClient { base: "LIVE_URL", auth }
+            report.push("$op\t${planned.contains(op)}\t${!denied}\t")
+            let req = build(client, item)?
+            req.timeout = http.ClientTimeout { connect_ms: 1500, headers_ms: 30000, total_ms: 45000, idle_ms: 30000 }
+            let once = diagnostic && ONCE.contains(op)
+            let sample = op == "streamTranscriptionSessionEvents" && planned.contains(op)
+            let maybe: Option<http.ClientResponse> = if sample {
+                try { .Some(first_event(req)?) } catch { _ => .None }
+            } else if once {
+                try { .Some(receive_once(req)?) } catch { _ => .None }
+            } else {
+                try { .Some(httpserialization.execute(req)?) } catch { _ => .None }
+            }
+            let .Some(res) = maybe else {
+                report.push("0\t-\tfalse\t0\tfailed\tno-response\t-\n")
+                continue
+            }
+            let media = httpserialization.response_media(res)
+            let decoded = matches(op, res)
+            let index = indices.get(op)?
+            let keyword = ""
+            let validation = assessment(api, api.operations[index], res, media, mut keyword)
+            let transport = if sample { "first-event" } else if once && res.status == 204 && res.headers.contains("Content-Length") { "204-zero" } else if once { "direct" } else { "reactor" }
+            report.push("${res.status}\t$media\t$decoded\t${res.body.len()}\t$transport\t$validation\t$keyword\n")
+            if res.status >= 200 && res.status < 300 {
+                if (try res.text()) is .Ok(text) && (try std.json.Value.parse(text)) is .Ok(value) {
+                    if op == "createApiKey" {
+                        let obj = std.json.object()
+                        if value.get_view("key_id") is .Some(key) { obj.push("key_id", key.clone()) }
+                        values.insert(op.clone(), std.json.ObjectBuilder.finish(move obj))
+                    } else {
+                        if item.save is .Some(alias) { values.insert(alias.clone(), value.clone()) }
+                        values.insert(op.clone(), value)
+                    }
+                }
+                if res.headers.get("ETag") is .Some(tag) { values.insert("etag_$op", .Str(tag.clone())) }
+            }
+            if item.pause is .Some(ms) { std.sys.Clock.sleep(std.time.millis(ms)) }
+        }
+        std.sys.write_text("report.tsv", report)?
+    }
+}
+"####

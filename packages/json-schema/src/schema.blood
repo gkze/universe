@@ -1,0 +1,117 @@
+/// Keep the full schema, including unknown vocabulary keywords, in its original JSON model.
+namespace jsonschema
+
+pub const DRAFT_2020_12: str = "https://json-schema.org/draft/2020-12/schema"
+
+pub struct Schema {
+    pub value: std.json.Value,
+    pub dialect: str,
+}
+
+pub enum Error {
+    Invalid { detail: str },
+    Unsupported { detail: str },
+    Tool { detail: str },
+}
+
+pub fn parse(text: str) -> Schema
+    fails { Error }
+{ parse_with(text, DRAFT_2020_12)? }
+
+pub fn parse_with(text: str, fallback: str) -> Schema
+    fails { Error }
+{
+    let value = std.json.Value.parse(text) ?? fail Error.Invalid { detail: "invalid JSON" }
+    if !value.is_object() && !value.is_bool() { fail Error.Invalid { detail: "expected a schema object or boolean" } }
+    let dialect = if value.get_view("$$schema") is .Some(v) {
+        v.as_str() ?? fail Error.Invalid { detail: "expected a dialect URI" }
+    } else { fallback.clone() }
+    if !has_scheme(dialect) { fail Error.Invalid { detail: "expected an absolute dialect URI" } }
+    Schema { value, dialect }
+}
+
+/// The engine validates the URI syntax. Check that an absolute scheme
+/// is present before handing a location to the file-backed provider.
+priv fn has_scheme(uri: str) -> bool {
+    if uri.is_empty() || !std.text.is_ascii_alpha(uri.byte(0)) { return false }
+    for i in 1..uri.len() {
+        let c = uri.byte(i)
+        if c == ':' { return true }
+        if !std.text.is_ascii_alnum(c) && c != '+' && c != '-' && c != '.' { return false }
+    }
+    false
+}
+
+/// A retrieval URI and its resource. Retrieval does not rewrite the schema's own identifier.
+pub struct Resource { pub uri: str, pub schema: Schema }
+
+/// OpenAPI payloads may restrict fields to a single message direction.
+@derive(Copy, Eq, Show)
+pub enum Direction { Both, Request, Response }
+
+pub struct Registry {
+    pub direction: Direction = .Both,
+    priv resources: Vec<Resource> = [],
+    pub assert_formats: bool = false,
+    /// Enable the deprecated dependencies keyword in newer JSON Schema dialects.
+    pub legacy_dependencies: bool = false,
+}
+
+pub fn Registry.add(mut registry: Registry, uri: str, move schema: Schema)
+    fails { Error }
+{
+    if !has_scheme(uri) || uri.contains("#") || uri.contains(" ") {
+        fail Error.Invalid { detail: "expected an absolute retrieval URI without a fragment" }
+    }
+    if registry.resources.any(|r| r.uri == uri) {
+        fail Error.Invalid { detail: "duplicate retrieval URI" }
+    }
+    registry.resources.push(Resource { uri: uri.clone(), schema })
+}
+
+/// Schema-aware locations include embedded resources, anchors and subschemas.
+@derive(std.Json)
+pub struct Location {
+    pub pointer: str,
+    pub base: str,
+    pub dialect: str,
+    @std.Json(rename: "type") pub kind: str,
+}
+
+@derive(std.Json)
+pub struct Locations {
+    @std.Json(rename: "static") pub fixed: Map<str, Location>,
+    @std.Json(rename: "dynamic") pub dynamic_anchors: Map<str, Location>,
+}
+
+@derive(std.Json)
+pub struct Link {
+    pub origin: str,
+    pub destination: str,
+    pub original: str,
+    @std.Json(rename: "type") pub kind: str,
+}
+
+@derive(std.Json)
+pub struct Index { pub locations: Locations, pub references: Vec<Link> }
+
+/// Look up a canonical static URI in this document. Dynamic scope is an evaluation concern.
+pub fn Index.lookup(index: Index, schema: Schema, uri: str) -> view std.json.Value from { schema }
+    fails { Error }
+{
+    let location = index.locations.fixed.lookup(uri) ?? fail Error.Invalid { detail: "URI is not indexed" }
+    let p = jsonpointer.parse(location.pointer) ?? fail Error.Tool { detail: "invalid location" }
+    p.resolve(schema.value) ?? fail Error.Invalid { detail: "location missing from schema" }
+}
+
+/// Resolve a reference by its keyword location, respecting the enclosing resource and dialect.
+/// A dynamic reference has only an initial destination until an instance is evaluated.
+pub fn Index.resolve(index: Index, origin: jsonpointer.Pointer) -> Link
+    fails { Error }
+{
+    let key = origin.text()
+    for link in index.references { if link.origin == key { return link.clone() } }
+    fail Error.Invalid { detail: "no reference at $key" }
+}
+
+pub fn Registry.new() -> Registry { Registry {} }

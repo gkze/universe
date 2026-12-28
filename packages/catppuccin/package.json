@@ -1,13 +1,19 @@
 {
   "name": "@universe/catppuccin",
   "private": true,
-  "description": "The catppuccin-flavor agent's script",
+  "description": "Catppuccin flavor switching for every tool, and editor theme installs",
+  "bin": {
+    "universe-catppuccin": "./src/Bin.ts"
+  },
   "type": "module",
   "imports": {
-    "#*": "./scripts/*.ts"
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@universe/effect-bun": "workspace:*",
-    "effect": "4.1.5"
+    "effect": "4.2.1",
+    "effected": "catalog:"
   }
 }

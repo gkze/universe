@@ -1,0 +1,36 @@
+{
+  "appearanceContrast": 100,
+  "chatWidth": "wide",
+  "diffColorScheme": "red-green",
+  "diffLayout": "stacked",
+  "glassOpacity": 80,
+  "panelAnimationDurationMs": 300,
+  "sidebarThreadGroupTint": false,
+  "snapShotAnimations": true,
+  "fontSizeInterface": 16,
+  "fontSizePrompt": 14,
+  "fontSizeCode": 13,
+  "fontSizeTerminal": 12,
+  "fontFamilyCode": "",
+  "fontFamilyComposer": "",
+  "fontFamilySans": "",
+  "fontFamilyTerminal": "",
+  "fontSmoothing": true,
+  "boringSidebarEnabled": false,
+  "boringSidebarMultilineRows": false,
+  "sidebarWorkingShelfEnabled": true,
+  "sidebarRowLayout": {
+    "top": ["projectIcon", "projectName", "spacer", "time"],
+    "middle": ["title"],
+    "bottom": [
+      "environment:wide",
+      "spacer",
+      "terminals",
+      "subagents",
+      "pullRequest",
+      "issues",
+      "agents"
+    ],
+    "hidden": ["branch:wide"]
+  }
+}

@@ -312,7 +312,8 @@ function TestRegisterUpdater.testFailsWhenTheAgentNeverAppears()
     )
 end
 
-os.exit(lu.LuaUnit.new():runSuiteByInstances({
+local runner = lu.LuaUnit.new()
+runner:runSuiteByInstances({
     { "TestPackage", TestPackage },
     { "TestTrim", TestTrim },
     { "TestInstallerUrl", TestInstallerUrl },
@@ -321,4 +322,5 @@ os.exit(lu.LuaUnit.new():runSuiteByInstances({
     { "TestVerifyApp", TestVerifyApp },
     { "TestUpdaterRegistered", TestUpdaterRegistered },
     { "TestRegisterUpdater", TestRegisterUpdater },
-}))
+})
+os.exit(runner.result.notSuccessCount == 0 and 0 or 1)

@@ -1,0 +1,192 @@
+/// Project selected schemas in a bundled document. Local references use document
+/// pointers; the work queue interns names before following recursive edges.
+namespace schematypes
+
+pub struct Models {
+    pub source: str,
+    pub names: Map<str, str>,
+    /// Raw wrappers with no single static wire shape.
+    pub dynamic: Vec<str>,
+    /// Union enums that retain unknown or ambiguous payloads.
+    pub fallback: Vec<str>,
+    pub disjoint: Vec<str>,
+    pub validated: Vec<str>,
+    pub overlapping: Vec<str>,
+    pub precompiled: Vec<str>,
+    pub runtime_validators: Vec<str>,
+}
+
+priv struct Output {
+    priv used: Set<str>,
+    priv names: Map<str, str>,
+    priv queue: Vec<str> = [],
+    priv dynamic: Vec<str> = [],
+    priv fallback: Vec<str> = [],
+    priv disjoint: Vec<str> = [],
+    priv validated: Vec<str> = [],
+    priv overlapping: Vec<str> = [],
+    priv precompiled: Vec<str> = [],
+    priv runtime_validators: Vec<str> = [],
+    priv constructors: Map<str, str> = Map.new(),
+    priv checked_views: Set<str> = Set.new(),
+    priv source: str,
+    priv edges: Map<str, Vec<str>> = Map.new(),
+}
+
+priv fn quoted(s: str, at: str) -> str
+    fails { Unsupported }
+{
+    bloodsource.literal(s) ?? fail Unsupported { pointer: at.clone(), reason: "unsupported control character" }
+}
+
+priv fn intern(mut out: Output, at: str, suggested: str) -> str {
+    if out.names.lookup(at) is .Some(name) { return name }
+    let base = bloodsource.pascal(suggested)
+    if base.starts_with("ApiGen") { base = "Model$base" }
+    let name = bloodsource.allocate(mut out.used, base)
+    out.names.insert(at.clone(), name.clone())
+    out.queue.push(at.clone())
+    name
+}
+
+priv fn nullable(node: std.json.Value) -> bool {
+    if node.get_view("nullable") is .Some(b) && b.as_bool() == .Some(true) { return true }
+    if node.get_view("type") is .Some(.List(types)) {
+        for i in 0..types.len() { if types.get(i).as_str() == .Some("null") { return true } }
+    }
+    false
+}
+
+priv fn wire_kind(node: std.json.Value) -> str {
+    let .Some(kind) = node.get_view("type") else { return "" }
+    if kind is .List(types) {
+        let label = ""
+        for i in 0..types.len() {
+            if types.get(i).as_str() is .Some(value) && value != "null" {
+                if !label.is_empty() { return "" }
+                label = value.clone()
+            }
+        }
+        return label
+    }
+    kind.as_str() ?? ""
+}
+
+priv fn complex_type(node: std.json.Value) -> bool {
+    ["oneOf", "anyOf", "allOf", "enum", "properties", "discriminator"].any(|k| node.get_view(k).is_some())
+}
+
+priv fn field_type(mut out: Output, node: std.json.Value, at: str, hint: str) -> str
+    fails { Unsupported }
+{
+    if node.get_view("$$ref") is .Some(v) {
+        let uri = v.as_str() ?? ""
+        let p = jsonpointer.fragment(uri) ?? fail Unsupported { pointer: at.clone(), reason: "bundle references into local JSON Pointers first" }
+        let last = if p.tokens.is_empty() { "Root" } else { p.tokens[p.tokens.len() - 1].clone() }
+        return intern(mut out, p.text(), last)
+    }
+    if node.is_bool() { return "std.json.Value" }
+    let kind = wire_kind(node)
+    if complex_type(node) { return intern(mut out, at, hint) }
+    let base = {
+        match kind {
+            "integer" | "number" => "std.json.Number",
+            "string" => "str",
+            "boolean" => "bool",
+            "array" => {
+                let ty = if node.get_view("items") is .Some(item) {
+                    field_type(mut out, item, child(at, "items"), "${hint}Item")?
+                } else { "std.json.Value" }
+                "Vec<${ty}>"
+            }
+            "object" => {
+                let ty = if node.get_view("additionalProperties") is .Some(item) && item.is_object() {
+                    field_type(mut out, item, child(at, "additionalProperties"), "${hint}Value")?
+                } else { "std.json.Value" }
+                "Map<str, ${ty}>"
+            }
+            _ => "std.json.Value",
+        }
+    }
+    if nullable(node) && base != "std.json.Value" { return "Option<${base}>" }
+    base
+}
+
+priv fn codec_header(mut out: str, name: str) {
+    out.push("\nimpl std.Json for $name {\n")
+    out.push("    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: \"$name\", found: .Missing } }\n")
+    out.push("    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }\n")
+    out.push("    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {\n")
+}
+
+priv fn codec(mut out: str, name: str, ty: str) {
+    codec_header(mut out, name)
+    out.push("        $name { value: std.Json.from_json_at<${ty}>(bytes, mut at, depth)? }\n    }\n")
+    out.push("    fn to_json(x: Self, mut bytes: [u8], mut at: u64) { std.Json.to_json(x.value, mut bytes, mut at) }\n}\n")
+}
+
+priv fn project(mut out: Output, document: std.json.Value, node: std.json.Value, at: str, name: str)
+    fails { Unsupported }
+{
+    if !node.is_object() && !node.is_bool() { fail Unsupported { pointer: at.clone(), reason: "expected a schema" } }
+    if complex_type(node) && nullable(node) {
+        let inner = bloodsource.allocate(mut out.used, "${name}Value")
+        let repr = inline_type(mut out, name, "Option<${inner}>")
+        out.source.push("\npub struct $name { pub value: ${repr} }\n")
+        codec(mut out.source, name, repr)
+        project_value(mut out, document, node, at, inner)?
+        return
+    }
+    project_value(mut out, document, node, at, name)?
+}
+
+priv fn project_value(mut out: Output, document: std.json.Value, node: std.json.Value, at: str, name: str)
+    fails { Unsupported }
+{
+    if emit_choices(mut out, node, at, name)? { return }
+    if node.get_view("properties") is .Some(.Object { keys, values }) && keys.len() > 0 {
+        emit_record(mut out, node, at, name, keys, values)?
+        emit_views(mut out, node, at, name)?
+        return
+    }
+    if emit_intersection(mut out, document, node, at, name)? || emit_union(mut out, document, node, at, name)? {
+        emit_views(mut out, node, at, name)?
+        return
+    }
+    let ty = if complex_type(node) {
+        "std.json.Value"
+    } else { field_type(mut out, node, at, name)? }
+    if ty == "std.json.Value" { out.dynamic.push(at.clone()) }
+    let repr = inline_type(mut out, name, ty)
+    if repr.starts_with("SchemaLink<") {
+        fail Unsupported { pointer: at.clone(), reason: "cyclic references without an intervening value" }
+    }
+    out.source.push("\npub struct $name { pub value: ${repr} }\n")
+    codec(mut out.source, name, repr)
+    emit_views(mut out, node, at, name)?
+}
+
+/// Keys are plain RFC 6901 pointers, values are preferred type names.
+pub fn generate(document: std.json.Value, roots: Map<str, str>, scope_name: str) -> Models
+    fails { Unsupported }
+{
+    let head = bloodsource.render(scope_name, []) ?? fail Unsupported { pointer: "", reason: "invalid namespace" }
+    let out = Output { used: Set.new(), names: Map.new(), source: head }
+    out.source.push(MODEL_CODECS)
+    for name in ["Self", "Option", "Vec", "Map", "Set", "Result", "Box", "String", "Eq", "Copy", "Show", "SchemaLink"] {
+        let _ = out.used.insert(name.clone())
+    }
+    for at in roots.keys_view() {
+        let _ = intern(mut out, at, roots.lookup(at) ?? "Root")
+    }
+    let i: u64 = 0
+    while i < out.queue.len() {
+        let at = out.queue[i].clone()
+        let p = jsonpointer.parse(at) ?? fail Unsupported { pointer: at.clone(), reason: "invalid pointer" }
+        let node = p.resolve(document) ?? fail Unsupported { pointer: at.clone(), reason: "schema missing" }
+        let name = out.names.lookup(at) ?? fail Unsupported { pointer: at.clone(), reason: "missing allocated name" }
+        project(mut out, document, node, at, name)?
+        i += 1
+    }
+    Models { source: out.source, names: out.names, dynamic: out.dynamic, fallback: out.fallback, disjoint: out.disjoint, validated: out.validated, overlapping: out.overlapping, precompiled: out.precompiled, runtime_validators: out.runtime_validators }
+}

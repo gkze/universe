@@ -1,0 +1,124 @@
+/// Run the same checked decoding workload against both versions of the SDK.
+namespace antfly.testing
+
+test "benchmark generated union decoders" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var_non_empty("ANTFLY_VALIDATOR_BENCH") != .Some("1") { return }
+        if std.sys.Env.var_non_empty("BLOOD_NO_VERDICT_CACHE") != .Some("1") { fail Unmet.Contract }
+        let program = std.sys.Fs.resolve(std.sys.Env.var_non_empty("ANTFLY_OPENAPI_BIN") ?? fail Unmet.Contract)?
+        let spec = std.sys.Fs.read(std.sys.Env.var_non_empty("ANTFLY_OPENAPI_SPEC") ?? fail Unmet.Contract)?
+        assert std.enc.hex_32(std.crypto.sha256(spec)) == SPEC_SHA256
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let runtime = std.sys.Fs.resolve("packages/http-serialization")?
+        std.sys.Fs.write("$dir/openapi.yaml", spec)?
+        run_in(dir, program, ["openapi.yaml", "sdk", "client", "--workspace", runtime])?
+        run_in("$dir/client", "blood", ["pkg", "lock", "--offline"])?
+        std.sys.write_text("$dir/client/sdk/src/bench_tests.blood", VALIDATOR_BENCH)?
+        run_in("$dir/client", "blood", ["test", "sdk/src", "-k", "union validator benchmark", "--timeout", "300", "--show-output"])?
+    }
+}
+
+priv const VALIDATOR_BENCH: str = r####"namespace sdk
+
+// Warm each decoder and double the batch until timer overhead is small.
+// Keep the batch fixed across nine measured rounds. Sort outside the timer.
+priv fn measure_validator(label: str, input: str, probe: |str| -> bool)
+    needs { std.sys.Clock, std.sys.Stdio }
+    fails { std.NotFound }
+{
+    if !probe(input) {
+        std.sys.Stdio.eprintln("Invalid benchmark fixture $label")
+        fail std.NotFound {}
+    }
+    let batch: u64 = 1
+    let times: Vec<u64> = []
+    while times.len() < 9 {
+        let start = std.sys.Clock.now()
+        for _ in 0..batch {
+            if !probe(input) { fail std.NotFound {} }
+        }
+        let elapsed = std.sys.Clock.now() - start
+        if times.is_empty() && elapsed < 2000000 && batch < 1024 {
+            batch *= 2
+            continue
+        }
+        let i = times.len()
+        times.push(elapsed)
+        while i > 0 && times[i - 1] > elapsed {
+            times[i] = times[i - 1]
+            i -= 1
+        }
+        times[i] = elapsed
+    }
+    let median = times[4] / batch
+    std.sys.Stdio.eprintln("BENCH\t$label\t$median\t$batch\t9")
+}
+
+priv fn bench_embedding_views(text: str) -> bool {
+    let value = std.json.decode<InferenceEmbedRequestInput>(text) ?? return false
+    let a = value.as_any_of_2() ?? return false
+    let b = value.as_any_of_3() ?? return false
+    a.is_empty() && b.is_empty() && (try value.as_any_of_4()) is .Err(_)
+}
+
+priv fn bench_restore_views(text: str) -> bool {
+    let value = std.json.decode<RestoreResponse503>(text) ?? return false
+    (try value.as_error()) is .Ok(_) && (try value.as_index_mutation_service_unavailable_error()) is .Ok(_)
+}
+
+test "union validator benchmark" {
+    provide { std.sys.Host } {
+        let embedding = r#"{"indices":[],"values":[],"packed_indices":"","packed_values":""}"#
+        measure_validator("Embedding.unique", r#"{"indices":[],"values":[]}"#, |s| (try std.json.decode<Embedding>(s)) is .Ok(.EmbeddingPart2(_)))?
+        measure_validator("Embedding.collision", embedding, |s| (try std.json.decode<Embedding>(s)) is .Err(_))?
+
+        let recursive = r#"{"conjuncts":[{"match":"a"},{"disjuncts":[{"match":"b"},{"match":"c"}]}]}"#
+        let nested = r#"{"conjuncts":[{"term":"a","match":"a"}]}"#
+        measure_validator("Query.unique", r#"{"match":"a"}"#, |s| (try std.json.decode<Query>(s)) is .Ok(.MatchQuery(_)))?
+        measure_validator("Query.collision", r#"{"term":"a","match":"a"}"#, |s| (try std.json.decode<Query>(s)) is .Err(_))?
+        measure_validator("Query.recursive", recursive, |s| (try std.json.decode<Query>(s)) is .Ok(_))?
+        measure_validator("Query.nested_collision", nested, |s| (try std.json.decode<Query>(s)) is .Err(_))?
+
+        let speech = r#"{"provider":"openai","language_code":1}"#
+        measure_validator("SttConfigPart1.unique", speech, |s| (try std.json.decode<SttConfigPart1>(s)) is .Ok(.OpenAisttConfig(_)))?
+        measure_validator("SttConfigPart1.collision", r#"{"provider":"openai"}"#, |s| (try std.json.decode<SttConfigPart1>(s)) is .Err(_))?
+
+        let binary = r#"{"id":1,"mime_type":"application/octet-stream","data":"YQ=="}"#
+        let chunk = r#"{"id":1,"mime_type":"text/plain","text":"a","start_char":0,"end_char":1}"#
+        measure_validator("InferenceChunkPart1.unique", binary, |s| (try std.json.decode<InferenceChunkPart1>(s)) is .Ok(.InferenceBinaryContent(_)))?
+        measure_validator("InferenceChunkPart1.collision", chunk, |s| (try std.json.decode<InferenceChunkPart1>(s)) is .Err(_))?
+
+        let committed = r#"{"status":"committed_superseded"}"#
+        let restore = r#"{"job_id":"1","attempt_id":1,"scope":"table","backup_id":"a","phase":"queued","cancel_requested":false,"durability_pending_table_count":0,"published_table_count":0,"completed_table_count":0,"created_at_ms":1,"updated_at_ms":1,"status":"committed_superseded"}"#
+        measure_validator("UpdateSchemaResponse202.unique", committed, |s| (try std.json.decode<UpdateSchemaResponse202>(s)) is .Ok(.CommittedMutationOutcome(_)))?
+        measure_validator("UpdateSchemaResponse202.collision", restore, |s| (try std.json.decode<UpdateSchemaResponse202>(s)) is .Err(_))?
+        measure_validator("PatchSchemaResponse202.unique", committed, |s| (try std.json.decode<PatchSchemaResponse202>(s)) is .Ok(.CommittedMutationOutcome(_)))?
+        measure_validator("PatchSchemaResponse202.collision", restore, |s| (try std.json.decode<PatchSchemaResponse202>(s)) is .Err(_))?
+
+        let unreadable = r#"{"code":"table_storage_unreadable","error":"offline","message":"offline","retryable":false}"#
+        measure_validator("GlobalQueryResponse500.unique", r#"{"error":"offline"}"#, |s| (try std.json.decode<GlobalQueryResponse500>(s)) is .Ok(.Error(_)))?
+        measure_validator("GlobalQueryResponse500.collision", unreadable, |s| (try std.json.decode<GlobalQueryResponse500>(s)) is .Err(_))?
+
+        let pending = r#"{"error":"index_capability_upgrade_pending","message":"pending","retryable":true}"#
+        let unsupported = r#"{"error":"unsupported_index_capability","message":"artifact-backed index sources are not supported by this deployment","retryable":false}"#
+        let labels = r#"{"labels":[{"label":"example"}]}"#
+        measure_validator("RestoreResponse503.overlap", pending, |s| (try std.json.decode<RestoreResponse503>(s)) is .Ok(.Overlap(a)) && a.matches(1) && a.matches(2))?
+        measure_validator("RestoreResponse503.invalid", "false", |s| (try std.json.decode<RestoreResponse503>(s)) is .Err(_))?
+        measure_validator("CreateTableResponse503.overlap", pending, |s| (try std.json.decode<CreateTableResponse503>(s)) is .Ok(.Overlap(a)) && a.matches(1) && a.matches(2))?
+        measure_validator("CreateTableResponse503.invalid", "false", |s| (try std.json.decode<CreateTableResponse503>(s)) is .Err(_))?
+        measure_validator("CreateTableResponse400.overlap", unsupported, |s| (try std.json.decode<CreateTableResponse400>(s)) is .Ok(.Overlap(a)) && a.matches(1) && a.matches(2))?
+        measure_validator("CreateTableResponse400.invalid", "false", |s| (try std.json.decode<CreateTableResponse400>(s)) is .Err(_))?
+        measure_validator("EnrichmentProducerConfigConfig.overlap", labels, |s| (try std.json.decode<EnrichmentProducerConfigConfig>(s)) is .Ok(.Overlap(a)) && a.matches(3) && a.matches(4) && !a.matches(1))?
+        measure_validator("EnrichmentProducerConfigConfig.invalid", "false", |s| (try std.json.decode<EnrichmentProducerConfigConfig>(s)) is .Err(_))?
+        measure_validator("InferenceEmbedRequestInput.overlap", "[]", |s| (try std.json.decode<InferenceEmbedRequestInput>(s)) is .Ok(.Overlap(a)) && a.matches(2) && a.matches(3) && !a.matches(4) && !a.matches(6))?
+        measure_validator("InferenceEmbedRequestInput.invalid", "false", |s| (try std.json.decode<InferenceEmbedRequestInput>(s)) is .Err(_))?
+
+        // Include decoding in these two samples so the corresponding
+        // overlap rows provide a reference for the cost of the views.
+        measure_validator("RestoreResponse503.decode_and_views", pending, |s| bench_restore_views(s))?
+        measure_validator("InferenceEmbedRequestInput.decode_and_views", "[]", |s| bench_embedding_views(s))?
+    }
+}
+"####

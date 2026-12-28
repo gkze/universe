@@ -1,0 +1,171 @@
+namespace jsonschema
+
+test "branch membership follows registered roots and leaves sibling constraints to validation" {
+    let registry = Registry.new()
+    let root = parse(r#"{"$ref":"https://example.org/choices"}"#)?
+    let choices = parse(r#"{"minimum":3,"oneOf":[{"type":"integer"},{"type":"string"}]}"#)?
+    registry.add("https://example.org/choices", choices)?
+    let program = compile(registry, root)?
+    let two = std.json.Value.from_u64(2)
+    assert program.matching_branches("oneOf", two)? == [0u64]
+    assert !program.validate(two)?.valid
+    assert (try program.matching_branches("anyOf", two)) is .Err(_)
+    assert (try program.matching_branches("allOf", two)) is .Err(_)
+}
+
+test "native resource identities and pointer aliases agree before and after bundling" {
+    provide { Engine.Native } {
+        let registry = Registry.new()
+        let root = parse(r##"{"$id":"https://example.org/root","$ref":"nested/value#count"}"##)?
+        let child = parse(r##"{"$defs":{"number":{"$anchor":"count","type":"integer","minimum":1}}}"##)?
+        registry.add("https://example.org/nested/value", child)?
+        let packaged = Engine.bundle(registry, root)?
+        let empty = Registry.new()
+        let index = Engine.inspect(empty, packaged)?
+        let count = index.lookup(packaged, "https://example.org/nested/value#count")?
+        assert count.get("minimum")?.as_u64() == .Some(1)
+        for i in 0..3 {
+            let value = std.json.Value.from_u64(i)
+            assert Engine.validate(registry, root, value)?.valid == (i > 0)
+            assert Engine.validate(empty, packaged, value)?.valid == (i > 0)
+        }
+    }
+}
+
+test "native exact numbers preserve magnitude and decimal divisibility" {
+    provide { Engine.Native } {
+        let schema = parse(r#"{"type":"number","minimum":9007199254740993,"multipleOf":0.01}"#)?
+        let reg = Registry.new()
+        assert !Engine.validate(reg, schema, std.json.Value.parse("9007199254740992")?)?.valid
+        assert Engine.validate(reg, schema, std.json.Value.parse("9007199254740993.01")?)?.valid
+        assert !Engine.validate(reg, schema, std.json.Value.parse("9007199254740993.011")?)?.valid
+        let options = parse(r#"{"enum":[{"a":1,"b":[3.2]}]}"#)?
+        assert Engine.validate(reg, options, std.json.Value.parse(r#"{"b":[32e-1],"a":1.0}"#)?)?.valid
+    }
+}
+
+test "native applicators merge only successful annotations" {
+    provide { Engine.Native } {
+        let reg = Registry.new()
+        let schema = parse(r#"{"anyOf":[{"properties":{"a":true}},{"properties":{"b":{"type":"integer"}}}],"unevaluatedProperties":false}"#)?
+        assert Engine.validate(reg, schema, std.json.Value.parse(r#"{"a":1,"b":2}"#)?)?.valid
+        let result = Engine.validate(reg, schema, std.json.Value.parse(r#"{"a":1,"b":"str"}"#)?)?
+        assert !result.valid
+        let errors = result.errors ?? fail std.NotFound {}
+        assert errors[0].keyword == "/unevaluatedProperties" && errors[0].instance == "/b"
+        let data = parse(r#"{"contains":{"type":"integer"},"unevaluatedItems":false}"#)?
+        assert !Engine.validate(reg, data, std.json.Value.parse("[1,2,false]")?)?.valid
+    }
+}
+
+test "native invalid schemas, broken references and mismatched instances stay distinct" {
+    provide { Engine.Native } {
+        let registry = Registry.new()
+        assert !Engine.check(registry, parse(r#"{"type":42}"#)?)?.valid
+        let broken = parse(r#"{"$ref":"https://example.org/missing"}"#)?
+        assert (try Engine.validate(registry, broken, .Null)) is .Err(.Invalid { .. })
+        let looped = parse(r##"{"$ref":"#"}"##)?
+        assert (try Engine.validate(registry, looped, .Null)) is .Err(.Unsupported { .. })
+        let schema = parse(r#"{"properties":{"a/b~":{"type":"integer"}}}"#)?
+        let result = Engine.validate(registry, schema, std.json.Value.parse(r#"{"a/b~":false}"#)?)?
+        let errors = result.errors ?? fail std.NotFound {}
+        assert errors[0].instance == "/a~1b~0"
+    }
+}
+
+test "native OpenAPI 3.0 keywords are dialect specific" {
+    provide { Engine.Native } {
+        let reg = Registry.new()
+        let schema = parse_with(r#"{"type":"number","nullable":true,"minimum":3,"exclusiveMinimum":true}"#, OPENAPI_30)?
+        assert Engine.validate(reg, schema, .Null)?.valid
+        assert !Engine.validate(reg, schema, std.json.Value.from_i64(3))?.valid
+        assert Engine.validate(reg, schema, std.json.Value.from_i64(4))?.valid
+        let modern = parse(r#"{"type":"number","nullable":true}"#)?
+        assert !Engine.validate(reg, modern, .Null)?.valid
+    }
+}
+
+test "native resolution handles query inheritance, dots and opaque resources" {
+    let base = "https://example.org/v1/docs/schema?rev=1"
+    assert resolve_uri(base, "#name")? == "https://example.org/v1/docs/schema?rev=1#name"
+    assert resolve_uri(base, "../common/./definition")? == "https://example.org/v1/common/definition"
+    assert resolve_uri("urn:example:schema", "#value")? == "urn:example:schema#value"
+    assert resolve_uri("", "#")? == ""
+}
+
+test "native format assertions remain optional" {
+    provide { Engine.Native } {
+        let lax = Registry.new()
+        let strict = Registry { assert_formats: true }
+        let schema = parse(r#"{"format":"date-time"}"#)?
+        let wrong = std.json.Value.Str("2100-02-29T00:00:00Z")
+        assert Engine.validate(lax, schema, wrong)?.valid
+        assert !Engine.validate(strict, schema, wrong)?.valid
+        assert Engine.validate(strict, schema, std.json.Value.Str("2000-02-29T00:00:00Z"))?.valid
+    }
+}
+
+test "compiled program validates multiple instances, refuses malformed schemas and conflicting IDs" {
+    let reg = Registry.new()
+    let schema = parse(r#"{"type":"array","items":{"type":"string","pattern":"^[a-z]+$"}}"#)?
+    let program = compile(reg, schema)?
+    assert program.validate(std.json.Value.parse(r#"["ok"]"#)?)?.valid
+    assert !program.validate(std.json.Value.parse("[false]")?)?.valid
+    for input in [r#"{"required":["x","x"]}"#, r#"{"oneOf":[]}"#, r#"{"minItems":-1}"#, r#"{"multipleOf":0}"#] {
+        assert (try compile(reg, parse(input)?)) is .Err(.Invalid { .. })
+    }
+    let shared = parse(r#"{"$id":"https://example.org/shared"}"#)?
+    reg.add("https://example.org/alias", shared.clone())?
+    assert (try compile(reg, shared)) is .Err(.Invalid { .. })
+}
+
+test "native message direction enforces access and narrows required names through references" {
+    let schema = parse_with(r##"{"$defs":{"id":{"readOnly":true}},"properties":{"id":{"$ref":"#/$defs/id"},"secret":{"writeOnly":true}},"required":["id","secret"]}"##, OPENAPI_30)?
+    let request = compile(Registry { direction: .Request }, schema)?
+    let response = compile(Registry { direction: .Response }, schema)?
+    let outgoing = std.json.Value.parse(r#"{"secret":"example"}"#)?
+    let incoming = std.json.Value.parse(r#"{"id":1}"#)?
+    let both = std.json.Value.parse(r#"{"id":1,"secret":"example"}"#)?
+    assert request.validate(outgoing)?.valid
+    assert response.validate(incoming)?.valid
+    assert !request.validate(both)?.valid
+    assert !response.validate(both)?.valid
+}
+
+test "native legacy dependencies support property lists and referenced schemas together" {
+    let schema = parse(r##"{"dependencies":{"a":["b"],"b":{"$ref":"#/$defs/requiresC"}},"$defs":{"requiresC":{"required":["c"]}}}"##)?
+    let missing = std.json.Value.parse(r#"{"a":1}"#)?
+    assert compile(Registry.new(), schema)?.validate(missing)?.valid
+    let compat = Registry { legacy_dependencies: true }
+    let program = compile(compat, schema)?
+    assert !program.validate(missing)?.valid
+    assert !program.validate(std.json.Value.parse(r#"{"a":1,"b":null}"#)?)?.valid
+    assert program.validate(std.json.Value.parse(r#"{"a":1,"b":null,"c":false}"#)?)?.valid
+    for bad in [r#"{"dependencies":{"a":["b","b"]}}"#, r#"{"dependencies":{"a":42}}"#] {
+        assert (try compile(compat, parse(bad)?)) is .Err(.Invalid { .. })
+    }
+}
+
+test "native referenced schemas use the retrieved document dialect" {
+    let registry = Registry.new()
+    let root = parse(r#"{"properties":{"x":{"$ref":"https://example.org/old"},"y":{"$ref":"https://example.org/tuple"}}}"#)?
+    let old = parse(r##"{"$schema":"http://json-schema.org/draft-07/schema#","dependencies":{"a":["b"]},"dependentRequired":{"b":["c"]}}"##)?
+    let tuple = parse(r#"{"$schema":"https://json-schema.org/draft/2019-09/schema","items":[{"type":"integer"}],"additionalItems":false,"prefixItems":[false]}"#)?
+    registry.add("https://example.org/old", old)?
+    registry.add("https://example.org/tuple", tuple)?
+    let program = compile(registry, root)?
+    assert program.validate(std.json.Value.parse(r#"{"x":{"b":0},"y":[1]}"#)?)?.valid
+    for bad in [r#"{"x":{"a":0}}"#, r#"{"y":[true]}"#, r#"{"y":[1,2]}"#] {
+        assert !program.validate(std.json.Value.parse(bad)?)?.valid
+    }
+}
+
+test "native older dialects honor reference siblings and reject unsupported dialect switches" {
+    let old = parse_with(r##"{"definitions":{"a":{"$ref":"#/definitions/b"},"b":true},"$ref":"#/definitions/a","type":"string"}"##, "http://json-schema.org/draft-07/schema#")?
+    let registry = Registry.new()
+    assert compile(registry, old)?.validate(.Null)?.valid
+    let mixed = parse(r##"{"$defs":{"a":{"$id":"https://example.org/a","$schema":"http://json-schema.org/draft-07/schema#"}}}"##)?
+    assert (try compile(registry, mixed)) is .Err(.Unsupported { .. })
+    let recursive = parse(r##"{"$schema":"https://json-schema.org/draft/2019-09/schema","$recursiveRef":"#"}"##)?
+    assert (try compile(registry, recursive)) is .Err(.Unsupported { .. })
+}

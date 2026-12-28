@@ -7,13 +7,12 @@ standards.
 
 - **Skills:** [`asd-ste100`](files/skills/asd-ste100/SKILL.md),
   [`audit-system`](files/skills/audit-system/SKILL.md),
+  [`commit-push`](files/skills/commit-push/SKILL.md),
   [`engineering-discipline`](files/skills/engineering-discipline/SKILL.md),
   [`executor`](files/skills/executor/SKILL.md),
   [`org-dir`](files/skills/org-dir/SKILL.md),
-  [`refine`](files/skills/refine/SKILL.md),
-  [`reorient`](files/skills/reorient/SKILL.md),
-  [`review`](files/skills/review/SKILL.md), and
-  [`ship`](files/skills/ship/SKILL.md). Each holds a lean `SKILL.md`
+  [`refine`](files/skills/refine/SKILL.md), and
+  [`reorient`](files/skills/reorient/SKILL.md). Each holds a lean `SKILL.md`
   with optional on-demand `references/` documents.
 - **Supporting scripts & shared links:** `[dotfiles]` links
   [`scripts/org-dir.ts`](scripts/org-dir.ts) to `~/.local/bin/org-dir` (the deterministic directory
@@ -36,13 +35,14 @@ Compose it on a device by symlinking it into
 `apps/device-<name>/mise-config/conf.d/skills` and applying dotfiles with
 `mise bootstrap` (or `mise dot apply`).
 
-The `skills` CLI itself is not yet managed by mise (manual exception:
-`bun add -g skills`), so linking skills into `~/.agents/skills/` and each
-installed agent harness is currently a manual step:
+[mise](https://mise.jdx.dev) links each file in [`files/skills`](files/skills)
+into `~/.agents/skills/` through [`symlink-each`](mise.toml). Edits show up
+immediately. Preview additions with `mise dot diff` and link them with
+`mise dot apply`. After removing files, check `mise dot status` for orphaned
+links. Review all affected groups before using `mise dot apply --prune`.
 
-```sh
-skills add <universe>/packages/skills -g -a <agent> -s '*' -y
-```
+Harnesses that read only their own directory need a link there for each
+skill pointing to `~/.agents/skills/<name>`. When replacing a manual install,
+check for conflicting copies and stale harness links to retired skills.
 
-Pass one `-a <agent>` flag per installed harness (for example `claude-code`,
-`codex`, `cursor`, `antigravity`).
+User apps own remote deployment of the committed [skills catalog](files/skills).

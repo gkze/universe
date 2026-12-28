@@ -5,21 +5,15 @@
  * expose `apps/cli-universe` at the repository root) without leaking
  * dependency binaries from `node_modules/.bin`.
  */
-import * as Atomic from "@universe/effect-bun/Atomic";
 import { Command, Flag } from "effect/cli";
 import { Console, Data, Effect, FileSystem, Option, Path, Schema } from "effect";
+import { DeclaredWorkspaces } from "effected/workspaces/DeclaredWorkspaces";
 import type { PlatformError } from "effect";
+import { StagedFile } from "effected/files/StagedFile";
 
-const wildcardSuffix = "/*";
 const notFound = -1;
 
 const BinFieldSchema = Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)]);
-
-const RootManifestSchema = Schema.fromJsonString(
-  Schema.Struct({
-    workspaces: Schema.Array(Schema.String),
-  }),
-);
 
 const PackageManifestSchema = Schema.fromJsonString(
   Schema.Struct({
@@ -99,38 +93,6 @@ export const extractPackageBins = (
   );
 };
 
-const listSubdirectories = Effect.fn("WorkspaceBins.listSubdirectories")(function* (
-  absBase: string,
-  base: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const children = yield* fs.readDirectory(absBase);
-  const matched = yield* Effect.forEach(children.toSorted(), (child) =>
-    fs
-      .lstat(path.join(absBase, child))
-      .pipe(Effect.map((stat) => (stat.type === "Directory" ? [path.join(base, child)] : []))),
-  );
-  return matched.flat();
-});
-
-const expandWorkspacePattern = Effect.fn("WorkspaceBins.expandWorkspacePattern")(function* (
-  repoRoot: string,
-  pattern: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  if (!pattern.endsWith(wildcardSuffix)) {
-    return [pattern] as readonly string[];
-  }
-  const base = pattern.slice(0, -wildcardSuffix.length);
-  const absBase = path.join(repoRoot, base);
-  if (!(yield* fs.exists(absBase))) {
-    return [] as readonly string[];
-  }
-  return yield* listSubdirectories(absBase, base);
-});
-
 const readWorkspaceBins = Effect.fn("WorkspaceBins.readWorkspaceBins")(function* (
   repoRoot: string,
   workspaceDir: string,
@@ -138,9 +100,6 @@ const readWorkspaceBins = Effect.fn("WorkspaceBins.readWorkspaceBins")(function*
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const manifestPath = path.join(repoRoot, workspaceDir, "package.json");
-  if (!(yield* fs.exists(manifestPath))) {
-    return [] as readonly WorkspaceBin[];
-  }
   const text = yield* fs.readFileString(manifestPath);
   const manifest = yield* Schema.decodeUnknownEffect(PackageManifestSchema)(text);
   return yield* extractPackageBins(workspaceDir, manifest);
@@ -149,15 +108,9 @@ const readWorkspaceBins = Effect.fn("WorkspaceBins.readWorkspaceBins")(function*
 const collectWorkspaceBins = Effect.fn("WorkspaceBins.collectWorkspaceBins")(function* (
   repoRoot: string,
 ) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const rootText = yield* fs.readFileString(path.join(repoRoot, "package.json"));
-  const rootManifest = yield* Schema.decodeUnknownEffect(RootManifestSchema)(rootText);
-  const expanded = yield* Effect.forEach(rootManifest.workspaces, (pattern) =>
-    expandWorkspacePattern(repoRoot, pattern),
-  );
-  const collected = yield* Effect.forEach(expanded.flat(), (workspaceDir) =>
-    readWorkspaceBins(repoRoot, workspaceDir),
+  const collected = yield* Effect.forEach(
+    yield* DeclaredWorkspaces.directories(repoRoot),
+    (workspaceDir) => readWorkspaceBins(repoRoot, workspaceDir),
   );
   return collected.flat();
 });
@@ -171,7 +124,7 @@ const replaceSymlinkIfChanged = Effect.fn("WorkspaceBins.replaceSymlinkIfChanged
   if (Option.isSome(existing) && existing.value === relativeTarget) {
     return;
   }
-  yield* Atomic.replace(linkPath, (temporary) => fs.symlink(relativeTarget, temporary));
+  yield* StagedFile.symlink(linkPath, relativeTarget);
 });
 
 const ensureBinLink = Effect.fn("WorkspaceBins.ensureBinLink")(function* (

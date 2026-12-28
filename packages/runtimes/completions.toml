@@ -2,6 +2,11 @@
 
 [commands.bun]
 run = ["bun", "completions"]
+sourced = true
+
+[commands.pnpm]
+run = ["pnpm", "completion", "zsh"]
+sourced = true
 
 [commands.uv]
 run = ["uv", "generate-shell-completion", "zsh"]
@@ -15,3 +20,23 @@ run = ["rustup", "completions", "zsh", "cargo"]
 # Covers pip, pip3 and pip3.x (#compdef -P pip[0-9.]#).
 [commands.pip]
 run = ["pip", "completion", "--zsh"]
+
+[commands.mbx]
+run = ["mbx", "completion", "zsh"]
+
+[commands.uvx]
+run = ["uvx", "--generate-shell-completion", "zsh"]
+
+[bindings]
+_bundle = ["bundler"]
+_gnu_generic = [
+  "bunx",
+  "pnpx",
+  "pnx",
+  "rustc",
+  "rustdoc",
+  "rustfmt",
+  "rust-analyzer",
+  "cargo-fmt",
+  "cargo-clippy",
+]

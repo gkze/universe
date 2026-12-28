@@ -1,0 +1,237 @@
+/// Compare ordered membership, not just the final parent verdict. A failed
+/// oneOf can mean either zero or multiple matches. Both matter to codecs.
+namespace schematypes
+
+priv struct PlanCase {
+    at: str,
+    keyword: str,
+    samples: str,
+}
+
+priv fn check_plan(root: std.json.Value, fixture: PlanCase) -> bool
+    needs { std.sys.Stdio }
+    fails { jsonschema.Error, std.json.Bad }
+{
+    let schema = openapi.bundle_schema(root, fixture.at)?
+    let program = jsonschema.compile(jsonschema.Registry.new(), schema)?
+    let steps = jsonschema.branch_plan(schema, fixture.keyword)?
+    let patterns: Vec<jsonschema.PlanPattern> = []
+    for step in steps {
+        if step.op == "pattern" { patterns.push(jsonschema.plan_pattern(step.text)) }
+    }
+    let samples = std.json.decode<Vec<std.json.Value>>(fixture.samples)?
+    if samples.is_empty() { return false }
+    // Each suite starts with a deliberate overlap. This prevents a broken
+    // reference or stale fixture making both engines agree on no matches.
+    if program.matching_branches(fixture.keyword, samples[0])?.len() < 2 {
+        std.sys.Stdio.eprintln("Missing overlap at ${fixture.at}")
+        return false
+    }
+    let baseline = std.json.decode<Vec<std.json.Value>>(r#"[null,false,true,0,-1,1.25,1e2,9007199254740993,"","x",[],[null],{},{"unexpected":null}]"#)?
+    for sample in baseline { samples.push(sample.clone()) }
+    for value in samples {
+        let expected = program.matching_branches(fixture.keyword, value)?
+        let actual = jsonschema.match_plan(steps, value)?
+        if jsonschema.match_plan_with_patterns(steps, patterns, value)? != expected { return false }
+        if actual != expected {
+            std.sys.Stdio.eprintln("${fixture.at} ${value.encode()} expected ${std.json.encode(expected)} got ${std.json.encode(actual)}")
+            return false
+        }
+    }
+    true
+}
+
+test "recursive plans preserve oneOf cardinality inside arrays" {
+    provide { std.sys.Host } {
+        let root = std.json.Value.parse(r##"{
+            "openapi":"3.0.3",
+            "components":{"schemas":{
+                "Tree":{"oneOf":[
+                    {"$ref":"#/components/schemas/Leaf"},
+                    {"type":"object","required":["children"],"properties":{"children":{"type":"array","maxItems":2,"items":{"$ref":"#/components/schemas/Tree"}}}}
+                ]},
+                "Leaf":{"type":"object","required":["n"],"properties":{"n":{"type":"integer","minimum":1,"maximum":9007199254740993}}}
+            }}
+        }"##)?
+        assert check_plan(root, PlanCase {
+            at: "/components/schemas/Tree",
+            keyword: "oneOf",
+            samples: r#"[
+                {"n":1,"children":[]},
+                {"n":0},{"n":1.0},{"n":1.1},{"n":9007199254740993},{"n":9007199254740994},
+                {"children":[{"children":[{"n":2}]}]},
+                {"children":[{"n":1,"children":[]}]},
+                {"children":[{"n":1},{"n":2}]},
+                {"children":[{"n":1},{"n":2},{"n":3}]},
+                {"children":[null]},{"children":[{"n":0}]}
+            ]"#
+        })?
+    }
+}
+
+test "plans distinguish string constraints and nested object alternatives" {
+    provide { std.sys.Host } {
+        let root = std.json.Value.parse(r#"{
+            "openapi":"3.1.0",
+            "choice":{"anyOf":[
+                {"type":"string","minLength":1,"maxLength":3,"pattern":"^a"},
+                {"type":"string","enum":["a","abc","abcd","b"]},
+                {"type":"object","additionalProperties":false,"required":["a/b~"],"properties":{"a/b~":{"allOf":[{"type":"number"},{"minimum":0}]}}},
+                {"type":"array","minItems":1,"items":{"anyOf":[{"type":"integer"},{"type":"boolean"}]}}
+            ]}
+        }"#)?
+        assert check_plan(root, PlanCase {
+            at: "/choice",
+            keyword: "anyOf",
+            samples: r#"[
+                "abc","a","abcd","b","a😀é","a😀éx","bax",
+                {"a/b~":-1},{"a/b~":0},{"a/b~":"0"},{"a/b~":0,"other":0},
+                [false,0,true],[1,2.5],[1,"x"]
+            ]"#
+        })?
+    }
+}
+
+test "branch plans respect OpenAPI nullable and array length boundaries" {
+    provide { std.sys.Host } {
+        let root = std.json.Value.parse(r#"{
+            "openapi":"3.0.3",
+            "choice":{"anyOf":[
+                {"type":"string","nullable":true},
+                {"type":"number","nullable":true,"minimum":-2,"maximum":3},
+                {"type":"array","minItems":1,"maxItems":128,"items":{"type":"string"}}
+            ]}
+        }"#)?
+        let schema = openapi.bundle_schema(root, "/choice")?
+        let steps = jsonschema.branch_plan(schema, "anyOf")?
+        let program = jsonschema.compile(jsonschema.Registry.new(), schema)?
+        assert jsonschema.match_plan(steps, .Null)? == [0u64, 1]
+        for size in [0u64, 1, 127, 128, 129] {
+            let items: Vec<str> = []
+            for _ in 0..size { items.push("x") }
+            let value = std.json.Value.parse(std.json.encode(items))?
+            let selected = jsonschema.match_plan(steps, value)?
+            assert selected == program.matching_branches("anyOf", value)?
+            assert selected.contains(2) == (size > 0 && size <= 128)
+        }
+        assert check_plan(root, PlanCase {
+            at: "/choice",
+            keyword: "anyOf",
+            samples: r#"[null,-2.0001,-2,-1.9999,3,3.0001,["ok",null]]"#
+        })?
+    }
+}
+
+priv fn antfly_plan_cases() -> Vec<PlanCase> {
+    let response = "/content/application~1json/schema"
+    let pending = r#"[
+        {"error":"index_capability_upgrade_pending","message":"pending","retryable":true},
+        {"error":"other"},{"error":null},{"error":"index_capability_upgrade_pending","message":"pending","retryable":false}
+    ]"#
+    let restore = r#"[
+        {"job_id":"1","attempt_id":1,"scope":"table","backup_id":"a","phase":"queued","cancel_requested":false,"durability_pending_table_count":0,"published_table_count":0,"completed_table_count":0,"created_at_ms":1,"updated_at_ms":1,"status":"committed_superseded"},
+        {"status":"committed_superseded"},{"status":"unknown"},{"status":null},
+        {"job_id":"1","attempt_id":-1,"scope":"unknown","phase":"queued"}
+    ]"#
+    let cases: Vec<PlanCase> = []
+    for name in ["RestoreAdmissionUnavailable", "IndexMutationServiceUnavailable"] {
+        cases.push(PlanCase { at: "/components/responses/$name$response", keyword: "anyOf", samples: pending.clone() })
+    }
+    for verb in ["put", "patch"] {
+        cases.push(PlanCase { at: "/paths/~1db~1v1~1tables~1{tableName}~1schema/$verb/responses/202$response", keyword: "oneOf", samples: restore.clone() })
+    }
+    cases.push(PlanCase {
+        at: "/components/responses/IndexMutationBadRequest$response",
+        keyword: "anyOf",
+        samples: r#"[
+            {"error":"unsupported_index_capability","message":"artifact-backed index sources are not supported by this deployment","retryable":false},
+            {"error":"other"},{"error":"unsupported_index_capability","retryable":"false"}
+        ]"#
+    })
+    cases.push(PlanCase {
+        at: "/components/responses/QueryInternalServerError$response",
+        keyword: "oneOf",
+        samples: r#"[
+            {"code":"table_storage_unreadable","error":"offline","message":"offline","retryable":false},
+            {"error":"offline"},{"error":false},{"code":"table_storage_unreadable","message":"offline"}
+        ]"#
+    })
+    cases.push(PlanCase {
+        at: "/components/schemas/EnrichmentProducerConfig/properties/config",
+        keyword: "anyOf",
+        samples: r#"[
+            {"labels":[{"label":"example"}]},{"labels":[]},{"labels":[{}]},
+            {"labels":[{"label":1}]},{"labels":null},{"generator":{},"output_schema":{}}
+        ]"#
+    })
+    cases.push(PlanCase {
+        at: "/components/schemas/InferenceEmbedRequest/properties/input",
+        keyword: "anyOf",
+        samples: r#"[
+            [],["text"],["text",{}],[{"type":"text","text":"ok"}],
+            {"content":[{"type":"text","text":"ok"}]},[{"content":[]}],[{"content":[null]}]
+        ]"#
+    })
+    cases.push(PlanCase {
+        at: "/components/schemas/Embedding",
+        keyword: "oneOf",
+        samples: r#"[
+            {"indices":[],"values":[],"packed_indices":"","packed_values":""},
+            {"indices":[1],"values":[0.5]},{"indices":[0.5],"values":[1]},
+            {"packed_indices":"","packed_values":""},[0.25,-4.1e3],[0,"x"]
+        ]"#
+    })
+    cases.push(PlanCase {
+        at: "/components/schemas/STTConfig/allOf/0",
+        keyword: "oneOf",
+        samples: r#"[
+            {"provider":"openai"},{"provider":"openai","language_code":1},
+            {"provider":"openai","language_code":null},{"provider":"antfly","model":"x"}
+        ]"#
+    })
+    cases.push(PlanCase {
+        at: "/components/schemas/Query",
+        keyword: "oneOf",
+        samples: r#"[
+            {"term":"a","match":"a"},{"match":"a"},{"term":"a"},{"min":1},{"min":"z"},{"min":null},
+            {"must":[{"term":"a"}]},{"should":[{"term":"a","match":"a"}]},
+            {"conjuncts":[{"disjuncts":[{"term":"abc"},{"match":"def"}]}]},
+            {"field":"price","min":null,"max":1.25},{"match":false},{"match":"a","unknown":1}
+        ]"#
+    })
+    cases.push(PlanCase {
+        at: "/components/schemas/InferenceChunk/allOf/0",
+        keyword: "oneOf",
+        samples: r#"[
+            {"id":1,"mime_type":"text/plain","text":"a","start_char":0,"end_char":1},
+            {"id":1,"mime_type":"application/octet-stream","data":"YQ=="},
+            {"text":"a","start_char":1.5,"end_char":1},{"data":false}
+        ]"#
+    })
+    cases
+}
+
+test "published Antfly branch plans agree with native validation at all twelve overlap sites" {
+    provide { std.sys.Host } {
+        let .Some(path) = std.sys.Env.var_non_empty("ANTFLY_VALIDATION_SUITE") else {
+            assert std.sys.Env.var_non_empty("REQUIRE_ANTFLY_VALIDATION_SUITE") is .None
+            return
+        }
+        let api = openapi.parse(std.sys.Fs.read_text(path)?)?
+        assert api.operations.len() == 372
+        let sites = antfly_plan_cases()
+        let seen = Set.new<str>()
+        let any: u64 = 0
+        for site in sites {
+            assert seen.insert(site.at.clone())
+            if site.keyword == "anyOf" { any += 1 }
+            std.sys.Stdio.eprintln("Checking plan at ${site.at}")
+            assert check_plan(api.root, site)?
+            let out = Output { used: Set.new(), names: Map.new(), source: "" }
+            assert emit_validator(mut out, api.root, site.at, "Probe")?
+            assert out.source.contains("jsonschema.match_plan(") || out.source.contains("jsonschema.match_plan_with_patterns(")
+            assert !out.source.contains("jsonschema.compile(")
+        }
+        assert seen.len() == 12 && any == 5
+    }
+}

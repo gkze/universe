@@ -6,6 +6,12 @@ import Foundation
 /// pane before touching or interpreting any row, preventing cross-pane clicks
 /// or false disappearance confirmations.
 public enum TCCRemover {
+  private enum Observation: Equatable {
+    case absent([String])
+    case present
+    case unavailable
+  }
+
   /// Default button label pressed in System Settings privacy panes.
   public static let removeButtonTitle = "Remove"
 
@@ -14,7 +20,7 @@ public enum TCCRemover {
   /// - Parameters:
   ///   - process: Live or fake System Settings AX process.
   ///   - pane: Expected privacy pane.
-  ///   - timings: Timeout and poll-interval configuration.
+  ///   - timings: Wait timeout and poll-interval configuration.
   ///   - clock: Clock and sleep hooks.
   /// - Returns: The last observed AX pane title.
   public static func waitForPane(
@@ -39,9 +45,10 @@ public enum TCCRemover {
   ///   - process: Live or fake System Settings AX process.
   ///   - pane: Expected privacy pane.
   ///   - name: Exact visible row display name.
-  ///   - timings: Timeout and poll-interval configuration.
+  ///   - timings: Wait timeout and poll-interval configuration.
   ///   - clock: Clock and sleep hooks.
-  /// - Returns: `.selection` on unique selection, or a fail-closed error outcome.
+  /// - Returns: `.selection` on unique selection, or a fail-closed error
+  ///   outcome.
   public static func select(
     process: any TCCPaneProcess,
     pane: TCCPane,
@@ -54,7 +61,20 @@ public enum TCCRemover {
       return .wrongPane(pane: pane, observed: observed)
     }
 
-    let matches = process.rows().filter { $0.name == name }
+    let deadline = clock.now() + timings.paneTimeout
+    var snapshot = try? process.rows()
+    while snapshot == nil, clock.now() < deadline {
+      clock.sleep(timings.paneInterval)
+      let current = process.paneTitle()
+      guard current == pane.label else {
+        return .wrongPane(pane: pane, observed: current)
+      }
+      snapshot = try? process.rows()
+    }
+    guard let rows = snapshot else {
+      return .rowsUnavailable(pane: pane, name: name, pressed: false)
+    }
+    let matches = rows.filter { $0.name == name }
     if matches.isEmpty {
       return .notFound(pane: pane, name: name)
     }
@@ -63,6 +83,13 @@ public enum TCCRemover {
     }
 
     let row = matches[0]
+    guard row.toggleState != .unknown else {
+      return .rowsUnavailable(pane: pane, name: name, pressed: false)
+    }
+    let current = process.paneTitle()
+    guard current == pane.label else {
+      return .wrongPane(pane: pane, observed: current)
+    }
     guard process.select(row: row) else {
       return .selectFailed(pane: pane, name: name)
     }
@@ -76,7 +103,7 @@ public enum TCCRemover {
   ///   - pane: Expected privacy pane.
   ///   - name: Exact visible row display name.
   ///   - dryRun: When `true`, verifies selection without pressing `"Remove"`.
-  ///   - timings: Timeout and poll-interval configuration.
+  ///   - timings: Wait timeout and poll-interval configuration.
   ///   - clock: Clock and sleep hooks.
   /// - Returns: `.selection` (dry-run), `.pressed`, or a fail-closed outcome.
   public static func remove(
@@ -94,25 +121,16 @@ public enum TCCRemover {
       timings: timings,
       clock: clock,
     )
-    guard case .selection = selected else {
+    guard case .selection(let target) = selected else {
       return selected
     }
 
-    if dryRun {
-      if let problem = postSelectionPaneProblem(
-        process: process,
-        pane: pane,
-        name: name,
-        pressed: false,
-      ) {
-        return problem
-      }
-      return selected
-    }
-
-    guard process.hasButton(named: removeButtonTitle) else {
-      return .removeButtonMissing(pane: pane, name: name)
-    }
+    let press =
+      dryRun
+      ? nil
+      : process.removalAction(
+        named: removeButtonTitle, pane: pane, row: target,
+      )
     if let problem = postSelectionPaneProblem(
       process: process,
       pane: pane,
@@ -121,7 +139,22 @@ public enum TCCRemover {
     ) {
       return problem
     }
-    guard process.pressButton(named: removeButtonTitle) else {
+    guard let rows = try? process.rows() else {
+      return .rowsUnavailable(pane: pane, name: name, pressed: false)
+    }
+    let expected = PaneRow(
+      id: target.id, name: target.name, toggleState: target.toggleState, selected: true,
+    )
+    guard rows.filter({ $0.selected || $0.name == name }) == [expected] else {
+      return .selectFailed(pane: pane, name: name)
+    }
+    if dryRun {
+      return .selection(expected)
+    }
+    guard let press else {
+      return .removeButtonMissing(pane: pane, name: name)
+    }
+    guard press() else {
       return .pressFailed(pane: pane, name: name)
     }
     return .pressed(pane: pane, name: name)
@@ -135,7 +168,7 @@ public enum TCCRemover {
   ///   - pane: Expected privacy pane.
   ///   - name: Exact visible row display name.
   ///   - dryRun: When `true`, verifies selection without pressing `"Remove"`.
-  ///   - timings: Timeout and poll-interval configuration.
+  ///   - timings: Wait timeout and poll-interval configuration.
   ///   - clock: Clock and sleep hooks.
   /// - Returns: Final verified removal outcome.
   public static func removeAndVerify(
@@ -158,37 +191,39 @@ public enum TCCRemover {
       return outcome
     }
 
+    func paneProblem() -> TCCRemovalOutcome? {
+      postSelectionPaneProblem(process: process, pane: pane, name: name, pressed: true)
+    }
     let deadline = clock.now() + timings.authTimeout
+    var previous = Observation.unavailable
     while clock.now() < deadline {
       clock.sleep(timings.pollInterval)
-      if let problem = postSelectionPaneProblem(
-        process: process,
-        pane: pane,
-        name: name,
-        pressed: true,
-      ) {
+      if let problem = paneProblem() {
         return problem
       }
-      if !process.rows().contains(where: { $0.name == name }) {
-        if let problem = postSelectionPaneProblem(
-          process: process,
-          pane: pane,
-          name: name,
-          pressed: true,
-        ) {
+      guard let rows = try? process.rows() else {
+        previous = .unavailable
+        continue
+      }
+      if !rows.contains(where: { $0.name == name }) {
+        if let problem = paneProblem() {
           return problem
         }
-        return .removed(pane: pane, name: name)
+        let remaining = rows.map(\.name).sorted()
+        if previous == .absent(remaining) {
+          return .removed(pane: pane, name: name)
+        }
+        previous = .absent(remaining)
+      } else {
+        previous = .present
       }
     }
 
-    if let problem = postSelectionPaneProblem(
-      process: process,
-      pane: pane,
-      name: name,
-      pressed: true,
-    ) {
+    if let problem = paneProblem() {
       return problem
+    }
+    if previous != .present {
+      return .rowsUnavailable(pane: pane, name: name, pressed: true)
     }
     return .stillPresent(pane: pane, name: name)
   }

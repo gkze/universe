@@ -1,0 +1,72 @@
+namespace autobrain
+
+/// Why one transcript could not be read. Others still count.
+pub enum ReadError { Io { detail: str }, Compressed { detail: str } }
+
+const PLAIN_CHUNK: u64 = 4_194_304
+// Transcripts compress up to about 30 to 1, so read less at a time.
+const COMPRESSED_CHUNK: u64 = 262_144
+
+/// Parses `file` in chunks, so memory follows its longest line and not its size.
+pub fn read_transcript(file: TranscriptFile) -> Transcript
+    needs { std.sys.Fs }
+    fails { ReadError }
+{
+    let t = Transcript.new(file)
+    let fd: std.os.Fd = try { std.sys.Fs.open(file.path, std.sys.OpenHow.Read)? } catch {
+        std.sys.IoError { .. } => fail ReadError.Io { detail: "cannot open" }
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let compressed = file.path.ends_with(".zst")
+    let decoder = std.compress.zstd.Decoder.with_options(
+        std.compress.zstd.DecodeOptions { max_out: 1_099_511_627_776, max_window: 134_217_728 }
+    )
+    let chunk = std.bytes.Bytes.new()
+    let pending: Vec<u8> = []
+    let line: u64 = 0
+    let offset: u64 = 0
+    loop {
+        chunk.clear()
+        let got = try {
+            std.sys.Fs.read_at(fd, offset, if compressed { COMPRESSED_CHUNK } else { PLAIN_CHUNK }, mut chunk)?
+        } catch { std.sys.IoError { .. } => fail ReadError.Io { detail: "read failed" } }
+        if got == 0 { break }
+        offset += got
+        if compressed {
+            try { decoder.push(chunk.view_of(), mut pending)? } catch {
+                _ => fail ReadError.Compressed { detail: "not valid zstd" }
+            }
+        } else {
+            pending.push_bytes(chunk.view_of())
+        }
+        let used = feed_lines(mut t, pending, mut line)
+        pending = pending[used..pending.len()].to_vec()
+    }
+    if compressed {
+        try { std.compress.zstd.Decoder.finish(move decoder, mut pending)? } catch {
+            _ => fail ReadError.Compressed { detail: "ends early" }
+        }
+        let used = feed_lines(mut t, pending, mut line)
+        pending = pending[used..pending.len()].to_vec()
+    }
+    // The last line has no newline while its session is still being written.
+    if pending.len() > 0 { feed_line(mut t, pending, line) }
+    t
+}
+
+/// Feeds every complete line in `bytes` and returns how many bytes they took.
+fn feed_lines(mut t: Transcript, bytes: [u8], mut line: u64) -> u64 {
+    let from: u64 = 0
+    loop {
+        let end = std.bytes.find_byte(bytes, from, bytes.len, '\n')
+        if end == bytes.len { return from }
+        feed_line(mut t, bytes[from..end], line)
+        line += 1
+        from = end + 1
+    }
+}
+
+fn feed_line(mut t: Transcript, line: [u8], number: u64) {
+    if line.len == 0 { return }
+    try { t.feed(line, number)? } catch { std.json.Bad { .. } => { t.bad_lines += 1 } }
+}

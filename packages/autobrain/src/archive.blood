@@ -1,0 +1,133 @@
+namespace autobrain
+
+/// Everything collected, for good: originals disappear, and the index is made
+/// from this. Agents delete transcripts, and a rebase replaces commits, but what
+/// they said was still said.
+pub shareable service Archive {
+    /// What it holds, ordered by ID.
+    fn heads() -> Vec<Head>
+        fails { ArchiveError }
+    /// Keeps an item, replacing an older revision of it.
+    fn keep(item: autobrain.clean.Clean)
+        fails { ArchiveError }
+    fn get(id: str) -> Option<autobrain.clean.Clean>
+        fails { ArchiveError }
+}
+
+pub enum ArchiveError { Failed { detail: str } }
+
+/// A file per item, `<2 digits>/<SHA-256 of its ID>.jsonl.zst`, which any zstd
+/// tool can read: a line with its head and a line with all of it. Each line is a
+/// zstd frame of its own, so reading a head does not read the rest.
+pub layer Archive.Files(root: str): Archive
+    needs { std.sys.Fs }
+{
+    fn heads() -> Vec<Head>
+        fails { ArchiveError }
+    {
+        let all: Vec<Head> = []
+        for shard in listed(root)? {
+            // Finder leaves a file in a folder it has shown.
+            if !(shard.kind is .Dir) { continue }
+            for file in listed("$root/${shard.name}")? {
+                // Anything else is what an interrupted write left behind.
+                if !file.name.ends_with(SUFFIX) { continue }
+                let path = "$root/${shard.name}/${file.name}"
+                let head = head_in(path)?
+                if path_of(root, head.id) != path { fail ArchiveError.Failed { detail: "$path is misplaced" } }
+                all.push(head)
+            }
+        }
+        all.sort_by(|a, b| a.id.cmp(b.id))
+        all
+    }
+    fn keep(item: autobrain.clean.Clean)
+        fails { ArchiveError }
+    {
+        let path = path_of(root, item.item().id)
+        let bytes = frames(item.item().head(), item)
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(path) ?? root)?
+            std.sys.Fs.write_durable(path, bytes, .Ordered)?
+        } catch { std.sys.IoError { .. } => fail ArchiveError.Failed { detail: "cannot write $path" } }
+    }
+    fn get(id: str) -> Option<autobrain.clean.Clean>
+        fails { ArchiveError }
+    {
+        let path = path_of(root, id)
+        let bytes = try { std.sys.Fs.read(path)? } catch {
+            std.sys.IoError { kind: .NotFound, .. } => { return .None }
+            _ => fail ArchiveError.Failed { detail: "cannot read $path" }
+        }
+        try {
+            let raw = std.compress.zstd.decompress(bytes, MOST_BYTES)?
+            let text = std.text.from_utf8_slice(raw.view_of())?
+            let lines = text.split_once("\n")?
+            let head = std.json.decode<Head>(lines.before)?
+            let clean = std.json.decode<autobrain.clean.Clean>(lines.after)?
+            if head.id != id || head != clean.item().head() { fail ArchiveError.Failed { detail: "$path is inconsistent" } }
+            .Some(clean)
+        } catch {
+            ArchiveError.Failed { detail } => fail ArchiveError.Failed { detail }
+            _ => fail ArchiveError.Failed { detail: "$path is damaged" }
+        }
+    }
+}
+
+fn frames(head: Head, item: autobrain.clean.Clean) -> Vec<u8> {
+    let bytes = std.compress.zstd.compress(std.bytes.of_str("${std.json.encode(head)}\n"))
+    bytes.append_move(std.compress.zstd.compress(std.bytes.of_str("${std.json.encode(item)}\n")))
+    bytes
+}
+
+const SUFFIX: str = ".jsonl.zst"
+
+/// Bounds what a damaged file can expand to.
+const MOST_BYTES: u64 = 4_294_967_296
+
+/// Hashed, since an ID can hold any character and a file name cannot.
+fn path_of(root: str, id: str) -> str {
+    let name = std.enc.hex_32(std.crypto.sha256(id))
+    "$root/${name[..2]}/$name$SUFFIX"
+}
+
+fn listed(dir: str) -> Vec<std.sys.DirEntry>
+    needs { std.sys.Fs }
+    fails { ArchiveError }
+{
+    try { std.sys.Fs.list(dir)? } catch {
+        // Nothing has been kept yet.
+        std.sys.IoError { kind: .NotFound, .. } => []
+        _ => fail ArchiveError.Failed { detail: "cannot list $dir" }
+    }
+}
+
+/// Longer than nearly every head.
+const HEAD_BYTES: u64 = 4096
+
+fn head_in(path: str) -> Head
+    needs { std.sys.Fs }
+    fails { ArchiveError }
+{
+    try {
+        let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let decoder = std.compress.zstd.Decoder.new()
+        let text: Vec<u8> = []
+        let chunk = std.bytes.Bytes.new()
+        let offset: u64 = 0
+        loop {
+            chunk.clear()
+            let got = std.sys.Fs.read_at(fd, offset, HEAD_BYTES, mut chunk)?
+            if got == 0 { fail ArchiveError.Failed { detail: "$path is damaged" } }
+            offset += got
+            decoder.push(chunk.view_of(), mut text)?
+            let end = std.bytes.find_byte(text, 0, text.len(), '\n')
+            if end < text.len() { return std.json.decode<Head>(std.text.from_utf8_slice(text[..end])?)? }
+        }
+    } catch {
+        ArchiveError.Failed { detail } => fail ArchiveError.Failed { detail }
+        std.sys.IoError { .. } => fail ArchiveError.Failed { detail: "cannot read $path" }
+        _ => fail ArchiveError.Failed { detail: "$path is damaged" }
+    }
+}

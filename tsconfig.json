@@ -39,6 +39,16 @@
     "skipLibCheck": true
   },
   "include": ["**/*.ts"],
-  // The device's conf.d links back into packages/; skip the second copies.
-  "exclude": ["node_modules", "apps/*/mise-config/conf.d"]
+  "exclude": [
+    "node_modules",
+    // Independently deployed Executor app and embedded rule environment.
+    // Both supply their own runtime types and are checked separately.
+    "apps/user-*/executor-app",
+    "packages/*/files/meerkat/rules",
+    "packages/meerkat/Sources/meerkat-rules",
+    "packages/meerkat/build",
+    "packages/meerkat/.build",
+    "apps/*/mise-config/conf.d",
+    "packages/zed-blood/grammars"
+  ]
 }

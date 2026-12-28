@@ -6,9 +6,12 @@
 # packages/ssh).
 
 [tools]
-"conda:coreutils" = { version = "latest", os = ["macos", "linux"] }  # ls, cat, date, stat, sort, …
-"conda:findutils" = { version = "latest", os = ["macos", "linux"] }  # find, xargs
-"conda:diffutils" = { version = "latest", os = ["macos", "linux"] }  # diff, cmp, diff3, sdiff
+# ls, cat, date, stat, sort, …
+"conda:coreutils" = { version = "latest", os = ["macos", "linux"] }
+# find, xargs
+"conda:findutils" = { version = "latest", os = ["macos", "linux"] }
+# diff, cmp, diff3, sdiff
+"conda:diffutils" = { version = "latest", os = ["macos", "linux"] }
 "conda:gawk" = { version = "latest", os = ["macos", "linux"] }  # awk
 "conda:sed" = { version = "latest", os = ["macos", "linux"] }
 "conda:grep" = { version = "latest", os = ["macos", "linux"] }
@@ -33,16 +36,14 @@
 "conda:ed" = { version = "latest", os = ["macos", "linux"] }
 "conda:cpio" = { version = "latest", os = ["macos", "linux"] }
 "conda:indent" = { version = "latest", os = ["macos", "linux"] }
-"conda:bison" = { version = "latest", os = ["macos", "linux"] }  # macOS ships 2.3 (2006)
+# macOS ships 2.3 (2006)
+"conda:bison" = { version = "latest", os = ["macos", "linux"] }
 "conda:gperf" = { version = "latest", os = ["macos", "linux"] }
 "conda:ncurses" = { version = "latest", os = [
   "macos",
   "linux",
 ] }  # tic, infocmp, tput, clear, reset (macOS ships 6.0 from 2015)
-"conda:screen" = { version = "latest", os = [
-  "macos",
-  "linux",
-] }  # macOS ships 4.0.3 (2006)
+"conda:screen" = { version = "latest", os = ["macos", "linux"] }  # macOS ships 4.0.3 (2006)
 "conda:nano" = { version = "latest", os = ["macos", "linux"] }
 "conda:bash" = { version = "latest", os = [
   "macos",
@@ -50,4 +51,5 @@
 ] }  # for scripts and `env bash`; the login shell stays the OS zsh
 
 [dotfiles]
-"~/.config/environment.d/20-gnu-userland.conf" = { source = "files/environment.d/20-gnu-userland.conf" }  # loaded with packages/xdg's environment.d
+# loaded with packages/xdg's environment.d
+"~/.config/environment.d/20-gnu-userland.conf" = { source = "files/environment.d/20-gnu-userland.conf" }

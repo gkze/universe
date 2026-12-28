@@ -32,18 +32,9 @@ const configSteps = (
   return checks.filter(([needed]) => needed).map(([, step]) => step);
 };
 
-const freshVolumeFlags = {
-  ownedByUser: false,
-  spotlightDisabled: false,
-  metadataNeverIndexPresent: false,
-  fseventsNoLogPresent: false,
-  timeMachineExcluded: false,
-  hidden: false,
-} as const;
-
 /**
  * Compute the ordered, idempotent steps needed to converge `state` to `spec`.
- * For an unmounted volume, only `MountVolume` is planned so callers mount and
+ * Creation and mounting are separate phases so callers always
  * re-probe before running any elevated configuration steps.
  * @param spec - Desired volume configuration.
  * @param state - Observed live volume state.
@@ -58,13 +49,12 @@ export const plan = (spec: VolumeSpec, state: VolumeState): readonly PlanStep[] 
         format: spec.caseSensitive ? "APFSX" : "APFS",
         name: spec.name,
       },
-      ...configSteps(spec, freshVolumeFlags),
     ],
     Unmounted: ({ deviceIdentifier }): readonly PlanStep[] => [
       { _tag: "MountVolume", deviceIdentifier },
     ],
     Mounted: (mounted) => configSteps(spec, mounted),
-  });
+  }).map((step) => Object.assign(step, { basis: { spec, state } }));
 
 /**
  * Render a human-readable summary of a single reconciliation step.

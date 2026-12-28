@@ -2,7 +2,8 @@ import Foundation
 
 /// Clock and sleep hooks injected into `TCCRemover` for deterministic testing.
 public struct TCCClock: Sendable {
-  /// Live monotonic system clock using `ProcessInfo.systemUptime` and `Thread.sleep`.
+  /// Live monotonic system clock using `ProcessInfo.systemUptime` and
+  /// `Thread.sleep`.
   public static let system = Self(
     now: { ProcessInfo.processInfo.systemUptime },
     sleep: { Thread.sleep(forTimeInterval: $0) },

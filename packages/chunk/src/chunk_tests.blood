@@ -1,0 +1,86 @@
+namespace chunk
+
+fn words(text: str) -> Vec<str> { text.split_whitespace() }
+
+/// Counts words, as a stand-in for a tokenizer.
+fn count(text: str) -> u64 { words(text).len() }
+
+test "no text is lost and no piece is too large, whatever the text" (seed: u64) {
+    let parts = ["é\n\n", "日本語 ", "word ", "# Head\n", "- item\n", "```\ncode\n\nmore\n```\n", "| a | b |\n|---|---|\n| 1 | 2 |\n", "> quoted\n", "  \r\n", "    ", "1. one\n   - two\n", "<div>\n", "***"]
+    let text = ""
+    let n = seed % 1000
+    for i in 0..300 {
+        n = (n * 75 + 74) % 65537
+        text.push(parts[(n + i) % parts.len])
+    }
+    for most in [7u64, 40, 100, 100_000] {
+        let pieces = split_bytes(text, most)
+        assert first_bytes(text, most) == (pieces.get(0) ?? "")
+        for p in pieces { assert p.len() > 0 && p.len() <= most && p == p.trim() }
+        assert std.text.join(words(std.text.join(pieces, "")), "") == std.text.join(words(text), "")
+    }
+    let pieces = split(text, 10, |piece| count(piece))
+    for p in pieces { assert count(p) <= 10 }
+    assert std.text.join(words(std.text.join(pieces, "")), "") == std.text.join(words(text), "")
+}
+
+test "a preview uses precisely the first passage boundary" {
+    for text in ["", "   \r\n", "  é日🩸 ", "a ".repeat(200), "foo\n\n# Heading\ntext", "```\nfoo\n\nbar\n```"] {
+        for most in [0u64, 1, 3, 8, 120, 240] {
+            assert first_bytes(text, most) == (split_bytes(text, most).get(0) ?? "")
+        }
+    }
+}
+
+test "text with no break is cut between characters, and nothing gives nothing" {
+    let pieces = split_bytes("日".repeat(100), 100)
+    assert pieces[0].len() == 99 && std.text.join(pieces, "") == "日".repeat(100)
+    assert split_bytes(" \n", 10).len() == 0 && split_bytes("日", 1) == ["日"]
+}
+
+test "a cut falls before a heading, else a block, else an item, else a line, else a word" {
+    let a = "a ".repeat(30)
+    let b = "b ".repeat(30)
+    for (between, next) in [("\n\npara\n\n# Head\n\npara\n\n", "# Head"), ("\n\none\n\ntwo\n", "two"), ("\nline\n", "b b"), ("\n\n- one\n- two\n", "- one")] {
+        let pieces = split_bytes("$a$between$b", 100)
+        assert pieces.len() > 1 && pieces[1].starts_with(next)
+    }
+    let items = std.text.join(["- item number $i" for i in 0..20], "\n")
+    for p in split_bytes(items, 100) { assert p.starts_with("- ") }
+}
+
+test "a heading stays with what it heads" {
+    let pieces = split_bytes("${"a ".repeat(30)}\n\n# Head\n\n${"b ".repeat(30)}", 80)
+    assert pieces[1].starts_with("# Head\n\nb")
+}
+
+test "a blank line in code is not a break between blocks" {
+    let code = "```\n${"x = 1\n".repeat(5)}\n${"y = 2\n".repeat(5)}```"
+    let pieces = split_bytes("${"a ".repeat(30)}\n\n$code", 100)
+    assert pieces == ["a ".repeat(30).trim(), code]
+}
+
+test "long text is measured in proportion to its length" {
+    let measured: u64 = 0
+    let text = "some words here\n\n".repeat(5_000)
+    let _ = split(text, 500, |piece| { measured += piece.len(); piece.len() })
+    assert measured < text.len() * 40
+}
+
+test "unbroken Unicode follows a greedy character oracle even below one character" {
+    for limit in 0..13 {
+        let text = ""
+        let piece = ""
+        let expected: Vec<str> = []
+        for unit in ["é", "a", "日", "🩸", "b", "日", "a"] {
+            text.push(unit)
+            if !piece.is_empty() && piece.len() + unit.len() > limit {
+                expected.push(piece.clone())
+                piece = ""
+            }
+            piece.push(unit)
+        }
+        expected.push(piece)
+        assert split_bytes(text, limit) == expected
+    }
+}

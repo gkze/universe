@@ -9,6 +9,9 @@
 cacheTtl: 86400
 customCatalog:
   schemas:
+    - fileMatch: [packages/coding-agents/files/pi/settings.json]
+      location: https://pi.dev/schemas/settings.schema.json
+      name: Pi settings
     # JSONC (comments): parse with JSON5, which accepts them.
     - fileMatch: [tsconfig.json, tsconfig.*.json]
       location: https://www.schemastore.org/tsconfig.json

@@ -4,7 +4,7 @@ import Foundation
 public enum TCCPolicyError: Error, Equatable, LocalizedError, Sendable {
   /// The configuration file contains invalid JSON or an unexpected schema.
   case invalidJSON(path: String, message: String)
-  /// An explicitly requested configuration file does not exist or cannot be read.
+  /// A required file is missing or the policy file cannot be read.
   case unreadable(path: String, message: String)
 
   /// Human-readable error message.

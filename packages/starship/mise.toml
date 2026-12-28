@@ -14,9 +14,9 @@ catppuccin_starship = "{{ env.HOME }}/.local/share/catppuccin/starship"
 [bootstrap.repos]
 "{{ vars.catppuccin_starship }}" = { url = "https://github.com/catppuccin/starship", ref = "5906cc369dd8207e063c0e6e2d27bd0c0b567cb8" }
 
-# One config per Catppuccin flavor, in the flavor directories packages/catppuccin
-# switches between; .zshrc (packages/shell) reads current/starship.toml (Latte
-# light, Frappé dark).
+# One config per Catppuccin flavor, in the flavor directories
+# packages/catppuccin switches between; .zshrc (packages/shell) reads
+# current/starship.toml (Latte light, Frappé dark).
 [dotfiles]
 "~/.config/catppuccin/latte/starship.toml" = { source = "files/starship/latte.toml.tera", mode = "template" }
 "~/.config/catppuccin/frappe/starship.toml" = { source = "files/starship/frappe.toml.tera", mode = "template" }

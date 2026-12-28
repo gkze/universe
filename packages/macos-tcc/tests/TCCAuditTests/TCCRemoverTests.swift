@@ -4,79 +4,10 @@ import Testing
 
 /// Unit tests for fail-closed pane-removal orchestration in `TCCRemover`.
 internal struct TCCRemoverTests {
-  internal final class FakePaneProcess: TCCPaneProcess {
-    private var titles: [String]
-    private var titleCursor = 0
-    private var rowSnapshots: [[PaneRow]]
-    private var rowsCursor = 0
-    private var selectResult: Bool
-    private var hasRemoveButton: Bool
-    private var pressResult: Bool
-    internal private(set) var pressedButtons: [String] = []
-
-    internal init(
-      titles: [String],
-      rowSnapshots: [[PaneRow]],
-      selectResult: Bool,
-      hasRemoveButton: Bool,
-      pressResult: Bool,
-    ) {
-      self.titles = titles
-      self.rowSnapshots = rowSnapshots
-      self.selectResult = selectResult
-      self.hasRemoveButton = hasRemoveButton
-      self.pressResult = pressResult
-    }
-
-    internal func paneTitle() -> String {
-      guard !titles.isEmpty else {
-        return ""
-      }
-      let index = min(titleCursor, titles.count - 1)
-      titleCursor += 1
-      return titles[index]
-    }
-
-    internal func rows() -> [PaneRow] {
-      guard !rowSnapshots.isEmpty else {
-        return []
-      }
-      let index = min(rowsCursor, rowSnapshots.count - 1)
-      rowsCursor += 1
-      return rowSnapshots[index]
-    }
-
-    internal func select(row _: PaneRow) -> Bool {
-      selectResult
-    }
-
-    internal func hasButton(named title: String) -> Bool {
-      title == TCCRemover.removeButtonTitle && hasRemoveButton
-    }
-
-    internal func pressButton(named title: String) -> Bool {
-      pressedButtons.append(title)
-      return pressResult
-    }
-
-    deinit {
-      // Nothing to release.
-    }
-  }
-
-  internal final class VirtualClock: @unchecked Sendable {
-    private var elapsed: TimeInterval = 0
-
-    internal var clock: TCCClock {
-      TCCClock(
-        now: { self.elapsed },
-        sleep: { self.elapsed += $0 },
-      )
-    }
-
-    deinit {
-      // Nothing to release.
-    }
+  private struct RemovalResult {
+    let outcome: TCCRemovalOutcome
+    let pressedButtons: [String]
+    let pressedTarget: (TCCPane, PaneRow)?
   }
 
   private static let timings = TCCRemovalTimings(
@@ -89,13 +20,14 @@ internal struct TCCRemoverTests {
   private static func runRemoval(
     titles: [String],
     rowSnapshots: [[PaneRow]],
+    unavailableAt: Set<Int> = [],
     pane: TCCPane = .developerTool,
     name: String = "stale-bin",
     selectResult: Bool = true,
     hasRemoveButton: Bool = true,
     pressResult: Bool = true,
     dryRun: Bool = false,
-  ) -> (outcome: TCCRemovalOutcome, pressedButtons: [String]) {
+  ) -> RemovalResult {
     let process = FakePaneProcess(
       titles: titles,
       rowSnapshots: rowSnapshots,
@@ -103,6 +35,7 @@ internal struct TCCRemoverTests {
       hasRemoveButton: hasRemoveButton,
       pressResult: pressResult,
     )
+    process.unavailableAt = unavailableAt
     let clock = VirtualClock()
     let outcome = TCCRemover.removeAndVerify(
       process: process,
@@ -112,15 +45,31 @@ internal struct TCCRemoverTests {
       timings: Self.timings,
       clock: clock.clock,
     )
-    return (outcome, process.pressedButtons)
+    return RemovalResult(
+      outcome: outcome,
+      pressedButtons: process.pressedButtons,
+      pressedTarget: process.pressedTarget,
+    )
   }
 
   @Test("dry-run selects unique row without pressing Remove")
   internal func dryRunSelection() {
     let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: false)
-    let result = Self.runRemoval(titles: ["Developer Tools"], rowSnapshots: [[row]], dryRun: true)
-    #expect(result.outcome == .selection(row))
+    let selected = PaneRow(id: 0, name: row.name, toggleState: .allowed, selected: true)
+    let result = Self.runRemoval(
+      titles: ["Developer Tools"], rowSnapshots: [[row], [selected]], dryRun: true,
+    )
+    #expect(result.outcome == .selection(selected))
     #expect(result.outcome.isHandled)
+    #expect(result.pressedButtons.isEmpty)
+  }
+
+  @Test("Matching unknown toggle states never authorize removal")
+  internal func matchingUnknownStates() {
+    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .unknown, selected: true)
+    let result = Self.runRemoval(titles: ["Developer Tools"], rowSnapshots: [[row], [row], []])
+    #expect(
+      result.outcome == .rowsUnavailable(pane: .developerTool, name: row.name, pressed: false))
     #expect(result.pressedButtons.isEmpty)
   }
 
@@ -149,21 +98,64 @@ internal struct TCCRemoverTests {
     #expect(result.pressedButtons.isEmpty)
   }
 
+  @Test("pending removal requires the original unique selection and permission state")
+  internal func changedSelectionCancelsRemoval() {
+    let target = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: false)
+    let selected = PaneRow(id: 0, name: target.name, toggleState: .allowed, selected: true)
+    let other = PaneRow(id: 1, name: "other", toggleState: .allowed, selected: true)
+    let changed = PaneRow(id: 0, name: target.name, toggleState: .denied, selected: true)
+    let duplicate = PaneRow(id: 1, name: target.name, toggleState: .allowed, selected: false)
+    for pending in [
+      [target, other], [selected, other], [target], [changed], [selected, duplicate], [],
+    ] {
+      for dryRun in [true, false] {
+        let result = Self.runRemoval(
+          titles: ["Developer Tools"], rowSnapshots: [[target], pending], dryRun: dryRun,
+        )
+        #expect(result.outcome == .selectFailed(pane: .developerTool, name: target.name))
+        #expect(result.pressedButtons.isEmpty)
+      }
+    }
+  }
+
   @Test("removal verifies disappearance across polls while pane stays visible")
   internal func removalVerifiesDisappearance() {
-    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: false)
-    let result = Self.runRemoval(titles: ["Developer Tools"], rowSnapshots: [[row], [row], []])
+    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: true)
+    let initial = PaneRow(id: 0, name: row.name, toggleState: .allowed, selected: false)
+    let result = Self.runRemoval(
+      titles: ["Developer Tools"], rowSnapshots: [[initial], [row], [row], []],
+    )
+    #expect(result.pressedTarget?.0 == .developerTool)
+    #expect(result.pressedTarget?.1 == initial)
     #expect(result.outcome == .removed(pane: .developerTool, name: "stale-bin"))
     #expect(result.outcome.isHandled)
     #expect(result.pressedButtons == ["Remove"])
   }
 
+  @Test("Transient absence or interrupted confirmation never establishes removal")
+  internal func transientAbsence() {
+    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: true)
+    let present = [row]
+    let restored = Self.runRemoval(
+      titles: ["Developer Tools"],
+      rowSnapshots: [present, present, [], present],
+    )
+    #expect(restored.outcome == .stillPresent(pane: .developerTool, name: row.name))
+    let interrupted = Self.runRemoval(
+      titles: ["Developer Tools"],
+      rowSnapshots: [present, present, present, [], [], []],
+      unavailableAt: [4],
+    )
+    #expect(
+      interrupted.outcome == .rowsUnavailable(pane: .developerTool, name: row.name, pressed: true))
+  }
+
   @Test("pane switch after Remove press produces Unverified rather than false Removed")
   internal func paneSwitchProducesUnverified() {
-    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: false)
+    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: true)
     let result = Self.runRemoval(
-      titles: ["Developer Tools", "Developer Tools", "Developer Tools", "Privacy & Security"],
-      rowSnapshots: [[row], []],
+      titles: Array(repeating: "Developer Tools", count: 4) + ["Privacy & Security"],
+      rowSnapshots: [[row], [row], []],
     )
     #expect(
       result.outcome
@@ -177,9 +169,35 @@ internal struct TCCRemoverTests {
     #expect(!result.outcome.isHandled)
   }
 
+  @Test("incomplete reads cannot establish absence or uniqueness")
+  internal func incompleteSnapshots() {
+    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: true)
+    let titles = ["Developer Tools"]
+    let before = Self.runRemoval(titles: titles, rowSnapshots: [[]], unavailableAt: [0])
+    #expect(before.pressedButtons.isEmpty)
+    #expect(
+      before.outcome == .rowsUnavailable(pane: .developerTool, name: row.name, pressed: false))
+    let pending = Self.runRemoval(titles: titles, rowSnapshots: [[row], []], unavailableAt: [1])
+    #expect(pending.pressedButtons.isEmpty)
+    #expect(
+      pending.outcome == .rowsUnavailable(pane: .developerTool, name: row.name, pressed: false))
+    let after = Self.runRemoval(
+      titles: titles,
+      rowSnapshots: [[row], [row], []],
+      unavailableAt: [2],
+    )
+    #expect(after.outcome == .rowsUnavailable(pane: .developerTool, name: row.name, pressed: true))
+    let recovered = Self.runRemoval(
+      titles: titles,
+      rowSnapshots: [[row], [row], [], [row]],
+      unavailableAt: [2],
+    )
+    #expect(recovered.outcome == .stillPresent(pane: .developerTool, name: row.name))
+  }
+
   @Test("row remaining through auth timeout returns StillPresent")
   internal func timeoutReturnsStillPresent() {
-    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: false)
+    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: true)
     let result = Self.runRemoval(titles: ["Developer Tools"], rowSnapshots: [[row]])
     #expect(result.outcome == .stillPresent(pane: .developerTool, name: "stale-bin"))
     #expect(!result.outcome.isHandled)
@@ -187,7 +205,7 @@ internal struct TCCRemoverTests {
 
   @Test("missing row returns NotFound without pressing Remove")
   internal func missingRowReturnsNotFound() {
-    let otherRow = PaneRow(id: 0, name: "other-bin", toggleState: .allowed, selected: false)
+    let otherRow = PaneRow(id: 0, name: "other-bin", toggleState: .allowed, selected: true)
     let result = Self.runRemoval(titles: ["Developer Tools"], rowSnapshots: [[otherRow]])
     #expect(result.outcome == .notFound(pane: .developerTool, name: "stale-bin"))
     #expect(!result.outcome.isHandled)
@@ -196,7 +214,7 @@ internal struct TCCRemoverTests {
 
   @Test("failed selection returns SelectFailed without pressing Remove")
   internal func failedSelectionReturnsSelectFailed() {
-    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: false)
+    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: true)
     let result = Self.runRemoval(
       titles: ["Developer Tools"],
       rowSnapshots: [[row]],
@@ -209,7 +227,7 @@ internal struct TCCRemoverTests {
 
   @Test("missing Remove button returns RemoveButtonMissing")
   internal func missingRemoveButtonReturnsRemoveButtonMissing() {
-    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: false)
+    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: true)
     let result = Self.runRemoval(
       titles: ["Developer Tools"],
       rowSnapshots: [[row]],
@@ -222,7 +240,7 @@ internal struct TCCRemoverTests {
 
   @Test("failed Remove press returns PressFailed")
   internal func failedPressReturnsPressFailed() {
-    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: false)
+    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: true)
     let result = Self.runRemoval(
       titles: ["Developer Tools"],
       rowSnapshots: [[row]],
@@ -235,9 +253,9 @@ internal struct TCCRemoverTests {
 
   @Test("pane switch before Remove press produces Unverified with pressed false")
   internal func paneSwitchBeforePressProducesUnverified() {
-    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: false)
+    let row = PaneRow(id: 0, name: "stale-bin", toggleState: .allowed, selected: true)
     let result = Self.runRemoval(
-      titles: ["Developer Tools", "Accessibility"],
+      titles: ["Developer Tools", "Developer Tools", "Accessibility"],
       rowSnapshots: [[row]],
     )
     #expect(

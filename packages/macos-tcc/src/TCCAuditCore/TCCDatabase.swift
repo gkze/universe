@@ -22,7 +22,8 @@ public enum TCCDatabase {
   /// Reads all rows from a TCC database in read-only mode.
   ///
   /// - Parameter url: Path to the SQLite database (defaults to `defaultURL`).
-  /// - Returns: A snapshot containing decoded entries and any unrecognized rows.
+  /// - Returns: A snapshot containing decoded entries and any unrecognized
+  ///   rows.
   /// - Throws: `TCCDatabaseError` if the database cannot be opened or queried.
   public static func readSnapshot(at url: URL = defaultURL) throws -> TCCSnapshot {
     let database = try openReadOnly(at: url)
@@ -45,7 +46,8 @@ public enum TCCDatabase {
     return try collectRows(from: prepared, database: database)
   }
 
-  /// Classifies one raw `access` row without throwing on non-conforming columns.
+  /// Classifies one raw `access` row without throwing on non-conforming
+  /// columns.
   ///
   /// - Parameters:
   ///   - service: Raw `service` column value.

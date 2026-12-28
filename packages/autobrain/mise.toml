@@ -1,0 +1,36 @@
+# autobrain — search over past agent sessions: the `autobrain` command (this
+# package's Blood program) and the Antfly server that holds the index, which
+# packages/antfly installs.
+
+[tools]
+# compiler for src/; exact, since Blood's language changes between releases
+# until 1.0
+"github:anomalyco/blood" = "0.0.20"
+# finds secrets in transcripts, so that they are redacted before indexing
+gitleaks = "latest"
+
+# Compile autobrain and copy it (/usr/bin/install -S uses macOS's BSD install
+# safe-copy regardless of GNU coreutils on PATH) into ~/.local/bin. Blood
+# downloads the dependencies that package.lock pins by digest into .blood/.
+[bootstrap.hooks]
+post-tools = """
+cd "{{ config_root }}"
+blood build autobrain.main --release -o .blood/autobrain
+/usr/bin/install -d "$HOME/.local/bin"
+/usr/bin/install -S -m 755 .blood/autobrain "$HOME/.local/bin/autobrain"
+"""
+
+# The server, on 127.0.0.1 only. `autobrain serve` becomes Antfly, so launchd
+# supervises the database itself. AUTOBRAIN_PASSWORD_COMMAND comes from the user's
+# environment.d; until it is there and works, launchd keeps retrying.
+[bootstrap.macos.launchd.agents.autobrain]
+program = "~/.local/bin/autobrain"
+args = ["serve"]
+run_at_load = true
+keep_alive = true
+# Antfly holds a file open per index segment; launchd's default is 256.
+soft_resource_limits = { number_of_files = 65536 }
+
+# Allow the built binary in ~/.local/bin (checked by packages/xdg).
+[vars]
+bin_allow_autobrain = "autobrain"

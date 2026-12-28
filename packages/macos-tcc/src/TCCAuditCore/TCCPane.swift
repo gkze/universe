@@ -46,8 +46,22 @@ public enum TCCPane: String, CaseIterable, Codable, Hashable, Sendable {
     service.pageLabel
   }
 
-  /// System Settings URL scheme deep-link targeting this privacy pane.
+  internal var usesOverview: Bool {
+    switch self {
+    case .accessibility, .developerTool, .fullDiskAccess, .postEvent:
+      true
+
+    case .inputMonitoring, .screenRecording:
+      false
+    }
+  }
+
+  /// Entry point for the pane or the Privacy & Security overview.
+  ///
+  /// On macOS 27.3 the legacy Accessibility suffix opens a different service.
+  /// The other overview routes have no working direct link on that release.
   public var deepLinkURL: URL? {
-    URL(string: "x-apple.systempreferences:com.apple.preference.security?\(rawValue)")
+    let destination = usesOverview ? "Privacy" : rawValue
+    return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(destination)")
   }
 }

@@ -1,0 +1,66 @@
+/// Incremental response codecs. Inspect the status and headers before handing
+/// the opened response to a reader. Returning false stops reading immediately.
+namespace httpserialization
+
+@derive(Copy)
+pub enum FramingError { BadRecord, RecordTooLong, BadEvent }
+
+/// Feed the standard HTTP parser across chunk boundaries, including split
+/// CRLF pairs and UTF-8 code points. Always release the connection.
+pub fn events(move response: http.OpenedResponse, receive: |http.SseEvent| -> bool) -> bool
+    needs { http.Call }
+    fails { http.ClientError, FramingError }
+{
+    let (_, _, body) = http.OpenedResponse.into_parts(move response)
+    defer http.Call.close_body_quiet(move body)
+    let parser = http.SseParser.new()
+    loop {
+        let chunk = http.Call.read_body(mut body, http.CLIENT_READ_CHUNK_BYTES)?
+        let at: u64 = 0
+        while at < chunk.data.len() {
+            let item = try { parser.step(chunk.data.view_of(), mut at)? } catch { _ => fail FramingError.BadEvent }
+            if item is .Some(event) && !receive(event) { return false }
+        }
+        if chunk.done { return true }
+    }
+}
+
+priv fn record(line: std.bytes.Bytes, receive: |std.json.Value| -> bool) -> bool
+    fails { FramingError }
+{
+    if line.len() == 0 { return true }
+    let text = try { line.to_str()? } catch { _ => fail FramingError.BadRecord }
+    let value = try { std.json.Value.parse(text)? } catch { _ => fail FramingError.BadRecord }
+    receive(value)
+}
+
+/// Read one complete JSON value per line. Accept LF, CRLF and an unterminated
+/// last record. Discard empty lines. The limit excludes the line terminator.
+pub fn records(move response: http.OpenedResponse, max_bytes: u64, receive: |std.json.Value| -> bool) -> bool
+    needs { http.Call }
+    fails { http.ClientError, FramingError }
+{
+    let (_, _, body) = http.OpenedResponse.into_parts(move response)
+    defer http.Call.close_body_quiet(move body)
+    let line = std.bytes.Bytes.new()
+    let pending_cr = false
+    loop {
+        let chunk = http.Call.read_body(mut body, http.CLIENT_READ_CHUNK_BYTES)?
+        for byte in chunk.data {
+            if byte == '\n' {
+                if !record(line, receive)? { return false }
+                line.clear()
+                pending_cr = false
+            } else if pending_cr { fail FramingError.BadRecord }
+            else if byte == '\r' { pending_cr = true }
+            else {
+                if line.len() == max_bytes { fail FramingError.RecordTooLong }
+                line.push_byte(byte)
+            }
+        }
+        if chunk.done {
+            if pending_cr { fail FramingError.BadRecord }
+            return record(line, receive)?
+        }
+    }
+}

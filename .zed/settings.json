@@ -11,6 +11,7 @@
 // does the same through its own plugins (.nvim.lua).
 {
   "format_on_save": "on",
+  "wrap_guides": [80, 100],
   // Extensionless config files whose names don't say what they are. The
   // languages come from the git-firefly and ssh-config extensions.
   "file_types": {
@@ -19,7 +20,7 @@
   },
   "languages": {
     "Lua": {
-      "language_servers": ["emmylua", "efm", "typos", "!lua-language-server", "..."],
+      "language_servers": ["emmylua", "efm", "typos", "harper-ls", "!lua-language-server", "..."],
       "formatter": {
         "external": {
           "command": "stylua",
@@ -36,7 +37,7 @@
     },
     // The EmmyLua extension registers its own language for .lua files.
     "EmmyLua": {
-      "language_servers": ["emmylua", "efm", "typos", "!lua-language-server", "..."],
+      "language_servers": ["emmylua", "efm", "typos", "harper-ls", "!lua-language-server", "..."],
       "formatter": {
         "external": {
           "command": "stylua",
@@ -52,7 +53,7 @@
       }
     },
     "TOML": {
-      "language_servers": ["tombi", "typos", "!taplo", "..."],
+      "language_servers": ["efm", "tombi", "typos", "harper-ls", "!taplo", "..."],
       "formatter": { "language_server": { "name": "tombi" } }
     },
     "Markdown": {
@@ -69,7 +70,7 @@
       }
     },
     "JSON": {
-      "language_servers": ["json-language-server", "typos", "..."],
+      "language_servers": ["efm", "json-language-server", "typos", "..."],
       "formatter": {
         "external": {
           "command": "oxfmt",
@@ -78,7 +79,7 @@
       }
     },
     "JSONC": {
-      "language_servers": ["json-language-server", "typos", "..."],
+      "language_servers": ["efm", "json-language-server", "typos", "..."],
       "formatter": {
         "external": {
           "command": "oxfmt",
@@ -88,10 +89,12 @@
     },
     "TypeScript": {
       "language_servers": [
+        "efm",
         "typescript-ls",
         "oxlint",
         "oxfmt",
         "typos",
+        "harper-ls",
         "!vtsls",
         "!typescript-language-server",
         "..."
@@ -103,10 +106,12 @@
     },
     "TSX": {
       "language_servers": [
+        "efm",
         "typescript-ls",
         "oxlint",
         "oxfmt",
         "typos",
+        "harper-ls",
         "!vtsls",
         "!typescript-language-server",
         "..."
@@ -118,10 +123,12 @@
     },
     "JavaScript": {
       "language_servers": [
+        "efm",
         "typescript-ls",
         "oxlint",
         "oxfmt",
         "typos",
+        "harper-ls",
         "!vtsls",
         "!typescript-language-server",
         "..."
@@ -132,13 +139,13 @@
       ]
     },
     "Rust": {
-      "language_servers": ["rust-analyzer", "typos", "..."],
+      "language_servers": ["efm", "rust-analyzer", "typos", "harper-ls", "..."],
       "formatter": { "language_server": { "name": "rust-analyzer" } }
     },
     // sourcekit-lsp (the swift extension's server) serves Swift; swift-format
     // formats with .config/swift-format.json, as hk does.
     "Swift": {
-      "language_servers": ["sourcekit-lsp", "efm", "typos", "..."],
+      "language_servers": ["sourcekit-lsp", "efm", "typos", "harper-ls", "..."],
       "formatter": {
         "external": {
           "command": "swift",
@@ -162,7 +169,7 @@
     // formats, reading .editorconfig for the buffer's path (zsh files parse as
     // zsh). efm runs zsh's parse check.
     "Shell Script": {
-      "language_servers": ["bash-language-server", "efm", "typos", "..."],
+      "language_servers": ["bash-language-server", "efm", "typos", "harper-ls", "..."],
       "formatter": {
         "external": {
           "command": "shfmt",
@@ -183,6 +190,15 @@
     "Pkl": {
       "language_servers": ["pkl", "..."],
       "formatter": { "language_server": { "name": "pkl" } }
+    },
+    // Blood (*.blood, packages/zed-blood).
+    "Blood": {
+      "language_servers": ["blood", "typos", "..."],
+      "formatter": { "external": { "command": "bloodfmt" } }
+    },
+    // Quint (*.qnt): formal state-machine specs; no formatter exists.
+    "Quint": {
+      "language_servers": ["quint-language-server", "typos", "..."]
     }
   },
   "lsp": {
@@ -208,6 +224,32 @@
       "binary": { "path": "yaml-language-server", "arguments": ["--stdio"] }
     },
     "typos": { "binary": { "path": "typos-lsp" } },
+    // Cross-language comment prose linter (matches hk's harper step).
+    "harper-ls": {
+      "binary": { "path": "harper-ls", "arguments": ["--stdio"] },
+      "settings": {
+        "harper-ls": {
+          "dialect": "American",
+          "linters": {
+            "Dashes": false,
+            "DisjointPrefixes": false,
+            "EllipsisLength": false,
+            "ExpandArgument": false,
+            "ExpandConfiguration": false,
+            "ExpandDependencies": false,
+            "ExpandDirectory": false,
+            "ExpandStandardInputAndOutput": false,
+            "NumericRangeEnDash": false,
+            "OrthographicConsistency": false,
+            "SentenceCapitalization": false,
+            "Spaces": false,
+            "SpellCheck": false,
+            "SplitWords": false,
+            "UseEllipsisCharacter": false
+          }
+        }
+      }
+    },
     "ts-query-ls": { "binary": { "path": "ts_query_ls" } },
     // rust-analyzer finds every crate through the workspace in Cargo.toml,
     // and checks with Clippy (hk's clippy step; levels in Cargo.toml).
@@ -234,6 +276,14 @@
           "exec java -jar ~/.local/share/mise/installs/github-apple-pkl-lsp/latest/pkl-lsp.jar"
         ]
       }
+    },
+    // Blood's language server, built into the compiler (packages/zed-blood).
+    "blood": {
+      "binary": { "path": "blood", "arguments": ["lsp"] }
+    },
+    // Quint language server for formal state-machine specifications (*.qnt).
+    "quint-language-server": {
+      "binary": { "path": "quint-language-server", "arguments": ["--stdio"] }
     }
   }
 }

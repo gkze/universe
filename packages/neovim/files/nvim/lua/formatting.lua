@@ -5,7 +5,7 @@
 local M = {}
 
 --- conform.format options for a buffer: the one language server the project
---- names for its file type formats it (vim.g.lsp_formatters), otherwise
+--- names for its filetype formats it (vim.g.lsp_formatters), otherwise
 --- only command-line formatters run.
 ---@param bufnr integer
 ---@return conform.FormatOpts
@@ -14,6 +14,8 @@ function M.options(bufnr)
     return {
         bufnr = bufnr,
         timeout_ms = 5000,
+        -- Conform quotes the literals twice in its alias. EmmyLua treats the
+        -- inner quotes as part of the value, unlike the runtime.
         lsp_format = (server and "fallback" or "never") --[[@as conform.LspFormatOpts]],
         name = server,
     }

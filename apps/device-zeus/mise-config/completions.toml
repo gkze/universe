@@ -10,3 +10,19 @@ run = ["baseten", "completion", "zsh"]
 # a #compdef script, so it needs no `sourced` treatment.
 [commands.qq]
 run = ["qq", "completion", "zsh"]
+
+[commands.undatum]
+run = ["undatum"]
+env = { _UNDATUM_COMPLETE = "source_zsh" }
+sourced = true
+
+[commands.pgcli]
+run = ["pgcli"]
+env = { _PGCLI_COMPLETE = "zsh_source" }
+
+[commands.litecli]
+run = ["litecli"]
+env = { _LITECLI_COMPLETE = "zsh_source" }
+
+[bindings]
+_gnu_generic = ["oxfmt", "oxlint", "viddy"]

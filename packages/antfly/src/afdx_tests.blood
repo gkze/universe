@@ -1,0 +1,302 @@
+/// The inference process must be disposable and restricted to loopback.
+namespace antfly.testing
+
+test "generated document exchanges and native KV checkpoints against live inference" {
+    provide { std.sys.Host } {
+        let documents = std.sys.Env.var_non_empty("ANTFLY_TEST_LEASE").is_some()
+        let checkpoint = std.sys.Env.var_non_empty("ANTFLY_KV_REQUEST").is_some()
+        if !documents && !checkpoint { return }
+        let program = std.sys.Fs.resolve(std.sys.Env.var_non_empty("ANTFLY_OPENAPI_BIN") ?? fail Unmet.Contract)?
+        let spec = std.sys.Fs.read(std.sys.Env.var_non_empty("ANTFLY_OPENAPI_SPEC") ?? fail Unmet.Contract)?
+        assert std.enc.hex_32(std.crypto.sha256(spec)) == SPEC_SHA256
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        fixture(dir)?
+        std.sys.Fs.write("$dir/openapi.yaml", spec)?
+        run_in(dir, program, ["openapi.yaml", "sdk", "sdk", "--package"])?
+        run_in(dir, "blood", ["pkg", "lock", "--offline"])?
+        if documents {
+            std.sys.write_text("$dir/sdk/src/afdx_tests.blood", AFDX_TESTS)?
+            run_in(dir, "blood", ["test", "sdk/src", "-k", "AFDX document", "--timeout", "120", "--show-output"])?
+        }
+        if checkpoint {
+            std.sys.write_text("$dir/sdk/src/kv_tests.blood", KV_TESTS)?
+            run_in(dir, "blood", ["test", "sdk/src", "-k", "native KV checkpoint", "--timeout", "3700", "--show-output"])?
+        }
+    }
+}
+
+priv const AFDX_TESTS: str = r####"namespace sdk
+
+test "AFDX document owner exchanges on the live inference server" {
+    provide { std.sys.Host, http.LiteralLookup } {
+        let base = std.sys.Env.var_non_empty("ANTFLY_TEST_URL") ?? fail std.NotFound {}
+        assert base.starts_with("http://127.0.0.1:")
+        let lease = std.json.decode<u64>(std.sys.Env.var_non_empty("ANTFLY_TEST_LEASE") ?? fail std.NotFound {})?
+        for extract in [false, true] {
+            let owner = afdx_owner(extract, lease)
+            let client = ApiGenClient { base: base.clone(), auth: .Bearer("synthetic") }
+            let budget = std.json.decode<std.json.Number>("1000000")?
+            let deadline = http.read_deadline(std.sys.Clock.now(), 45000)
+            let policy = http.H2Policy { allow_http: true, allow_private_ips: true }
+            let socket = http.H2Socket.connect(http.parse_url("$base/")?, policy, tls.TrustStore.new(), http.H2Config.streaming(), deadline)?
+            let channel = if extract {
+                client.duplex_execute_extract_document_remote(ApiGenExecuteExtractDocumentRemoteUpload {
+                    header_x_antfly_document_model: "iris", header_x_antfly_document_token_budget: budget,
+                }, move socket, deadline)?
+            } else {
+                client.duplex_execute_read_document_remote(ApiGenExecuteReadDocumentRemoteUpload {
+                    header_x_antfly_document_model: "antfly/native-document", header_x_antfly_document_token_budget: budget,
+                }, move socket, deadline)?
+            }
+            defer httpserialization.Duplex.close(move channel)
+            channel.send(owner.start.view_of(), false, deadline)?
+            let accepted = false
+            let ended = false
+            for _ in 0..4096 {
+                let event = channel.poll(deadline)?
+                if event is .Event(.Headers { headers, end_stream, .. }) {
+                    assert !accepted && !end_stream
+                    assert http.h2_text(headers, ":status")? == "200"
+                    assert http.h2_text(headers, "content-type")? == "application/octet-stream"
+                    accepted = true
+                } else if event is .Event(.Data { bytes, end_stream, .. }) {
+                    assert accepted
+                    if !bytes.is_empty() {
+                        assert !owner.done
+                        let replies = afdx_feed(mut owner, bytes.view_of())
+                        assert !owner.failed
+                        if !replies.is_empty() || owner.done { channel.send(replies.view_of(), owner.done, deadline)? }
+                    }
+                    if end_stream { ended = true; break }
+                } else if event is .Event(.Reset { .. }) || event is .Eof { break }
+            }
+            assert accepted && ended && owner.done && !owner.failed && owner.pending.is_empty()
+            let op = if extract { "executeExtractDocumentRemote" } else { "executeReadDocumentRemote" }
+            std.sys.Stdio.eprintln("$op HTTP 200 AFDX 200 stored=${owner.stored}")
+        }
+    }
+}
+
+
+// Test-only AFDX v1 owner. Each exchange starts with a fresh claimed run
+// and its own in-memory store. A request is never replayed or redirected.
+priv struct AfdxStore {
+    record: str,
+    blobs: Vec<std.bytes.Bytes>,
+    model: str,
+    revision: u64 = 4,
+    last_rpc: u64 = 0,
+    result_bytes: u64 = 0,
+}
+
+priv struct AfdxOwner {
+    start: std.bytes.Bytes,
+    pending: std.bytes.Bytes,
+    store: AfdxStore,
+    stored: u64 = 0,
+    done: bool = false,
+    failed: bool = false,
+}
+
+priv fn afdx_number(bytes: [u8]) -> u64 {
+    let n: u64 = 0
+    for b in bytes { n = (n << 8) | b.to_u64() }
+    n
+}
+
+priv fn afdx_write(mut out: std.bytes.Bytes, n: u64, width: u64) {
+    for i in 0..width {
+        out.push_byte(((n >> ((width - i - 1) * 8)) & 255).to_u8())
+    }
+}
+
+priv fn afdx_frame(mut out: std.bytes.Bytes, kind: u8, id: u64, meta: str, body: [u8]) {
+    out.push_bytes(b"AFDX")
+    out.push_byte(1)
+    out.push_byte(kind)
+    afdx_write(mut out, 0, 2)
+    afdx_write(mut out, id, 8)
+    afdx_write(mut out, 0, 8)
+    afdx_write(mut out, meta.len(), 4)
+    afdx_write(mut out, body.len(), 4)
+    out.push_bytes(meta)
+    out.push_bytes(body)
+}
+
+priv fn afdx_array(bytes: [u8]) -> str {
+    let text = "["
+    for i in 0..bytes.len() {
+        if i != 0 { text.push(",") }
+        text.push("${bytes[i].to_u64()}")
+    }
+    text.push("]")
+    text
+}
+
+priv fn afdx_ref(index: u64, data: [u8]) -> str {
+    let digest = afdx_array(std.crypto.sha256(data))
+    "{\"id\":\"blob-$index\",\"bytes\":${data.len()},\"sha256\":$digest}"
+}
+
+priv fn afdx_owner(extract: bool, lease_until_ms: u64) -> AfdxOwner {
+    let body = if extract {
+        r###"{"model":"iris","schema_version":1,"schema":{"entities":["color"]},"inputs":[{"id":"item","content":"iris is blue."}]}"###
+    } else {
+        r###"{"model":"antfly/native-document","documents":[{"id":"source","url":"data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAyNTYgMjU2XSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA1IDAgUiA+PiA+PiAvQ29udGVudHMgNCAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA0NSA+PgpzdHJlYW0KQlQgL0YxIDEyIFRmIDIwIDEwMCBUZCAoTG9jYWwgZml4dHVyZSkgVGogRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqCjw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+PgplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDAzMzUgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0MDUKJSVFT0YK","media_type":"application/pdf"}]}"###
+    }
+    let op = if extract { "extract" } else { "read" }
+    let model = if extract { "iris" } else { "antfly/native-document" }
+    let first = afdx_ref(0, body)
+    let hash = afdx_array(std.crypto.sha256(body))
+    let blank: [u8; 32] = [0; 32]
+    let zero = afdx_array(blank)
+    let record = "{\"run_id\":\"probe\",\"owner\":\"probe\",\"operation\":\"$op\",\"prepared\":false,\"inputs\":[$first],\"state\":\"running\","
+    record.push("\"identity\":{\"request\":$hash,\"sources\":$zero,\"definition\":$zero,\"models\":$zero,\"runtime\":$zero},")
+    record.push("\"limits\":{\"calls\":256,\"tokens\":1000000,\"pixels\":400000000,\"source_bytes\":${67108864 + body.len()},\"output_bytes\":268435456},")
+    record.push("\"revision\":4,\"attempt\":1,\"nonce\":\"lease001\",\"lease_until_ms\":$lease_until_ms,\"used\":{\"source_bytes\":${body.len()}}}")
+    let start = std.bytes.Bytes.new()
+    afdx_frame(mut start, 1, 0, "", body)
+    let blobs = Vec.new<std.bytes.Bytes>()
+    let input = std.bytes.Bytes.new()
+    input.push_bytes(body)
+    blobs.push(move input)
+    AfdxOwner { start, pending: std.bytes.Bytes.new(), store: AfdxStore { record, blobs, model } }
+}
+
+priv fn afdx_text(v: std.json.Value, key: str) -> str {
+    let field = v.get(key) ?? return ""
+    field.as_str() ?? ""
+}
+
+priv fn afdx_int(v: std.json.Value, key: str) -> u64 {
+    let field = v.get(key) ?? return 0
+    field.as_u64() ?? 0
+}
+
+priv fn afdx_version(v: std.json.Value) -> bool {
+    afdx_int(v, "attempt") == 1 && afdx_text(v, "nonce") == "lease001"
+}
+
+priv fn afdx_scope(v: std.json.Value) -> bool {
+    afdx_version(v) && afdx_text(v, "owner") == "probe" && afdx_text(v, "run_id") == "probe"
+}
+
+priv fn afdx_index(store: AfdxStore, reference: std.json.Value) -> Option<u64> {
+    let name = afdx_text(reference, "id")
+    if !name.starts_with("blob-") { return .None }
+    let index = std.num.parse_u64(name[5..]) ?? return .None
+    if index >= store.blobs.len() { return .None }
+    let data = store.blobs[index].view_of()
+    let digest = reference.get("sha256") ?? return .None
+    if afdx_int(reference, "bytes") != data.len() || digest.encode() != afdx_array(std.crypto.sha256(data)) { return .None }
+    .Some(index)
+}
+
+priv fn afdx_rpc(mut store: AfdxStore, id: u64, meta: std.json.Value, body: [u8], mut out: std.bytes.Bytes) -> bool {
+    if id <= store.last_rpc { return false }
+    store.last_rpc = id
+    let op = afdx_text(meta, "operation")
+    if op == "describe" {
+        afdx_frame(mut out, 3, id, "", r#"{"id":"probe","owner":"probe"}"#)
+        return true
+    }
+    if afdx_text(meta, "id") != "probe" || afdx_text(meta, "owner") != "probe" { return false }
+    match op {
+        "load" => afdx_frame(mut out, 3, id, "", store.record)
+        "put" => {
+            let scope = meta.get("scope") ?? return false
+            if !afdx_scope(scope) { return false }
+            let reference = afdx_ref(store.blobs.len(), body)
+            let data = std.bytes.Bytes.new()
+            data.push_bytes(body)
+            store.blobs.push(move data)
+            afdx_frame(mut out, 3, id, reference, b"")
+        }
+        "get" => {
+            let reference = meta.get("reference") ?? return false
+            let index = afdx_index(store, reference) ?? return false
+            let data = store.blobs[index].view_of()
+            if data.len() > afdx_int(meta, "max_bytes") { return false }
+            afdx_frame(mut out, 3, id, "", data)
+        }
+        "cas" => {
+            let expected = meta.get("expected") ?? return false
+            if !afdx_version(expected) || afdx_int(expected, "revision") != store.revision {
+                afdx_frame(mut out, 3, id, "false", b"")
+                return true
+            }
+            let text = ""
+            try { std.text.push_utf8(mut text, body)? } catch { _ => return false }
+            let next = std.json.Value.parse(text) ?? return false
+            if !afdx_scope(next) || afdx_int(next, "revision") != store.revision + 1 { return false }
+            store.revision += 1
+            store.record = move text
+            afdx_frame(mut out, 3, id, "true", b"")
+        }
+        _ => return false
+    }
+    true
+}
+
+priv fn afdx_dispatch(mut store: AfdxStore, frame: [u8], split: u64, mut out: std.bytes.Bytes) -> bool {
+    let text = ""
+    try { std.text.push_utf8(mut text, frame[32..split])? } catch { _ => return false }
+    let meta = std.json.Value.parse(text) ?? return false
+    let body = frame[split..]
+    let id = afdx_number(frame[8..16])
+    if frame[5] == 2 {
+        if afdx_number(frame[16..24]) != 0 { return false }
+        return afdx_rpc(mut store, id, meta, body, mut out)
+    }
+    if frame[5] != 4 || id != 0 || afdx_number(frame[16..20]) != 200 { return false }
+    if afdx_text(meta, "model") != store.model || afdx_int(meta, "version") != 1 { return false }
+    let record = std.json.Value.parse(store.record) ?? return false
+    if afdx_text(record, "state") != "succeeded" { return false }
+    let reference = record.get("result") ?? return false
+    let index = afdx_index(store, reference) ?? return false
+    if body.is_empty() || !std.crypto.ct_eq(body, store.blobs[index].view_of()) { return false }
+    let payload = ""
+    try { std.text.push_utf8(mut payload, body)? } catch { _ => return false }
+    let result = std.json.Value.parse(payload) ?? return false
+    if afdx_text(result, "model") != store.model { return false }
+    if !payload.contains(if store.model == "iris" { "iris is blue." } else { "Local fixture" }) { return false }
+    store.result_bytes = body.len()
+    true
+}
+
+// A single HTTP/2 DATA event can split a frame anywhere, or contain several.
+priv fn afdx_feed(mut owner: AfdxOwner, bytes: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    owner.pending.push_bytes(bytes)
+    let at: u64 = 0
+    while at < owner.pending.len() {
+        if owner.done || owner.failed { owner.failed = true; break }
+        if owner.pending.len() - at < 32 { break }
+        let frame = owner.pending.view_of()[at..]
+        if afdx_number(frame[..4]) != 0x41464458 || frame[4] != 1 || afdx_number(frame[6..8]) != 0 {
+            owner.failed = true
+            break
+        }
+        let n = afdx_number(frame[24..28])
+        let m = afdx_number(frame[28..32])
+        if n > 1048576 || m > 67108864 { owner.failed = true; break }
+        let total = 32 + n + m
+        if frame.len() < total { break }
+        if !afdx_dispatch(mut owner.store, frame[..total], 32 + n, mut out) {
+            owner.failed = true
+            break
+        }
+        at += total
+        owner.stored = owner.store.result_bytes
+        owner.done = owner.stored != 0
+    }
+    if at > 0 {
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(owner.pending.view_of()[at..])
+        owner.pending = move rest
+    }
+    out
+}
+"####

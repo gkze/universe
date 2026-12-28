@@ -15,6 +15,7 @@
 ---      without running any installer scripts; only MacOSX*.sdk is copied into
 ---      $MISE_TOOL_INSTALL_PATH.
 
+local atomic_file = require("atomic_file")
 local catalog = require("catalog")
 local cmd = require("cmd")
 local file = require("file")
@@ -306,7 +307,8 @@ function M.verify_pkg_signature(pkg_path)
     end
 end
 
---- Verifies the downloaded .pkg byte size against the catalog's advertised Size.
+--- Verifies the downloaded .pkg byte size against the catalog's advertised
+--- Size.
 ---@param pkg_path string
 ---@param expected_size number|nil
 function M.verify_size(pkg_path, expected_size)
@@ -403,7 +405,8 @@ function M.unpack_sdk(pkg_path, expand_dir)
     error(pkg_path .. " contains no MacOSX*.sdk under Library/Developer/CommandLineTools/SDKs")
 end
 
---- Reads one string key from a plist file via plutil, returning nil when absent.
+--- Reads one string key from a plist file via plutil, returning nil when
+--- absent.
 ---@param plist_path string
 ---@param key string
 ---@return string|nil
@@ -433,28 +436,7 @@ function M.read_sdk_metadata(sdk_path)
     }
 end
 
---- Atomically writes bytes to path via a sibling temp file and rename
---- (mise's `file` module has no `file.write`).
----@param path string
----@param bytes string
-function M.write_file(path, bytes)
-    local tmp = path .. ".tmp"
-    local handle, open_err = io.open(tmp, "wb")
-    if handle == nil then
-        error(string.format("cannot write %s: %s", tmp, tostring(open_err)))
-    end
-    local write_ok, write_err = handle:write(bytes)
-    local close_ok, close_err = handle:close()
-    if not write_ok or not close_ok then
-        os.remove(tmp)
-        error(string.format("failed writing %s: %s", tmp, tostring(write_err or close_err)))
-    end
-    local rename_ok, rename_err = os.rename(tmp, path)
-    if not rename_ok then
-        os.remove(tmp)
-        error(string.format("failed renaming %s to %s: %s", tmp, path, tostring(rename_err)))
-    end
-end
+M.write_file = atomic_file
 
 --- Path of the install receipt written inside install_path.
 ---@param install_path string
@@ -566,8 +548,8 @@ function M.install(tool, version, install_path, download_path, opts)
 end
 
 --- Resolves the installed MacOSX*.sdk directory from the install receipt,
---- failing closed when the receipt is missing, malformed, or points outside
---- install_path.
+--- aborting fail-closed when the receipt is missing, malformed, or points
+--- outside install_path.
 ---@param install_path string
 ---@return string
 function M.sdk_root(install_path)

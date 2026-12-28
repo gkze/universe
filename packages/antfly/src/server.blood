@@ -1,0 +1,19 @@
+namespace antfly
+
+/// A server on this computer alone, that keeps everything under `home`.
+pub struct Server { pub home: str, pub port: u64, pub health_port: u64 }
+
+const HOST: str = "127.0.0.1"
+
+pub fn Server.url(s: Server) -> str { "http://$HOST:${s.port}" }
+
+/// The arguments of the `antfly` program.
+pub fn Server.args(s: Server) -> Vec<str> {
+    [
+        "standalone", "--auth", "true", "--host", HOST, "--port", "${s.port}", "--health-port", "${s.health_port}",
+        "--data-dir", "${s.home}/antfly", "--models-dir", "${s.home}/models", "--ml-dir", "${s.home}/ml"
+    ]
+}
+
+/// The environment variable a server without data takes its admin's password from.
+pub const PASSWORD_VAR: str = "ANTFLY_BOOTSTRAP_ADMIN_PASSWORD"

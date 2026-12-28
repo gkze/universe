@@ -24,6 +24,7 @@ rules:
   # A long URL can't be wrapped; it may overrun as a mapping value too.
   line-length:
     allow-non-breakable-inline-mappings: true
+    max: 80
   octal-values:
     forbid-explicit-octal: true
     forbid-implicit-octal: true

@@ -1,0 +1,59 @@
+namespace openapiblood
+
+test "overlapping contract bundles validation dependencies without the compiler" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        for dep in ["http-serialization", "json-schema", "json-pointer"] {
+            std.sys.Fs.make_dir_all("$root/$dep/src")?
+            std.sys.write_text("$root/$dep/package.blood", dep)?
+            std.sys.write_text("$root/$dep/src/module.blood", dep)?
+            std.sys.write_text("$root/$dep/src/module_tests.blood", "unused")?
+        }
+        let spec = FIXTURE.replace("{type: integer}", "{oneOf: [{type: integer}, {type: number, minimum: 1}]}")
+        let result = generate(openapi.parse(spec)?, "sample")?
+        assert result.validated.len() == 1 && result.fallback.is_empty()
+        let dir = "$root/out"
+        write_workspace(dir, "sample", result, "$root/http-serialization", std.enc.hex_32(std.crypto.sha256(spec)))?
+        let manifest = std.sys.Fs.read_text("$dir/sdk/package.blood")?
+        assert manifest.contains("jsonschema") && !manifest.contains("openapi")
+        for dep in ["json-schema", "json-pointer"] {
+            assert std.sys.Fs.read_text("$dir/$dep/src/module.blood")? == dep
+            assert !std.sys.Fs.exists("$dir/$dep/src/module_tests.blood")?
+        }
+    }
+}
+
+test "workspace includes the exact client and runtime without test sources" {
+    provide { std.sys.Host } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let dest = "$root/out"
+        let runtime = "$root/runtime"
+        std.sys.Fs.make_dir_all("$runtime/src")?
+        std.sys.write_text("$runtime/package.blood", "runtime manifest")?
+        std.sys.write_text("$runtime/src/request.blood", "runtime module")?
+        std.sys.write_text("$runtime/src/request_tests.blood", "unused")?
+        let spec = "$root/contract.yaml"
+        std.sys.write_text(spec, FIXTURE)?
+        let args: Vec<str> = [spec.clone(), "sample", dest.clone(), "--workspace", runtime.clone()]
+        let success: u8 = 0
+        assert run(args)? == success
+        assert run([spec.clone(), "sample", "$dest/sdk/src/client.blood", "--check"])? == success
+        assert std.sys.Fs.read_text("$dest/workspace.blood")? == WORKSPACE
+        assert std.sys.Fs.read_text("$dest/spec.sha256")? == "${std.enc.hex_32(std.crypto.sha256(FIXTURE))}\n"
+        assert std.sys.Fs.read_text("$dest/sdk/package.blood")? == MANIFEST.replace("PACKAGE_NAME", "sample")
+        assert std.sys.Fs.read_text("$dest/http-serialization/package.blood")? == "runtime manifest"
+        assert std.sys.Fs.read_text("$dest/http-serialization/src/request.blood")? == "runtime module"
+        assert !std.sys.Fs.exists("$dest/http-serialization/src/request_tests.blood")?
+        let inventory = std.json.decode<Inventory>(std.sys.Fs.read_text("$dest/inventory.json")?)?
+        assert inventory.endpoints.len() == 2
+        let refused = try { let _ = run(args)?; false } catch {
+            Problem { .. } => true
+            _ => ?
+        }
+        assert refused
+    }
+}

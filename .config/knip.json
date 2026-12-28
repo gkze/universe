@@ -11,41 +11,63 @@
   },
   "workspaces": {
     ".": {
-      // Loaded by name from .oxlintrc.json "jsPlugins", which Knip doesn't read.
-      "ignoreDependencies": ["@universe/oxlint-plugin", "eslint-plugin-no-relative-import-paths"]
+      // Loaded by name from .oxlintrc.json "jsPlugins", which Knip doesn't
+      // read.
+      "ignoreDependencies": [
+        "@universe/oxlint-plugin",
+        "eslint-plugin-no-relative-import-paths",
+        // The Git root has no runtime dependencies. Its source imports these from the host.
+        "@effect/platform-bun",
+        "@effected/schemastore",
+        "ajv",
+        "ajv-draft-04",
+        "ajv-formats",
+        "effect"
+      ]
     },
+    "apps/user-*/executor-app": { "entry": ["index.ts!", "*.test.ts"] },
     "apps/cli-universe": {
+      "entry": ["src/PushScan.ts!", "src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+    },
+    // A package's "bin" (src/Bin.ts, what mise runs) and "exports" are
+    // entries already; only its tests are listed.
+    "packages/blood-effect": {
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },
-    // Scripts mise runs directly (bootstrap hooks, tasks, launchd agents).
     "packages/macos-desktop": {
-      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
-      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+    },
+    "packages/meerkat": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },
     "packages/xcode": {
-      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
-      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },
     "packages/shell": {
-      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
-      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },
     "packages/skills": {
       "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
       "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
     },
     "packages/xdg": {
-      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
-      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },
     "packages/catppuccin": {
-      "entry": ["scripts/*.ts!", "scripts/*.test.ts"],
-      "project": ["scripts/**/*.ts!", "!scripts/**/*.test.ts!"]
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },
     "packages/oxlint-effect": {
-      "entry": ["src/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"],
+      // Host launches Probe in Bun and Bundle compiles its standalone entry.
+      "entry": ["src/Probe.ts!", "src/**/*.{test,integration}.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"],
       // napi-rs generates the loader (mise run oxlint-effect:build); it
       // requires every platform's optional binary package by name.
       "ignore": ["src/native.js"]
@@ -54,16 +76,15 @@
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },
-    // A library: every module is an entry (package.json "exports"). Testing
-    // is for test suites only: not production code.
-    "packages/effect-bun": {
-      "entry": ["src/*.ts!", "!src/Testing.ts!", "!src/*.test.ts!", "src/*.test.ts"],
-      "project": ["src/**/*.ts!", "!src/Testing.ts!", "!src/*.test.ts!"]
+    "packages/repository-policy": {
+      // Grammar metadata supplies the editor pin.
+      "ignoreDependencies": ["tree-sitter-blood"],
+      "entry": ["src/**/*.{test,fixture,integration}.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.{test,fixture,integration}.ts!"]
     },
     "packages/rex": {
-      // The bootstrap script mise runs is production code.
-      "entry": ["scripts/*.ts!"],
-      "project": ["scripts/**/*.ts!"]
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     }
   }
 }

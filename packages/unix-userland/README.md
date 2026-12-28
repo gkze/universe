@@ -1,7 +1,7 @@
 # unix-userland
 
-Current versions of the non-GNU Unix tools macOS ships, from conda-forge.
-mise's `PATH` entries come before the system directories, so these answer to
+Current versions of the non-GNU Unix tools macOS ships, from [conda-forge](https://conda-forge.org).
+[mise](https://mise.jdx.dev)'s `PATH` entries come before the system directories, so these answer to
 their usual names. The GNU ones are in [gnu-userland](../gnu-userland), and
 Perl, Ruby and Tcl in [runtimes](../runtimes).
 

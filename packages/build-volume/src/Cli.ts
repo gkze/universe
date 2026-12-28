@@ -4,9 +4,10 @@
 import { Command, Flag } from "effect/cli";
 import { Config, Console, Effect, Schema } from "effect";
 import { DriftError, VolumeName } from "#Schema";
-import { ensure, probe } from "#Volume";
+import { bootstrap, ensure, probe } from "#Volume";
 import { formatStep, plan } from "#Plan";
 import type { VolumeSpec } from "#Schema";
+import { installHelper } from "#Helper";
 
 const jsonIndent = 2;
 
@@ -123,8 +124,17 @@ const ensureCommand = Command.make(
     }),
 ).pipe(Command.withDescription("Idempotently create and configure the build APFS volume"));
 
-/** Root `build-volume` command, mountable in `@universe/cli` or run standalone. */
+/**
+ * Root `build-volume` command, mountable in `@universe/cli` or run standalone.
+ */
 export const command = Command.make("build-volume").pipe(
   Command.withDescription("Manage the macOS non-indexed Case-Sensitive APFS build volume"),
-  Command.withSubcommands([statusCommand, ensureCommand]),
+  Command.withSubcommands([
+    statusCommand,
+    ensureCommand,
+    Command.make("bootstrap", specFlags, (opts) =>
+      resolveSpec(opts).pipe(Effect.flatMap(bootstrap)),
+    ),
+    Command.make("install-helper", {}, () => installHelper),
+  ]),
 );

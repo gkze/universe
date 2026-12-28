@@ -1,0 +1,120 @@
+/// Prepare requests separately from execution so callers control buffering,
+/// deadlines, retries and the lifetime of a streaming response.
+namespace httpserialization
+
+pub enum Body { Absent, Json(str), Bytes { media: str, data: Vec<u8> } }
+
+pub enum Auth { None, Basic { user: str, password: str }, Bearer(str), Header { name: str, value: str } }
+
+pub struct Schemes { pub basic: bool = false, pub bearer: bool = false, pub header: str = "", pub anonymous: bool = false }
+
+/// Match a choice of credentials to an operation accepting alternative schemes.
+pub fn permitted(auth: Auth, schemes: Schemes) -> bool {
+    match auth {
+        .None => schemes.anonymous
+        .Basic { .. } => schemes.basic
+        .Bearer(_) => schemes.bearer
+        .Header { name, .. } => !schemes.header.is_empty() && std.text.eq_ignore_ascii_case(name, schemes.header)
+    }
+}
+
+priv fn set(mut headers: http.ClientHeaders, name: str, value: str)
+    fails { Error }
+{
+    if headers.contains(name) { fail Error.BadHeader }
+    try { headers.set(name, value)? } catch { _ => fail Error.BadHeader }
+}
+
+priv fn authenticate(mut headers: http.ClientHeaders, auth: Auth)
+    fails { Error }
+{
+    match auth {
+        .None => ()
+        .Basic { user, password } => {
+            if user.contains(":") { fail Error.BadCredential }
+            let raw = "$user:$password"
+            defer std.text.zeroize(mut raw)
+            let encoded = std.enc.base64_str(raw, std.enc.Base64.Standard)
+            defer std.text.zeroize(mut encoded)
+            set(mut headers, "Authorization", "Basic $encoded")?
+        }
+        .Bearer(token) => {
+            if token.is_empty() { fail Error.BadCredential }
+            set(mut headers, "Authorization", "Bearer $token")?
+        }
+        .Header { name, value } => {
+            if value.is_empty() { fail Error.BadCredential }
+            set(mut headers, name, value)?
+        }
+    }
+}
+
+/// Expand an absolute path relative to the base URL's existing prefix. A
+/// parameter is encoded before substitution, so braces inside values cannot
+/// introduce another expansion. Reject unresolved and unused path variables.
+pub fn request(method: http.Method, base: str, path: str, params: Vec<Parameter>, body: Body, auth: Auth)
+    -> http.ClientRequest
+    fails { Error }
+{
+    if !path.starts_with("/") || path.contains("?") || path.contains("#") || base.contains("?") || base.contains("#") {
+        fail Error.BadPath
+    }
+    let query: Vec<str> = []
+    let cookies: Vec<str> = []
+    let headers = http.ClientHeaders.new()
+    let route = path.clone()
+    for p in params {
+        let text = serialize(p)?
+        match p.place {
+            .Query => query.push(text)
+            .Cookie => cookies.push(text)
+            .Header => set(mut headers, p.name, text)?
+            .Path => {
+                let key = std.text.join(["{", p.name.clone(), "}"], "")
+                if !route.contains(key) || text.is_empty() { fail Error.BadPath }
+                route = std.text.replace(route, key, text)
+            }
+        }
+    }
+    if route.contains("{") || route.contains("}") { fail Error.BadPath }
+    for part in route.split("/") {
+        if part == "." || part == ".." { fail Error.BadPath }
+    }
+    let url = base.strip_suffix("/") ?? base.clone()
+    url.push(route)
+    if !query.is_empty() { url.push("?"); url.push(std.text.join(query, "&")) }
+    if !cookies.is_empty() { set(mut headers, "Cookie", std.text.join(cookies, "; "))? }
+    authenticate(mut headers, auth)?
+    let req = http.ClientRequest.new(method, url)
+    req.body = match body {
+        .Absent => .Empty
+        .Json(text) => {
+            let _ = try { std.json.Value.parse(text)? } catch { _ => fail Error.BadJson }
+            set(mut headers, "Content-Type", "application/json")?
+            http.ClientBody.Json { data: text.clone() }
+        }
+        .Bytes { media, data } => {
+            if media_type(media).is_empty() { fail Error.BadMedia }
+            set(mut headers, "Content-Type", media)?
+            http.ClientBody.Bytes { data: data.clone() }
+        }
+    }
+    req.headers = headers
+    req
+}
+
+/// Return all statuses, including redirects and errors, without filtering.
+pub fn execute(req: http.ClientRequest) -> http.ClientResponse
+    needs { http.Call }
+    fails { http.ClientError }
+{
+    http.Call.execute(req)?
+}
+
+/// Consume the returned body with http.Call.close_body or close_body_quiet.
+pub fn open(req: http.ClientRequest) -> http.OpenedResponse
+    needs { http.Call }
+    fails { http.ClientError }
+{
+    http.Call.open(req)?
+}

@@ -1,0 +1,128 @@
+---
+concurrency:
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: meerkat-${{ github.ref }}
+env:
+  APP: packages/meerkat/build/Meerkat.app
+  CLI: packages/meerkat/src/Bin.ts
+  CORE: rust swift apple-sdk:macos node npm:tsrs cargo:tsrs_lint
+  EXAMPLES: packages/meerkat/Sources/meerkat-rules/examples
+  LINT: npm:oxfmt npm:oxlint http:meerkat-oxfmt http:meerkat-oxlint
+  MACOSX_DEPLOYMENT_TARGET: "27.0"
+  MISE_AUTO_INSTALL: "false"
+  TOOLS: github:oven-sh/bun conda:xz-tools
+jobs:
+  mac:
+    if: |-
+      vars.MEERKAT_RUNNER != '' &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository)
+    needs: portable
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    runs-on: ${{ vars.MEERKAT_RUNNER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &tools
+        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          cache: "false"
+          install_args: ${{ env.TOOLS }} ${{ env.CORE }} ${{ env.LINT }}
+          version: 2026.12.6
+      - run: bun install --frozen-lockfile
+      - run: bun run "$CLI" bundle-effect
+      - &plan
+        id: plan
+        run: bun run "$CLI" plan >> "$GITHUB_OUTPUT"
+      - run: cargo clippy --locked --all-targets --workspace -- -D warnings
+        working-directory: packages/meerkat
+      - run: cargo test --locked --workspace -- --test-threads=2
+        working-directory: packages/meerkat
+      - run: bun run "$CLI" test
+      - run: bun run "$CLI" build --identity -
+      - run: ditto "$APP" "$RUNNER_TEMP/Meerkat.app"
+      - run: codesign --verify --strict --deep "$RUNNER_TEMP/Meerkat.app"
+      - env:
+          MEERKAT_CLI: ${{ runner.temp }}/Meerkat.app/Contents/MacOS/meerkat
+        run: swift test --skip-build --filter loadedJobsKeepTheirLaunchDomains
+        working-directory: packages/meerkat
+      - run: >-
+          cp -R "$EXAMPLES" "$RUNNER_TEMP/rules"
+      - run: >-
+          "$RUNNER_TEMP/Meerkat.app/Contents/MacOS/meerkat" rules check .
+        working-directory: ${{ runner.temp }}/rules
+      - run: >-
+          "$RUNNER_TEMP/Meerkat.app/Contents/MacOS/meerkat" rules lint .
+        working-directory: ${{ runner.temp }}/rules
+    timeout-minutes: 180
+  portable:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          install_args: ${{ env.TOOLS }} node npm:@informalsystems/quint
+          version: 2026.12.6
+      - run: bun install --frozen-lockfile
+      - run: bun run "$CLI" bundle-effect
+      - run: bun run "$CLI" bundle-effect --check
+      - run: bun test packages/meerkat/src
+      - run: |-
+          quint test --backend=typescript --seed=42 --max-samples=2000 \
+            packages/meerkat/src/invocation.qnt
+    timeout-minutes: 15
+  release:
+    environment: meerkat-release
+    if: |-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      vars.MEERKAT_RELEASE == 'true' && needs.mac.outputs.publish == 'true'
+    needs: mac
+    permissions:
+      contents: write
+    runs-on: ${{ vars.MEERKAT_RELEASE_RUNNER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *tools
+      - run: bun install --frozen-lockfile
+      - *plan
+      - if: steps.plan.outputs.publish == 'true'
+        run: bun run "$CLI" release
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.plan.outputs.prerelease }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        if: steps.plan.outputs.publish == 'true'
+        run: |-
+          gh release create "$TAG" \
+            "packages/meerkat/build/Meerkat-$VERSION.zip" \
+            "$APP/Contents/Resources/THIRD_PARTY_NOTICES" \
+            --target "$GITHUB_SHA" --title "Meerkat $VERSION" \
+            --prerelease="$PRERELEASE" --latest=false \
+            --notes-file packages/meerkat/RELEASE.md
+    timeout-minutes: 180
+name: Meerkat
+"on":
+  pull_request:
+    paths: &paths
+      - .github/workflows/meerkat.yml
+      - packages/meerkat/**
+      - packages/mise-apple-sdk/**
+      - bun.lock
+      - package.json
+      - mise.toml
+      - mise.lock
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch: {}
+permissions:
+  contents: read

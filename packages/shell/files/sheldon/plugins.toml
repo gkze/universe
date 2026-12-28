@@ -1,10 +1,10 @@
 # Sheldon zsh plugins, loaded in this order. Each is pinned to the commit of
 # its latest release (tag noted). Lock file: $XDG_DATA_HOME/sheldon.
 #
-# Everything heavier than an fpath entry is deferred with zsh-defer until the
-# first prompt has drawn, so the prompt appears in ~45 ms; the queue then runs
-# in order whenever zle is idle. -m and -p skip zsh-defer's per-task precmd
-# hooks and prompt redraw (a Starship fork each); .zshrc queues one final
+# Everything heavier than fpath entries is deferred with zsh-defer until the
+# first prompt has drawn, so the prompt appears in ~45 milliseconds; the queue
+# then runs in order whenever zle is idle. -m and -p skip zsh-defer's per-task
+# precmd hooks and prompt redraw (a Starship fork each); .zshrc queues one final
 # redraw after its own deferred tasks.
 shell = "zsh"
 
@@ -24,12 +24,12 @@ rev = "28c5bdcaf81bb89e56d0df8267d822c3b8aed9e0"  # 0.36.0
 dir = "src"
 apply = ["fpath"]
 
-# Full compinit (compaudit plus an $fpath rescan) only when the dump is over a
-# day old or older than the tool completions directory (.zshrc; it changes
-# when they're regenerated); otherwise trust it with -C, which saves ~15 ms
-# per shell. A full run leaves an unchanged dump alone, so touch it to restart
-# the clock. The dump is also zcompiled, which halves the time compinit takes
-# to load it.
+# Full compinit (compaudit plus rescanning `$fpath`) only when the dump is over
+# a day old or older than the tool completions directory (.zshrc; it changes
+# when they're regenerated); otherwise trust it with -C, which saves ~15
+# milliseconds per shell. A full run leaves an unchanged dump alone, so touch it
+# to restart the clock. The dump is also zcompiled, which halves the time
+# compinit takes to load it.
 [plugins.compinit]
 inline = '''
 _universe_compinit() {

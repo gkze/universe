@@ -8,6 +8,18 @@
 # run; the compiler itself runs with warnings as errors in Swift 6 mode
 # (packages/sequoia-secure-enclave's build.rs under Clippy, and swift test for
 # packages/display-notify and packages/macos-tcc).
+custom_rules:
+  # SwiftUI's Table on macOS leaves NSTableView.rowHeight at 24 pt and can skip
+  # automatic row-height re-measurement on newly inserted multi-line rows,
+  # clipping both the cell and sibling controls (such as checkboxes). Use
+  # TwoLineTableCell + .twoLineTableRows() instead of a raw VStack in a
+  # TableColumn.
+  table_column_raw_vstack:
+    message: >-
+      Use TwoLineTableCell and .twoLineTableRows() in TableColumn.
+    name: No raw VStack in TableColumn
+    regex: TableColumn\([^\n]*\)\s*\{[^\n]*\n\s*VStack\b
+    severity: error
 disabled_rules:
   # Contradicts opening_brace (same-line braces), which swift-format applies.
   - contrasted_opening_brace

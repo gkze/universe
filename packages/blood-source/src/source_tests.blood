@@ -1,0 +1,34 @@
+namespace bloodsource
+
+test "type trees nest, source names cannot inject syntax, and duplicates fail" {
+    let ty: Type = .Apply { name: "Vec", args: [.Apply { name: "Option", args: [.Named("str")] }] }
+    assert ty.render()? == "Vec<Option<str>>"
+    let bad: Type = .Named("str } fn injected() {")
+    assert (try bad.render()) is .Err(_)
+    let decl = Declaration { name: "Status", body: .Enumeration(["Yes", "No"]) }
+    assert render("sample", [decl.clone()])?.contains("pub enum Status")
+    assert (try render("sample", [decl.clone(), decl.clone()])) is .Err(_)
+    assert literal("x$$y\n\"")? == "\"x$$$$y\\n\\\"\""
+}
+
+test "composed source literals round trip through an independent JSON decoder" {
+    for left in ["", "\\", "\"", "$$", "\n", "é"] {
+        for right in ["\r", "\t", "$$", "{field}", "\\", "日"] {
+            let value = "$left$right"
+            let encoded = literal(value)?
+            assert std.json.decode<str>(encoded.replace("$$$$", "$$"))? == value
+        }
+    }
+    assert (try literal("\u{1b}")) is .Err(_)
+}
+
+test "wire names become identifiers with explicit local collision handling" {
+    assert snake("createHTTPServer") == "create_http_server"
+    assert pascal("createHTTPServer") == "CreateHttpServer"
+    assert snake("200_OK") == "n_200_ok"
+    assert pascal("200_OK") == "N200Ok"
+    assert snake("…") == "item"
+    let used = Set.new<str>()
+    assert allocate(mut used, snake("a-b")) == "a_b"
+    assert allocate(mut used, snake("a_b")) == "a_b2"
+}

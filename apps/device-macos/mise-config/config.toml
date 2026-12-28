@@ -1,0 +1,12 @@
+# Shared macOS development environment. Keep user identity and host paths out.
+[settings]
+paranoid = true
+lockfile_platforms = ["macos-arm64"]
+# The Git package also offers a desktop client via the Sparkle plugin.
+disable_tools = ["sparkle:1git"]
+cargo.binstall = false
+python.compile = false
+shims.exclude = ["bash"]
+# Match packages/runtimes/files/environment.d without a dedicated build volume.
+rust.rustup_home = "~/.local/share/rustup"
+rust.cargo_home = "~/.local/share/cargo"

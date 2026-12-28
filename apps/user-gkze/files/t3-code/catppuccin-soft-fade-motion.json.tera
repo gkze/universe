@@ -1,0 +1,4 @@
+{{ read_file(path="files/t3-code/palette.json") | trim | trim_end(pat="}") | trim_end }},
+  "name": "Catppuccin Latte–Frappé Motion",
+  "css": {{ (read_file(path="files/t3-code/shared.css.tera") ~ read_file(path="files/t3-code/motion.css.tera")) | json_encode() }}
+}

@@ -1,9 +1,9 @@
 --- Pure logic for Apple's public Software Update catalog (swscan.apple.com) and
 --- Command Line Tools for Xcode distribution files (.English.dist).
 ---
---- No I/O, no network, no subprocesses: everything here takes strings and tables
---- and returns structured data so LuaUnit tests can exercise every branch with
---- fixture data.
+--- No I/O, no network, no subprocesses: everything here takes strings and
+--- tables and returns structured data so LuaUnit tests can exercise every
+--- branch with fixture data.
 
 local M = {}
 
@@ -210,8 +210,9 @@ local function find_dict_end(xml, open_pos)
     end
 end
 
---- Threshold distinguishing full legacy CLTools_macOS_SDK.pkg packages (~50+ MB)
---- from modern ~40 KB compatibility stubs shipped alongside CLTools_macOSNMOS_SDK.pkg.
+--- Threshold distinguishing full legacy CLTools_macOS_SDK.pkg packages (~50+
+--- MB) from modern ~40 KB compatibility stubs shipped alongside
+--- CLTools_macOSNMOS_SDK.pkg.
 local MIN_FULL_SDK_PKG_BYTES = 1000000
 
 --- Builds an AppleCatalogPackage from a parsed plist package entry, rejecting
@@ -408,8 +409,8 @@ function M.compare_versions(a, b)
     return a < b
 end
 
---- Returns true when candidate `a` should supersede existing release `b` for the
---- same version number (newer PostDate wins, then higher pkg_version, then
+--- Returns true when candidate `a` should supersede existing release `b` for
+--- the same version number (newer PostDate wins, then higher pkg_version, then
 --- product_id).
 ---@param a AppleSdkRelease
 ---@param b AppleSdkRelease

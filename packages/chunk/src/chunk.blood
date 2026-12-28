@@ -1,0 +1,160 @@
+/// Cuts text into pieces that are small enough to embed or to rank, where the
+/// text itself has a break. Plain text is Markdown too, of paragraphs.
+namespace chunk
+
+/// Cuts `text` into pieces of at most `most`, counted by `measure`: in bytes, or
+/// in a model's tokens. A longer text must not measure less. Together the pieces
+/// hold all of the text but the blank space around the cuts. Only a character
+/// that measures more than `most` by itself makes a larger piece.
+pub fn split(text: str, most: u64, measure: |str| -> u64) -> Vec<str> {
+    let bytes: [u8] = text
+    let breaks = breaks_in(text)
+    let pieces: Vec<str> = []
+    let from = skip_blank(bytes, 0)
+    // Texts are mostly even, so the last piece's length is a good first guess.
+    let guess = most
+    while from < bytes.len {
+        let end = furthest(text, from, guess, |piece| measure(piece) <= most)
+        guess = end - from
+        let cut = best_cut(text, breaks, from, end)
+        pieces.push(text[from..cut].trim())
+        from = skip_blank(bytes, cut)
+    }
+    pieces
+}
+
+/// Pieces of at most `most` bytes.
+pub fn split_bytes(text: str, most: u64) -> Vec<str> { split(text, most, |piece| piece.len()) }
+
+/// The first piece of split_bytes, without measuring or copying later pieces.
+pub fn first_bytes(text: str, most: u64) -> str {
+    let bytes: [u8] = text
+    let from = skip_blank(bytes, 0)
+    if from == bytes.len { return "" }
+    let end = furthest(text, from, most, |piece| piece.len() <= most)
+    if end == bytes.len { return text[from..end].trim() }
+    let cut = best_cut(text, breaks_in(text), from, end)
+    text[from..cut].trim()
+}
+
+fn is_blank(b: u8) -> bool { b == ' ' || b == '\n' || b == '\r' || b == '\t' }
+
+fn skip_blank(bytes: [u8], from: u64) -> u64 {
+    let at = from
+    while at < bytes.len && is_blank(bytes[at]) { at += 1 }
+    at
+}
+
+/// The largest end for which the text from `from` fits, and at least one
+/// character. Looks at little more text than it takes, so that a long text is
+/// not measured again for every piece.
+fn furthest(text: str, from: u64, guess: u64, fits: |str| -> bool) -> u64 {
+    let fit = next_char(text, from)
+    let step = std.num.max(guess, 1)
+    let over = text.len() + 1
+    while fit < text.len() {
+        // A byte estimate can land inside the next character. Always probe
+        // at least that character before deciding the current piece is full.
+        let to = std.num.max(next_char(text, fit), char_at_or_before(text, fit + std.num.min(step, text.len() - fit)))
+        if !fits(text[from..to].clone()) {
+            over = to
+            break
+        }
+        fit = to
+        step = step + std.num.min(step, text.len() - fit)
+    }
+    while over <= text.len() {
+        let next = next_char(text, fit)
+        if next == over { break }
+        let middle = std.num.max(next, char_at_or_before(text, fit + (over - fit) / 2))
+        if fits(text[from..middle].clone()) { fit = middle } else { over = middle }
+    }
+    fit
+}
+
+fn next_char(text: str, at: u64) -> u64 {
+    let next = at + 1
+    while next < text.len() && !text.is_char_boundary(next) { next += 1 }
+    next
+}
+
+fn char_at_or_before(text: str, at: u64) -> u64 {
+    let to = at
+    while to > 0 && !text.is_char_boundary(to) { to -= 1 }
+    to
+}
+
+/// Where to cut a piece that may reach `end`: at the strongest break in its
+/// second half, and the last of those. A piece is never less than half full for
+/// the sake of a better break.
+fn best_cut(text: str, breaks: Vec<Break>, from: u64, end: u64) -> u64 {
+    if end == text.len() { return end }
+    let least = from + (end - from) / 2
+    let best: Option<Break> = .None
+    for b in breaks[first_after(breaks, least)..] {
+        if b.at > end { break }
+        if !(best is .Some(other) && other.strength > b.strength) { best = .Some(b) }
+    }
+    if best is .Some(b) { return b.at }
+    // Within a block, which is prose, a table or code: a line, then a word.
+    let bytes: [u8] = text
+    let marks: [u8; 2] = ['\n', ' ']
+    for wanted in marks {
+        let at = end
+        while at > least {
+            if bytes[at] == wanted { return at }
+            at -= 1
+        }
+    }
+    end
+}
+
+/// The index of the first break after `at`.
+fn first_after(breaks: Vec<Break>, at: u64) -> u64 {
+    let low: u64 = 0
+    let high = breaks.len()
+    while low < high {
+        let middle = low + (high - low) / 2
+        if breaks[middle].at <= at { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+/// A place between two blocks.
+@derive(Copy)
+struct Break { at: u64, strength: u64 }
+
+const SECTION: u64 = 3
+const BLOCK: u64 = 2
+const ITEM: u64 = 1
+
+/// The breaks in a Markdown text, in order. A heading stays with what it heads,
+/// so there is none right after one.
+fn breaks_in(text: str) -> Vec<Break> {
+    let found: Vec<Break> = []
+    let depth: u64 = 0
+    let headed = false
+    md.parse_events(text, .Gfm, |batch, _inlines| {
+        for i in 0..batch.events.len {
+            let at = batch.sources[i].start
+            let strength: Option<u64> = match batch.events[i] {
+                .Heading { .. } => if depth == 0 { .Some(SECTION) } else { .None }
+                .Item { position, .. } => .Some(if depth == 0 && position is .First { .. } { BLOCK } else { ITEM })
+                .Quote { .. } | .Para { .. } | .Rule | .Code { .. } | .Raw { .. } | .Table { .. } => if depth == 0 { .Some(BLOCK) } else { .None }
+                .EndQuote { .. } | .EndList { .. } | .EndItem => .None
+            }
+            match batch.events[i] {
+                .Quote { count } => { depth += count }
+                .Item { .. } => { depth += 1 }
+                .EndQuote { count } => { depth -= count }
+                .EndItem => { depth -= 1 }
+                _ => {}
+            }
+            if strength is .Some(s) {
+                if !headed || s == SECTION { found.push(Break { at, strength: s }) }
+                headed = s == SECTION
+            }
+        }
+    })
+    found
+}

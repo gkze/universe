@@ -1,249 +1,197 @@
-/**
- * Live macOS APFS build-volume probing and reconciliation on Effect services.
- */
-import * as Subprocess from "@universe/effect-bun/Subprocess";
-import { ApfsListJson, DiskInfoJson, DriftError, ProbeError } from "#Schema";
-import { Console, Effect, FileSystem, Match, Schema, Stream } from "effect";
-import type { PlanStep, VolumeSpec, VolumeState } from "#Schema";
+/** Reconcile one APFS volume, retaining its UUID across every transition. */
+import { Console, Effect, Match } from "effect";
+import { DriftError, ProbeError } from "#Schema";
+import type { PlanStep, VolumeIdentity, VolumeSpec, VolumeState } from "#Schema";
+import { changed, select } from "#Identity";
+import { checkRecord, create } from "#Creation";
 import { formatStep, plan } from "#Plan";
-import { ChildProcess } from "effect/process";
+import { Run } from "effected/commands/Run";
+import { invoke } from "#MarkerCommand";
+import { probeMounted } from "#Mounted";
 
-const decodeDiskInfo = Schema.decodeUnknownEffect(DiskInfoJson);
-const decodeApfsList = Schema.decodeUnknownEffect(ApfsListJson);
-
-/** Run `diskutil <args>` and convert its XML plist stdout to JSON via `plutil`. */
-const diskutilJson = Effect.fn("BuildVolume.diskutilJson")(function* (args: readonly string[]) {
-  const pipeline = ChildProcess.make("diskutil", args, { extendEnv: true, stdin: "ignore" }).pipe(
-    ChildProcess.pipeTo(
-      ChildProcess.make("plutil", ["-convert", "json", "-o", "-", "-"], { extendEnv: true }),
-    ),
-  );
-  const handle = yield* pipeline;
-  const [stdout, stderr, exitCode] = yield* Effect.all(
-    [
-      Stream.mkString(Stream.decodeText(handle.stdout)),
-      Stream.mkString(Stream.decodeText(handle.stderr)),
-      handle.exitCode,
-    ],
-    { concurrency: "unbounded" },
-  );
-  if (exitCode !== 0) {
-    const trimmed = stderr.trim();
-    return yield* Effect.fail(
-      new Subprocess.ExitError(
-        trimmed.length > 0
-          ? { argv: ["diskutil", ...args], exitCode, stderr: trimmed }
-          : { argv: ["diskutil", ...args], exitCode },
-      ),
-    );
-  }
-  return stdout;
-}, Effect.scoped);
-
-const probeOwner = (mountPoint: string, owner: string) =>
-  Subprocess.output(["/usr/bin/stat", "-f", "%Su", mountPoint]).pipe(
-    Effect.map((out) => out.trim() === owner),
-    Effect.orElseSucceed(() => false),
-  );
-
-const probeHidden = (mountPoint: string) =>
-  Subprocess.output(["/usr/bin/stat", "-f", "%Sf", mountPoint]).pipe(
-    Effect.map((out) => out.trim().split(",").includes("hidden")),
-    Effect.orElseSucceed(() => false),
-  );
-
-const probeSpotlightDisabled = (mountPoint: string) =>
-  Subprocess.output(["mdutil", "-s", mountPoint]).pipe(
-    Effect.map((out) => /indexing disabled/iu.test(out)),
-    Effect.orElseSucceed(() => false),
-  );
-
-const probeTimeMachineExcluded = (mountPoint: string) =>
-  Subprocess.output(["tmutil", "isexcluded", mountPoint]).pipe(
-    Effect.map((out) => out.includes("[Excluded]")),
-    Effect.orElseSucceed(() => false),
-  );
-
-const exists = (targetPath: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    return yield* fs.exists(targetPath);
-  }).pipe(Effect.orElseSucceed(() => false));
-
-const probeMounted = Effect.fn("BuildVolume.probeMounted")(function* (
+const inspect = Effect.fn("BuildVolume.inspect")(function* (
   spec: VolumeSpec,
-  container: string,
-  deviceIdentifier: string,
+  allowInspection: boolean,
+  expected?: VolumeIdentity,
 ) {
-  const [
-    ownedByUser,
-    spotlightDisabled,
-    metadataNeverIndexPresent,
-    fseventsNoLogPresent,
-    timeMachineExcluded,
-    hidden,
-  ] = yield* Effect.all(
-    [
-      probeOwner(spec.mountPoint, spec.owner),
-      probeSpotlightDisabled(spec.mountPoint),
-      exists(`${spec.mountPoint}/.metadata_never_index`),
-      exists(`${spec.mountPoint}/.fseventsd/no_log`),
-      probeTimeMachineExcluded(spec.mountPoint),
-      probeHidden(spec.mountPoint),
-    ],
-    { concurrency: "unbounded" },
-  );
-
-  const state: VolumeState = {
-    _tag: "Mounted",
-    container,
-    deviceIdentifier,
-    ownedByUser,
-    spotlightDisabled,
-    metadataNeverIndexPresent,
-    fseventsNoLogPresent,
-    timeMachineExcluded,
-    hidden,
-  };
-  return state;
+  const selected = yield* select(spec, expected);
+  yield* checkRecord(spec, selected);
+  return selected._tag === "Mounted"
+    ? yield* probeMounted(spec, selected, allowInspection)
+    : selected;
 });
 
-const probeMountPoint = Effect.fn("BuildVolume.probeMountPoint")(function* (
-  deviceIdentifier: string,
-) {
-  const raw = yield* diskutilJson(["info", "-plist", deviceIdentifier]);
-  const info = yield* decodeDiskInfo(raw);
-  return info.MountPoint;
-});
-
-const probeContainer = Effect.fn("BuildVolume.probeContainer")(function* () {
-  const dataInfoRaw = yield* diskutilJson(["info", "-plist", "/System/Volumes/Data"]);
-  const { APFSContainerReference: container } = yield* decodeDiskInfo(dataInfoRaw);
-  if (container === undefined) {
-    return yield* Effect.fail(
-      new ProbeError({
-        message: "Unable to determine APFSContainerReference for /System/Volumes/Data",
-      }),
-    );
-  }
-  return container;
-});
-
-const probeExistingVolume = Effect.fn("BuildVolume.probeExistingVolume")(function* (
-  spec: VolumeSpec,
-  container: string,
-  deviceIdentifier: string,
-) {
-  const mountPoint = yield* probeMountPoint(deviceIdentifier);
-  if (mountPoint === undefined || mountPoint.length === 0) {
-    const unmounted: VolumeState = { _tag: "Unmounted", container, deviceIdentifier };
-    return unmounted;
-  }
-  if (mountPoint !== spec.mountPoint) {
-    return yield* Effect.fail(
-      new ProbeError({
-        message: `APFS volume '${spec.name}' (${deviceIdentifier}) is mounted at '${mountPoint}', expected '${spec.mountPoint}'`,
-      }),
-    );
-  }
-  return yield* probeMounted(spec, container, deviceIdentifier);
-});
-
-/**
- * Inspect the live APFS container and mount point to build a {@link VolumeState}.
- */
+/** Inspect the live volume without requesting elevation. */
 export const probe = Effect.fn("BuildVolume.probe")(function* (spec: VolumeSpec) {
-  const container = yield* probeContainer();
-  const apfsListRaw = yield* diskutilJson(["apfs", "list", "-plist", container]);
-  const apfsList = yield* decodeApfsList(apfsListRaw);
-
-  const match = apfsList.Containers.flatMap((entry) => entry.Volumes).find(
-    (vol) => vol.Name === spec.name,
-  );
-  if (match === undefined) {
-    const absent: VolumeState = { _tag: "Absent", container };
-    return absent;
-  }
-  return yield* probeExistingVolume(spec, container, match.DeviceIdentifier);
+  return yield* inspect(spec, false).pipe(Effect.scoped);
 });
 
-/** Execute a single reconciliation step (elevating with `sudo` only when required). */
-export const applyStep = Effect.fn("BuildVolume.applyStep")(function* (step: PlanStep) {
+type Mounted = Extract<VolumeState, { _tag: "Mounted" }>;
+type Configuration = {
+  readonly spec: VolumeSpec;
+  readonly mounted: Mounted;
+};
+
+const reject = () => Effect.fail(changed());
+
+/** Apply a configuration step only in the context of a verified mounted volume. */
+const configureStep = Effect.fn("BuildVolume.configureStep")(function* (
+  step: PlanStep,
+  context: Configuration,
+) {
+  const { spec, mounted } = context;
+  const service = (operation: "disable" | "erase" | "exclude") =>
+    invoke(spec, mounted, { operation, argument: "" });
   yield* Match.valueTags(step, {
-    CreateVolume: ({ container, format, name }) =>
-      Subprocess.run(["sudo", "diskutil", "apfs", "addVolume", container, format, name]),
-    MountVolume: ({ deviceIdentifier }) => Subprocess.run(["diskutil", "mount", deviceIdentifier]),
-    ChownVolume: ({ mountPoint, owner }) =>
-      Subprocess.run(["sudo", "chown", `${owner}:staff`, mountPoint]),
-    DisableSpotlight: ({ mountPoint }) =>
-      Subprocess.run(["sudo", "mdutil", "-i", "off", mountPoint]).pipe(
-        Effect.andThen(Subprocess.run(["sudo", "mdutil", "-E", mountPoint])),
-      ),
-    WriteMetadataNeverIndex: ({ mountPoint }) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        yield* fs.writeFileString(`${mountPoint}/.metadata_never_index`, "");
-      }),
-    DisableFseventsLog: ({ mountPoint }) =>
-      Subprocess.run(["sudo", "mkdir", "-p", `${mountPoint}/.fseventsd`]).pipe(
-        Effect.andThen(Subprocess.run(["sudo", "touch", `${mountPoint}/.fseventsd/no_log`])),
-        Effect.andThen(Subprocess.run(["sudo", "chmod", "755", `${mountPoint}/.fseventsd`])),
-      ),
-    ExcludeTimeMachine: ({ mountPoint }) =>
-      Subprocess.run(["sudo", "tmutil", "addexclusion", "-v", mountPoint]),
-    HideVolume: ({ mountPoint }) => Subprocess.run(["chflags", "hidden", mountPoint]),
+    CreateVolume: reject,
+    MountVolume: reject,
+    ChownVolume: () => invoke(spec, mounted, { operation: "owner", argument: spec.owner }),
+    DisableSpotlight: () => service("disable").pipe(Effect.andThen(service("erase"))),
+    WriteMetadataNeverIndex: () => invoke(spec, mounted, { operation: "metadata", argument: "" }),
+    DisableFseventsLog: () =>
+      invoke(spec, mounted, { operation: "events", argument: mounted.eventsDirectory }),
+    ExcludeTimeMachine: () => service("exclude"),
+    HideVolume: () => invoke(spec, mounted, { operation: "hide", argument: "" }),
   });
 });
 
-const applySteps = (steps: readonly PlanStep[]) =>
-  Effect.forEach(
-    steps,
-    (step) =>
-      Console.log(`build-volume: ${formatStep(step)}`).pipe(Effect.andThen(applyStep(step))),
-    { discard: true },
-  );
-
-const applyAndVerify = Effect.fn("BuildVolume.applyAndVerify")(function* (
+const mount = Effect.fn("BuildVolume.mount")(function* (
   spec: VolumeSpec,
-  initialState: VolumeState,
-  steps: readonly PlanStep[],
+  identity: VolumeIdentity,
 ) {
-  yield* applySteps(steps);
-  // An unmounted volume only planned `MountVolume`; re-probe now that it is
-  // mounted and apply only the configuration steps that are actually drifted.
-  const postFirstPass = yield* probe(spec);
-  const afterMountSteps =
-    initialState._tag === "Unmounted" && postFirstPass._tag === "Mounted"
-      ? plan(spec, postFirstPass)
-      : [];
-  if (afterMountSteps.length > 0) {
-    yield* applySteps(afterMountSteps);
+  const selected = yield* select(spec, identity);
+  if (selected._tag !== "Unmounted") {
+    yield* Effect.fail(changed());
   }
-  const finalState = afterMountSteps.length > 0 ? yield* probe(spec) : postFirstPass;
-  const remaining = plan(spec, finalState);
+  yield* Run.terminal(["/usr/sbin/diskutil", "mount", identity.deviceIdentifier]);
+});
+
+/** Apply a step from plan after confirming its original target and current drift. */
+export const applyStep = Effect.fn("BuildVolume.applyStep")(function* (step: PlanStep) {
+  if (step.basis === undefined) {
+    yield* Effect.fail(
+      new ProbeError({ message: "Use a step returned by plan to retain the target identity" }),
+    );
+    return;
+  }
+  const { spec, state } = step.basis;
+  const current = yield* inspect(spec, true, state._tag === "Absent" ? undefined : state);
+  const next = plan(spec, current).find((item) => item._tag === step._tag);
+  if (
+    current._tag !== state._tag ||
+    state.container !== current.container ||
+    next === undefined ||
+    formatStep(next) !== formatStep(step) ||
+    (current._tag === "Mounted" &&
+      state._tag === "Mounted" &&
+      current.eventsDirectory !== state.eventsDirectory)
+  ) {
+    yield* Effect.fail(changed());
+    return;
+  }
+  yield* Match.valueTags(current, {
+    Absent: ({ container }) => create(spec, container).pipe(Effect.asVoid),
+    Unmounted: (identity) => mount(spec, identity),
+    Mounted: (mounted) => configureStep(next, { spec, mounted }),
+  });
+});
+
+const verify = Effect.fn("BuildVolume.verify")(function* (spec: VolumeSpec, state: VolumeState) {
+  const remaining = plan(spec, state);
   if (remaining.length > 0) {
     yield* Effect.fail(new DriftError({ steps: remaining.map((step) => formatStep(step)) }));
   }
 });
 
-/** Reconcile the build volume to `spec`, or report planned steps under `dryRun`. */
+const configure = Effect.fn("BuildVolume.configure")(function* (context: Configuration) {
+  const { spec, mounted } = context;
+  const steps = plan(spec, mounted);
+  if (steps.length > 0) {
+    yield* Effect.forEach(
+      steps,
+      (step) =>
+        Console.log(`build-volume: ${formatStep(step)}`).pipe(
+          Effect.andThen(configureStep(step, context)),
+        ),
+      { discard: true },
+    );
+    yield* verify(spec, yield* inspect(spec, true, mounted));
+  }
+});
+
+const reconcile = Effect.fn("BuildVolume.reconcile")(function* (
+  spec: VolumeSpec,
+  initial: VolumeState,
+) {
+  const created =
+    initial._tag === "Absent"
+      ? yield* inspect(spec, true, yield* create(spec, initial.container))
+      : initial;
+  if (created._tag === "Unmounted") {
+    yield* mount(spec, created);
+  }
+  const mounted = created._tag === "Unmounted" ? yield* inspect(spec, true, created) : created;
+  if (mounted._tag !== "Mounted") {
+    yield* verify(spec, mounted);
+    return;
+  }
+  yield* configure({ spec, mounted });
+});
+
+const report = Effect.fn("BuildVolume.report")(function* (
+  spec: VolumeSpec,
+  steps: readonly PlanStep[],
+) {
+  yield* Console.log(`build-volume: planned steps for ${spec.mountPoint}:`);
+  yield* Effect.forEach(steps, (step) => Console.log(`  - ${formatStep(step)}`), { discard: true });
+});
+
+/** Reconcile the build volume or report just the next phase under dryRun. */
 export const ensure = Effect.fn("BuildVolume.ensure")(function* (
   spec: VolumeSpec,
   dryRun: boolean,
 ) {
-  const initialState = yield* probe(spec);
-  const steps = plan(spec, initialState);
-
+  const initial = yield* inspect(spec, !dryRun);
+  const steps = plan(spec, initial);
   if (steps.length === 0) {
     yield* Console.log(`build-volume: ${spec.mountPoint} is up to date.`);
     return;
   }
   if (dryRun) {
-    yield* Console.log(`build-volume: planned steps for ${spec.mountPoint}:`);
-    yield* Effect.forEach(steps, (step) => Console.log(`  - ${formatStep(step)}`), {
-      discard: true,
-    });
+    yield* report(spec, steps);
     return;
   }
-  yield* applyAndVerify(spec, initialState, steps);
+  yield* reconcile(spec, initial);
+}, Effect.scoped);
+
+// Only bootstrap may defer a restricted read. Other drift, malformed output,
+// identity changes and helper failures with credentials all remain fatal.
+export const bootstrap = Effect.fn("BuildVolume.bootstrap")(function* (spec: VolumeSpec) {
+  yield* ensure(spec, false).pipe(
+    Effect.catchTag("UnverifiedMarker", (failure) =>
+      Effect.gen(function* () {
+        const authorized = yield* Run.terminal(["/usr/bin/sudo", "-n", "/usr/bin/true"]).pipe(
+          Effect.as(true),
+          Effect.catchTag("CommandFailedError", (error) =>
+            error.exitCode === 1 ? Effect.succeed(false) : Effect.fail(error),
+          ),
+        );
+        if (authorized) {
+          yield* Effect.fail(failure);
+        }
+        const visible = { ...spec, disableFseventsLog: false };
+        const state = yield* probe(visible);
+        if (
+          state._tag !== "Mounted" ||
+          state.volumeUUID !== failure.volumeUUID ||
+          plan(visible, state).length > 0
+        ) {
+          yield* Effect.fail(failure);
+        }
+        yield* Console.warn(
+          "build-volume: .fseventsd/no_log remains unverified without cached privileges. Run sudo -v and retry ensure.",
+        );
+      }),
+    ),
+  );
 });

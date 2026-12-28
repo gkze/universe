@@ -1,0 +1,12 @@
+Package {
+    name: "openapi"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    test_caps: [.Env, .Fs, .Stdio]
+    deps: [
+        Dep { name: "jsonschema", caps: [] }
+        Dep { name: "jsonpointer", caps: [] }
+        Dep { name: "yaml", source: .Blood, caps: [] }
+    ]
+}

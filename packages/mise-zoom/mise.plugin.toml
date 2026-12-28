@@ -1,7 +1,15 @@
 # mise package-manager plugin: packages are Zoom's macOS apps.
 [package-manager]
-# Host programs the hooks run (all ship with macOS).
-requires = ["codesign", "ditto", "pkgutil", "plutil", "spctl"]
+# Host programs the hooks run (Swift comes with Apple Command Line Tools).
+requires = [
+  "codesign",
+  "ditto",
+  "mktemp",
+  "pkgutil",
+  "plutil",
+  "spctl",
+  "swift"
+]
 # Zoom's download endpoint serves only the latest build.
 supports_version_pins = false
 os = ["macos"]

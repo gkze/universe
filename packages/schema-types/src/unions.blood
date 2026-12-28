@@ -1,0 +1,219 @@
+/// Decide only when exactly one branch remains after looking at the wire
+/// kind, required keys and explicit discriminator. Never break ties by order.
+namespace schematypes
+
+priv fn branch_guard(document: std.json.Value, parent: std.json.Value, branch: std.json.Value, at: str, depth: u64) -> str
+    fails { Unsupported }
+{
+    if depth > 5 { return "" }
+    let node: view std.json.Value = branch
+    let tag = ""
+    if branch.get_view("$$ref") is .Some(link) {
+        let uri = link.as_str() ?? ""
+        let pointer = jsonpointer.fragment(uri) ?? fail Unsupported { pointer: at.clone(), reason: "bundle references first" }
+        node = pointer.resolve(document) ?? fail Unsupported { pointer: at.clone(), reason: "missing union target" }
+        if parent.get_view("discriminator") is .Some(d) && d.get_view("mapping") is .Some(.Object { keys, values }) && d.get_view("propertyName") is .Some(field) {
+            let key = quoted(field.as_str() ?? "", at)?
+            let tags: Vec<str> = []
+            for i in 0..keys.len() {
+                if values.get(i).as_str() == .Some(uri.clone()) {
+                    tags.push("((value.get(${key}) ?? std.json.Value.Null).as_str() == .Some(${quoted(keys.get(i), at)?}))")
+                }
+            }
+            if !tags.is_empty() {
+                tag = " && (${std.text.join(tags, " || ")})"
+            }
+        }
+    }
+    if node.get_view("$$ref").is_some() {
+        return branch_guard(document, node, node, at, depth + 1)?
+    }
+    let kind = wire_kind(node)
+    if kind.is_empty() {
+        for keyword in ["oneOf", "anyOf"] {
+            if node.get_view(keyword) is .Some(.List(parts)) && parts.len() > 0 {
+                let guards: Vec<str> = []
+                for i in 0..parts.len() {
+                    let inner = branch_guard(document, node, parts.get(i), at, depth + 1)?
+                    if inner.is_empty() { return "" }
+                    guards.push("($inner)")
+                }
+                return "(${std.text.join(guards, " || ")})$tag"
+            }
+        }
+    }
+    if kind.is_empty() && node.get_view("allOf").is_some() {
+        let plan = Intersection {}
+        collect_fields(mut plan, document, node, at)?
+        if plan.fields.len() > 0 { kind = "object" }
+    }
+    let guard = match kind {
+        "integer" | "number" => "value.is_number()",
+        "boolean" => "value.is_bool()",
+        "string" => "value.as_str().is_some()",
+        "array" => "value.is_array()",
+        "object" => "value.is_object()",
+        "null" => "value is .Null",
+        _ => {
+            if node.get_view("enum") is .Some(.List(items)) && items.len() == 1 && items.get(0) is .Null { "value is .Null" }
+            else { return "" }
+        }
+    }
+    if kind == "object" && node.get_view("required") is .Some(.List(required)) {
+        for i in 0..required.len() {
+            let key = quoted(required.get(i).as_str() ?? "", at)?
+            guard.push(" && value.get_view(${key}).is_some()")
+        }
+    }
+    if kind == "object" && node.get_view("properties") is .Some(.Object { keys, values }) {
+        let allowed: Vec<str> = []
+        for i in 0..keys.len() {
+            let key = quoted(keys.get(i), at)?
+            allowed.push(key.clone())
+            guard.push(property_guard(document, values.get(i), key, at)?)
+        }
+        if node.get_view("patternProperties").is_none() && node.get_view("additionalProperties") is .Some(v) && v.as_bool() == .Some(false) {
+            guard.push(" && model_closed(value, [${std.text.join(allowed, ", ")}])")
+        }
+    }
+    if kind == "object" && node.get_view("allOf").is_some() {
+        guard.push(intersection_guard(document, node, at)?)
+    }
+    guard.push(tag)
+    if nullable(node) { return "(value is .Null) || ($guard)" }
+    guard
+}
+
+priv fn emit_union(mut out: Output, document: std.json.Value, node: std.json.Value, at: str, name: str) -> bool
+    fails { Unsupported }
+{
+    let keyword = if node.get_view("oneOf").is_some() { "oneOf" } else { "anyOf" }
+    let .Some(.List(items)) = node.get_view(keyword) else { return false }
+    let base = child(at, keyword)
+    if items.len() == 1 { return emit_alias(mut out, document, items.get(0), base, name)? }
+    if items.len() == 0 { return false }
+    let used = Set.new<str>()
+    for reserved in ["Self", "Unresolved", "Overlap"] { let _ = used.insert(reserved.clone()) }
+    let members = ""
+    let candidates = ""
+    let decode = ""
+    let encode = ""
+    let disjoint = true
+    for i in 0..items.len() {
+        for j in 0..i {
+            if !separated(document, items.get(i), items.get(j), 0) { disjoint = false; break }
+        }
+        if !disjoint { break }
+    }
+    let exact = if !disjoint { emit_validator(mut out, document, at, name)? } else { false }
+    let validated = exact && keyword == "oneOf"
+    let matches = if exact { "        let matches = model_matches_${name}(value)\n" } else { "" }
+    let overlapping = !disjoint && keyword == "anyOf"
+    let projections = ""
+    for i in 0..items.len() {
+        let branch = items.get(i)
+        let origin = child(base, "$i")
+        let ty = field_type(mut out, branch, origin, "${name}Part${i + 1}")?
+        let hint = if out.used.contains(ty) { ty.clone() } else { "Part${i + 1}" }
+        let label = bloodsource.allocate(mut used, hint)
+        // A mapping is a dispatch hint, not a constraint. Proven disjoint
+        // branches have their own sufficient dispatch keys.
+        let id = i + 1
+        let guard = if exact { "matches.contains($id)" }
+        else if disjoint || overlapping { branch_guard(document, std.json.Value.Null, branch, origin, 0)? }
+        else { branch_guard(document, node, branch, origin, 0)? }
+        if !exact && wire_kind(branch) == "array" && branch.get_view("items") is .Some(schema) {
+            let check = branch_guard(document, branch, schema, origin, 1)?
+            if !check.is_empty() {
+                let helper = "model_items_${name}_$id"
+                out.source.push("\npriv fn ${helper}(input: std.json.Value) -> bool {\n")
+                out.source.push("    let .List(items) = input else { return false }\n")
+                if nonempty_array(branch) { out.source.push("    if items.len() == 0 { return false }\n") }
+                out.source.push("    for i in 0..items.len() {\n        let value = items.get(i)\n        if !($check) { return false }\n    }\n    true\n}\n")
+                guard.push(" && ${helper}(value)")
+            }
+        }
+        let boxed = out.used.contains(ty)
+        let repr = if boxed { "SchemaLink<${ty}>" } else { ty.clone() }
+        let argument = if boxed { "SchemaLink { value: Box.new(x.clone()) }" } else { "x.clone()" }
+        if exact {
+            let _ = out.checked_views.insert(origin.clone())
+        } else {
+            out.constructors.insert(origin, ".$label($argument)")
+        }
+        members.push("    $label { value: $repr },\n")
+        encode.push("            .$label(item) => std.Json.to_json(item, mut bytes, mut at)\n")
+        if guard.is_empty() {
+            overlapping = false
+            // An opaque branch can overlap any other. In particular, never
+            // recursively dispatch an alias to another union on the same input.
+            candidates.push("        possible += 1\n")
+        } else {
+            if overlapping {
+                let eligible = if exact { "first.is_none() && indices.contains($id)" } else { "($guard)" }
+                projections.push("        if $eligible && (try std.json.decode<${repr}>(wire)) is .Ok(item) && model_preserved(value, wire, std.json.encode(item)) {\n")
+                if !exact { projections.push("            indices.push($id)\n") }
+                projections.push("            if first.is_none() { first = .Some(.$label(item)) }\n        }\n")
+            }
+            candidates.push("        if $guard { possible += 1; selected = $id }\n")
+            decode.push("            if selected == $id && (try std.json.decode<${repr}>(wire)) is .Ok(item) && model_preserved(value, wire, std.json.encode(item)) { return .$label(item) }\n")
+        }
+    }
+    if overlapping {
+        out.overlapping.push(at.clone())
+        let indices = if exact { "        let indices = model_matches_${name}(value)\n" } else { "        let indices: Vec<u64> = []\n" }
+        emit_overlap(mut out, name, OverlapCodec { members, projections: "$indices$projections", encode })
+        return true
+    }
+    if validated {
+        out.validated.push(at.clone())
+    } else if !disjoint {
+        out.fallback.push(at.clone())
+        members.push("    Unresolved { value: std.json.Value },\n")
+        encode.push("            .Unresolved(item) => std.Json.to_json(item, mut bytes, mut at)\n")
+    } else {
+        out.disjoint.push(at.clone())
+    }
+    out.source.push("\npub enum $name {\n${members}}\n")
+    codec_header(mut out.source, name)
+    out.source.push("        let value = std.Json.from_json_at<std.json.Value>(bytes, mut at, depth)?\n")
+    out.source.push(matches)
+    if !decode.is_empty() {
+        out.source.push("        let possible: u64 = 0\n        let selected: u64 = 0\n${candidates}")
+        out.source.push("        if possible == 1 {\n            let wire = value.encode()\n${decode}        }\n")
+    }
+    if disjoint || validated {
+        out.source.push("        fail std.json.Bad { at, expected: \"$name\", found: .Other }\n    }\n")
+    } else {
+        out.source.push("        .Unresolved(value)\n    }\n")
+    }
+    out.source.push("    fn to_json(x: Self, mut bytes: [u8], mut at: u64) {\n        match x {\n${encode}        }\n    }\n}\n")
+    true
+}
+
+priv fn property_guard(document: std.json.Value, field: std.json.Value, key: str, at: str) -> str
+    fails { Unsupported }
+{
+    let schema: view std.json.Value = field
+    if field.get_view("$$ref") is .Some(link) {
+        let p = jsonpointer.fragment(link.as_str() ?? "") ?? return ""
+        schema = p.resolve(document) ?? return ""
+    }
+    let kind = wire_kind(schema)
+    let prefix = if kind.is_empty() { "" } else { " && model_field_kind(value, $key, ${quoted(kind, at)?}, ${nullable(schema)})" }
+    if nullable(schema) { return prefix }
+    let inverted = false
+    if schema.get_view("not") is .Some(exclusion) {
+        if exclusion.len() != 1 { return prefix }
+        schema = exclusion
+        inverted = true
+    }
+    let .Some(.List(items)) = schema.get_view("enum") else { return prefix }
+    if items.len() == 0 { return prefix }
+    let options: Vec<str> = []
+    for i in 0..items.len() {
+        let text = items.get(i).as_str() ?? return prefix
+        options.push(quoted(text, at)?)
+    }
+    "${prefix} && model_string_choice(value, $key, [${std.text.join(options, ", ")}], $inverted)"
+}

@@ -1,0 +1,44 @@
+namespace openapi
+
+priv struct Choices {
+    basic: bool = false
+    bearer: bool = false
+    header: str = ""
+    anonymous: bool = false
+}
+
+/// Operation-level security replaces the document setting, including an
+/// explicit empty array. Each supported alternative binds one credential.
+priv fn credentials(root: std.json.Value, op: str) -> Choices
+    fails { Invalid }
+{
+    let at = if lookup(root, op)?.get_view("security").is_some() { child(op, "security") }
+        else if root.get_view("security").is_some() { "/security" }
+        else { return Choices { anonymous: true } }
+    let alternatives = lookup(root, at)?
+    if !alternatives.is_array() { fail invalid(at, "expected security requirements") }
+    let result = Choices { anonymous: alternatives.len() == 0 }
+    for i in 0..alternatives.len() {
+        let location = child(at, "$i")
+        let requirement = lookup(root, location)?
+        let names = keys(requirement, location)?
+        if names.is_empty() { result.anonymous = true; continue }
+        if names.len() > 1 { fail invalid(location, "simultaneous credential schemes are unsupported") }
+        let scopes = lookup(root, child(location, names[0]))?
+        if !scopes.is_array() || scopes.len() > 0 { fail invalid(location, "expected an empty scope list") }
+        let source = target(root, child("/components/securitySchemes", names[0]))?
+        let definition = lookup(root, source)?
+        let kind = text(definition, source, "type")?
+        let scheme = std.text.ascii_lower_str(field(definition, "scheme"))
+        if kind == "http" && scheme == "basic" { result.basic = true }
+        else if kind == "http" && scheme == "bearer" { result.bearer = true }
+        else if kind == "apiKey" && field(definition, "in") == "header" {
+            let name = text(definition, source, "name")?
+            if !result.header.is_empty() && !std.text.eq_ignore_ascii_case(result.header, name) {
+                fail invalid(source, "multiple API key headers are unsupported")
+            }
+            result.header = name
+        } else { fail invalid(source, "unsupported security scheme") }
+    }
+    result
+}

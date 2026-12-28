@@ -1,0 +1,133 @@
+/// Build a closed schema program from just the locations reachable from one
+/// payload. A schema fragment alone cannot resolve API-root JSON Pointers.
+namespace openapi
+
+@derive(Copy, Eq)
+pub enum Direction { Request, Response }
+
+pub struct Validator {
+    priv program: jsonschema.Program
+    priv origins: Vec<str>
+}
+
+/// Number each referenced location once. Queue references instead of inlining
+/// their targets, so recursive models remain finite.
+priv struct Reachable {
+    locations: Vec<str> = []
+    indices: Map<str, u64> = Map.new()
+}
+
+priv fn Reachable.reference(mut graph: Reachable, at: str) -> std.json.Value {
+    let index = graph.indices.lookup(at) ?? graph.locations.len()
+    if index == graph.locations.len() {
+        graph.locations.push(at.clone())
+        graph.indices.insert(at.clone(), index)
+    }
+    .Str("#/$$defs/$index")
+}
+
+/// Only descend through schema-valued keywords. A literal "$ref" in an
+/// example, default, enum or user property name is ordinary data.
+priv fn relocate(value: std.json.Value, mut graph: Reachable) -> std.json.Value
+    fails { jsonschema.Error }
+{
+    if value.is_bool() { return value.clone() }
+    let .Object { keys, values } = value else { fail jsonschema.Error.Invalid { detail: "expected schema object" } }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        let item = values.get(i)
+        match key {
+            "$$ref" => {
+                let link = item.as_str() ?? fail jsonschema.Error.Invalid { detail: "expected reference string" }
+                if !link.starts_with("#/") { fail jsonschema.Error.Unsupported { detail: "bundle non-pointer references before validation" } }
+                let pointer = jsonpointer.fragment(link) ?? fail jsonschema.Error.Invalid { detail: "malformed reference" }
+                out.push(key, graph.reference(pointer.text()))
+            }
+            "$$id" | "$$anchor" | "$$dynamicRef" | "$$dynamicAnchor" | "$$schema" => {
+                fail jsonschema.Error.Unsupported { detail: "embedded schema resources require independent resolution: $key" }
+            }
+            "properties" | "patternProperties" | "dependentSchemas" | "$$defs" | "definitions" => {
+                let .Object { keys: names, values: schemas } = item else { fail jsonschema.Error.Invalid { detail: "expected schema map" } }
+                let children = std.json.object()
+                for j in 0..names.len() {
+                    children.push(names.get(j), relocate(schemas.get(j), mut graph)?)
+                }
+                out.push(key, std.json.ObjectBuilder.finish(move children))
+            }
+            "allOf" | "oneOf" | "anyOf" | "prefixItems" => {
+                let .List { items } = item else { fail jsonschema.Error.Invalid { detail: "expected schema list" } }
+                let list: buf<std.json.Value> = std.buf.new()
+                for j in 0..items.len() { list.push(relocate(items.get(j), mut graph)?) }
+                out.push(key, .List { items: list })
+            }
+            "additionalProperties" | "items" | "unevaluatedProperties" | "unevaluatedItems" |
+                "propertyNames" | "not" | "if" | "then" | "else" | "contains" | "contentSchema" =>
+                out.push(key, relocate(item, mut graph)?)
+            _ => out.push(key, item)
+        }
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn closed_schema(document: std.json.Value, schema: str, mut graph: Reachable) -> jsonschema.Schema
+    fails { jsonschema.Error }
+{
+    if schema.is_empty() { fail jsonschema.Error.Unsupported { detail: "representation has no schema" } }
+    let dialect = if field(document, "openapi").starts_with("3.0.") { jsonschema.OPENAPI_30 } else { jsonschema.DRAFT_2020_12 }
+    let vocabulary = field(document, "jsonSchemaDialect")
+    if !vocabulary.is_empty() && vocabulary != dialect && vocabulary != "https://spec.openapis.org/oas/3.1/dialect/base" {
+        fail jsonschema.Error.Unsupported { detail: "unsupported schema dialect" }
+    }
+    let wrapper = std.json.object()
+    let defs = std.json.object()
+    wrapper.push("$$ref", graph.reference(schema))
+    let i: u64 = 0
+    while i < graph.locations.len() {
+        let pointer = graph.locations[i].clone()
+        let value = lookup(document, pointer) ?? fail jsonschema.Error.Invalid { detail: "unresolved schema $pointer" }
+        defs.push("$i", relocate(value, mut graph)?)
+        i += 1
+    }
+    wrapper.push("$$defs", std.json.ObjectBuilder.finish(move defs))
+    jsonschema.Schema { value: std.json.ObjectBuilder.finish(move wrapper), dialect: dialect.clone() }
+}
+
+/// Bundle just the schema and its reachable references for offline validation.
+/// Retain the dialect so the consumer applies the same nullable and bound rules.
+pub fn bundle_schema(document: std.json.Value, schema: str) -> jsonschema.Schema
+    fails { jsonschema.Error }
+{
+    let graph = Reachable {}
+    closed_schema(document, schema, mut graph)?
+}
+
+pub fn Api.prepare(api: Api, schema: str, direction: Direction) -> Validator
+    fails { jsonschema.Error }
+{
+    let graph = Reachable {}
+    let root = closed_schema(api.root, schema, mut graph)?
+    let registry = jsonschema.Registry.new()
+    registry.direction = if direction == .Request { .Request } else { .Response }
+    Validator { program: jsonschema.compile(registry, root)?, origins: graph.locations }
+}
+
+/// Report keyword locations in the original API rather than the private bundle.
+pub fn Validator.validate(v: Validator, value: std.json.Value) -> jsonschema.Report
+    fails { jsonschema.Error }
+{
+    let result = v.program.validate(value)?
+    let .Some(errors) = result.errors else { return result }
+    let remapped: Vec<jsonschema.Finding> = []
+    for problem in errors {
+        let finding = problem.clone()
+        if (try jsonpointer.parse(problem.keyword)) is .Ok(path) && path.tokens.len() >= 2 && path.tokens[0] == "$$defs" {
+            let i = std.num.parse_u64(path.tokens[1]) ?? fail jsonschema.Error.Invalid { detail: "invalid bundled location" }
+            let origin = v.origins.get(i) ?? fail jsonschema.Error.Invalid { detail: "unknown bundled location" }
+            finding.keyword = origin
+            for j in 2..path.tokens.len() { finding.keyword = child(finding.keyword, path.tokens[j]) }
+        }
+        remapped.push(finding)
+    }
+    jsonschema.Report { valid: result.valid, errors: .Some(remapped) }
+}

@@ -10,7 +10,7 @@
 //! keychain entitlement, so unsigned programs can use it.
 //!
 //! `CryptoKit`, the only interface to the Secure Enclave that doesn't need an
-//! entitlement, is a Swift framework: `Enclave.swift` exports the three
+//! entitlement, is a Swift framework: `Enclave.swift` exports the
 //! operations used here as C functions.
 
 use std::fmt;
@@ -124,7 +124,8 @@ const P256_N: [u8; SCALAR_LEN] = [
     0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
 ];
 
-/// Returns `true` when big-endian 256-bit integer `a` is strictly less than `b`.
+/// Returns `true` when big-endian 256-bit integer `a` is strictly less than
+/// `b`.
 const fn lt_be32(a: &[u8], b: &[u8; SCALAR_LEN]) -> bool {
     if a.len() != SCALAR_LEN {
         return false;
@@ -144,8 +145,9 @@ fn is_nonzero(bytes: &[u8]) -> bool {
     bytes.iter().any(|&b| b != 0)
 }
 
-/// Validates that `point` is an uncompressed SEC 1 / X9.63 P-256 point
-/// (`0x04 || x || y`) with `x < p`, `y < p`, and non-zero coordinates.
+/// Checks the encoding before `CryptoKit` checks P-256 membership
+/// (`0x04 || x || y`) with `x < p`, `y < p`, and at least one nonzero
+/// coordinate.
 fn validate_uncompressed_point(point: &[u8; POINT_LEN]) -> bool {
     let x = &point[1..=SCALAR_LEN];
     let y = &point[1 + SCALAR_LEN..];
@@ -157,12 +159,12 @@ fn validate_uncompressed_point(point: &[u8; POINT_LEN]) -> bool {
 /// # Errors
 ///
 /// When `point` is not an uncompressed P-256 point (`0x04 || x || y` with
-/// non-zero coordinates) or Sequoia rejects the key.
+/// at least one nonzero coordinate), or when Sequoia rejects the key.
 pub fn openpgp_key(
     point: &[u8; POINT_LEN],
     creation_time: SystemTime,
 ) -> Result<packet::Key<PublicParts, UnspecifiedRole>> {
-    if !validate_uncompressed_point(point) {
+    if !validate_uncompressed_point(point) || !ffi::on_curve(point) {
         return Err(anyhow!(
             "invalid uncompressed P-256 point (prefix 0x{:02x})",
             point[0]
@@ -190,7 +192,8 @@ fn public_key_point(mpis: &mpi::PublicKey) -> Option<&[u8]> {
     }
 }
 
-/// Returns `true` when `mpis` is a NIST P-256 ECDSA key matching `actual_point`.
+/// Returns `true` when `mpis` is a NIST P-256 ECDSA key matching
+/// `actual_point`.
 fn public_key_matches_point(mpis: &mpi::PublicKey, actual_point: &[u8; POINT_LEN]) -> bool {
     public_key_point(mpis) == Some(&actual_point[..])
 }
@@ -398,11 +401,18 @@ mod tests {
         assert!(openpgp_key(&y_eq_p, t).is_err());
     }
 
+    // Public P-256 generator, encoded uncompressed. No private key needed.
+    const GENERATOR: [u8; POINT_LEN] = [
+        0x04, 0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4,
+        0x40, 0xf2, 0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8,
+        0x98, 0xc2, 0x96, 0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a,
+        0x7c, 0x0f, 0x9e, 0x16, 0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40,
+        0x68, 0x37, 0xbf, 0x51, 0xf5,
+    ];
+
     #[test]
     fn the_openpgp_key_depends_on_the_creation_time() -> Result<()> {
-        let mut point = [0; POINT_LEN];
-        point[0] = 4;
-        point[1] = 1;
+        let point = GENERATOR;
         let t = SystemTime::UNIX_EPOCH + Duration::from_hours(470_000);
         let a = openpgp_key(&point, t)?;
         let b = openpgp_key(&point, t)?;
@@ -414,6 +424,16 @@ mod tests {
     }
 
     #[test]
+    fn ffi_rejects_off_curve_point_with_valid_encoding() {
+        let mut point = [0; POINT_LEN];
+        point[0] = 4;
+        point[SCALAR_LEN] = 1;
+        point[POINT_LEN - 1] = 1;
+        assert!(validate_uncompressed_point(&point));
+        assert!(openpgp_key(&point, SystemTime::UNIX_EPOCH).is_err());
+    }
+
+    #[test]
     fn ffi_rejects_invalid_blob_for_public_point_and_sign() {
         let key = Key::from_blob(b"invalid".to_vec());
         assert!(key.public_point().is_err());
@@ -422,9 +442,7 @@ mod tests {
 
     #[test]
     fn signer_new_rejects_invalid_blob_and_mismatched_public_key() -> Result<()> {
-        let mut point_a = [0; POINT_LEN];
-        point_a[0] = 4;
-        point_a[1] = 1;
+        let point_a = GENERATOR;
         let mut point_b = [0; POINT_LEN];
         point_b[0] = 4;
         point_b[1] = 2;
@@ -449,7 +467,7 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(66)]
     fn leftmost_256_matches_fips_186_5() {
-        let raw: [u8; 64] = kani::any();
+        let raw: [u8; 128] = kani::any();
         let len: usize = kani::any();
         kani::assume(len <= raw.len());
         let digest = &raw[..len];
@@ -468,17 +486,9 @@ mod proofs {
     #[kani::proof]
     #[kani::unwind(66)]
     fn leftmost_bits_checked_enforces_hash_algorithm_digest_size() {
-        let algo_choice: u8 = kani::any();
-        kani::assume(algo_choice < 5);
-        let expected_size = match algo_choice {
-            0 => Some(20), // SHA-1
-            1 => Some(32), // SHA-256
-            2 => Some(48), // SHA-384
-            3 => Some(64), // SHA-512
-            _ => None,     // unknown / variable-length hash algorithm
-        };
+        let expected_size: Option<usize> = kani::any();
 
-        let raw: [u8; 64] = kani::any();
+        let raw: [u8; 128] = kani::any();
         let len: usize = kani::any();
         kani::assume(len <= raw.len());
         let digest = &raw[..len];
@@ -502,15 +512,28 @@ mod proofs {
         }
     }
 
+    // Independent numeric oracle: compare two 128-bit limbs, without using
+    // the production byte comparator or its field/order byte arrays.
+    fn limbs(bytes: &[u8]) -> (u128, u128) {
+        (
+            u128::from_be_bytes(bytes[..16].try_into().unwrap()),
+            u128::from_be_bytes(bytes[16..].try_into().unwrap()),
+        )
+    }
+
     #[kani::proof]
     #[kani::unwind(67)]
     fn validated_point_preserves_full_65_byte_mpi_and_field_bounds() {
         let point: [u8; POINT_LEN] = kani::any();
-        if validate_uncompressed_point(&point) {
-            assert_eq!(point[0], 0x04);
-            assert!(is_nonzero(&point[1..]));
-            assert!(lt_be32(&point[1..=SCALAR_LEN], &P256_P));
-            assert!(lt_be32(&point[1 + SCALAR_LEN..], &P256_P));
+        let prime = (
+            0xffff_ffff_0000_0001_0000_0000_0000_0000,
+            0x0000_0000_ffff_ffff_ffff_ffff_ffff_ffff,
+        );
+        let x = limbs(&point[1..33]);
+        let y = limbs(&point[33..]);
+        let valid = point[0] == 4 && (x != (0, 0) || y != (0, 0)) && x < prime && y < prime;
+        assert_eq!(validate_uncompressed_point(&point), valid);
+        if valid {
             let encoded = mpi::MPI::new(&point);
             assert_eq!(encoded.value(), &point[..]);
         }
@@ -533,12 +556,38 @@ mod proofs {
             point_a == point_b
         );
 
-        let p384_mpis = mpi::PublicKey::ECDSA {
-            curve: Curve::NistP384,
+        let other_curve = match kani::any::<u8>() {
+            0 => Curve::NistP384,
+            1 => Curve::NistP521,
+            2 => Curve::BrainpoolP256,
+            3 => Curve::BrainpoolP384,
+            4 => Curve::BrainpoolP512,
+            5 => Curve::Ed25519,
+            6 => Curve::Cv25519,
+            _ => Curve::Unknown(Box::default()),
+        };
+        let other = mpi::PublicKey::ECDSA {
+            curve: other_curve,
             q: mpi::MPI::new(&point_a),
         };
-        assert_eq!(public_key_point(&p384_mpis), None);
-        assert!(!public_key_matches_point(&p384_mpis, &point_a));
+        assert_eq!(public_key_point(&other), None);
+        assert!(!public_key_matches_point(&other, &point_a));
+        let ecdh = mpi::PublicKey::ECDH {
+            curve: Curve::NistP256,
+            q: mpi::MPI::new(&point_a),
+            hash: HashAlgorithm::SHA256,
+            sym: openpgp::types::SymmetricAlgorithm::AES256,
+        };
+        assert!(!public_key_matches_point(&ecdh, &point_a));
+    }
+
+    fn check_scalar(raw: &[u8], encoded: &[u8]) {
+        assert!(!encoded.is_empty() && encoded.len() <= SCALAR_LEN);
+        assert_ne!(encoded[0], 0);
+        let padding = SCALAR_LEN - encoded.len();
+        let i: usize = kani::any();
+        kani::assume(i < SCALAR_LEN);
+        assert_eq!(raw[i], if i < padding { 0 } else { encoded[i - padding] });
     }
 
     #[kani::proof]
@@ -547,8 +596,12 @@ mod proofs {
         let raw: [u8; SIGNATURE_LEN] = kani::any();
         let r_slice = &raw[..SCALAR_LEN];
         let s_slice = &raw[SCALAR_LEN..];
-        let r_valid = is_nonzero(r_slice) && lt_be32(r_slice, &P256_N);
-        let s_valid = is_nonzero(s_slice) && lt_be32(s_slice, &P256_N);
+        let order = (
+            0xffff_ffff_0000_0000_ffff_ffff_ffff_ffff,
+            0xbce6_faad_a717_9e84_f3b9_cac2_fc63_2551,
+        );
+        let r_valid = (0, 0) < limbs(r_slice) && limbs(r_slice) < order;
+        let s_valid = (0, 0) < limbs(s_slice) && limbs(s_slice) < order;
 
         match split_ecdsa_signature(&raw) {
             None => {
@@ -556,8 +609,8 @@ mod proofs {
             }
             Some(mpi::Signature::ECDSA { r, s }) => {
                 assert!(r_valid && s_valid);
-                assert!(!r.value().is_empty() && r.value().len() <= SCALAR_LEN);
-                assert!(!s.value().is_empty() && s.value().len() <= SCALAR_LEN);
+                check_scalar(r_slice, r.value());
+                check_scalar(s_slice, s.value());
             }
             Some(_) => panic!("split_ecdsa_signature must return ECDSA"),
         }

@@ -1,15 +1,20 @@
-# mise-sparkle — the "sparkle" mise backend plugin (this directory's
-# metadata.lua, hooks/ and lib/) that installs macOS apps from their Sparkle
-# appcasts, verified, and makes mise their updater. Declare an app as a tool:
-#   "sparkle:<name>" = { version = "latest", appcast = "<feed URL>", team_id = "<Team ID>" }
-# An app with no Developer ID (so not notarized) takes certificate = "<SHA-256
-# of its signing certificate>" instead of team_id, with bundle_id and ed_key.
-# Optional: app (the bundle's name in the archive), bundle_id (required
-# CFBundleIdentifier), ed_key (Sparkle public key to trust), channel (a Sparkle
-# channel to include), self_update = "true" (leave the app's updater on) and
-# allow_downgrade = "true" (replace a newer installed build).
-# Checking Sparkle signatures needs OpenSSL 3 (packages/openpgp-card provides
-# conda:openssl).
+# This mise backend verifies and installs macOS apps from Sparkle appcasts.
+# To let mise manage updates, adapt this example in the consuming config.
+#
+# [tools.'sparkle:app']
+# version = "latest"
+# appcast = "https://example.com/appcast.xml"
+# team_id = "ABCDE12345"
+#
+# For an app without a Developer ID, replace team_id with certificate (the
+# signing certificate's SHA-256 in hex) and supply both bundle_id and ed_key.
+# With team_id, these two options are optional. They pin the CFBundleIdentifier
+# and the Sparkle public key, respectively.
+#
+# Set app to the bundle name in the archive and channel to include a Sparkle
+# channel. Use self_update = "true" to keep the app's updater on or
+# allow_downgrade = "true" to allow replacing a newer installed build.
+# Sparkle signature checks need OpenSSL 3 from packages/openpgp-card.
 
 [plugins]
 sparkle = "./"

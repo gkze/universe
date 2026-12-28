@@ -1,15 +1,15 @@
 A simple keystore with three keys (Alice, Bob, and Carol), which are
-all unlocked.  Bob's certificate is expired (which shouldn't matter
-for the purpose of decrypting).  Alice's and Bob's keys use ECC
+all unlocked. Bob's certificate is expired (which shouldn't matter
+for the purpose of decrypting). Alice's and Bob's keys use ECC
 whereas Carol's key uses RSA.
 
-Some messages are also encrypted for a different key, Dave.  (It is
+Some messages are also encrypted for a different key, Dave. (It is
 stored next to this file, but not imported into the `keystore`
-directory.)  One message is encrypt just to dave.  Some of the
+directory.) One message is encrypt just to dave. Some of the
 messages also include dave as a recipient.
 
 Files are named after the recipients (in the order of the PKESKs),
-e.g., `for-dave-alice.pgp`.  The content is the filename without the
+e.g., `for-dave-alice.pgp`. The content is the filename without the
 extension plus a newline.
 
 ```text

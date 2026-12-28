@@ -1,7 +1,7 @@
 # Zsh completions for this repository's development tools (mise.toml);
 # included by the device's completions.toml. See
-# packages/shell/completions.toml. Not covered: pkl prints a bash-compatibility
-# script that runs compinit itself, not an autoloadable completion.
+# packages/shell/completions.toml. pkl uses _gnu_generic because its
+# bash-compatibility script runs compinit itself.
 
 [commands.hk]
 run = ["hk", "completion", "zsh"]
@@ -19,3 +19,39 @@ file = "*/share/zsh/site-functions/_jsonschema"
 [commands.lychee]
 tool = "lychee"
 file = "*/complete/_lychee"
+
+[commands.rumdl]
+run = ["rumdl", "completions", "zsh"]
+
+# Keep the system _swift for both swift and swiftc. The SwiftPM script
+# registers only swift and would shadow the compiler completion.
+[commands.swift-format]
+run = ["swift-format", "--generate-completion-script", "zsh"]
+
+[commands.swiftlint]
+run = ["swiftlint", "--generate-completion-script", "zsh"]
+
+[bindings]
+_gnu_generic = [
+  "agnix",
+  "cargo-deny",
+  "editorconfig-checker",
+  "emmylua_check",
+  "harper-cli",
+  "josh",
+  "josh-filter",
+  "kani",
+  "knip",
+  "knip-bun",
+  "mmdc",
+  "osv-scanner",
+  "pkl",
+  "quint",
+  "selene",
+  "shfmt",
+  "stylua",
+  "tsrs",
+  "typos",
+  "v8r",
+  "yamlfmt",
+]

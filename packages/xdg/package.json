@@ -2,12 +2,18 @@
   "name": "@universe/xdg",
   "private": true,
   "description": "The xdg mise package's guard against undeclared entries in $HOME and ~/.local/bin",
+  "bin": {
+    "universe-xdg": "./src/Bin.ts"
+  },
   "type": "module",
   "imports": {
-    "#*": "./scripts/*.ts"
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@universe/effect-bun": "workspace:*",
-    "effect": "4.1.5"
+    "effect": "4.2.1",
+    "effected": "catalog:"
   }
 }

@@ -1,0 +1,53 @@
+/// Synthetic metadata, native documents and optional local model requests.
+namespace antfly.testing
+
+const LOCAL_CASES: str = r###"[
+    {"op":"putSecret","p":{"path_key":"SYNTHETIC_TEST"},"b":{"value":"disposable"}},
+    {"op":"deleteSecret","p":{"path_key":"SYNTHETIC_TEST"}},
+    {"op":"getExtensionPackage","p":{"path_name":"probe"}},
+    {"op":"getExtensionPackageVersion","p":{"path_name":"probe","path_version":"1.0.0"}},
+    {"op":"installExtension","p":{"path_name":"probe"},"b":{"scope":{"kind":"cluster"},"version":"1.0.0"}},
+    {"op":"getInstalledExtension","p":{"path_name":"probe"}},
+    {"op":"updateInstalledExtension","p":{"path_name":"probe"},"b":{"target_version":"1.1.0"}},
+    {"op":"disableInstalledExtension","p":{"path_name":"probe"}},
+    {"op":"enableInstalledExtension","p":{"path_name":"probe"}},
+    {"op":"listInstalledExtensionObjects","p":{"path_name":"probe"}},
+    {"op":"configureInstalledExtension","p":{"path_name":"probe"},"b":{"config_json":"{}"}},
+    {"op":"dropInstalledExtension","p":{"path_name":"probe"},"b":{"mode":"cascade"}},
+    {"op":"createReadDocumentJob","b":{"request":{"model":"antfly/native-document","documents":[{"id":"source","url":"data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAyNTYgMjU2XSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA1IDAgUiA+PiA+PiAvQ29udGVudHMgNCAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCA0NSA+PgpzdHJlYW0KQlQgL0YxIDEyIFRmIDIwIDEwMCBUZCAoTG9jYWwgZml4dHVyZSkgVGogRVQKZW5kc3RyZWFtCmVuZG9iago1IDAgb2JqCjw8IC9UeXBlIC9Gb250IC9TdWJ0eXBlIC9UeXBlMSAvQmFzZUZvbnQgL0hlbHZldGljYSA+PgplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDAzMzUgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0MDUKJSVFT0YK","media_type":"application/pdf"}]},"retention_seconds":60},"pause":1100},
+    {"op":"getReadDocumentJob","p":{"path_job_id":"{{createReadDocumentJob.id}}"}},
+    {"op":"resultReadDocumentJob","p":{"path_job_id":"{{createReadDocumentJob.id}}"}},
+    {"op":"readImages","b":{"model":"connections/local-inference/models/antfly/native-document","documents":[{"id":"iris","media_type":"application/pdf","url":"data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCAyNDAgMTIwXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA0IDAgUiA+PiA+PiAvQ29udGVudHMgNSAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago1IDAgb2JqCjw8IC9MZW5ndGggNTEgPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiAxMCA0MCBUZCAoU3ludGhldGljIElyaXMgbm90ZS4pIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQxIDAwMDAwIG4gCjAwMDAwMDAzMTEgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo0MTEKJSVFT0YK"}]}}
+]"###
+
+// Give the research agent one indexed document independent of resolver writes.
+const MODEL_CASES: str = r###"[
+    {"op":"createTable","b":{"num_shards":1,"schema":{"default_type":"doc","document_schemas":{"doc":{"schema":{"type":"object","additionalProperties":true,"properties":{"title":{"type":"string","x-antfly-field":{"type":"text"}}}}}}}},"p":{"path_table_name":"research_iris"},"pause":350},
+    {"op":"batchWrite","b":{"inserts":{"flower":{"title":"Iris is blue."}},"sync_level":"write"},"p":{"path_table_name":"research_iris"},"pause":350},
+    {"op":"researchAgent","b":{"query":"What color is iris?","stream":false,"queries":[{"table":"research_iris","full_text_search":{"match_all":{}},"limit":2}],"generator":{"provider":"antfly","model":"petal","temperature":0},"budget":{"max_rounds":2,"max_sub_questions":1,"max_parallel":1,"researcher_iterations":2,"researcher_tool_calls":1,"max_llm_calls":24,"max_tool_calls":12,"max_evidence":2,"max_report_tokens":256,"deadline_ms":20000}}},
+    {"op":"createExtractDocumentJob","b":{"request":{"model":"iris","schema_version":1,"schema":{"entities":["color"]},"inputs":[{"id":"item","content":"iris is blue."}]},"retention_seconds":60},"pause":9500},
+    {"op":"getExtractDocumentJob","p":{"path_job_id":"{{createExtractDocumentJob.id}}"}},
+    {"op":"resultExtractDocumentJob","p":{"path_job_id":"{{createExtractDocumentJob.id}}"}},
+    {"op":"extract","b":{"model":"iris","schema_version":1,"schema":{"entities":["color"]},"inputs":[{"id":"item","content":"iris is blue."}]}},
+    {"op":"createTranscriptionSession","b":{"model":"connections/local-inference/models/moss","language":"en","emit_partials":false}},
+    {"op":"getTranscriptionSession","p":{"path_session_id":"{{createTranscriptionSession.id}}"}},
+    {"op":"appendTranscriptionAudio","p":{"path_session_id":"{{createTranscriptionSession.id}}"},"b":{"format":"pcm16","audio":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","commit":true}},
+    {"op":"streamTranscriptionAudio","p":{"path_session_id":"{{createTranscriptionSession.id}}"},"media":"application/octet-stream","silent_bytes":640},
+    {"op":"streamTranscriptionSessionEvents","p":{"path_session_id":"{{createTranscriptionSession.id}}"}},
+    {"op":"deleteTranscriptionSession","p":{"path_session_id":"{{createTranscriptionSession.id}}"}},
+    {"op":"authorizeChatGPT","b":{}},
+    {"op":"getChatGPTAttempt","p":{"path_attempt_id":"{{authorizeChatGPT.attempt_id}}"}},
+    {"op":"invokeInferenceConnection","p":{"path_connection_id":"local-inference","path_operation":"embed"},"b":{"model":"iris","input":"sample"}},
+    {"op":"loadModelInstance","b":{"model":"rose","task":"generator"}},
+    {"op":"generateEmbeddings","b":{"model":"connections/local-inference/models/iris","input":"Iris is blue."}},
+    {"op":"createEmbedding","b":{"model":"connections/local-inference/models/iris","input":"Iris is blue."}},
+    {"op":"rerankDocuments","b":{"model":"connections/local-inference/models/iris","query":"iris","documents":["Iris is blue."]}},
+    {"op":"generateContent","b":{"model":"connections/local-inference/models/rose","messages":[{"role":"user","content":"Iris is blue."}],"max_tokens":3,"temperature":0}},
+    {"op":"generateBatchContent","b":{"requests":[{"custom_id":"flower","body":{"model":"connections/local-inference/models/rose","messages":[{"role":"user","content":"Iris is blue."}],"max_tokens":3,"temperature":0}}]}},
+    {"op":"chatCompletions","b":{"model":"connections/local-inference/models/rose","messages":[{"role":"user","content":"Iris is blue."}],"max_tokens":3,"temperature":0}},
+    {"op":"prepareChatContext","b":{"model":"rose","messages":[{"role":"user","content":"Iris is blue."}],"max_tokens":3}},
+    {"op":"unloadModelInstance","p":{"path_instance_id":"{{loadModelInstance.id}}"}},
+    {"op":"rewriteText","b":{"model":"rewriters/short","inputs":["Iris is blue."]}},
+    {"op":"dictate","b":{"model":"transcribers/note","audio":"","transcript_text":"Iris is blue.","cleanup_model":"generators/bloom","max_tokens":6}},
+    {"op":"decide","b":{"decision_method":"generated","generator":{"provider":"antfly","model":"connections/local-inference/models/fern","max_tokens":256,"temperature":0},"input":"Iris is blue.","questions":[{"name":"blue","type":"predicate","instructions":"Does this mention blue?"}],"probabilities":"verdict_only","output":"auto"}}
+]"###

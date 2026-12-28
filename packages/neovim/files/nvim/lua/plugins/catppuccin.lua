@@ -4,5 +4,13 @@
 require("catppuccin").setup({
     flavour = "auto",
     background = { light = "latte", dark = "frappe" },
+    integrations = {
+        lsp_trouble = true,
+        native_lsp = {
+            enabled = true,
+            inlay_hints = { background = true },
+        },
+        render_markdown = true,
+    },
 })
 vim.cmd.colorscheme("catppuccin")

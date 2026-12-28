@@ -1,0 +1,115 @@
+namespace autobrain
+
+pub struct Roots { pub claude: str, pub codex: str }
+
+/// The coding agents' sessions, from the transcripts they keep.
+pub layer Source.Sessions(roots: Roots): Source
+    needs { std.sys.Fs }
+{
+    fn list() -> Listing
+        fails { SourceError }
+    {
+        let files = try { discover(roots)? } catch {
+            std.sys.IoError { path, .. } => fail SourceError.Failed { detail: "cannot use $path" }
+        }
+        // One at a time: a transcript can be large.
+        Listing { found: [Listed { id: f.session.clone(), revision: f.revision.clone(), origins: [f.path.clone()] } for f in files], at_once: 1, problems: [] }
+    }
+    fn read(wanted: Vec<Listed>) -> Batch {
+        let batch = Batch { items: [], bad_lines: 0, problems: [] }
+        for w in wanted {
+            try {
+                let t = read_transcript(file_of(w)?)?
+                if t.repo.len() == 0 { t.repo = repo_at(t.project) }
+                batch.bad_lines += t.bad_lines
+                batch.items.push(item_of(t))
+            } catch {
+                ReadError.Io { detail } | ReadError.Compressed { detail } => batch.problems.push("${w.origins[0]}: $detail")
+            }
+        }
+        batch
+    }
+}
+
+fn file_of(w: Listed) -> TranscriptFile
+    fails { ReadError }
+{
+    let agent = if w.id.starts_with("claude/") { Agent.Claude } else { Agent.Codex }
+    let path = w.origins[0].clone()
+    let (session, parent) = identify(agent, path) ?? fail ReadError.Io { detail: "not a transcript" }
+    TranscriptFile { agent, session, parent, path, revision: w.revision.clone() }
+}
+
+/// Finds every transcript under the roots, one per session: a session copied to
+/// a second place (a renamed project, a compressed twin) counts once, as its
+/// longest copy.
+pub fn discover(roots: Roots) -> Vec<TranscriptFile>
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let best: std.Map<str, (u64, TranscriptFile)> = std.Map.new()
+    for (agent, root) in [(Agent.Claude, roots.claude.clone()), (Agent.Codex, roots.codex.clone())] {
+        let dirs: Vec<str> = [root.clone()]
+        let next: u64 = 0
+        while next < dirs.len() {
+            let dir = dirs[next].clone()
+            next += 1
+            // An agent that was never used here has no directory.
+            let entries = try { std.sys.Fs.list(dir)? } catch {
+                std.sys.IoError { kind: .NotFound, .. } => []
+                _ => ?
+            }
+            for entry in entries {
+                let path = std.path.join(dir, entry.name)
+                if entry.kind is .Dir { dirs.push(path) }
+                else if entry.kind is .File && identify(agent, path) is .Some(id) {
+                    // An agent may compress or delete a transcript meanwhile.
+                    let stat = try { std.sys.Fs.stat(path)? } catch {
+                        std.sys.IoError { kind: .NotFound, .. } => { continue }
+                        _ => ?
+                    }
+                    let (session, parent) = id
+                    let file = TranscriptFile { agent, session: session.clone(), parent, path, revision: revision_of(stat.len, stat.modified.ns) }
+                    let keep = match best.get_view(session) {
+                        .Some(other) => other.0 < stat.len || (other.0 == stat.len && file.path < other.1.path)
+                        .None => true
+                    }
+                    if keep { best.insert(session, (stat.len, file)) }
+                }
+            }
+        }
+    }
+    let files = [f.1.clone() for f in best.values()]
+    files.sort_by(|a, b| a.session.cmp(b.session))
+    files
+}
+
+/// The session a path holds, and its parent. `None` for any other file.
+pub fn identify(agent: Agent, path: str) -> Option<(str, Option<str>)> {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1]
+    match agent {
+        .Claude => {
+            if !name.ends_with(".jsonl") { return .None }
+            let stem = name.replace(".jsonl", "")
+            for i in 1..parts.len() {
+                if parts[i] == "subagents" {
+                    let parent = "claude/${parts[i - 1]}"
+                    // Workflows keep a journal beside their agents' transcripts.
+                    if !stem.starts_with("agent-") { return .None }
+                    return .Some(("$parent/$stem", .Some(parent)))
+                }
+            }
+            .Some(("claude/$stem", .None))
+        }
+        .Codex => {
+            if !name.starts_with("rollout-") || !(name.ends_with(".jsonl") || name.ends_with(".jsonl.zst")) { return .None }
+            let stem = name.replace(".zst", "").replace(".jsonl", "")
+            // rollout-<local time>-<thread UUID>
+            if stem.len() < UUID_LEN { return .None }
+            .Some(("codex/${stem[stem.len() - UUID_LEN..]}", .None))
+        }
+    }
+}
+
+const UUID_LEN: u64 = 36

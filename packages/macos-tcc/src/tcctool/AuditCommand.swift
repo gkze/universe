@@ -23,7 +23,8 @@ internal struct AuditCommand: ParsableCommand {
     abstract: "Classify every macOS TCC privacy-list entry.",
   )
 
-  /// Include valid (`live`) and Apple-owned (`system`) rows in addition to stale entries.
+  /// Include valid (`live`) and Apple-owned (`system`) rows in addition to
+  /// stale entries.
   @Flag(
     name: [.short, .long],
     help: "Include valid (live) and Apple-owned (system) rows.",
@@ -37,14 +38,14 @@ internal struct AuditCommand: ParsableCommand {
   )
   internal var json = false
 
-  /// Override path to `TCC.db` (defaults to `/Library/Application Support/com.apple.TCC/TCC.db`).
+  /// Override the system database at `TCCDatabase.defaultURL`.
   @Option(
     name: .customLong("db"),
     help: "Path to a TCC SQLite database (defaults to the system TCC.db).",
   )
   internal var databasePath: String?
 
-  /// Optional policy configuration file overriding `$XDG_CONFIG_HOME/tcctool/config.json`.
+  /// Override the policy file resolved by `TCCPolicy.defaultConfigURL()`.
   @Option(
     name: .long,
     help: "Path to a tcctool JSON policy config file.",

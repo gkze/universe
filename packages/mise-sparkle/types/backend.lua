@@ -1,8 +1,9 @@
 ---@meta
--- Additions to mise's upstream plugin types (the "http:mise-plugin-types" tool in
--- the repo's mise.toml, loaded by .emmyrc.json) for the backend plugin API they
--- don't cover yet (https://mise.jdx.dev/backend-plugin-development.html). Never
--- loaded by mise: its `require` searches only the plugin root, hooks/ and lib/.
+-- Additions to mise's upstream plugin types (the "http:mise-plugin-types" tool
+-- in the repo's mise.toml, loaded by .emmyrc.json) for the backend plugin API
+-- they don't cover yet (https://mise.jdx.dev/backend-plugin-development.html).
+-- Never loaded by mise: its `require` searches only the plugin root, hooks/ and
+-- lib/.
 
 ---@class SparkleVersion
 ---@field version string

@@ -91,7 +91,7 @@ function TestFormatting.test_server_without_range_formatting_leaves_a_range()
     lu.assertEquals(lines(bufnr), { "x   =   1", "y   =   2" })
 end
 
---- A buffer of the given file type holding the given lines, formatted.
+--- A buffer of the given filetype holding the given lines, formatted.
 ---@param filetype string
 ---@param content string[]
 ---@return string[]
@@ -118,4 +118,35 @@ function TestFormatting.test_fallback_leaves_diffs_verbatim()
     lu.assertEquals(formatted("diff", { "@@ -1 +1 @@", " ", "-a  ", "+b" }), { "@@ -1 +1 @@", " ", "-a  ", "+b" })
 end
 
-os.exit(lu.LuaUnit.new():runSuiteByInstances({ { "TestFormatting", TestFormatting } }))
+function TestFormatting.test_pkl_formats_unsaved_buffer()
+    lu.assertEquals(formatted("pkl", { "answer   =   42" }), { "answer = 42" })
+end
+
+function TestFormatting.test_defaults_format_json_without_project_config()
+    local saved_by_ft, saved_lsp = vim.g.formatters_by_ft, vim.g.lsp_formatters
+    vim.g.formatters_by_ft = nil
+    vim.g.lsp_formatters = nil
+    vim.api.nvim_exec_autocmds("SourcePost", { pattern = ".nvim.lua" })
+
+    local out = formatted("json", { '{"a":1,"b":2}' })
+    lu.assertNotEquals(out, { '{"a":1,"b":2}' })
+
+    vim.g.formatters_by_ft = saved_by_ft
+    vim.g.lsp_formatters = saved_lsp
+    vim.api.nvim_exec_autocmds("SourcePost", { pattern = ".nvim.lua" })
+end
+
+function TestFormatting.test_source_post_drops_default_cli_when_project_names_lsp()
+    local saved_by_ft, saved_lsp = vim.g.formatters_by_ft, vim.g.lsp_formatters
+    vim.g.formatters_by_ft = nil
+    vim.g.lsp_formatters = nil
+    vim.api.nvim_exec_autocmds("SourcePost", { pattern = ".nvim.lua" })
+    lu.assertEquals(require("conform").formatters_by_ft.toml, { "tombi" })
+
+    vim.g.formatters_by_ft = saved_by_ft
+    vim.g.lsp_formatters = saved_lsp
+    vim.api.nvim_exec_autocmds("SourcePost", { pattern = ".nvim.lua" })
+    lu.assertIsNil(require("conform").formatters_by_ft.toml)
+end
+
+os.exit(lu.LuaUnit.new():runSuiteByInstancesNoCmdLineParsing({ { "TestFormatting", TestFormatting } }))

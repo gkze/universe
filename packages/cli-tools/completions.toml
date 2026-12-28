@@ -37,6 +37,9 @@ file = "*/completions/_ya"
 [commands.rclone]
 run = ["rclone", "completion", "zsh", "-"]
 
+[commands.ov]
+run = ["ov", "--completion", "zsh"]
+
 # The Google Cloud SDK ships one bashcompinit script that registers gcloud,
 # gsutil and bq via `complete`; wrapping it with `bashcompinit = true` keeps it
 # lazy-loaded on first Tab.
@@ -54,3 +57,22 @@ bashcompinit = true
 tool = "gcloud"
 file = "completion.zsh.inc"
 bashcompinit = true
+
+[bindings]
+_ast-grep = ["sg"]
+_gnu_generic = [
+  "bawk",
+  "bcsv",
+  "bdiff",
+  "bdu",
+  "bfd",
+  "bgrep",
+  "bjq",
+  "blood-tools",
+  "bpm",
+  "bsort",
+  "btoml",
+  "dust",
+  "tokei",
+  "vivid",
+]

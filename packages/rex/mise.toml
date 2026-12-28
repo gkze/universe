@@ -1,19 +1,19 @@
 # rex — the Rex terminal (macOS): the app, its CLI, its Lua config and its
-# Catppuccin themes, which scripts/rex-themes.ts selects through rex-sdk (the
-# gkze/rex-sdk fork, pinned in package.json).
+# Catppuccin themes, which src/Themes.ts selects through rex-sdk (the
+# workspace override pinned in the root package.json).
 
 [vars]
 catppuccin_ghostty = "{{ env.HOME }}/.local/share/catppuccin/ghostty"
 
-# Rex (Superlogical) public beta: no cask, so hash-pinned from its Sparkle appcast
-# (https://blob.superlogical.com/public/rex-app/snapshot/appcast.xml). Installs to
-# $MISE_BREW_CASK_OPT_APPDIR (~/Applications). Team ID AG92C3PT77 (Superlogical, Inc.).
-[bootstrap.packages."macos-app:rex"]
-version = "0.1.0-2083"
-url = "https://blob.superlogical.com/public/rex-app/snapshot/Rex-{{version}}.dmg"
-sha256 = "ea3a6d72225305eec694abfca0a498abdbfa15f5af839a5dc56a99a5a7cb030d"
-artifact = "Rex.app"
-os = "macos"
+# Rex snapshot feed. Pin the signing key even on a fresh install.
+[tools."sparkle:rex"]
+version = "latest"
+os = ["macos"]
+appcast = "https://blob.superlogical.com/public/rex-app/snapshot/appcast.xml"
+app = "Rex.app"
+bundle_id = "com.superlogical.rex"
+team_id = "AG92C3PT77"
+ed_key = "jG2oqfrStpD6pfzWIBAHHbER3yTLaZWToni8eZiBzxE="
 
 # Catppuccin's official Ghostty palettes (MIT), pinned to a full commit SHA:
 # the source of Rex's Latte and Frappé themes (Rex imports Ghostty palettes;
@@ -27,9 +27,11 @@ os = "macos"
 [bootstrap.settings.macos.defaults."com.superlogical.rex"]
 "rex.client.remoteControl" = true
 
-# Rex doesn't watch its config; reload a running server after dotfiles apply.
+# The CLI link and the Dock need the app before the tools phase.
 [bootstrap.hooks]
-post-dotfiles = "command -v rex >/dev/null 2>&1 && rex config reload >/dev/null 2>&1 || true"
+pre-dotfiles = "mise exec sparkle:rex -- true"
+# Reload only a running server.
+post-dotfiles = "command -v rex >/dev/null 2>&1 && rex --autostart=false config reload >/dev/null 2>&1 || true"
 
 # Rex themes: Catppuccin Latte (light) and Frappé (dark), matching Starship and
 # Zed. Rex has no theme setting a config file can hold, so this selects them
@@ -37,7 +39,7 @@ post-dotfiles = "command -v rex >/dev/null 2>&1 && rex config reload >/dev/null 
 # it says so and they apply on the next bootstrap.
 [bootstrap.hooks.final]
 description = "Select Rex's Catppuccin themes"
-run = "{{ vars.run_bun }} {{ config_root }}/scripts/rex-themes.ts ~/.local/share/catppuccin/themes"
+run = "{{ vars.run_bun }} {{ config_root }}/src/Bin.ts themes ~/.local/share/catppuccin/themes"
 
 [dotfiles]
 "~/.config/rex/init.lua" = { source = "files/rex/init.lua" }

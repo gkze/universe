@@ -1,0 +1,33 @@
+namespace schematypes
+
+test "shared record types retain wire names and exact numeric fields" {
+    provide { std.sys.Host, jsonschema.Engine.Sourcemeta } {
+        let schema = jsonschema.parse(r##"{"$id":"https://example.org/record","type":"object","properties":{"type":{"type":"string"},"line-items":{"type":"array","items":{"$ref":"#/$defs/Item"}},"other":{"$ref":"#/$defs/Item"}},"required":["type","line-items"],"additionalProperties":false,"$defs":{"Item":{"type":"object","properties":{"n":{"type":"integer"}},"required":["n"],"additionalProperties":false}}}"##)?
+        let index = jsonschema.Engine.inspect(jsonschema.Registry.new(), schema)?
+        let types = declarations(schema, index, "Invoice")?
+        assert types.len() == 2
+        let source = bloodsource.render("sample", types)?
+        assert source.contains("Vec<InvoicePart1>")
+        assert source.contains("Option<InvoicePart1>")
+        assert source.contains("pub struct Invoice {")
+        std.sys.Stdio.write_out(source)?
+    }
+}
+
+test "unsupported compositions identify the exact keyword" {
+    provide { std.sys.Host, jsonschema.Engine.Sourcemeta } {
+        let schema = jsonschema.parse(r#"{"oneOf":[{"type":"string"},{"type":"boolean"}]}"#)?
+        let index = jsonschema.Engine.inspect(jsonschema.Registry.new(), schema)?
+        let result = try declarations(schema, index, "Value")
+        assert result is .Err(Unsupported { pointer, .. }) && pointer == "/oneOf"
+    }
+}
+
+test "cycles are diagnosed before rendering an infinitely sized record" {
+    provide { std.sys.Host, jsonschema.Engine.Sourcemeta } {
+        let schema = jsonschema.parse(r##"{"$id":"https://example.org/tree","type":"object","properties":{"parent":{"$ref":"#"}},"additionalProperties":false}"##)?
+        let index = jsonschema.Engine.inspect(jsonschema.Registry.new(), schema)?
+        let result = try declarations(schema, index, "Tree")
+        assert result is .Err(Unsupported { reason, .. }) && reason.contains("recursive")
+    }
+}

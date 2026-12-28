@@ -1,0 +1,204 @@
+{
+  "entries": [
+    {
+      "id": "custom-catppuccin-latte-frapp",
+      "name": "Catppuccin Latte / Frappé",
+      "source": {
+        "kind": "importedSnapshot",
+        "imported_from": null
+      },
+      "family": {
+        "id": "custom-catppuccin-latte-frapp",
+        "name": "Catppuccin Latte / Frappé",
+        "variants": [
+          {
+            "id": "custom-catppuccin-latte-frapp-light",
+            "familyId": "custom-catppuccin-latte-frapp",
+            "name": "Light",
+            "appearance": "light",
+            "recommendedSurfaceTreatment": "opaque",
+            "colors": {
+              "background": "#eff1f5",
+              "shell": "#e6e9ef",
+              "raised": "#dce0e8",
+              "card": "#f7f8fa",
+              "dialog": "#f7f8fa",
+              "overlay": "#dce0e8",
+              "hover": "#e5e7ed",
+              "active": "#dee0e7",
+              "border": "#dbdde4",
+              "borderStrong": "#cbcdd6",
+              "text": "#4c4f69",
+              "textMuted": "#5c5f77",
+              "textFaint": "#6c6f85",
+              "solid": "#4c4f69",
+              "onSolid": "#eff1f5",
+              "danger": "#d20f39",
+              "dangerMuted": "#eacdd7",
+              "warning": "#df8e1d",
+              "warningMuted": "#ece1d2",
+              "success": "#40a02b",
+              "successMuted": "#d3e4d5",
+              "input": "#f7f8fa",
+              "cursor": "#8839ef",
+              "diffAdd": "#40a02b",
+              "diffDelete": "#d20f39",
+              "diffHunk": "#8839ef"
+            },
+            "accent": {
+              "primary": "#8839ef",
+              "strong": "#8839ef",
+              "wash": "#8839ef1f",
+              "on": "#ffffff",
+              "selection": "#8839ef3d",
+              "caret": "#8839ef",
+              "activity": "#8839ef",
+              "glyph": ["#9b5af0", "#8839ef", "#652ab1"]
+            },
+            "syntax": {
+              "attribute": "#ea76cb",
+              "comment": "#8c8fa1",
+              "function": "#1e66f5",
+              "invalid": "#d20f39",
+              "keyword": "#8839ef",
+              "number": "#fe640b",
+              "property": "#179299",
+              "punctuation": "#6c6f85",
+              "string": "#40a02b",
+              "tag": "#d20f39",
+              "type": "#df8e1d",
+              "variable": "#4c4f69"
+            },
+            "terminal": {
+              "background": "#eff1f5",
+              "foreground": "#4c4f69",
+              "selection": "#8839ef4d",
+              "ansi": [
+                "#5c5f77",
+                "#d20f39",
+                "#40a02b",
+                "#df8e1d",
+                "#1e66f5",
+                "#ea76cb",
+                "#179299",
+                "#acb0be",
+                "#6c6f85",
+                "#d20f39",
+                "#40a02b",
+                "#df8e1d",
+                "#1e66f5",
+                "#ea76cb",
+                "#179299",
+                "#bcc0cc"
+              ]
+            },
+            "source": {
+              "format": "zeron-palette",
+              "url": "zeron:palette",
+              "revision": "1",
+              "license": "Yours",
+              "assetHash": "sha256:ebda255b85b20f2a1bde65b7064701f6eb8cbdbf8d6dc84139ff8e95425b2089"
+            }
+          },
+          {
+            "id": "custom-catppuccin-latte-frapp-dark",
+            "familyId": "custom-catppuccin-latte-frapp",
+            "name": "Dark",
+            "appearance": "dark",
+            "recommendedSurfaceTreatment": "opaque",
+            "colors": {
+              "background": "#232536",
+              "shell": "#1c1e2c",
+              "raised": "#303347",
+              "card": "#1d1f2e",
+              "dialog": "#1d1f2e",
+              "overlay": "#303347",
+              "hover": "#2d2f41",
+              "active": "#343649",
+              "border": "#373a4d",
+              "borderStrong": "#474b60",
+              "text": "#c6d0f5",
+              "textMuted": "#b5bfe2",
+              "textFaint": "#a5adce",
+              "solid": "#c6d0f5",
+              "onSolid": "#232536",
+              "danger": "#e78284",
+              "dangerMuted": "#433443",
+              "warning": "#e5c890",
+              "warningMuted": "#423f44",
+              "success": "#a6d189",
+              "successMuted": "#384143",
+              "input": "#1d1f2e",
+              "cursor": "#a87cc9",
+              "diffAdd": "#a6d189",
+              "diffDelete": "#e78284",
+              "diffHunk": "#a87cc9"
+            },
+            "accent": {
+              "primary": "#a87cc9",
+              "strong": "#a87cc9",
+              "wash": "#a87cc938",
+              "on": "#000000",
+              "selection": "#a87cc959",
+              "caret": "#a87cc9",
+              "activity": "#a87cc9",
+              "glyph": ["#c0a1d8", "#a87cc9", "#8a66a5"]
+            },
+            "syntax": {
+              "attribute": "#f9c9ec",
+              "comment": "#9da5c4",
+              "function": "#a8c2ff",
+              "invalid": "#f2999b",
+              "keyword": "#dcb8f6",
+              "number": "#f6b491",
+              "property": "#99dcd3",
+              "punctuation": "#aeb6d4",
+              "string": "#b8e09d",
+              "tag": "#f2999b",
+              "type": "#f0d7a5",
+              "variable": "#d8e0fc"
+            },
+            "terminal": {
+              "background": "#232536",
+              "foreground": "#c6d0f5",
+              "selection": "#a87cc94d",
+              "ansi": [
+                "#51576d",
+                "#e78284",
+                "#a6d189",
+                "#e5c890",
+                "#8caaee",
+                "#f4b8e4",
+                "#81c8be",
+                "#b5bfe2",
+                "#626880",
+                "#e78284",
+                "#a6d189",
+                "#e5c890",
+                "#8caaee",
+                "#f4b8e4",
+                "#81c8be",
+                "#a5adce"
+              ]
+            },
+            "source": {
+              "format": "zeron-palette",
+              "url": "zeron:palette",
+              "revision": "1",
+              "license": "Yours",
+              "assetHash": "sha256:91c0c08c3df140989b26af0a56d36b2d6c412ccac40c68b4d80276c96ccdfa49"
+            }
+          }
+        ]
+      },
+      "reports": {},
+      "selectedVariantIds": [
+        "custom-catppuccin-latte-frapp-dark",
+        "custom-catppuccin-latte-frapp-light"
+      ],
+      "status": {
+        "kind": "ready"
+      }
+    }
+  ]
+}

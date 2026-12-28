@@ -1,0 +1,82 @@
+namespace autobrain
+
+/// One thing a source knows about: a session, a commit, and later a page, a post or an issue. What
+/// every kind has is here. What only one has goes in a table of its own, as tool
+/// calls do.
+/// The archive keeps this as JSON for good, so a new field must be an `Option`:
+/// what is stored already lacks it.
+@derive(std.Json)
+pub struct Item {
+    /// Stable across machines and copies: `<source>/<the source's own ID>`.
+    pub id: str
+    pub source: str
+    pub kind: str
+    pub title: str
+    /// Who made it, or empty when its texts say who.
+    pub author: str
+    /// The item this one belongs to.
+    pub parent: Option<str>
+    pub project: str
+    pub repo: str
+    pub created: str
+    pub updated: str
+    /// Where the original is: a path or an address.
+    pub origin: str
+    /// Changes whenever the original, or what is kept of it, does.
+    pub revision: str
+    pub texts: Vec<Said>
+    /// The files it changed.
+    pub changed: Vec<str>
+    pub tools: Vec<ToolCall>
+}
+
+/// Something said in an item. `line` and `block` find it in the original, and
+/// order it.
+@derive(std.Json)
+pub struct Said {
+    pub line: u64
+    pub block: u64
+    pub at: str
+    pub author: str
+    pub text: str
+}
+
+/// One tool call, or one per file for a call that edits several. Arguments and
+/// output stay in the transcript: they are large and the likeliest to hold
+/// secrets.
+@derive(std.Json)
+pub struct ToolCall {
+    pub line: u64
+    pub index: u64
+    pub at: str
+    pub tool: str
+    pub path: str
+    pub edits: bool
+}
+
+/// What lists of items need, without the texts.
+@derive(std.Json, Eq)
+pub struct Head {
+    pub id: str
+    pub kind: str
+    pub title: str
+    pub project: str
+    pub created: str
+    pub revision: str
+}
+
+pub fn Item.head(x: Item) -> Head {
+    Head { id: x.id.clone(), kind: x.kind.clone(), title: x.title.clone(), project: x.project.clone(), created: x.created.clone(), revision: x.revision.clone() }
+}
+
+/// A file's path in the main checkout, for one in a worktree that Claude Code
+/// made: the same file should be one node of the graph.
+pub fn main_path(path: str) -> str {
+    let halves = try { path.split_once(WORKTREES)? } catch { std.NotFound => { return path.clone() } }
+    let inside = try { halves.after.split_once("/")? } catch { std.NotFound => { return path.clone() } }
+    if inside.before.is_empty() { return path.clone() }
+    "${halves.before}/${inside.after}"
+}
+
+/// Where Claude Code keeps worktrees, which it removes when it is done.
+const WORKTREES: str = "/.claude/worktrees/"

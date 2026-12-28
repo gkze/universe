@@ -13,7 +13,7 @@
     "./*": "./src/*.ts"
   },
   "dependencies": {
-    "@universe/effect-bun": "workspace:*",
-    "effect": "4.1.5"
+    "effect": "4.2.1",
+    "effected": "catalog:"
   }
 }

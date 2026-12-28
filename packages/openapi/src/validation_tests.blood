@@ -1,0 +1,98 @@
+namespace openapi
+
+test "offline schema bundle preserves OpenAPI nullable bounds and recursive local references" {
+    let api = contract()?
+    let schema = bundle_schema(api.root, "/components/schemas/Item")?
+    assert schema.dialect == jsonschema.OPENAPI_30
+    let saved = jsonschema.parse_with(schema.value.encode(), schema.dialect)?
+    let registry = jsonschema.Registry.new()
+    registry.direction = .Request
+    let program = jsonschema.compile(registry, saved)?
+    let good = std.json.Value.parse(r#"{"password":"test","size":null,"child":{"password":"test","size":3}}"#)?
+    let bad = std.json.Value.parse(r#"{"password":"test","size":null,"child":{"password":"test","size":2}}"#)?
+    assert program.validate(good)?.valid
+    assert !program.validate(bad)?.valid
+}
+
+priv fn contract() -> Api
+    fails { Invalid }
+{
+    parse(r##"
+openapi: 3.0.3
+info: {title: Example, version: '1'}
+components:
+  schemas:
+    Item:
+      type: object
+      required: [id, password, size]
+      properties:
+        id: {type: integer, readOnly: true}
+        password: {type: string, writeOnly: true}
+        size: {type: number, minimum: 2, exclusiveMinimum: true, nullable: true}
+        child: {$ref: '#/components/schemas/Item'}
+paths:
+  /items:
+    post:
+      operationId: createItem
+      parameters:
+        - {name: count, in: query, schema: {type: integer, minimum: 1}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Item'}
+          application/octet-stream: {}
+      responses:
+        default: {description: Error}
+        '2XX':
+          description: Accepted
+          content:
+            '*/*': {schema: {type: string}}
+            application/json: {schema: {type: integer}}
+        '200':
+          description: Item
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Item'}
+"##)?
+}
+
+test "compiled validators preserve recursion directional properties and OAS 3.0 numeric semantics" {
+    let api = contract()?
+    let at = "/components/schemas/Item"
+    let validator = api.prepare(at, .Request)?
+    let valid = std.json.Value.parse(r#"{"password":"abc","size":null,"child":{"password":"x","size":3}}"#)?
+    assert validator.validate(valid)?.valid
+    let invalid = std.json.Value.parse(r#"{"password":"x","size":2}"#)?
+    let failed = validator.validate(invalid)?
+    assert !failed.valid
+    assert failed.errors is .Some(errors) && errors[0].keyword.starts_with("/components/schemas/Item/properties/size/")
+    let mixed = std.json.Value.parse(r#"{"id":3,"password":"x","size":3}"#)?
+    assert !validator.validate(mixed)?.valid
+    assert !api.prepare(at, .Response)?.validate(mixed)?.valid
+    assert api.prepare(at, .Response)?.validate(std.json.Value.parse(r#"{"id":3,"size":3}"#)?)?.valid
+}
+
+test "missing required bodies, unsupported media and invalid scalar parameters have distinct outcomes" {
+    let api = contract()?
+    let op = api.operations[0]
+    assert api.check_parameter(op.parameters[0], "1")?.valid
+    assert !api.check_parameter(op.parameters[0], "0")?.valid
+    assert !api.check_parameter(op.parameters[0], "invalid")?.valid
+    assert !api.check_request(op, "", .None)?.valid
+    assert !api.check_request(op, "application/json", .Some(.Null))?.valid
+    assert !api.check_request(op, "text/plain", .Some(.Null))?.valid
+    assert (try api.check_request(op, "application/octet-stream", .Some(.Null))) is .Err(.Unsupported { .. })
+}
+
+test "exact statuses precede ranges then defaults and JSON media select the most specific schema" {
+    let api = contract()?
+    let op = api.operations[0]
+    let item = std.json.Value.parse(r#"{"id":3,"size":3}"#)?
+    assert api.check_response(op, 200, "Application/JSON; charset=UTF-8", .Some(item))?.valid
+    assert api.check_response(op, 202, "application/json", .Some(std.json.Value.from_u64(1)))?.valid
+    assert !api.check_response(op, 202, "application/json", .Some(.Str("x")))?.valid
+    assert api.check_response(op, 202, "application/problem+json", .Some(.Str("x")))?.valid
+    assert api.check_response(op, 204, "", .None)?.valid
+    assert api.check_response(op, 404, "", .None)?.valid
+}

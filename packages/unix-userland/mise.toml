@@ -19,7 +19,8 @@
   "macos",
   "linux",
 ] }  # tidy (macOS ships a 2006 build)
-"conda:libxml2" = { version = "latest", os = ["macos", "linux"] }  # xmllint, xmlcatalog
+# xmllint, xmlcatalog
+"conda:libxml2" = { version = "latest", os = ["macos", "linux"] }
 "conda:libxslt" = { version = "latest", os = ["macos", "linux"] }  # xsltproc
 "conda:openldap" = { version = "latest", os = [
   "macos",

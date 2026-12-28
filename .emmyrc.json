@@ -4,7 +4,6 @@
     "version": "Lua5.1"
   },
   "diagnostics": {
-    "globals": ["rex"],
     "enables": [
       "syntax-error",
       "doc-syntax-error",
@@ -132,19 +131,25 @@
       "~/.local/share/mise/installs/http-luaunit/latest",
       "~/.local/share/mise/installs/neovim/latest/share/nvim/runtime/lua",
       "~/.local/share/nvim/rocks/share/lua/5.1",
+      "~/.local/share/nvim/site/pack/rocks/start/blink.cmp/lua",
       "~/.local/share/nvim/site/pack/rocks/start/catppuccin/lua",
       "~/.local/share/nvim/site/pack/rocks/start/nvim-lint/lua",
-      "~/.local/share/nvim/site/pack/rocks/start/nvim-treesitter-textobjects/lua"
+      "~/.local/share/nvim/site/pack/rocks/start/nvim-treesitter-textobjects/lua",
+      "~/.local/share/nvim/site/pack/rocks/start/treesj/lua",
+      "~/.local/share/nvim/site/pack/rocks/start/treewalker/lua"
     ],
     "workspaceRoots": [
       ".",
       "packages/mise-apple-sdk/lib",
       "packages/mise-zed/lib",
+      "packages/mise-zeron/lib",
       "packages/mise-zoom/lib",
       "packages/mise-sparkle/lib",
       "packages/neovim/files/nvim/lua"
     ],
     "ignoreGlobs": [
+      "**/.claude/worktrees/**/*.lua",
+      "**/mise-config/conf.d/**/*.lua",
       "**/distilled/**/*.lua",
       "**/plenary/_meta/_luassert.lua",
       "**/generated/**/*.lua"

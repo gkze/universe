@@ -1,0 +1,10 @@
+# OSV-Scanner configuration (`hk` step "osv-scanner").
+# Advisories in transitive dependencies with no upgrade available yet.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0320"
+reason = "yaml-rust transitive in packages/sequoia-keystore (upstream soft-fork lockfile)"
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono transitive in packages/meerkat and packages/sequoia-keystore"

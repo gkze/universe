@@ -1,0 +1,107 @@
+/// Case-insensitive matching of HTTP media types and OpenAPI media ranges.
+namespace httpserialization
+
+priv fn token(text: str) -> bool {
+    let result = try http.validate_header_name(text)
+    result is .Ok(_)
+}
+
+priv fn essence(text: str) -> str {
+    let bare = text.splitn(";", 2)[0].trim()
+    std.text.ascii_lower_str(bare)
+}
+
+/// A concrete Content-Type, with representation parameters removed.
+/// Missing and malformed media types return the empty string.
+pub fn media_type(text: str) -> str {
+    let bare = essence(text)
+    let parts = bare.split("/")
+    if parts.len() != 2 || !token(parts[0]) || !token(parts[1]) || bare.contains("*") { return "" }
+    bare
+}
+
+/// Content-Type is a singleton. Never select a decoder from one of several
+/// contradictory values, even if only one field is valid UTF-8.
+pub fn response_content_type(response: http.ClientResponse) -> str {
+    let found = false
+    for entry in response.headers.entries() {
+        if std.text.eq_ignore_ascii_case(entry.name, "Content-Type") {
+            if found { return "" }
+            found = true
+        }
+    }
+    response.headers.get("Content-Type") ?? ""
+}
+
+pub fn response_media(response: http.ClientResponse) -> str {
+    media_type(response_content_type(response))
+}
+
+/// Compare decoded quoted strings. Parameter names and charsets are
+/// case-insensitive, while values such as profiles and boundaries are not.
+priv fn attributes(text: str) -> Option<Map<str, str>> {
+    let fields = Map.new<str, str>()
+    let bytes: [u8] = text
+    let i = text.find(";") ?? return .Some(fields)
+    while i < bytes.len {
+        if bytes[i] != ';' { return .None }
+        i += 1
+        while i < bytes.len && (bytes[i] == ' ' || bytes[i] == '\t') { i += 1 }
+        if i == bytes.len || bytes[i] == ';' { continue }
+        let start = i
+        while i < bytes.len && bytes[i] != '=' && bytes[i] != ';' { i += 1 }
+        if i == bytes.len || bytes[i] != '=' { return .None }
+        let name = std.text.ascii_lower_str(text[start..i].clone())
+        if !token(name) || fields.contains(name) { return .None }
+        i += 1
+        let value = ""
+        if i < bytes.len && bytes[i] == '"' {
+            i += 1
+            let part = i
+            while i < bytes.len && bytes[i] != '"' {
+                if bytes[i] == '\\' {
+                    value.push(text[part..i])
+                    i += 1
+                    part = i
+                    if i == bytes.len { return .None }
+                }
+                i += 1
+            }
+            if i == bytes.len { return .None }
+            value.push(text[part..i])
+            i += 1
+        } else {
+            let at = i
+            while i < bytes.len && bytes[i] != ';' && bytes[i] != ' ' && bytes[i] != '\t' { i += 1 }
+            value = text[at..i].clone()
+            if !token(value) { return .None }
+        }
+        while i < bytes.len && (bytes[i] == ' ' || bytes[i] == '\t') { i += 1 }
+        if name == "charset" { value = std.text.ascii_lower_str(value) }
+        fields.insert(name, value)
+    }
+    .Some(fields)
+}
+
+priv fn matches_attributes(pattern: str, actual: str) -> bool {
+    if !pattern.contains(";") && !actual.contains(";") { return true }
+    let required = attributes(pattern) ?? return false
+    let supplied = attributes(actual) ?? return false
+    for key in required.keys() {
+        if required.lookup(key) != supplied.lookup(key) { return false }
+    }
+    true
+}
+
+/// Exact media types, type wildcards, */* and a structured suffix wildcard.
+pub fn matches_media(pattern: str, actual: str) -> bool {
+    let bare = media_type(actual)
+    if bare.is_empty() || !matches_attributes(pattern, actual) { return false }
+    let key = essence(pattern)
+    if key == "*/*" || key == bare { return true }
+    let parts = key.split("/")
+    let value = bare.split("/")
+    if parts.len() != 2 || parts[0] != value[0] { return false }
+    if parts[1] == "*" { return true }
+    parts[1].starts_with("*+") && parts[1].len() > 2 && value[1].len() > parts[1].len() - 1 && value[1].ends_with(parts[1][1..])
+}

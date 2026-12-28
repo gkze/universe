@@ -1,247 +1,89 @@
-// Formal state-machine model of sequoia-secure-enclave's `generate` and `save_blob`
-// (src/main.rs) under crashes, pre-existing keys, and post-link failures.
+// One generate/save_blob call in an existing directory. A crash can persist
+// any unsynced directory update. File sync commits the inode contents first.
 module save_blob {
-  type FileContent = str
-  type ProcPhase =
-    | Idle
-    | KeyGenerated
-    | CertSigned
-    | TempCreated
-    | TempWritten
-    | Linked
-    | TempCleaned
-    | DirSynced
-    | Emitted
-    | Failed
-
-  // Abstract filesystem state: maps filename -> content.
-  // "target.key" is `<fingerprint>.key`; "target.key.tmp" is the exclusive temp file.
-  var fs: str -> FileContent
-  var phase: ProcPhase
-  var emittedCert: bool
-  var primaryFailed: bool
-  var rollbackFailed: bool
-  var hadExistingTarget: bool
-  var hadUnownedTmp: bool
-
-  pure val EXISTING = "existing-key-blob"
-  pure val UNOWNED_TMP = "unowned-tmp-file"
-  pure val NEW_BLOB = "new-enclave-blob"
-  pure val TARGET = "target.key"
-  pure val TMP = "target.key.tmp"
-
-  action init = {
-    nondet preExists = oneOf(Set(true, false))
-    nondet preTmp = oneOf(Set(true, false))
-    val base = if (preExists) Map(TARGET -> EXISTING) else Map()
-    all {
-      fs' = if (preTmp) base.put(TMP, UNOWNED_TMP) else base,
-      phase' = Idle,
-      emittedCert' = false,
-      primaryFailed' = false,
-      rollbackFailed' = false,
-      hadExistingTarget' = preExists,
-      hadUnownedTmp' = preTmp,
-    }
+  type Content = Missing | Existing | Foreign | Partial | Full
+  type Phase = Idle | Signed | Created | Written | FileSynced | Linked |
+    Cleaned | DirSynced | Emitted | Failed | RollbackFailed | Crashed
+  type State = {
+    phase: Phase, target: Content, tmp: Content,
+    original: Content, initialTmp: Content,
+    created: bool, fileSynced: bool, dirSynced: bool, everLinked: bool, emitted: bool,
   }
 
-  action stepGenerateKey = all {
-    phase == Idle,
-    phase' = KeyGenerated,
-    fs' = fs,
-    emittedCert' = emittedCert,
-    primaryFailed' = primaryFailed,
-    rollbackFailed' = rollbackFailed,
-    hadExistingTarget' = hadExistingTarget,
-    hadUnownedTmp' = hadUnownedTmp,
+  pure val initial = tuples(Set(Missing, Existing), Set(Missing, Foreign)).map(pair => {
+    phase: Idle, target: pair._1, tmp: pair._2,
+    original: pair._1, initialTmp: pair._2,
+    created: false, fileSynced: false, dirSynced: false, everLinked: false, emitted: false,
+  })
+
+  // A removed name may survive a crash until the directory is synced.
+  // Before file sync a surviving new inode may contain only a prefix.
+  pure def recover(s: State): Set[State] = {
+    val contents = if (s.fileSynced) Set(Full) else Set(Partial, Full)
+    val targets = if (s.dirSynced) Set(s.target)
+      else if (s.everLinked) contents.union(Set(Missing)) else Set(s.original)
+    val temps = if (s.dirSynced or s.initialTmp == Foreign) Set(s.tmp)
+      else if (s.created)
+        contents.union(Set(Missing)) else Set(Missing)
+    tuples(targets, temps).map(p => { ...s, phase: Crashed, target: p._1, tmp: p._2 })
   }
 
-  action stepSignCert = all {
-    phase == KeyGenerated,
-    any {
-      all { phase' = CertSigned, primaryFailed' = false },
-      all { phase' = Failed, primaryFailed' = true },
-    },
-    fs' = fs,
-    emittedCert' = emittedCert,
-    rollbackFailed' = rollbackFailed,
-    hadExistingTarget' = hadExistingTarget,
-    hadUnownedTmp' = hadUnownedTmp,
+  pure def abortWrite(s: State): Set[State] = Set(
+    { ...s, phase: Failed, tmp: Missing }, { ...s, phase: Failed })
+  pure def rollback(s: State): Set[State] = Set(
+    { ...s, phase: Failed, target: Missing }, { ...s, phase: RollbackFailed })
+
+  pure def advance(s: State): Set[State] = match s.phase {
+    | Idle => Set({ ...s, phase: Signed }, { ...s, phase: Failed })
+    | Signed => if (s.tmp != Missing) Set({ ...s, phase: Failed })
+        else Set({ ...s, phase: Created, created: true, tmp: Partial }, { ...s, phase: Failed })
+    | Created => abortWrite(s).union(Set({ ...s, phase: Written, tmp: Full }))
+    | Written => abortWrite(s).union(Set({ ...s, phase: FileSynced, fileSynced: true }))
+    | FileSynced => if (s.target != Missing) abortWrite(s)
+        else abortWrite(s).union(Set({ ...s, phase: Linked, everLinked: true, target: s.tmp }))
+    | Linked => rollback(s).union(Set({ ...s, phase: Cleaned, tmp: Missing }))
+    | Cleaned => rollback(s).union(Set({ ...s, phase: DirSynced, dirSynced: true }))
+    | DirSynced => Set({ ...s, phase: Emitted, emitted: true })
+    | _ => Set(s)
   }
 
-  action stepCreateTemp = all {
-    phase == CertSigned,
-    if (fs.keys().contains(TMP)) all {
-      phase' = Failed,
-      primaryFailed' = true,
-      fs' = fs,
-    } else all {
-      phase' = TempCreated,
-      primaryFailed' = false,
-      fs' = fs.put(TMP, ""),
-    },
-    emittedCert' = emittedCert,
-    rollbackFailed' = rollbackFailed,
-    hadExistingTarget' = hadExistingTarget,
-    hadUnownedTmp' = hadUnownedTmp,
+  pure def successors(s: State): Set[State] =
+    if (s.phase == Crashed) Set(s) else advance(s).union(recover(s))
+
+  pure def safe(s: State): bool = all {
+    s.original == Existing implies s.target == Existing,
+    not(s.created) implies s.tmp == s.initialTmp,
+    s.initialTmp == Foreign implies (not(s.created) and s.tmp == Foreign),
+    Set(Missing, Existing, Full).contains(s.target),
+    s.target == Full implies s.fileSynced,
+    s.emitted implies (s.fileSynced and s.dirSynced and s.target == Full and s.tmp == Missing),
+    s.phase == Failed implies s.target != Full,
+    s.phase == RollbackFailed implies s.target == Full,
   }
 
-  action stepWriteTemp = all {
-    phase == TempCreated,
-    any {
-      all {
-        phase' = TempWritten,
-        fs' = fs.put(TMP, NEW_BLOB),
-        primaryFailed' = false,
-      },
-      all {
-        primaryFailed' = true,
-        phase' = Failed,
-        any {
-          fs' = fs.keys().exclude(Set(TMP)).mapBy(k => fs.get(k)),
-          fs' = fs,
-        },
-      },
-    },
-    emittedCert' = emittedCert,
-    rollbackFailed' = rollbackFailed,
-    hadExistingTarget' = hadExistingTarget,
-    hadUnownedTmp' = hadUnownedTmp,
-  }
+  var state: State
+  action init = { nondet s = initial.oneOf() state' = s }
+  action step = { nondet s = successors(state).oneOf() state' = s }
+  val allInvariants = safe(state)
 
-  action stepHardLink = all {
-    phase == TempWritten,
-    if (fs.keys().contains(TARGET)) all {
-      primaryFailed' = true,
-      phase' = Failed,
-      any {
-        fs' = fs.keys().exclude(Set(TMP)).mapBy(k => fs.get(k)),
-        fs' = fs,
-      },
-    } else all {
-      primaryFailed' = false,
-      phase' = Linked,
-      fs' = fs.put(TARGET, fs.get(TMP)),
-    },
-    emittedCert' = emittedCert,
-    rollbackFailed' = rollbackFailed,
-    hadExistingTarget' = hadExistingTarget,
-    hadUnownedTmp' = hadUnownedTmp,
-  }
+  // Check closure as well as every state, so adding a phase cannot silently
+  // leave part of the reachable graph beyond the exploration bound.
+  pure def expand(states: Set[State]): Set[State] =
+    states.union(states.map(s => successors(s)).flatten())
+  pure val reachable = 1.to(10).fold(initial, (states, _) => expand(states))
+  run exhaustiveTest = assert(expand(reachable) == reachable and reachable.forall(s => safe(s)))
+  run coverageTest = assert(all {
+    reachable.exists(s => s.phase == Emitted),
+    reachable.exists(s => s.phase == Crashed and s.tmp == Partial),
+    reachable.exists(s => s.phase == Crashed and s.target == Full and not(s.emitted)),
+    reachable.exists(s => s.phase == Crashed and s.emitted),
+    reachable.exists(s => s.phase == Crashed and s.everLinked and s.target == Missing),
+    reachable.exists(s => s.phase == RollbackFailed),
+    reachable.exists(s => s.phase == Failed and s.everLinked),
+  })
+  run mutationTest = assert(reachable.filter(s => s.emitted).forall(s =>
+    not(safe({ ...s, dirSynced: false })) and not(safe({ ...s, fileSynced: false })) and
+    not(safe({ ...s, target: Missing })) and not(safe({ ...s, tmp: Full }))))
 
-  action stepCleanupTemp = all {
-    phase == Linked,
-    any {
-      all {
-        phase' = TempCleaned,
-        fs' = fs.keys().exclude(Set(TMP)).mapBy(k => fs.get(k)),
-        primaryFailed' = false,
-        rollbackFailed' = false,
-      },
-      // remove_file(tmp) fails -> roll back newly linked TARGET (succeeds).
-      all {
-        phase' = Failed,
-        fs' = fs.keys().exclude(Set(TARGET)).mapBy(k => fs.get(k)),
-        primaryFailed' = true,
-        rollbackFailed' = false,
-      },
-      // remove_file(tmp) fails and rollback remove_file(TARGET) also fails.
-      all {
-        phase' = Failed,
-        fs' = fs,
-        primaryFailed' = true,
-        rollbackFailed' = true,
-      },
-    },
-    emittedCert' = emittedCert,
-    hadExistingTarget' = hadExistingTarget,
-    hadUnownedTmp' = hadUnownedTmp,
-  }
-
-  action stepSyncDir = all {
-    phase == TempCleaned,
-    any {
-      all {
-        phase' = DirSynced,
-        primaryFailed' = false,
-        rollbackFailed' = false,
-        fs' = fs,
-      },
-      // dir.sync_all() fails -> roll back newly linked TARGET (succeeds).
-      all {
-        phase' = Failed,
-        primaryFailed' = true,
-        rollbackFailed' = false,
-        fs' = fs.keys().exclude(Set(TARGET)).mapBy(k => fs.get(k)),
-      },
-      // dir.sync_all() fails and rollback remove_file(TARGET) also fails.
-      all {
-        phase' = Failed,
-        primaryFailed' = true,
-        rollbackFailed' = true,
-        fs' = fs,
-      },
-    },
-    emittedCert' = emittedCert,
-    hadExistingTarget' = hadExistingTarget,
-    hadUnownedTmp' = hadUnownedTmp,
-  }
-
-  action stepEmitCert = all {
-    phase == DirSynced,
-    phase' = Emitted,
-    emittedCert' = true,
-    fs' = fs,
-    primaryFailed' = primaryFailed,
-    rollbackFailed' = rollbackFailed,
-    hadExistingTarget' = hadExistingTarget,
-    hadUnownedTmp' = hadUnownedTmp,
-  }
-
-  action stutter = all {
-    phase == Emitted or phase == Failed,
-    phase' = phase,
-    fs' = fs,
-    emittedCert' = emittedCert,
-    primaryFailed' = primaryFailed,
-    rollbackFailed' = rollbackFailed,
-    hadExistingTarget' = hadExistingTarget,
-    hadUnownedTmp' = hadUnownedTmp,
-  }
-
-  action step = any {
-    stepGenerateKey,
-    stepSignCert,
-    stepCreateTemp,
-    stepWriteTemp,
-    stepHardLink,
-    stepCleanupTemp,
-    stepSyncDir,
-    stepEmitCert,
-    stutter,
-  }
-
-  // An existing target key is never overwritten or deleted.
-  val existingTargetNeverLost =
-    hadExistingTarget implies (fs.keys().contains(TARGET) and fs.get(TARGET) == EXISTING)
-
-  // A pre-existing unowned temp file is never overwritten or deleted.
-  val unownedTmpNeverClobbered =
-    hadUnownedTmp implies (fs.keys().contains(TMP) and fs.get(TMP) == UNOWNED_TMP)
-
-  // No partial blob ever appears at TARGET.
-  val noPartialBlobAtTarget =
-    fs.keys().contains(TARGET) implies (fs.get(TARGET) == EXISTING or fs.get(TARGET) == NEW_BLOB)
-
-  // If a cert is emitted, the full NEW_BLOB is durably at TARGET and no TMP remains.
-  val emittedImpliesDurableBlob =
-    emittedCert implies (fs.keys().contains(TARGET) and fs.get(TARGET) == NEW_BLOB and not(fs.keys().contains(TMP)))
-
-  // A failed generate() whose rollback succeeded never leaves NEW_BLOB orphaned at TARGET.
-  val failedLeavesNoOrphanedNewBlob =
-    (phase == Failed and not(rollbackFailed)) implies not(fs.keys().contains(TARGET) and fs.get(TARGET) == NEW_BLOB)
-
-  // Combined invariant checked by `quint run --invariant=allInvariants`.
-  val allInvariants =
-    existingTargetNeverLost and unownedTmpNeverClobbered and noPartialBlobAtTarget and emittedImpliesDurableBlob and failedLeavesNoOrphanedNewBlob
+  run simulationTest = init.expect(allInvariants).then(20.reps(_ => step.expect(allInvariants)))
 }

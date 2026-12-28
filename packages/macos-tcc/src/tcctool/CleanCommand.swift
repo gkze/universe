@@ -31,7 +31,8 @@ internal struct CleanCommand: ParsableCommand {
   private static let paneColumnWidth = 22
   private static let nameColumnWidth = 30
 
-  /// Verify pane and unique selection for every actionable row without pressing Remove.
+  /// Verify pane and unique selection for every actionable row without pressing
+  /// Remove.
   @Flag(
     name: [.customShort("n"), .long],
     help: "Select and verify every actionable row without pressing Remove.",
@@ -45,7 +46,8 @@ internal struct CleanCommand: ParsableCommand {
   )
   internal var json = false
 
-  /// Optional policy configuration file overriding `$XDG_CONFIG_HOME/tcctool/config.json`.
+  /// Optional policy configuration file overriding
+  /// `$XDG_CONFIG_HOME/tcctool/config.json`.
   @Option(
     name: .long,
     help: "Path to a tcctool JSON policy config file.",
@@ -55,7 +57,8 @@ internal struct CleanCommand: ParsableCommand {
   /// Runs pane-driven cleanup across all actionable dead-path rows.
   ///
   /// - Throws: `ExitCode.failure` if any actionable row was not handled, or
-  ///   `CLIOutput.operationalFailureExitCode` if database or LaunchServices reads fail.
+  /// `CLIOutput.operationalFailureExitCode` if database or LaunchServices reads
+  /// fail.
   internal mutating func run() throws {
     let policy = try CLIOutput.loadPolicy(explicitPath: config)
     let index = BundleIndex.scan(extraGlobs: policy.extraAppGlobs)
@@ -137,7 +140,7 @@ internal struct CleanCommand: ParsableCommand {
         dryRun: dryRun,
       )
       switch outcome {
-      case .unverified, .wrongPane:
+      case .rowsUnavailable, .unverified, .wrongPane:
         activeProcess = nil
         activePane = nil
 
@@ -172,7 +175,7 @@ internal struct CleanCommand: ParsableCommand {
     activeProcess = nil
     activePane = nil
     guard SystemSettingsProcess.ensureRunning(pane: pane) else {
-      return .failed("failed (System Settings did not start)")
+      return .failed("failed (could not open \(pane.label) in System Settings)")
     }
     guard let attached = SystemSettingsProcess.attach() else {
       return .failed("failed (System Settings not addressable via AX)")
@@ -191,13 +194,8 @@ internal struct CleanCommand: ParsableCommand {
           + "but System Settings shows '\(shown)'."
       )
 
-    case .unverified(_, _, let observed, let pressed):
-      let shown = observed.isEmpty ? "<untitled>" : observed
-      let timing = pressed ? "after Remove was pressed." : "before Remove was pressed."
-      CLIOutput.writeError(
-        "'\(name)' removal is unverified: System Settings stopped showing \(pane.label) "
-          + "(\(pane.rawValue)) and now shows '\(shown)' \(timing)"
-      )
+    case .rowsUnavailable, .unverified:
+      CLIOutput.reportUnverified(outcome)
 
     case .stillPresent:
       CLIOutput.writeError("'\(name)' is still listed - the prompt was likely cancelled.")

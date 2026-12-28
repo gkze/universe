@@ -1,0 +1,95 @@
+/// A local engine backed by the pinned JSON Schema CLI. Each invocation gets its
+/// own config and private working directory. Remote HTTP resolution is disabled.
+namespace jsonschema
+
+pub layer Engine.Sourcemeta: Engine
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+{
+    fn check(registry: Registry, schema: Schema) -> Report
+        fails { Error }
+    {
+        report(run_tool("metaschema", registry, schema, .None)?)?
+    }
+    fn validate(registry: Registry, schema: Schema, instance: std.json.Value) -> Report
+        fails { Error }
+    {
+        report(run_tool("validate", registry, schema, .Some(instance.encode()))?)?
+    }
+    fn bundle(registry: Registry, schema: Schema) -> Schema
+        fails { Error }
+    {
+        // A synthesized file URI would expose the temporary path and vary between runs.
+        if schema.value.is_bool() { return schema.clone() }
+        let key = if schema.dialect.contains("/draft-04/") || schema.dialect.contains("/draft-03/") { "id" } else { "$$id" }
+        if !(schema.value.get_view(key) is .Some(v) && v.as_str() is .Some(uri) && has_scheme(uri)) {
+            fail Error.Unsupported { detail: "give the bundle root a stable absolute identifier" }
+        }
+        let result = run_tool("bundle", registry, schema, .None)?
+        parse_with(result.stdout, schema.dialect)?
+    }
+    fn inspect(registry: Registry, schema: Schema) -> Index
+        fails { Error }
+    {
+        let result = run_tool("inspect", registry, schema, .None)?
+        std.json.decode<Index>(result.stdout) ?? fail Error.Tool { detail: "invalid schema index" }
+    }
+}
+
+priv fn report(result: std.sys.Output) -> Report
+    fails { Error }
+{
+    let decoded = std.json.decode<Report>(result.stdout) ?? fail Error.Tool { detail: "no validation report" }
+    if (decoded.valid && result.status is .Code { code: 0 }) || (!decoded.valid && result.status is .Code { code: 2 }) {
+        return decoded
+    }
+    fail Error.Tool { detail: "unexpected validation status" }
+}
+
+priv fn run_tool(action: str, registry: Registry, schema: Schema, instance: Option<str>) -> std.sys.Output
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { Error }
+{
+    try { invoke(action, registry, schema, instance)? } catch {
+        std.sys.IoError { .. } => fail Error.Tool { detail: "could not prepare or run jsonschema" }
+        _ => ?
+    }
+}
+
+priv fn invoke(action: str, registry: Registry, schema: Schema, instance: Option<str>) -> std.sys.Output
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, Error }
+{
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let mapping = std.json.Writer.new()
+    mapping.begin_object()
+    mapping.key("resolve")
+    mapping.begin_object()
+    for i in 0..registry.resources.len() {
+        let name = "resource-$i.json"
+        let resource = registry.resources[i]
+        std.sys.write_text(dir.join(name)?, resource.schema.value.encode())?
+        mapping.field_str(resource.uri, "./$name")
+    }
+    mapping.end_object()
+    mapping.end_object()
+    std.sys.write_text(dir.join("config.json")?, mapping.finish())?
+    std.sys.write_text(dir.join("schema.json")?, schema.value.encode())?
+    let cmd = std.sys.command("jsonschema")
+    cmd.cwd = dir.path().clone()
+    cmd.args = [action.clone(), "--configuration", "config.json", "--default-dialect", schema.dialect.clone()]
+    if action != "bundle" { cmd.args.push("--json") }
+    if action == "validate" && registry.assert_formats { cmd.args.push("--format-assertion") }
+    cmd.args.push("schema.json")
+    if instance is .Some(text) {
+        std.sys.write_text(dir.join("instance.json")?, text)?
+        cmd.args.push("instance.json")
+    }
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status is .Code { code: 0 } { return result }
+    if (action == "validate" || action == "metaschema") && result.status is .Code { code: 2 } { return result }
+    if (try std.json.Value.parse(result.stdout)) is .Ok(problem) && problem.get_view("error") is .Some(message) && message.as_str() is .Some(reason) {
+        fail Error.Tool { detail: reason }
+    }
+    fail Error.Tool { detail: "jsonschema $action failed: ${result.stderr.trim()}" }
+}

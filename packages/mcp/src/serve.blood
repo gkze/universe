@@ -1,0 +1,180 @@
+namespace mcp
+
+pub struct Server {
+    pub name: str
+    pub version: str
+    /// Tells the model what the tools are for, before it looks at any.
+    pub instructions: str
+}
+
+/// What a call came to. A failure is for the model to read and put right.
+pub enum Answer { Text { text: str }, Failed { why: str } }
+
+/// The protocol without a handshake, where every request says its version.
+const VERSION: str = "2026-07-28"
+
+/// Those with one, latest first. For a server of tools alone they are the same.
+const HANDSHAKES: [str; 2] = ["2025-11-25", "2025-06-18"]
+
+/// Whether a client has shaken hands. It decides nothing else, so a client may
+/// also begin again.
+@derive(Copy)
+pub struct Session { priv greeted: bool }
+
+pub fn Session.new() -> Session { Session { greeted: false } }
+
+/// Answers calls until the input ends or nobody reads the output. Calls are
+/// answered one at a time, so by the time a cancellation is read there is
+/// nothing left to stop.
+pub fn serve<T: Tools + std.Json>(server: Server, answer: |T| -> Answer)
+    needs { std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let session = Session.new()
+    let pending = std.bytes.Bytes.new()
+    loop {
+        let read = std.sys.Stdio.read_in(mut pending)?
+        while std.bytes.find_byte_opt(pending.view_of(), '\n') is .Some(end) {
+            let line = std.text.from_utf8_lossy(pending.view_range(0, end)).trim()
+            pending.consume(end + 1)
+            if line.len() == 0 { continue }
+            if reply_to<T>(server, mut session, line, |call| answer(call)) is .Some(reply) {
+                if !std.sys.Stdio.write_out_or_broken_pipe("$reply\n")? { return }
+            }
+        }
+        if read == 0 || pending.len() > jsonrpc.DEFAULT_MAX_PAYLOAD_BYTES { return }
+    }
+}
+
+/// The reply to one message, or none to a notification.
+pub fn reply_to<T: Tools + std.Json>(server: Server, mut session: Session, line: str, answer: |T| -> Answer) -> Option<str> {
+    let incoming = try { jsonrpc.parse_incoming(line)? } catch {
+        jsonrpc.Error { code, message, .. } => { return .Some(refused(.Null, jsonrpc.RpcError.new(code, message))) }
+    }
+    let request = match incoming {
+        .Single { item: .Request { request } } => { request.clone() }
+        .Single { item: .Notification { .. } } => { return .None }
+        .Single { item: .Invalid { id, error } } => { return .Some(refused(id, error)) }
+        // No version here has batches.
+        .Batch { .. } => { return .Some(refused(.Null, jsonrpc.RpcError.new(jsonrpc.ERR_INVALID_REQUEST, "send one message at a time"))) }
+    }
+    let out = std.bytes.Bytes.new()
+    try {
+        let result = result_of<T>(server, mut session, request, |call| answer(call))?
+        jsonrpc.encode_result_raw_into(request.id, result, mut out)?
+    } catch {
+        jsonrpc.RpcError { code, message, data } => { return .Some(refused(request.id, jsonrpc.RpcError { code, message, data })) }
+        jsonrpc.Error { code, message, .. } => { return .Some(refused(request.id, jsonrpc.RpcError.new(code, message))) }
+    }
+    .Some(std.text.from_utf8_lossy(out.view_of()))
+}
+
+fn refused(id: jsonrpc.Id, error: jsonrpc.RpcError) -> str {
+    let out = std.bytes.Bytes.new()
+    jsonrpc.encode_error_into(id, error, mut out)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn invalid(why: str) -> jsonrpc.RpcError { jsonrpc.RpcError.new(jsonrpc.ERR_INVALID_PARAMS, why.clone()) }
+
+/// What requests may hold, of all methods.
+@derive(std.Json)
+struct Params {
+    @std.Json(rename: "_meta") meta: Option<RequestMeta>
+    @std.Json(rename: "protocolVersion") asked: Option<str>
+    name: Option<str>
+    arguments: Option<std.json.Value>
+}
+
+@derive(std.Json)
+struct RequestMeta {
+    @std.Json(rename: "io.modelcontextprotocol/protocolVersion") version: Option<str>
+    @std.Json(rename: "io.modelcontextprotocol/clientCapabilities") capabilities: Option<std.json.Value>
+}
+
+@derive(std.Json)
+struct Versions { supported: Vec<str>, requested: str }
+
+const UNSUPPORTED_VERSION: i32 = -32022
+
+/// Whether a request is in the protocol without a handshake.
+fn is_modern(params: Params) -> bool
+    fails { jsonrpc.RpcError }
+{
+    if params.meta is .Some(meta) && meta.version is .Some(version) {
+        if version != VERSION { fail jsonrpc.RpcError.with_data(UNSUPPORTED_VERSION, "Unsupported protocol version", Versions { supported: [VERSION], requested: version.clone() }) }
+        if meta.capabilities is .None { fail invalid("the request does not say what the client can do") }
+        return true
+    }
+    false
+}
+
+fn result_of<T: Tools + std.Json>(server: Server, mut session: Session, request: jsonrpc.Request, answer: |T| -> Answer) -> str
+    fails { jsonrpc.RpcError }
+{
+    let params = try { std.json.decode<Params>(request.params ?? "{}")? } catch { bad => fail invalid("the parameters are not valid: ${bad.format()}") }
+    let modern = is_modern(params)?
+    let extra = if modern { Extra.of(server) } else { Extra {} }
+    if !modern {
+        if request.method == "ping" { return "{}" }
+        if request.method == "initialize" {
+            session.greeted = true
+            let asked = params.asked ?? ""
+            return std.json.encode(Greeting {
+                version: if asked == HANDSHAKES[1] { asked } else { HANDSHAKES[0].clone() }, capabilities: Capabilities {},
+                server: identity(server), instructions: server.instructions.clone()
+            })
+        }
+        if !session.greeted { fail invalid("say protocol version $VERSION in every request, or initialize first with ${HANDSHAKES[0]}") }
+    }
+    if request.method == "tools/call" { return std.json.encode(called<T>(params, extra, |call| answer(call))?) }
+    let cached = Extra { ttl_ms: if modern { .Some(CACHE_MS) } else { .None }, cache_scope: if modern { .Some("private") } else { .None }, ..extra }
+    if request.method == "tools/list" { return std.json.encode(Listing { tools: [describe(t) for t in tools_of<T>()], extra: cached }) }
+    if modern && request.method == "server/discover" {
+        return std.json.encode(About { versions: [VERSION], capabilities: Capabilities {}, instructions: server.instructions.clone(), extra: cached })
+    }
+    fail jsonrpc.RpcError.new(jsonrpc.ERR_METHOD_NOT_FOUND, "no method ${request.method}")
+}
+
+/// The tools change only with the program, which a client starts anew.
+const CACHE_MS: u64 = 3_600_000
+
+// A type with two bounds cannot call either trait's functions itself (0.0.19).
+fn tools_of<T: Tools>() -> Vec<Tool> { T.tools() }
+
+/// Runs a tool. The enum's own spelling of a variant decodes it.
+fn called<T: Tools + std.Json>(params: Params, extra: Extra, answer: |T| -> Answer) -> Called
+    fails { jsonrpc.RpcError }
+{
+    let name = params.name ?? fail invalid("the call names no tool")
+    for tool in tools_of<T>() {
+        if tool.name != name { continue }
+        let given = params.arguments ?? std.json.object().finish()
+        let done = if wrong_name(tool, given) is .Some(why) { Answer.Failed { why } } else {
+            let call = std.json.object()
+            call.push(tool.variant, given)
+            let decoded = try std.json.decode<T>(std.json.encode(call.finish()))
+            match decoded {
+                .Ok(call) => answer(call)
+                .Err(bad) => Answer.Failed { why: "the arguments are not valid: ${bad.format()}" }
+            }
+        }
+        let (words, failed) = match done { .Text { text } => (text.clone(), false), .Failed { why } => (why.clone(), true) }
+        return Called { content: [Content { type: "text", text: words }], is_error: failed, extra: extra.clone() }
+    }
+    fail invalid("Unknown tool: $name")
+}
+
+/// Decoding passes over an argument it does not know, and an optional one that
+/// was misspelled would silently do nothing.
+fn wrong_name(tool: Tool, given: std.json.Value) -> Option<str> {
+    if given is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            if ![p.name.clone() for p in tool.params].contains(keys[i]) {
+                return .Some("${tool.name} has no argument ${keys[i]}; it takes: ${std.text.join([p.name.clone() for p in tool.params], ", ")}")
+            }
+        }
+        return .None
+    }
+    .Some("the arguments are not an object")
+}

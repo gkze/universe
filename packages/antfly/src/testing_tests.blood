@@ -1,0 +1,128 @@
+/// A real server for a test, with its own data, that stops when the test ends.
+namespace antfly.testing
+
+pub enum StartError { Failed { detail: str } }
+
+priv fn free_port() -> u64
+    needs { std.sys.Net }
+    fails { std.sys.IoError }
+{
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.local_port(fd)?.to_u64()
+}
+
+/// Of servers that live as long as one test.
+const PASSWORD: str = "only-for-tests"
+
+/// Two synthetic versions for the live install and update sequence. The
+/// package store indexes manifests by digest. Neither version runs code.
+priv fn stage_extensions(root: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let manifest = r#"{"manifest_api_version":"extensions/v1","name":"probe","version":"VERSION","kind":"extension","digest":"sha256:DIGEST","install":{"scopes_supported":["cluster"]},"updates":UPDATES}"#
+    let update = r#"[{"from_version":"1.0.0","to_version":"1.1.0","path":"updates/1.0.0--1.1.0.json"}]"#
+    for version in ["1.0.0", "1.1.0"] {
+        let first = version == "1.0.0"
+        let digest = if first { "1111111111111111111111111111111111111111111111111111111111111111" } else { "2222222222222222222222222222222222222222222222222222222222222222" }
+        let dir = "$root/sha256/$digest"
+        std.sys.Fs.make_dir_all(dir)?
+        let updates = if first { "[]" } else { update }
+        let data = manifest.replace("VERSION", version).replace("DIGEST", digest).replace("UPDATES", updates)
+        std.sys.write_text("$dir/extension.json", data)?
+    }
+}
+
+priv fn start(server: antfly.Server, live: bool) -> std.sys.IoChild
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, StartError }
+{
+    let program = std.sys.which("antfly", .BinaryOnly) ?? fail StartError.Failed { detail: "antfly is not on PATH" }
+    let cmd = std.sys.command(program)
+    cmd.args = server.args()
+    if live {
+        let root = "${server.home}/backups"
+        std.sys.Fs.make_dir_all(root)?
+        let path = "${server.home}/live.json"
+        // The data directory alone does not enable native lake artifacts.
+        let config = r#"{"storage":{"engine":"local","local":{"base_dir":BASE}},"public_inference":{"enabled":true},"connections":{"bk":{"kind":"external_io","capabilities":["backup.write","restore.read","lake.read","lake.write"],"external_io":{"protocol":"filesystem","root":ROOT}}}}"#
+        let settings = config.replace("BASE", std.json.encode("${server.home}/antfly")).replace("ROOT", std.json.encode(root))
+        cmd.args.push("--control-tick-ms")
+        cmd.args.push("25")
+        cmd.args.push("--config")
+        cmd.args.push(path.clone())
+        if std.sys.Env.var_non_empty("ANTFLY_ERROR_PROBES") != .Some("1") {
+            let extensions = "${server.home}/extensions"
+            stage_extensions(extensions)?
+            cmd.args.push("--extension-package-store")
+            cmd.args.push(extensions.clone())
+            if std.sys.Env.var_non_empty("ANTFLY_TEST_MODELS") is .Some(models) {
+                let routes = r#"{"generators":{"bloom":{"provider":"antfly","model":"petal","max_tokens":4,"temperature":0}},"rewriters":{"short":{"generator":"bloom","instructions":"Repeat the sentence."}},"transcribers":{"note":{"provider":"antfly","model":"tiny"}},"storage":"#
+                settings = settings.replace(r#"{"storage":"#, routes)
+                let args: Vec<str> = []
+                for arg in cmd.args {
+                    args.push(if arg == "${server.home}/models" { std.sys.Fs.resolve(models)? } else { arg.clone() })
+                }
+                cmd.args = args
+            }
+        }
+        std.sys.write_text(path, settings)?
+    }
+    cmd.env = .Some(["HOME=${server.home}", "${antfly.PASSWORD_VAR}=$PASSWORD"])
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
+}
+
+/// Runs `body` with a server that is ready, and an empty directory that is
+/// removed with it. A failed `assert` ends the process at once and leaves the
+/// server running, so `body` should fail instead: see `expect`.
+pub fn with_server<T>(body: |str, antfly.Endpoint| -> T from { body } fails E) -> T
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, StartError, E }
+{
+    run_server(false, body)?
+}
+
+fn run_server<T>(live: bool, body: |str, antfly.Endpoint| -> T from { body } fails E) -> T
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, StartError, E }
+{
+    let dir = std.test.TempDir.new()?
+    defer std.test.TempDir.close_quiet(move dir)
+    let server = antfly.Server { home: "${dir.path()}/server", port: free_port()?, health_port: free_port()? }
+    std.sys.Fs.make_dir_all(server.home)?
+    let child = start(server, live)?
+    defer std.sys.IoChild.abort(move child)
+    await_answer(server.port)?
+    body(dir.path(), antfly.Endpoint { url: server.url(), login: antfly.admin(PASSWORD) })?
+}
+
+/// A starting server refuses connections at first.
+priv fn await_answer(port: u64)
+    needs { std.sys.Net, std.sys.Clock }
+    fails { StartError }
+{
+    for _ in 0..200 {
+        let up = try {
+            let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port.to_u16()), .None)?
+            std.sys.Net.close_quiet(move fd)
+            true
+        } catch { std.sys.IoError { .. } => false }
+        if up { return }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    fail StartError.Failed { detail: "the test server did not start" }
+}
+
+@derive(Copy)
+pub enum Unmet { Contract }
+
+pub fn expect(held: bool, what: str)
+    needs { std.sys.Stdio }
+    fails { Unmet }
+{
+    if !held {
+        std.sys.Stdio.eprintln("not so: $what")
+        fail Unmet.Contract
+    }
+}

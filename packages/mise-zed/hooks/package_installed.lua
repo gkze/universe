@@ -2,9 +2,9 @@ local file = require("file")
 local zed = require("zed")
 
 --- Reports each requested channel as installed (with the bundle's version) when
---- its app exists. Requests are "latest", so mise accepts whatever version Zed's
---- own updater has installed and never reports drift.
---- mise calls hooks as methods (PLUGIN:Hook(ctx)), so self goes unused.
+--- its app exists. Requests are "latest", so mise accepts whatever version
+--- Zed's own updater has installed and never reports drift. mise calls hooks as
+--- methods (PLUGIN:Hook(ctx)), so self goes unused.
 ---@param ctx MisePackageContext
 ---@return { packages: table[] }
 ---@diagnostic disable-next-line: unused

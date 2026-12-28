@@ -1,6 +1,6 @@
 import Foundation
 
-/// Device- or user-level policy controlling kept identities and extra bundle globs.
+/// Device- or user-level policy controlling kept identities and extra globs.
 ///
 /// The default policy is person- and organization-neutral so `TCCAuditCore`
 /// carries no hardcoded employer or MDM names. Devices provide MDM keep-lists
@@ -17,15 +17,15 @@ public struct TCCPolicy: Equatable, Sendable {
   public let keepPrefixes: [String]
   /// Exact bundle identifiers protected as known-keep identities.
   public let keepBundleIDs: Set<String>
-  /// Extra application bundle globs to index (defaults to `BundleIndex.defaultExtraGlobs`
-  /// when omitted in config; overrides the default list when set).
+  /// Extra application bundle globs to index (defaults to
+  /// `BundleIndex.defaultExtraGlobs` when omitted; overrides it when set).
   public let extraAppGlobs: [String]
 
   /// Creates a TCC audit policy.
   ///
   /// - Parameters:
   ///   - keepPrefixes: Prefixes protected as company-managed identities.
-  ///   - keepBundleIDs: Exact bundle identifiers protected as known-keep identities.
+  ///   - keepBundleIDs: Exact bundle identifiers protected as known-keep.
   ///   - extraAppGlobs: Additional application bundle globs to index.
   public init(
     keepPrefixes: [String] = [],
@@ -37,11 +37,11 @@ public struct TCCPolicy: Equatable, Sendable {
     self.extraAppGlobs = extraAppGlobs
   }
 
-  /// Resolves the default XDG configuration file URL (`$XDG_CONFIG_HOME/tcctool/config.json`).
+  /// Resolves the default XDG URL (`$XDG_CONFIG_HOME/tcctool/config.json`).
   ///
   /// - Parameters:
   ///   - environment: Process environment dictionary.
-  ///   - homeDirectory: Home directory fallback when `XDG_CONFIG_HOME` is unset or empty.
+  ///   - homeDirectory: Used when `XDG_CONFIG_HOME` is unset or empty.
   /// - Returns: The default configuration file path.
   public static func defaultConfigURL(
     environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -59,11 +59,11 @@ public struct TCCPolicy: Equatable, Sendable {
       .appendingPathComponent("config.json", isDirectory: false)
   }
 
-  /// Loads a policy from `url`, optionally treating a missing file as `.neutral`.
+  /// Loads a policy from `url`, optionally treating a missing file as neutral.
   ///
   /// - Parameters:
   ///   - url: JSON configuration file path.
-  ///   - allowMissing: When `true`, returns `.neutral` if the file does not exist.
+  ///   - allowMissing: When `true`, returns `.neutral` if the file is missing.
   /// - Returns: The decoded policy.
   /// - Throws: `TCCPolicyError` if reading or decoding fails.
   public static func load(from url: URL, allowMissing: Bool) throws -> Self {

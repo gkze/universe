@@ -1,0 +1,657 @@
+/// Opt in with the two paths in the package README. Generate into a fresh
+/// workspace with the real HTTP runtime, separate from the active build store.
+namespace antfly.testing
+
+// https://raw.githubusercontent.com/antflydb/antfly/v0.3.12/openapi.yaml
+priv const SPEC_SHA256: str = "946dc3cea4da0c26bc264e03145ee3fb0e0ca10334455d5945dc47aa3515434b"
+
+priv const WORKSPACE: str = r#"Workspace {
+    members: ["sdk", "http-serialization", "oracle", "openapi", "blood-source", "json-schema", "json-pointer"]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}
+"#
+
+priv fn run_in(dir: str, program: str, move args: Vec<str>)
+    needs { std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError, Unmet }
+{
+    let suite = args[0] == "test" && args[1] == "sdk"
+    let selected = args[0] == "test" && args[1] == "sdk/src" && args[2] == "-k"
+    let cmd = std.sys.command(program)
+    cmd.cwd = dir.clone()
+    cmd.args = args
+    let ran = std.sys.Process.run_status(cmd)?
+    let missing = selected && !ran.stdout.contains("passed=1 ") && !ran.stderr.contains("passed=1 ")
+    if !(ran.status is .Code { code: 0 }) || missing || (suite && !ran.stdout.contains("passed=382 ") && !ran.stderr.contains("passed=382 ")) {
+        std.sys.Stdio.eprintln(ran.stderr)
+        std.sys.Stdio.eprintln(ran.stdout)
+        fail Unmet.Contract
+    }
+    if suite || selected { std.sys.Stdio.eprintln(ran.stdout); std.sys.Stdio.eprintln(ran.stderr) }
+}
+
+priv fn dependency(dir: str, name: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let dep = "packages/$name"
+    let target = "$dir/$name"
+    std.sys.Fs.make_dir_all("$target/src")?
+    let _ = std.sys.Fs.copy_file("$dep/package.blood", "$target/package.blood")?
+    for entry in std.sys.Fs.list("$dep/src")? {
+        if entry.name.ends_with(".blood") && !entry.name.ends_with("_tests.blood") {
+            let _ = std.sys.Fs.copy_file("$dep/src/${entry.name}", "$target/src/${entry.name}")?
+        }
+    }
+}
+
+priv fn fixture(dir: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    std.sys.write_text("$dir/workspace.blood", WORKSPACE)?
+    for name in ["http-serialization", "openapi", "blood-source", "json-schema", "json-pointer"] {
+        dependency(dir, name)?
+    }
+    std.sys.Fs.make_dir_all("$dir/oracle/src")?
+    std.sys.write_text("$dir/oracle/package.blood", ORACLE_PACKAGE)?
+    std.sys.write_text("$dir/oracle/src/wire_tests.blood", ORACLE)?
+}
+
+test "pinned OpenAPI client compiles and exchanges typed messages with Antfly" {
+    provide { std.sys.Host } {
+        let compiler = std.sys.Env.var_non_empty("ANTFLY_OPENAPI_BIN")
+        let .Some(path) = std.sys.Env.var_non_empty("ANTFLY_OPENAPI_SPEC") else {
+            assert compiler.is_none()
+            return
+        }
+        let program = std.sys.Fs.resolve(compiler ?? fail Unmet.Contract)?
+        let spec = std.sys.Fs.read(path)?
+        assert std.enc.hex_32(std.crypto.sha256(spec)) == SPEC_SHA256
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        fixture(dir)?
+        std.sys.Fs.write("$dir/openapi.yaml", spec)?
+        run_in(dir, program, ["openapi.yaml", "sdk", "sdk", "--package"])?
+        run_in(dir, program, ["openapi.yaml", "sdk", "sdk/src/client.blood", "--check"])?
+        run_in(dir, program, ["openapi.yaml", "sdk", "inventory.json", "--inventory"])?
+        run_in(dir, "blood", ["pkg", "lock", "--offline"])?
+        run_in(dir, "blood", ["check"])?
+        run_in(dir, "blood", ["test", "oracle", "--show-output"])?
+        let wire = std.sys.Fs.read_text("$dir/sdk/src/wire_tests.blood")?
+        assert wire.split("\ntest ").len() == 373
+        with_server { _home, endpoint =>
+            let tests = SDK_TESTS.replace("TEST_URL", endpoint.url).replace("TEST_PASSWORD", PASSWORD)
+            std.sys.write_text("$dir/sdk/src/contract_tests.blood", tests)?
+            std.sys.write_text("$dir/sdk/src/union_tests.blood", UNION_TESTS)?
+            run_in(dir, "blood", ["test", "sdk", "--show-output"])?
+        }?
+    }
+}
+
+priv const SDK_TESTS: str = r###"namespace sdk
+
+// Object order is not part of a JSON value. Array order, omitted keys,
+// explicit null and the exact spelling of arbitrary numbers are.
+fn same_wire_value(a: std.json.Value, b: std.json.Value) -> bool {
+    if a.kind() != b.kind() || a.len() != b.len() { return false }
+    if a is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let other = b.get_view(keys.get(i)) ?? return false
+            if !same_wire_value(values.get(i), other) { return false }
+        }
+        return true
+    }
+    if a is .List(items) {
+        for i in 0..items.len() {
+            let other = b.at_view(i) ?? return false
+            if !same_wire_value(items.get(i), other) { return false }
+        }
+        return true
+    }
+    a.encode() == b.encode()
+}
+
+fn preserves_model<T: std.Json>(sample: str) -> bool {
+    let typed = std.json.decode<T>(sample) ?? return false
+    let encoded = std.json.Value.parse(std.json.encode(typed)) ?? return false
+    let original = std.json.Value.parse(sample) ?? return false
+    same_wire_value(original, encoded)
+}
+
+fn wire_sample(status: u16, media: str, json: str) -> http.ClientResponse
+    fails { httpserialization.Error }
+{
+    let headers = http.ClientHeaders.new()
+    try {
+        if !media.is_empty() { headers.set("Content-Type", "$media; charset=UTF-8")? }
+        headers.append("X-Trace", "first")?
+        headers.append("X-Trace", "second")?
+    } catch { _ => fail httpserialization.Error.BadHeader }
+    let body: Vec<u8> = if media.is_empty() { [] } else if json.is_empty() { [0, 255, 10] } else { std.bytes.of_str(" $json ") }
+    http.ClientResponse { status, headers, body }
+}
+
+test "ambiguous anyOf values round trip without choosing a branch" {
+    let pending = r#"{"error":"index_capability_upgrade_pending","message":"pending","retryable":true}"#
+    let unsupported = r#"{"error":"unsupported_index_capability","message":"artifact-backed index sources are not supported by this deployment","retryable":false}"#
+    let labels = r#"{"labels":[{"label":"example"}]}"#
+    let restored = std.json.decode<RestoreResponse503>(pending)?
+    assert restored is .Overlap(a) && a.matches(1) && a.matches(2)
+    let _ = restored.as_error()?
+    let _ = restored.as_index_mutation_service_unavailable_error()?
+    assert preserves_model<RestoreResponse503>(pending)
+    assert std.json.decode<CreateTableResponse503>(pending)? is .Overlap(b) && b.matches(1) && b.matches(2)
+    assert preserves_model<CreateTableResponse503>(pending)
+    assert std.json.decode<CreateTableResponse400>(unsupported)? is .Overlap(c) && c.matches(1) && c.matches(2)
+    assert preserves_model<CreateTableResponse400>(unsupported)
+    let config = std.json.decode<EnrichmentProducerConfigConfig>(labels)?
+    assert config is .Overlap(d) && d.matches(3) && d.matches(4) && !d.matches(1)
+    let _ = config.as_any_of_3()?
+    let _ = config.as_vector_labels_config()?
+    assert preserves_model<EnrichmentProducerConfigConfig>(labels)
+    let input = std.json.decode<InferenceEmbedRequestInput>("[]")?
+    assert input is .Overlap(e) && e.matches(2) && e.matches(3) && !e.matches(4) && !e.matches(6)
+    assert input.as_any_of_2()?.is_empty() && input.as_any_of_3()?.is_empty()
+    assert (try input.as_any_of_4()) is .Err(_)
+    assert (try InferenceEmbedRequestInput.from_any_of_4([])) is .Err(_)
+    assert InferenceEmbedRequestInput.from_any_of_2([])? is .Overlap(_)
+    assert preserves_model<InferenceEmbedRequestInput>("[]")
+}
+
+test "JSON success and error preserve all bytes and repeated headers" {
+    let success = wire_sample(201, "Application/JSON", r#"{"transaction_id":"t","begin_timestamp":42,"sync_level":"x","future":1.20e+9}"#)?
+    let result = decode_begin_transaction(success)
+    assert result.raw() == success
+    assert result is .Status201(ok) && ok.body.transaction_id == "t" && ok.body.additional.contains("future")
+    let failure = wire_sample(400, "application/json", r#"{"error":"detail","future":1e2}"#)?
+    let problem = decode_begin_transaction(failure)
+    assert problem is .Status400(bad) && bad.body.error == "detail" && bad.raw == failure
+    assert problem.raw().headers.get_all("X-Trace") == ["first", "second"]
+}
+
+test "generated requests stream SSE and NDJSON across byte boundaries" {
+    provide { http.Client.Stub(.empty()), http.Call.FromClient } {
+        http.ClientStubCtrl.set_chunk_size(1)
+        http.ClientStubCtrl.on_get("/ai/v1/transcription/sessions/s/events", 200, "data: é\r\n\r\ndata: end\n\n")
+        let client = ApiGenClient { base: "https://example.org", auth: .Bearer("testing") }
+        let stream = client.open_stream_transcription_session_events(ApiGenStreamTranscriptionSessionEventsInput { path_session_id: "s" })?
+        let events: Vec<str> = []
+        assert !httpserialization.events(move stream, |item| { events.push(item.data.clone()); false })?
+        assert events == ["é"]
+        assert http.ClientStubCtrl.open_body_count() == 0
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Post, .Exact { path: "/db/v1/tables/t/documents" }, 200, http.ClientHeaders.new(), std.bytes.of_str("null\r\n\"é\"")))
+        let scan = client.open_scan_keys(ApiGenScanKeysInput { path_table_name: "t" })?
+        let records: Vec<str> = []
+        assert httpserialization.records(move scan, 64, |item| { records.push(std.json.encode(item)); true })?
+        assert records == ["null", "\"é\""]
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "all generated duplex uploads receive data before the final request frame" {
+    for route in ["read", "extract", "transcription"] {
+        provide { http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live } {
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+            defer { std.sys.Net.close(move listener) ?? () }
+            let port = std.sys.Net.local_port(listener)?
+            let base = "http://127.0.0.1:$port"
+            let client = ApiGenClient { base: base.clone(), auth: .Bearer("testing") }
+            let audio = route == "transcription"
+            let path = if audio { "/ai/v1/transcription/sessions/a%20b/stream?commit=true" } else { "/ai/v1/$route/execute" }
+            let budget = std.json.decode<std.json.Number>("123")?
+            let deadline = http.read_deadline(std.sys.Clock.now(), 5000)
+            let policy = http.H2Policy { allow_http: true, allow_private_ips: true }
+            let socket = http.H2Socket.connect(http.parse_url("$base/")?, policy, tls.TrustStore.new(), http.H2Config.streaming(), deadline)?
+            let channel = match route {
+                "read" => client.duplex_execute_read_document_remote(ApiGenExecuteReadDocumentRemoteUpload {
+                    header_x_antfly_document_model: "sample", header_x_antfly_document_token_budget: budget.clone(),
+                }, move socket, deadline)?
+                "extract" => client.duplex_execute_extract_document_remote(ApiGenExecuteExtractDocumentRemoteUpload {
+                    header_x_antfly_document_model: "sample", header_x_antfly_document_token_budget: budget.clone(),
+                }, move socket, deadline)?
+                _ => client.duplex_stream_transcription_audio(ApiGenStreamTranscriptionAudioUpload {
+                    path_session_id: "a b", query_commit: .Some(true),
+                }, move socket, deadline)?
+            }
+            defer httpserialization.Duplex.close(move channel)
+            let peer = http.H2Socket.accept(std.sys.Net.accept(listener)?, http.H2Config.streaming())?
+            defer http.H2Socket.close(move peer)
+            let .Some(.Headers { stream, headers, end_stream }) = peer.next_stream(deadline)? else { fail std.NotFound {} }
+            assert !end_stream && http.h2_text(headers, ":method")? == "POST"
+            assert http.h2_text(headers, ":path")? == path
+            if !audio {
+                assert http.h2_text(headers, "x-antfly-document-model")? == "sample"
+                assert http.h2_text(headers, "x-antfly-document-token-budget")? == "123"
+            }
+            assert http.h2_text(headers, "authorization")? == "Bearer testing"
+            assert http.h2_text(headers, "content-type")? == "application/octet-stream"
+            let media = if audio { "text/event-stream" } else { "application/octet-stream" }
+            let reply: Vec<u8> = if audio { std.bytes.of_str("data: ready\n\n") } else { [0, 255, 1] }
+            peer.send_headers(stream, [http.H2Field.new(":status", "200"), http.H2Field.new("content-type", media)], false)?
+            peer.send_data(stream, reply.view_of(), false)?
+            peer.flush(deadline)?
+            let early = false
+            for _ in 0..16 {
+                if channel.poll(deadline)? is .Event(.Data { bytes, end_stream: done, .. }) {
+                    assert !done && bytes == reply
+                    early = true
+                    break
+                }
+            }
+            assert early
+            channel.send(b"frame", true, deadline)?
+            let .Some(.Data { bytes, end_stream: final, .. }) = peer.next_stream(deadline)? else { fail std.NotFound {} }
+            assert final && std.bytes.eq(bytes.view_of(), b"frame")
+        }
+    }
+}
+
+test "round trip open records and independent composition views" {
+    let input = r#"{"provider":"example","custom":42}"#
+    let reader = std.json.decode<ExtractionReaderOptions>(input)?
+    assert reader.provider == .Some("example")
+    assert reader.additional.contains("custom")
+    assert std.json.encode(reader) == input
+    let web = r#"{"provider":"exa","special":123456789012345678901234567890}"#
+    let cfg = std.json.decode<WebSearchConfig>(web)?
+    assert cfg.provider == .Exa
+    assert std.json.encode(cfg.as_tag_exa()?) == web
+    let embedding = std.json.decode<Embedding>("[1.2e3,0.005]")?
+    assert embedding is .Part1(numbers) && numbers.len() == 2
+    let vector = embedding.as_one_of_1()?
+    assert vector.len() == 2
+    assert std.json.encode(Embedding.from_one_of_1(vector)?) == "[1.2e3,0.005]"
+}
+
+test "compound routes, absent bodies and NDJSON" {
+    let client = ApiGenClient { base: "https://example.org", auth: .Bearer("testing") }
+    for action in ["refresh", "rebuild", "delete", "pause", "resume"] {
+        let req = client.prepare_execute_graph_metric_action(ApiGenExecuteGraphMetricActionInput {
+            path_table_name: "t", path_index_name: "i", path_metric_name: "a b", path_action: ExecuteGraphMetricActionPathAction.from_wire(action),
+        })?
+        assert req.url == "https://example.org/db/v1/tables/t/indexes/i/graph-metrics/a%20b:$action"
+        let scoped = client.prepare_execute_namespace_table_graph_metric_action(ApiGenExecuteNamespaceTableGraphMetricActionInput {
+            path_database_name: "d", path_namespace_name: "n", path_table_name: "t",
+            path_index_name: "i", path_metric_name: "m", path_action: ExecuteNamespaceTableGraphMetricActionPathAction.from_wire(action),
+        })?
+        assert scoped.url == "https://example.org/db/v1/databases/d/namespaces/n/tables/t/indexes/i/graph-metrics/m:$action"
+    }
+    let empty = client.prepare_begin_transaction(ApiGenBeginTransactionInput {})?
+    assert empty.body is .Empty
+    let data = std.bytes.of_str("{}\n{}\n")
+    let query = client.prepare_query_table(ApiGenQueryTableInput {
+        path_table_name: "t", body: .ApplicationXNdjson(data.clone()),
+    })?
+    assert query.headers.get("Content-Type") == .Some("application/x-ndjson")
+    assert query.body is .Bytes { data: sent } && sent == data
+}
+
+test "unexpected statuses, media and malformed JSON retain the full response" {
+    for status in [200u16, 418u16] {
+        for media in ["application/json", "text/plain"] {
+            let headers = http.ClientHeaders.new()
+            headers.set("Content-Type", media)?
+            headers.append("X-Trace", "first")?
+            headers.append("X-Trace", "second")?
+            let response = http.ClientResponse { status, headers, body: std.bytes.of_str("{") }
+            let result = decode_get_memory_space(response)
+            assert result is .Unexpected(_) && result.raw() == response
+        }
+    }
+}
+
+test "memory creation is idempotent and retrieval preserves typed status" {
+    let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+        let client = ApiGenClient { base: "TEST_URL", auth: .Basic { user: "admin", password: "TEST_PASSWORD" } }
+        let lookup = ApiGenGetMemorySpaceInput { path_space: "test" }
+        let missing = client.call_get_memory_space(lookup)?
+        assert missing is .Status404(problem) && problem.body.code == "TableNotFound" && missing.raw().status == 404
+        let input = ApiGenCreateMemorySpaceInput {
+            header_idempotency_key: "create-space",
+            body: MemoryCreateSpaceRequest { space: "test" },
+        }
+        let created = client.call_create_memory_space(input)?
+        let replay = client.call_create_memory_space(input)?
+        assert created is .Status201(a) && replay is .Status201(b) && a.body.id == b.body.id
+        assert created.raw().status == 201 && replay.raw().status == 201
+        let loaded = client.call_get_memory_space(lookup)?
+        assert loaded is .Status200(ok) && ok.body.state.space == "test" && loaded.raw().status == 200
+    }
+}
+"###
+
+priv const ORACLE_PACKAGE: str = r#"Package {
+    name: "oracle"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    test_caps: [.Fs]
+    deps: [Dep { name: "openapi", caps: [] }, Dep { name: "bloodsource", caps: [] }]
+}
+"#
+
+// Build expectations from the pinned operation model, independently of the
+// compiler output and HTTP parameter implementation. Each field gets a
+// distinct sentinel so that swapped substitutions change the expected URL.
+priv const ORACLE: str = r###"namespace oracle
+
+@derive(std.Json)
+priv struct Inventory {
+    models: Map<str, str>
+    endpoints: Vec<Endpoint>
+    dynamic: Vec<str>
+    fallback: Vec<str>
+    disjoint: Vec<str>
+    validated: Vec<str>
+    overlapping: Vec<str>
+    precompiled: Vec<str>
+    runtime_validators: Vec<str>
+}
+
+@derive(std.Json)
+priv struct Endpoint {
+    operation_id: str
+    method: str
+    path: str
+    key: str
+    prefix: str
+}
+
+priv fn request_cases(mut out: str, op: openapi.Operation, key: str, root: std.json.Value, names: Map<str, str>)
+    fails { openapi.Invalid, bloodsource.Error }
+{
+    let path = op.path.clone()
+    let fields = ""
+    let typed = ""
+    let query: Vec<str> = []
+    let headers = ""
+    for i in 0..op.parameters.len() {
+        let p = op.parameters[i]
+        let raw = "v$i /+"
+        let wire = if p.place == "header" { raw.clone() } else { "v$i%20%2F%2B" }
+        let expr = "\"$raw\""
+        if p.kind == "boolean" {
+            wire = "true"
+            expr = wire.clone()
+        } else if p.kind == "integer" || p.kind == "number" {
+            wire = "${10 + i}"
+            expr = "std.json.decode<std.json.Number>(\"$wire\")?"
+        } else { assert p.kind == "string" }
+        let label = "${p.place}_${bloodsource.snake(p.name)}"
+        let value = expr.clone()
+        if p.kind == "string" && openapi.lookup(root, p.schema)?.get_view("enum").is_some() {
+            let ty = names.lookup(p.schema) ?? fail openapi.Invalid { at: p.schema.clone(), reason: "missing enum" }
+            value = "$ty.from_wire($expr)"
+        }
+        if !p.required { expr = ".Some($expr)"; value = ".Some($value)" }
+        fields.push("$label: $expr, ")
+        typed.push("$label: $value, ")
+        match p.place {
+            "path" => path = path.replace(std.text.join(["{", p.name.clone(), "}"], ""), wire)
+            "query" => query.push("${p.name}=$wire")
+            "header" => headers.push("        assert req.headers.get(\"${p.name}\") == .Some(\"$wire\")\n")
+            _ => assert false
+        }
+    }
+    if !query.is_empty() { path.push("?"); path.push(std.text.join(query, "&")) }
+    let choices = ["\"${m.name}\"" for m in op.body]
+    if !op.required_body { choices.push("\"\"") }
+    let media_types = std.text.join(choices, ", ")
+    out.push("    let args = ApiGen${bloodsource.pascal(op.id)}Parameters { $fields}\n")
+    out.push("    for media in [$media_types] {\n")
+    out.push("        let payload: httpserialization.Body = if media.is_empty() { .Absent } else { .Bytes { media: media.clone(), data: [255, 0, 10] } }\n")
+    out.push("        let req = client.raw_${key}(args, payload)?\n")
+    out.push("        assert req.method is .${bloodsource.pascal(op.method)}\n")
+    out.push("        assert req.url == \"https://example.org$path\"\n$headers")
+    out.push("        assert req.headers.get(\"Authorization\") == .Some(\"Bearer testing\")\n")
+    out.push("        if media.is_empty() { assert req.body is .Empty && !req.headers.contains(\"Content-Type\") } else {\n")
+    out.push("            assert req.headers.get(\"Content-Type\") == .Some(media.clone())\n")
+    out.push("            assert req.body is .Bytes { data } && data == [255, 0, 10]\n        }\n")
+    let prefix = "ApiGen${bloodsource.pascal(op.id)}Input"
+    if !op.required_body {
+        out.push("        if media.is_empty() {\n")
+        out.push("            let empty = client.prepare_${key}($prefix { $typed})?\n")
+        out.push("            assert empty.method == req.method && empty.url == req.url && empty.headers == req.headers && empty.body is .Empty\n        }\n")
+    }
+    for m in op.body {
+        let payload = "[255, 0, 10]"
+        let expected = "actual.body is .Bytes { data } && data == [255, 0, 10]"
+        if m.name == "application/json" || m.name.ends_with("+json") {
+            let ty = names.lookup(m.schema) ?? "std.json.Value"
+            let sample = bloodsource.literal(example(root, m.schema, 0)?)?
+            payload = "std.json.decode<$ty>($sample)?"
+            expected = "actual.body is .Json { data } && std.json.Value.parse(data)? == std.json.Value.parse($sample)?"
+            if m.name != "application/json" {
+                expected = "actual.body is .Bytes { data } && std.json.Value.parse(std.text.from_utf8_slice(data.view_of())?)? == std.json.Value.parse($sample)?"
+            }
+        }
+        if op.body.len() > 1 { payload = ".${bloodsource.pascal(m.name)}($payload)" }
+        if !op.required_body { payload = ".Some($payload)" }
+        out.push("        if media == \"${m.name}\" {\n")
+        out.push("            let actual = client.prepare_${key}($prefix { ${typed}body: $payload })?\n")
+        out.push("            assert actual.method == req.method && actual.url == req.url && actual.headers == req.headers\n")
+        out.push("            assert $expected\n        }\n")
+    }
+    out.push("    }\n")
+}
+
+priv fn collect_fields(mut fields: Map<str, str>, root: std.json.Value, at: str, depth: u64, populated: bool)
+    fails { openapi.Invalid }
+{
+    if depth > 20 { fail openapi.Invalid { at: at.clone(), reason: "recursive allOf" } }
+    let pointer = openapi.target(root, at)?
+    let schema = openapi.lookup(root, pointer)?
+    if schema.get_view("allOf") is .Some(.List(parts)) {
+        for i in 0..parts.len() {
+            collect_fields(mut fields, root, "$pointer/allOf/$i", depth + 1, populated)?
+        }
+    }
+    if schema.get_view("properties") is .Some(.Object { keys, .. }) {
+        for i in 0..keys.len() {
+            let name = keys.get(i)
+            // A later allOf component can narrow a required tag defined earlier.
+            if populated || fields.contains(name) {
+                fields.insert(name.clone(), openapi.child("$pointer/properties", name))
+            }
+        }
+    }
+    if schema.get_view("required") is .Some(.List(keys)) {
+        for i in 0..keys.len() {
+            let name = keys.get(i).as_str() ?? ""
+            fields.insert(name.clone(), openapi.child("$pointer/properties", name))
+        }
+    }
+}
+
+// Exercise the declared wire shape. The samples need not satisfy business
+// constraints such as string patterns, minimum lengths or numeric ranges.
+priv fn example(root: std.json.Value, at: str, depth: u64) -> str
+    fails { openapi.Invalid }
+{
+    if depth > 20 || at.is_empty() { return "null" }
+    let pointer = openapi.target(root, at)?
+    let schema = openapi.lookup(root, pointer)?
+    if schema.get_view("enum") is .Some(.List(values)) { return std.json.encode(values.get(0)) }
+    // The first alternative is a nonempty conjunction of more expressions.
+    // Terminate nested samples with the leaf predicate.
+    if depth > 0 && pointer == "/components/schemas/GraphWhereExpression" {
+        return example(root, "$pointer/oneOf/2", depth + 1)?
+    }
+    if schema.get_view("allOf") is .Some(.List(parts)) && parts.len() == 1 && !schema.get_view("properties").is_some() {
+        return example(root, "$pointer/allOf/0", depth + 1)?
+    }
+    for keyword in ["oneOf", "anyOf"] {
+        if schema.get_view(keyword).is_some() && !schema.get_view("required").is_some() { return example(root, "$pointer/$keyword/0", depth + 1)? }
+    }
+    let kind = if schema.get_view("type") is .Some(value) { value.as_str() ?? "" } else { "" }
+    match kind {
+        "string" => return "\"wire\""
+        "integer" | "number" => return "1"
+        "boolean" => return "true"
+        "array" => {
+            let .Some(limit) = schema.get_view("minItems") else { return "[]" }
+            let count = limit.as_u64() ?? 0
+            if count > 4 { fail openapi.Invalid { at: pointer.clone(), reason: "review pinned array sample size" } }
+            let items: Vec<str> = []
+            for _ in 0..count { items.push(example(root, "$pointer/items", depth + 1)?) }
+            return "[${std.text.join(items, ",")}]"
+        }
+        _ => ()
+    }
+    let fields: Vec<str> = provider_fields(pointer)
+    let required: Map<str, str> = Map.new()
+    collect_fields(mut required, root, pointer, depth, false)?
+    for name in required.keys() {
+        let child = required.lookup(name) ?? ""
+        fields.push("${std.json.encode(name)}:${example(root, child, depth + 1)?}")
+    }
+    std.text.join(["{", std.text.join(fields, ","), "}"], "")
+}
+
+// The provider enum starts with cloudflare. Its object needs two further
+// fields. For STT, language_code excludes the two otherwise open records.
+priv fn provider_fields(pointer: str) -> Vec<str> {
+    match pointer {
+        "/components/schemas/EmbedderConfig" | "/components/schemas/GeneratorConfig" | "/components/schemas/RerankerConfig" => [r#""account_id":"wire","model":"wire""#],
+        "/components/schemas/STTConfig" => [r#""language_code":1"#],
+        _ => [],
+    }
+}
+
+// Populate one level at a time so recursive schemas remain finite.
+priv fn samples(root: std.json.Value, at: str) -> Vec<str>
+    fails { openapi.Invalid }
+{
+    let first = example(root, at, 0)?
+    let result: Vec<str> = [first.clone()]
+    let pointer = openapi.target(root, at)?
+    let schema = openapi.lookup(root, pointer)?
+    if schema.get_view("enum") is .Some(.List(values)) {
+        for i in 1..values.len() { result.push(std.json.encode(values.get(i))) }
+    }
+    for keyword in ["oneOf", "anyOf"] {
+        if !schema.get_view("required").is_some() && schema.get_view(keyword) is .Some(.List(parts)) {
+            for i in 1..parts.len() { result.push(example(root, "$pointer/$keyword/$i", 1)?) }
+        }
+    }
+    let fields: Map<str, str> = Map.new()
+    collect_fields(mut fields, root, pointer, 0, true)?
+    if !fields.is_empty() {
+        let pairs: Vec<str> = if fields.contains("account_id") && fields.contains("model") { [] } else { provider_fields(pointer) }
+        for name in fields.keys() {
+            let child = fields.lookup(name) ?? ""
+            pairs.push("${std.json.encode(name)}:${example(root, child, 1)?}")
+        }
+        let full = std.text.join(["{", std.text.join(pairs, ","), "}"], "")
+        if full != first { result.push(full) }
+    }
+    result
+}
+
+priv fn response_cases(mut out: str, op: openapi.Operation, key: str, root: std.json.Value) -> u64
+    fails { openapi.Invalid, bloodsource.Error }
+{
+    let index: u64 = 0
+    for r in op.responses {
+        let choices = r.media.clone()
+        if choices.is_empty() { choices.push(openapi.Media { name: "", schema: "" }) }
+        for m in choices {
+            let label = "Status${r.status}"
+            if choices.len() > 1 { label.push(bloodsource.pascal(m.name)) }
+            let status = if r.status == "default" { "599" } else { r.status.clone() }
+            let json = if m.name != "application/json" { "" }
+            else if status == "202" && (op.id == "updateSchema" || op.id == "patchSchema") {
+                r#"{"status":"committed_superseded"}"#
+            } else { example(root, m.schema, 0)? }
+            out.push("    let sample$index = wire_sample($status, \"${m.name}\", ${bloodsource.literal(json)?})?\n")
+            out.push("    let reply$index = decode_${key}(sample$index)\n")
+            out.push("    assert reply$index is .$label(_) && reply$index.raw() == sample$index\n")
+            if r.media.is_empty() {
+                out.push("    let extra$index = wire_sample($status, \"application/json\", \"{}\")?\n")
+                out.push("    let unexpected$index = decode_${key}(extra$index)\n")
+                out.push("    assert unexpected$index is .Unexpected(_) && unexpected$index.raw() == extra$index\n")
+            }
+            index += 1
+        }
+    }
+    index
+}
+
+test "generate wire assertions from the published document" {
+    provide { std.sys.Host } {
+        let api = openapi.parse(std.sys.Fs.read_text("openapi.yaml")?)?
+        let inventory = std.json.decode<Inventory>(std.sys.Fs.read_text("inventory.json")?)?
+        assert inventory.models.len() == 2524
+        assert inventory.dynamic.is_empty()
+        assert inventory.disjoint.len() == 59 && inventory.fallback.is_empty()
+        assert inventory.validated.len() == 7 && inventory.overlapping.len() == 5
+        assert inventory.precompiled.len() == 12 && inventory.runtime_validators.is_empty()
+        for pointer in inventory.validated { assert inventory.precompiled.contains(pointer) }
+        for pointer in inventory.overlapping { assert inventory.precompiled.contains(pointer) }
+        assert inventory.endpoints.len() == 372
+        assert api.operations.len() == 372
+        let out = "namespace sdk\n"
+        let responses: u64 = 0
+        let scenarios: u64 = 0
+        let requests: u64 = 0
+        for i in 0..api.operations.len() {
+            let op = api.operations[i]
+            let endpoint = inventory.endpoints[i]
+            let key = bloodsource.snake(op.id)
+            assert endpoint.operation_id == op.id && endpoint.path == op.path && endpoint.method == op.method
+            assert endpoint.key == key && endpoint.prefix == "ApiGen${bloodsource.pascal(op.id)}"
+            out.push("\ntest \"wire ${op.id}\" {\n")
+            out.push("    let client = ApiGenClient { base: \"https://example.org\", auth: .Bearer(\"testing\") }\n")
+            request_cases(mut out, op, key, api.root, inventory.models)?
+            requests += op.body.len()
+            if !op.required_body { requests += 1 }
+            responses += op.responses.len()
+            scenarios += response_cases(mut out, op, key, api.root)?
+            out.push("}\n")
+        }
+        assert requests == 397 && responses == 2274 && scenarios == 2289
+        std.sys.write_text("sdk/src/wire_tests.blood", out)?
+        assert api.schemas.len() == 1258
+        for at in api.schemas.keys() { assert inventory.models.contains(at) }
+        let checks = "namespace sdk\n\ntest \"every generated schema retains its JSON wire shape\" {\n    let failed: Vec<str> = []\n"
+        // Bound the native compiler's control-flow depth independently of
+        // inventory size. Keep failures together so the run reports all names.
+        let groups = ""
+        let position: u64 = 0
+        let negative: u64 = 0
+        for at in inventory.models.keys() {
+            let name = inventory.models.get(at)?
+            let strict = inventory.validated.contains(at) || inventory.overlapping.contains(at)
+            let direction: openapi.Direction = if at.contains("/responses/") || at.starts_with("/components/schemas/InferenceChunk") { .Response } else { .Request }
+            let validator: Option<openapi.Validator> = if strict { .Some(api.prepare(at, direction)?) } else { .None }
+            for value in samples(api.root, at)? {
+                if position % 24 == 0 {
+                    if position > 0 { groups.push("}\n") }
+                    groups.push("\npriv fn models_$position(mut failed: Vec<str>) {\n")
+                    checks.push("    models_$position(mut failed)\n")
+                }
+                let sample = bloodsource.literal(value)?
+                if validator is .Some(v) && !v.validate(std.json.Value.parse(value)?)?.valid {
+                    negative += 1
+                    groups.push("    if (try std.json.decode<$name>($sample)) is .Ok(_) { failed.push(\"$name accepted invalid sample\") }\n")
+                } else {
+                    groups.push("    if !preserves_model<$name>($sample) { failed.push(\"$name $position\") }\n")
+                }
+                position += 1
+            }
+        }
+        assert position == 5815
+        checks.push("    provide { std.sys.Host } { std.sys.Stdio.eprintln(\"Model samples $position including $negative negative checks\") }\n")
+        checks.push("    provide { std.sys.Host } { for name in failed { std.sys.Stdio.eprintln(name) } }\n    assert failed.is_empty()\n}\n")
+        checks.push("$groups}\n")
+        std.sys.write_text("sdk/src/model_tests.blood", checks)?
+    }
+}
+"###

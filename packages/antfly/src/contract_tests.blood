@@ -1,0 +1,169 @@
+/// What this client relies on Antfly to do, checked against a real server.
+namespace antfly
+
+@derive(std.Json, sql.Table)
+@sql.Table(name: "edits")
+struct Edit { id: str, file: str, line: u64, whole: bool, @sql.Table(sql_type: "TSVECTOR") note: str }
+
+/// With the list that SQL cannot read.
+@derive(std.Json)
+struct LinkedEdit { @std.Json(flatten: true) edit: Edit, touched: Vec<str> }
+
+impl Stored for LinkedEdit {
+    fn stored_as() -> Table { table_of<Edit>([Edge { name: "touched", field: "touched" }]) }
+    fn row_key(row: LinkedEdit) -> str { row.edit.id.clone() }
+}
+
+@derive(std.Json, sql.Row)
+struct Key { id: str }
+
+fn edit(n: u64) -> LinkedEdit {
+    let digits = "$n"
+    LinkedEdit {
+        edit: Edit { id: "e/${"0".repeat(4 - digits.len())}$digits", file: "/w/\"q\" é", line: n, whole: n % 2 == 0, note: if n == 7 { "Spread the marmalade" } else { "nothing" } },
+        touched: if n < 2 { ["/shared", "/only$n"] } else { [] }
+    }
+}
+
+fn text(v: sql.Val) -> str { match v { .Text(s) => s.clone(), .Int(i) => "$i", .Null => "", _ => "?" } }
+
+test "rows are stored once by key, then read, counted, searched, walked and deleted" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(loopback()), http.LiteralLookup } {
+        antfly.testing.with_server { _dir, endpoint =>
+            provide { Api.Http(endpoint) } {
+                for _ in 0..2 { ensure(LinkedEdit.stored_as())? }
+                let rows = [edit(n) for n in 0..1500]
+                for _ in 0..2 { put(rows)? }
+                antfly.testing.expect(scan<LinkedEdit, Key>("", "")?.len() == 1500, "every row is stored once")?
+                let found = scan<LinkedEdit, Edit>("e/1498", "")?
+                antfly.testing.expect(found.len() == 2 && found[0].line == 1498 && found[0].whole && !found[1].whole && found[0].file == "/w/\"q\" é", "whole rows are read back, in key order")?
+                antfly.testing.expect(scan<LinkedEdit, Key>("e/0001", "e/0003")?.len() == 2, "a scan stops before its end")?
+                let counted = run_sql("SELECT line, whole FROM edits WHERE whole = true ORDER BY line DESC LIMIT 200")?
+                antfly.testing.expect(counted.items.len() == 200 && text(counted.items[0].vals[0]) == "1498", "SQL reads more than its default 128 rows, with typed columns")?
+                settled(LinkedEdit.stored_as())?
+                let c = Edit.c()
+                let q = matching("marmalade", c.note, 10)
+                q.filters = [begins(c.file, "/w/"), equals(c.file, "/w/\"q\" é"), at_least(c.id, "e/0007")]
+                // Search sees a write a moment after storage does.
+                for _ in 0..200 {
+                    if search<LinkedEdit, Key>(q)?.len() == 1 { break }
+                    std.sys.Clock.sleep(std.time.millis(100))
+                }
+                let hits = search<LinkedEdit, Key>(q)?
+                antfly.testing.expect(hits.len() == 1 && hits[0].row.id == "e/0007" && hits[0].excerpt is .Some(e) && e.contains("marmalade"), "a search finds the row, with an excerpt")?
+                q.filters = [at_least(c.id, "e/0008")]
+                antfly.testing.expect(search<LinkedEdit, Key>(q)?.len() == 0, "a filter narrows a search")?
+                let near = walk<LinkedEdit>([Walk { start: "/shared", edge: "touched", depth: 1 }, Walk { start: "e/0000", edge: "touched", depth: 2 }])?
+                antfly.testing.expect(near[0].len() == 2 && near[1].contains("e/0001") && near[1].contains("/only0") && !near[1].contains("/only1"), "a walk follows edges both ways, as far as asked")?
+                delete<LinkedEdit>([k.id.clone() for k in scan<LinkedEdit, Key>("", "")?])?
+                antfly.testing.expect(scan<LinkedEdit, Key>("", "")?.len() == 0, "deleted rows are gone")?
+            }
+        }?
+    }
+}
+
+/// What an agent that was given a key would be told.
+fn status_of(endpoint: Endpoint, key: str, statement: str) -> u16
+    needs { http.Client }
+    fails { http.ClientError, http.InvalidHeader }
+{
+    let req = http.ClientRequest.new(.Post, "${endpoint.url}/db/v1/sql").with_header("Authorization", "Bearer $key")?
+    http.Client.execute(req.with_json_body(std.json.encode(Statement { statement: statement.clone(), limit: 1 })))?.status
+}
+
+test "a reader's key reads its tables and changes nothing, and errors say why" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(loopback()), http.LiteralLookup } {
+        antfly.testing.with_server { _dir, endpoint =>
+            provide { Api.Http(endpoint) } {
+                ensure(LinkedEdit.stored_as())?
+                antfly.testing.expect(reader_key("reader", [LinkedEdit.stored_as()])?.len() > 0 && reader_key("reader", [LinkedEdit.stored_as()])?.len() > 0, "a key can be issued again")?
+                let reason = try { let _ = run_sql("SELECT nothing FROM nowhere")?; "" } catch { Error.Refused { reason, .. } => reason, _ => ? }
+                antfly.testing.expect(reason.contains("42P01"), "the reason names the missing table")?
+            }
+            provide { Api.Http(endpoint) } {
+                let key = reader_key("reader", [LinkedEdit.stored_as()])?
+                antfly.testing.expect(status_of(endpoint, key, "SELECT count(*) AS n FROM edits")? == 200, "the key can read")?
+                antfly.testing.expect(status_of(endpoint, key, "DROP TABLE edits")? == 403, "the key cannot change anything")?
+            }
+            provide { Api.Http(endpoint) } {
+                let used = with_key(endpoint, "bulk", |quick| {
+                    let active = call(.Get, "/auth/v1/users/admin/api-keys", "", .Safe)?
+                    let summaries = try { std.json.decode<Vec<KeySummary>>(active)? } catch { _ => fail unreadable("the key list") }
+                    antfly.testing.expect(summaries.len() == 1 && !summaries[0].key_id.is_empty(), "issued key is listed by id")?
+                    provide { Api.Http(quick) } { ensure(LinkedEdit.stored_as())? }
+                    with_key(quick, "nested", |same| same.login.clone())?
+                })?
+                antfly.testing.expect(used is .Key { .. }, "work is done with a key, which serves nested work too")?
+                let left = call(.Get, "/auth/v1/users/admin/api-keys", "", .Safe)?
+                antfly.testing.expect(!left.contains("bulk"), "the key is deleted afterwards")?
+                let failed = try { with_key(endpoint, "failing", |_quick| { let _ = run_sql("SELECT nothing FROM nowhere")?; () })?; false } catch { Error.Refused { .. } => true, _ => ? }
+                let kept = call(.Get, "/auth/v1/users/admin/api-keys", "", .Safe)?
+                antfly.testing.expect(failed && !kept.contains("failing"), "it is deleted when the work fails too")?
+            }
+            provide { Api.Http(Endpoint { login: admin("wrong"), ..endpoint.clone() }) } {
+                let status: u16 = try { let _ = described("none")?; 200 } catch { Error.Refused { status, .. } => status, _ => ? }
+                antfly.testing.expect(status == 401, "a wrong password is refused")?
+            }
+        }?
+    }
+}
+
+test "a server that is not there is told from one that is slow" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(loopback()), http.LiteralLookup, Api.Http(Endpoint { url: "http://127.0.0.1:1", login: admin("p") }) } {
+        let down = try { let _ = run_sql("SELECT 1")?; false } catch { e => e.is_down() }
+        assert down
+    }
+}
+
+@derive(std.Json, sql.Table)
+@sql.Table(name: "notes")
+struct OldNote { id: str, words: u64 }
+
+impl Stored for OldNote {
+    fn stored_as() -> Table { table_of<OldNote>([]) }
+    fn row_key(row: OldNote) -> str { row.id.clone() }
+}
+
+@derive(std.Json, sql.Table)
+@sql.Table(name: "notes")
+struct Note { id: str, words: u64, @std.Json(omit_empty: true) tag: Option<str> }
+
+impl Stored for Note {
+    fn stored_as() -> Table { table_of<Note>([]) }
+    fn row_key(row: Note) -> str { row.id.clone() }
+}
+
+@derive(std.Json, sql.Table)
+@sql.Table(name: "notes")
+struct Retyped { id: str, words: str }
+
+@derive(std.Json, sql.Table)
+@sql.Table(name: "notes")
+struct Demanding { id: str, words: u64, must: str }
+
+fn refused(table: Table) -> bool
+    needs { Api }
+    fails { Error }
+{
+    try { ensure(table)?; false } catch { Error.Unexpected { .. } => true, _ => ? }
+}
+
+test "a table gains an optional column and keeps its rows; other changes are refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(loopback()), http.LiteralLookup } {
+        antfly.testing.with_server { _dir, endpoint =>
+            provide { Api.Http(endpoint) } {
+                ensure(OldNote.stored_as())?
+                let old: Vec<OldNote> = [OldNote { id: "old", words: 1 }]
+                put(old)?
+                antfly.testing.expect(refused(table_of<Retyped>([]))? && refused(table_of<Demanding>([]))?, "a changed type and a required new column are refused")?
+                ensure(Note.stored_as())?
+                settled(Note.stored_as())?
+                let new: Vec<Note> = [Note { id: "new", words: 2, tag: .Some("t") }, Note { id: "none", words: 3, tag: .None }]
+                put(new)?
+                let rows = run_sql("SELECT tag FROM notes ORDER BY words")?
+                antfly.testing.expect([text(r.vals[0]) for r in rows.items] == ["", "t", ""], "rows from before a column read as empty")?
+                antfly.testing.expect([n.tag.clone() ?? "-" for n in scan<Note, Note>("", "")?] == ["t", "-", "-"], "a scan reads the same rows")?
+            }
+        }?
+    }
+}

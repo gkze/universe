@@ -1,0 +1,152 @@
+/// Reference resolution never fetches a resource. Documents register their own
+/// identifiers and aliases separately from the pointer used to reach them.
+namespace jsonschema
+
+priv fn path_to(at: str, key: str) -> str {
+    "$at/${key.replace("~", "~0").replace("/", "~1")}"
+}
+
+priv fn before_fragment(uri: str) -> str {
+    let end = uri.find("#") ?? uri.len()
+    uri[..end].clone()
+}
+
+/// Resolve schema and document references, including fragment-only references
+/// against opaque identifiers. Keep an empty base for an anonymous local schema.
+pub fn resolve_uri(base: str, reference: str) -> str
+    fails { Error }
+{
+    let ref = if reference.ends_with("#") { reference[..reference.len() - 1].clone() } else { reference.clone() }
+    if has_scheme(ref) { return ref }
+    if ref.is_empty() || ref.starts_with("#") { return "${before_fragment(base)}$ref" }
+    if base.is_empty() { return ref }
+    let result = std.url.resolve(base, ref) ?? fail Error.Invalid { detail: "cannot resolve $reference against $base" }
+    result.text
+}
+
+priv fn schema_name(node: std.json.Value, key: str) -> Option<str> {
+    if node.get_view(key) is .Some(v) { return v.as_str() }
+    .None
+}
+
+priv fn uri_for(base: str, suffix: str) -> str {
+    if suffix.is_empty() { return base.clone() }
+    let uri = "$base#"
+    std.enc.push_percent(mut uri, suffix, .Path)
+    uri
+}
+
+priv fn register_location(mut index: Index, uri: str, location: Location)
+    fails { Error }
+{
+    if index.locations.fixed.get_view(uri) is .Some(other) && other.pointer != location.pointer {
+        fail Error.Invalid { detail: "duplicate schema identifier $uri" }
+    }
+    index.locations.fixed.insert(uri.clone(), location.clone())
+}
+
+/// A document's declared dialect also governs the subschemas it indexes.
+priv struct Rules {
+    dialect: str,
+    draft7: bool,
+    tuples: bool,
+    dependencies: bool,
+}
+
+priv fn rules_for(registry: Registry, schema: Schema) -> Rules {
+    let dialect = schema.dialect.clone()
+    let draft7 = dialect == "http://json-schema.org/draft-07/schema#" || dialect == "http://json-schema.org/draft-07/schema"
+    let tuples = draft7 || dialect == "https://json-schema.org/draft/2019-09/schema"
+    let dependencies = draft7 || (registry.legacy_dependencies && dialect != OPENAPI_30)
+    Rules { dialect, draft7, tuples, dependencies }
+}
+
+priv fn accepts(rules: Rules, key: str) -> bool {
+    match key {
+        "dependencies" => rules.dependencies
+        "additionalItems" => rules.tuples
+        "prefixItems" | "$$dynamicRef" | "$$dynamicAnchor" => !rules.tuples
+        "dependentSchemas" | "dependentRequired" | "minContains" | "maxContains" | "unevaluatedItems" |
+            "unevaluatedProperties" | "$$anchor" | "$$defs" | "contentSchema" | "deprecated" => !rules.draft7
+        _ => true
+    }
+}
+
+priv struct Scope { base: str, start: u64 }
+
+priv fn inspect_node(mut index: Index, scopes: Vec<Scope>, at: str, node: std.json.Value, rules: Rules)
+    fails { Error }
+{
+    let base = scopes[scopes.len() - 1].base.clone()
+    let nested = scopes.clone()
+    let reference = rules.draft7 && node.get_view("$$ref").is_some()
+    if !reference && schema_name(node, "$$id") is .Some(id) {
+        if !at.is_empty() && (schema_name(node, "$$schema") ?? rules.dialect) != rules.dialect {
+            fail Error.Unsupported { detail: "register resources with different dialects as separate documents" }
+        }
+        base = resolve_uri(base, id)?
+        nested.push(Scope { base: base.clone(), start: at.len() })
+    }
+    let location = Location { pointer: at.clone(), base: base.clone(), dialect: rules.dialect.clone(), kind: "subschema" }
+    for scope in nested { register_location(mut index, uri_for(scope.base, at[scope.start..]), location)? }
+    for key in ["$$anchor", "$$dynamicAnchor"] {
+        if !accepts(rules, key) { continue }
+        if schema_name(node, key) is .Some(anchor) {
+            let uri = "$base#$anchor"
+            register_location(mut index, uri, location)?
+            if key == "$$dynamicAnchor" { index.locations.dynamic_anchors.insert(uri, location.clone()) }
+        }
+    }
+    for key in ["$$ref", "$$dynamicRef"] {
+        if !accepts(rules, key) { continue }
+        if schema_name(node, key) is .Some(original) {
+            let destination = resolve_uri(base, original)?
+            index.references.push(Link {
+                origin: path_to(at, key), destination, original,
+                kind: if key == "$$ref" { "static" } else { "dynamic" },
+            })
+        }
+    }
+    let .Object { keys, values } = node else { return }
+    for i in 0..keys.len() {
+        let key = keys.get(i)
+        if !accepts(rules, key) { continue }
+        if reference && key != "definitions" { continue }
+        let child = values.get(i)
+        let p = path_to(at, key)
+        if key == "items" && rules.tuples && child is .List { items } {
+            for j in 0..items.len() { inspect_node(mut index, nested, "$p/$j", items.get(j), rules)? }
+            continue
+        }
+        match key {
+            "dependencies" | "$$defs" | "definitions" | "properties" | "patternProperties" | "dependentSchemas" => {
+                if child is .Object { keys: names, values: schemas } {
+                    for j in 0..names.len() {
+                        if key == "dependencies" && schemas.get(j).is_array() { continue }
+                        inspect_node(mut index, nested, path_to(p, names.get(j)), schemas.get(j), rules)?
+                    }
+                }
+            }
+            "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+                if child is .List { items } {
+                    for j in 0..items.len() { inspect_node(mut index, nested, "$p/$j", items.get(j), rules)? }
+                }
+            }
+            "items" | "additionalItems" | "additionalProperties" | "unevaluatedProperties" | "unevaluatedItems" |
+                "propertyNames" | "if" | "then" | "else" | "not" | "contains" | "contentSchema" =>
+                inspect_node(mut index, nested, p, child, rules)?
+            _ => ()
+        }
+    }
+}
+
+priv fn native_index(schema: Schema, retrieval: str, rules: Rules) -> Index
+    fails { Error }
+{
+    let index = Index {
+        locations: Locations { fixed: Map.new(), dynamic_anchors: Map.new() },
+        references: [],
+    }
+    inspect_node(mut index, [Scope { base: retrieval.clone(), start: 0 }], "", schema.value, rules)?
+    index
+}

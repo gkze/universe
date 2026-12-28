@@ -1,0 +1,66 @@
+namespace autobrain
+
+/// Reads one line of a Codex rollout (`~/.codex/sessions/**/rollout-*.jsonl[.zst]`).
+fn feed_codex(mut t: Transcript, line: [u8], number: u64)
+    fails { std.json.Bad }
+{
+    let c = std.json.Cursor.new(line)
+    let kind = c.str_or("type", "")?
+    let at = c.str_or("timestamp", "")?
+    // A forked thread repeats its ancestors' session_meta after its own.
+    if kind == "session_meta" && t.project.len() == 0 {
+        let meta = c.field("payload")?
+        t.project = meta.str_or("cwd", "")?
+        // Codex deletes its worktrees, but records where they came from.
+        if meta.get_field("git")? is .Some(git) && git.kind()? is .Object && git.opt_str("repository_url")? is .Some(url) {
+            t.repo = repo_name(url) ?? ""
+        }
+        if meta.opt_str("parent_thread_id")? is .Some(id) { t.parent = .Some("codex/$id") }
+    }
+    if kind != "response_item" { return }
+    t.saw(at)
+    let item = c.field("payload")?
+    match item.str_or("type", "")? {
+        "message" => {
+            let role = item.str_or("role", "")?
+            if role != "user" && role != "assistant" { return }
+            let parts = item.field("content")?
+            let block: u64 = 0
+            while parts.next_elem()? is .Some(part) {
+                t.say(number, block, at, role, part.str_or("text", "")?)
+                block += 1
+            }
+        }
+        "function_call" => codex_tool(mut t, number, at, item.str_or("name", "")?, "")
+        "custom_tool_call" => codex_tool(mut t, number, at, item.str_or("name", "")?, item.str_or("input", "")?)
+        _ => ()
+    }
+}
+
+fn codex_tool(mut t: Transcript, line: u64, at: str, tool: str, input: str) {
+    let paths = patched_paths(input)
+    if paths.len() == 0 {
+        t.tools.push(ToolCall { line, index: 0, at: at.clone(), tool: tool.clone(), path: "", edits: false })
+    }
+    for i in 0..paths.len() {
+        let path = std.path.normalize(std.path.join(t.project, paths[i]))
+        t.tools.push(ToolCall { line, index: i, at: at.clone(), tool: tool.clone(), path, edits: true })
+    }
+}
+
+/// The files an `apply_patch` envelope changes. The patch is either the raw input
+/// or a string literal inside a script, where a line ends at an escape or quote.
+pub fn patched_paths(input: str) -> Vec<str> {
+    let paths: Vec<str> = []
+    if !input.contains("*** Begin Patch") { return paths }
+    for verb in ["*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "] {
+        let pieces = input.split(verb)
+        for i in 1..pieces.len() {
+            let bytes: [u8] = pieces[i]
+            let end = std.bytes.find_byte3(bytes, 0, bytes.len, '\n', '\\', '"')
+            let path = std.text.from_utf8_lossy(bytes[0..end]).trim()
+            if path.len() > 0 && !paths.contains(path) { paths.push(path) }
+        }
+    }
+    paths
+}

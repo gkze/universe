@@ -19,7 +19,20 @@ languages:
       lint-ignore-exit-code: true
       lint-on-save: true
       lint-stdin: false
+  javascript:
+    - &repository-policy
+      lint-after-open: true
+      lint-command: |-
+        bun --no-install packages/repository-policy/src/Bin.ts \
+          diagnose ${INPUT}
+      lint-formats: ["%f:%l:%c: %trror: %m"]
+      lint-ignore-exit-code: true
+      lint-on-save: true
+      lint-stdin: false
+  json: [*repository-policy]
+  jsonc: [*repository-policy]
   lua:
+    - *repository-policy
     - lint-after-open: true
       lint-command: |-
         selene --config .config/selene/selene.toml \
@@ -32,16 +45,19 @@ languages:
       lint-stdin: false
   # Agent Skills linter (as hk's agnix step; Neovim uses agnix-lsp directly).
   markdown:
+    - *repository-policy
     - lint-after-open: true
       lint-command: agnix --strict ${INPUT}
       lint-formats: ["%f:%l:%c %trror: %m", "%f:%l:%c %tarning: %m"]
       lint-ignore-exit-code: true
       lint-on-save: true
       lint-stdin: false
+  rust: [*repository-policy]
   # zsh's own parse check (no zsh linter exists), as hk's zsh-syntax step. Zed
   # has no zsh language: zsh files are its Shell Script, and the repository's
   # shell scripts are all zsh.
   shellscript:
+    - *repository-policy
     - lint-after-open: true
       lint-command: zsh -n ${INPUT}
       lint-formats: ["%f:%l: %m"]
@@ -53,6 +69,7 @@ languages:
   # swift-format lints with every rule strict; SwiftLint loads SourceKit from
   # mise's swift.org toolchain (see .config/hk.pkl).
   swift:
+    - *repository-policy
     - lint-after-open: true
       lint-command: |-
         swift format lint --configuration .config/swift-format.json \
@@ -69,7 +86,11 @@ languages:
       lint-ignore-exit-code: true
       lint-on-save: true
       lint-stdin: false
+  toml: [*repository-policy]
+  typescript: [*repository-policy]
+  typescriptreact: [*repository-policy]
   yaml:
+    - *repository-policy
     - lint-after-open: true
       lint-command: yamllint -f parsable ${INPUT}
       lint-formats: ["%f:%l:%c: [%trror] %m", "%f:%l:%c: [%tarning] %m"]

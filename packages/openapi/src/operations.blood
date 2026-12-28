@@ -1,0 +1,142 @@
+namespace openapi
+
+priv fn media(root: std.json.Value, at: str) -> Vec<Media>
+    fails { Invalid }
+{
+    let .Some(content) = lookup(root, at)?.get_view("content") else { return [] }
+    let container = child(at, "content")
+    let choices: Vec<Media> = []
+    let seen: Set<str> = Set.new()
+    for name in keys(content, container)? {
+        let location = child(container, name)
+        let parts = name.split("/")
+        if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() || !seen.insert(std.text.ascii_lower_str(name)) {
+            fail invalid(location, "invalid or duplicate media type")
+        }
+        let item = lookup(root, location)?
+        if !item.is_object() { fail invalid(location, "expected media type object") }
+        if item.get_view("encoding").is_some() { fail invalid(location, "per-property content encoding is unsupported") }
+        let schema = if item.get_view("schema").is_some() { schema_at(root, child(location, "schema"))? } else { "" }
+
+        choices.push(Media { name: name.clone(), schema })
+    }
+    choices
+}
+
+priv fn status_code(key: str) -> bool {
+    if key == "default" { return true }
+    if key.len() != 3 || key.byte(0) < '1' || key.byte(0) > '5' { return false }
+    key.ends_with("XX") || (std.text.is_ascii_digit(key.byte(1)) && std.text.is_ascii_digit(key.byte(2)))
+}
+
+priv fn responses(root: std.json.Value, at: str) -> Vec<Response>
+    fails { Invalid }
+{
+    let out: Vec<Response> = []
+    for status in keys(lookup(root, at)?, at)? {
+        if status.starts_with("x-") { continue }
+        if !status_code(status) { fail invalid(child(at, status), "invalid response status") }
+        let location = target(root, child(at, status))?
+        let item = lookup(root, location)?
+        if !(item.get_view("description") is .Some(description) && description.is_str()) {
+            fail invalid(location, "expected response description")
+        }
+        let headers: Vec<str> = []
+        if item.get_view("headers") is .Some(values) {
+            let origin = child(location, "headers")
+            let seen: Set<str> = Set.new()
+            for name in keys(values, origin)? {
+                let link = target(root, child(origin, name))?
+                if !lookup(root, link)?.is_object() || name.is_empty() || !seen.insert(std.text.ascii_lower_str(name)) {
+                    fail invalid(link, "invalid or duplicate response header")
+                }
+                headers.push(name.clone())
+            }
+        }
+        out.push(Response { status: status.clone(), media: media(root, location)?, headers })
+    }
+    if out.is_empty() { fail invalid(at, "no responses") }
+    out
+}
+
+priv fn operation(root: std.json.Value, path: str, item: str, method: str) -> Operation
+    fails { Invalid }
+{
+    let at = child(item, method)
+    let node = lookup(root, at)?
+    let id = text(node, at, "operationId")?
+    if node.get_view("callbacks").is_some() { fail invalid(at, "callbacks are unsupported") }
+    let body: Vec<Media> = []
+    let required_body = false
+    if node.get_view("requestBody").is_some() {
+        let location = target(root, child(at, "requestBody"))?
+        let request = lookup(root, location)?
+        required_body = toggle(request, location, "required")? ?? false
+        body = media(root, location)?
+        if body.is_empty() { fail invalid(location, "expected request body content") }
+    }
+    let security = credentials(root, at)?
+    Operation {
+        id, method: method.clone(), path: path.clone(),
+        parameters: parameters(root, path, item, at)?,
+        required_body, body,
+        responses: responses(root, child(at, "responses"))?,
+        basic: security.basic, bearer: security.bearer,
+        anonymous: security.anonymous, header: security.header,
+    }
+}
+
+priv fn schema_names(root: std.json.Value) -> Map<str, str>
+    fails { Invalid }
+{
+    let schemas: Map<str, str> = Map.new()
+    let .Some(parts) = root.get_view("components") else { return schemas }
+    if !parts.is_object() { fail invalid("/components", "expected object") }
+    let .Some(items) = parts.get_view("schemas") else { return schemas }
+    let at = "/components/schemas"
+    for name in keys(items, at)? {
+        let pointer = child(at, name)
+        let _ = schema_at(root, pointer)?
+        schemas.insert(pointer, name.clone())
+    }
+    schemas
+}
+
+/// Read a bundled HTTP API, applying path parameters and security inheritance.
+/// Schema contents stay in the document for a dialect-aware consumer.
+pub fn parse(source: str) -> Api
+    fails { Invalid }
+{
+    let root = document(source)?
+    let version = text(root, "", "openapi")?
+    let parts = version.split(".")
+    if parts.len() != 3 || parts[0] != "3" || !one_of(parts[1], ["0", "1"]) || parts[2].is_empty() || std.text.find_byte_from(parts[2], 0, |c| !std.text.is_ascii_digit(c)).is_some() {
+        fail invalid("/openapi", "expected OpenAPI 3.0.x or 3.1.x")
+    }
+    let info = lookup(root, "/info")?
+    let _ = text(info, "/info", "title")?
+    let _ = text(info, "/info", "version")?
+    if root.get_view("webhooks").is_some() { fail invalid("/webhooks", "webhooks are unsupported") }
+    let schemas = schema_names(root)?
+    let paths = lookup(root, "/paths")?
+    let ids: Set<str> = Set.new()
+    let templates: Set<str> = Set.new()
+    let operations: Vec<Operation> = []
+    for path in keys(paths, "/paths")? {
+        if path.starts_with("x-") { continue }
+        let origin = child("/paths", path)
+        if !path.starts_with("/") || path.contains("?") || path.contains("#") { fail invalid(origin, "expected absolute path") }
+        if !templates.insert(template_shape(path, origin)?) { fail invalid(origin, "indistinguishable path template") }
+        let item = target(root, origin)?
+        for method in keys(lookup(root, item)?, item)? {
+            if method.starts_with("x-") || one_of(method, ["summary", "description", "servers", "parameters"]) { continue }
+            if !one_of(method, ["get", "post", "put", "delete", "patch", "head", "options", "trace"]) {
+                fail invalid(child(item, method), "unknown path item field")
+            }
+            let op = operation(root, path, item, method)?
+            if !ids.insert(op.id.clone()) { fail invalid(child(item, method), "duplicate operationId") }
+            operations.push(op)
+        }
+    }
+    Api { root, operations, schemas }
+}

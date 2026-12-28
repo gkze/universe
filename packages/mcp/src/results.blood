@@ -1,0 +1,80 @@
+/// What the server answers, as the protocol writes it.
+namespace mcp
+
+@derive(std.Json)
+struct Identity { name: str, version: str }
+
+fn identity(server: Server) -> Identity { Identity { name: server.name.clone(), version: server.version.clone() } }
+
+/// What the protocol without a handshake adds to every result.
+@derive(std.Json)
+struct Extra {
+    @std.Json(rename: "resultType", omit_empty: true) kind: Option<str> = .None
+    @std.Json(rename: "ttlMs", omit_empty: true) ttl_ms: Option<u64> = .None
+    @std.Json(rename: "cacheScope", omit_empty: true) cache_scope: Option<str> = .None
+    @std.Json(rename: "_meta", omit_empty: true) meta: Option<ResultMeta> = .None
+}
+
+@derive(std.Json)
+struct ResultMeta { @std.Json(rename: "io.modelcontextprotocol/serverInfo") server: Identity }
+
+fn Extra.of(server: Server) -> Extra { Extra { kind: .Some("complete"), meta: .Some(ResultMeta { server: identity(server) }) } }
+
+@derive(std.Json, Copy)
+struct Nothing {}
+
+/// Tools, and none of the protocol's other features.
+@derive(std.Json, Copy)
+struct Capabilities { tools: Nothing = Nothing {} }
+
+@derive(std.Json)
+struct Greeting {
+    @std.Json(rename: "protocolVersion") version: str
+    capabilities: Capabilities
+    @std.Json(rename: "serverInfo") server: Identity
+    instructions: str
+}
+
+@derive(std.Json)
+struct About {
+    @std.Json(rename: "supportedVersions") versions: Vec<str>
+    capabilities: Capabilities
+    instructions: str
+    @std.Json(flatten: true) extra: Extra
+}
+
+@derive(std.Json)
+struct Listing { tools: Vec<Described>, @std.Json(flatten: true) extra: Extra }
+
+@derive(std.Json)
+struct Described { name: str, description: str, @std.Json(rename: "inputSchema") input: InputSchema }
+
+@derive(std.Json)
+struct InputSchema {
+    type: str
+    properties: std.Map<str, Property>
+    required: Vec<str>
+    @std.Json(rename: "additionalProperties") open: bool
+}
+
+@derive(std.Json)
+struct Property { type: str, description: str, @std.Json(omit_empty: true) items: Option<Items> }
+
+@derive(std.Json)
+struct Items { type: str }
+
+fn describe(tool: Tool) -> Described {
+    let properties: std.Map<str, Property> = std.Map.new()
+    for p in tool.params {
+        let items: Option<Items> = if p.item.len() == 0 { .None } else { .Some(Items { type: p.item.clone() }) }
+        properties.insert(p.name.clone(), Property { type: p.type.clone(), description: p.description.clone(), items })
+    }
+    let input = InputSchema { type: "object", properties, required: [p.name.clone() for p in tool.params if p.required], open: false }
+    Described { name: tool.name.clone(), description: tool.description.clone(), input }
+}
+
+@derive(std.Json)
+struct Called { content: Vec<Content>, @std.Json(rename: "isError") is_error: bool, @std.Json(flatten: true) extra: Extra }
+
+@derive(std.Json)
+struct Content { type: str, text: str }

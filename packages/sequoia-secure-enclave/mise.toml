@@ -11,9 +11,11 @@ swift = { version = "latest", os = ["macos"] }
 # ~/.local/bin after Swift is installed.
 [bootstrap.hooks]
 post-tools = """
-cargo build --release --locked --package sequoia-secure-enclave --features tool,crypto-openssl --manifest-path "{{ config_root }}/../../Cargo.toml"
+set -e
+workspace="$(realpath "{{ config_root }}/../..")"
+cargo build --release --locked --package sequoia-secure-enclave --features tool,crypto-openssl --manifest-path "$workspace/Cargo.toml"
 /usr/bin/install -d "$HOME/.local/bin"
-/usr/bin/install -S -m 755 "${CARGO_TARGET_DIR:-{{ config_root }}/../../target}/release/sq-secure-enclave" "$HOME/.local/bin/sq-secure-enclave"
+/usr/bin/install -S -m 755 "${CARGO_TARGET_DIR:-$workspace/target}/release/sq-secure-enclave" "$HOME/.local/bin/sq-secure-enclave"
 """
 
 # Allow the built binary in ~/.local/bin (checked by packages/xdg).

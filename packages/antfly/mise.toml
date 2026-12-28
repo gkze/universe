@@ -1,0 +1,7 @@
+# antfly — the Antfly database, which this package's client talks to. Packages
+# that need a server run their own, as packages/autobrain does.
+
+[tools]
+# full text, SQL, graph, and vectors behind one API; exact, so that an upgrade of
+# a server holding data is a deliberate change, made with the client
+"github:antflydb/antfly" = "0.3.12"
