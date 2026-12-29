@@ -58,19 +58,22 @@
   --message-action-hover: #f5ded9;
 }
 
-html[data-theme-id] [data-chat-header] {
-  background: var(--background) !important;
+/* Keep these rules together. The header paints the entire fade.
+  The scroller extends under it, with equal internal padding so the
+  list's own 24px spacer and numeric send offsets stay below the bar.
+  A timeline mask alone puts the fade back on the lower edge. */
+html[data-theme-id] [data-chat-column]:has([data-workspace-area="conversation"] .messages-timeline-scroll.topbar-scroll-fade) > [data-chat-header] {
+  z-index: 2;
+  background: linear-gradient(to bottom, var(--background) 0%, transparent 100%) !important;
   border-bottom-color: transparent !important;
 }
-/* Match the 24px send anchor and keep the fade inside the chat viewport. */
-[data-chat-column]:has(> [data-chat-header]) [data-workspace-area="conversation"]:has(.messages-timeline-scroll.topbar-scroll-fade) {
+html[data-theme-id] [data-chat-column]:has(> [data-chat-header]) [data-workspace-area="conversation"]:has(.messages-timeline-scroll.topbar-scroll-fade) {
+  margin-top: calc(-1 * var(--workspace-topbar-height)) !important;
   --workspace-titlebar-scroll-fade-height: 24px;
 }
-[data-chat-column]:has(> [data-chat-header]) [data-workspace-area="conversation"] .messages-timeline-scroll.topbar-scroll-fade {
-  mask-image: linear-gradient(to bottom,
-    transparent 0%, rgb(0 0 0 / 4%) 20%, rgb(0 0 0 / 20%) 40%,
-    rgb(0 0 0 / 54%) 65%, rgb(0 0 0 / 89%) 87%, black 100%),
-    linear-gradient(black, black), linear-gradient(black, black);
+html[data-theme-id] [data-chat-column]:has(> [data-chat-header]) [data-workspace-area="conversation"] .messages-timeline-scroll.topbar-scroll-fade {
+  padding-top: var(--workspace-topbar-height) !important;
+  mask-image: none !important;
 }
 
 /* Keep the shared toolbar centerline and align both rows with the tab's top inset. */
