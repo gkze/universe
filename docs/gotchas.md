@@ -582,9 +582,9 @@ away from the configured link source.
   binary the app's own `$ZERON_DATA_DIR/cli-shim/zeron` runs; the shim names
   the absolute `/Applications/Zeron.app/...` path, so a hand-moved copy leaves
   it dangling. [`packages/zeron`](../packages/zeron) links the same binary at
-  `~/.local/bin/zeron`, earlier on `PATH`. `ZERON_DATA_DIR` (set to
-  `$XDG_DATA_HOME/zeron` by `files/environment.d/20-zeron.conf`) moves the
-  app's data directory, themes and shim under XDG.
+  `~/.local/bin/zeron`, earlier on `PATH`. The
+  [session environment](../packages/zeron/files/environment.d/20-zeron.conf)
+  sets `ZERON_DATA_DIR` to `$XDG_DATA_HOME/zeron` for data, themes and the shim.
 - **The macOS app is arm64 only.** The manifest lists no x86_64 app asset, so
   the plugin refuses other architectures.
 

@@ -17,11 +17,9 @@ The [Zeron](https://zeron.sh) desktop app (macOS) and its CLI.
   where [mise](https://mise.jdx.dev) puts plugin packages: the CLI link needs
   the app to exist.
 
-Zeron's own `$ZERON_DATA_DIR/cli-shim` writes the same binary into a directory
-late on `PATH`; the link here comes first, so the shell reaches the app
-directly while the shim still serves tools that call it. Zeron's other runtime
-state (settings, accounts and sessions) lives under `$ZERON_DATA_DIR` (set to
-`$XDG_DATA_HOME/zeron` in `files/environment.d/20-zeron.conf`) and is no
-package's business.
+Zeron writes a shim under `$ZERON_DATA_DIR/cli-shim` late on `PATH`. The link
+here comes first, so the shell reaches the app directly. The
+[session environment](files/environment.d/20-zeron.conf) sets `ZERON_DATA_DIR`
+to `$XDG_DATA_HOME/zeron`. The app owns its settings, accounts and sessions.
 
 See [gotchas.md](../../docs/gotchas.md#zeron).

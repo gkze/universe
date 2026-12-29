@@ -1490,7 +1490,7 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   into `~/Applications` through a staging path. It keeps tracking `latest`, the
   app keeps itself current, and the plugin's upgrade is a no-op. The plugin
   defaults to a user-level install. Zeron's CLI ships inside
-  the app and the app writes its own `~/.zeron/cli-shim` late on `PATH`;
+  the app. Its shim in `$ZERON_DATA_DIR/cli-shim` comes late on `PATH`.
   [`packages/zeron`](../packages/zeron) installs the app before dotfiles
   link that binary at `~/.local/bin/zeron`, so the shell reaches the
   bundled binary first. Not taken:
