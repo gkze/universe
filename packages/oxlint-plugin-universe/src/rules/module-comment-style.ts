@@ -6,7 +6,12 @@ import type { Comment, ESTree, SourceCode } from "@oxlint/plugins";
 import { defineRule } from "@oxlint/plugins";
 
 const fileTag = /(?:^|\n)\s*\*\s*@(?:file|fileoverview|overview|module|packageDocumentation)\b/u;
-const directive = /^\*\s*(?:\*\s*)?@(?:license|copyright|preserve|jsx\w*|ts-\S+|flow|noflow)\b/u;
+const directive = /^\*\s*(?:\*\s*)?@(?:jsx\w*|ts-\S+|flow|noflow)\b/u;
+const notice =
+  /@(?:license|copyright|preserve)\b|\bSPDX-License-Identifier:|^\s*\*?\s*Copyright\b/imu;
+
+const isDocumentation = ({ type, value }: Comment) =>
+  type === "Block" && /^\*\s/u.test(value) && !directive.test(value) && !notice.test(value);
 
 // A leading doc directly attached to a declaration may describe that symbol.
 // In files without imports, a blank line or a file tag disambiguates it.
@@ -14,9 +19,7 @@ const header = (source: SourceCode, program: ESTree.Program) => {
   const [first] = program.body;
   return pipe(
     first ? source.getCommentsBefore(first) : source.getAllComments(),
-    Arr.findFirst(
-      ({ type, value }) => type === "Block" && /^\*\s/u.test(value) && !directive.test(value),
-    ),
+    Arr.findFirst(isDocumentation),
     Option.filter(
       (comment) =>
         !first ||
