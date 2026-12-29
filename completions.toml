@@ -3,11 +3,10 @@
 # packages/shell/completions.toml. pkl uses _gnu_generic because its
 # bash-compatibility script runs compinit itself.
 
-# Antfly ships its zsh completion in the release archive, the same script
-# `antfly completion zsh` prints.
+# Antfly registers _antfly without calling it. Dispatch on the first Tab.
 [commands.antfly]
-tool = "github:antflydb/antfly"
-file = "completions/antfly.zsh"
+run = ["antfly", "completion", "zsh"]
+sourced = true
 
 [commands.hk]
 run = ["hk", "completion", "zsh"]
