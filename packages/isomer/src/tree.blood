@@ -46,7 +46,7 @@ fn members(root: str, manifest: ObjectRef) -> Vec<Member>
 }
 
 fn realize_tree(root: str, job: SnapshotV1, steps: Vec<Step>, admission: Admission) -> Node
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc }
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, Turso, std.mem.Arena }
     fails { Error }
 {
     let values: Vec<Node> = []

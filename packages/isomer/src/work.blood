@@ -124,10 +124,19 @@ fn admit_job(root: str, id: str) -> Journal
 }
 
 fn database_lock(root: str, lock: std.os.Fd)
-    needs { std.sys.Fs, std.os.Libc }
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { Error }
 {
-    std.sys.Fs.lock(lock, .ExclusiveNonBlocking) ?? fail Error.Unavailable
+    // A control request may be reading the journal when a worker finishes.
+    // Bound contention with a long-lived rule coordinator on the same root.
+    let start = std.sys.Clock.now()
+    loop {
+        let result = try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)
+        if result is .Ok(_) { break }
+        if !(result is .Err(std.sys.IoError { kind: .WouldBlock, .. })) { fail Error.Storage }
+        if std.sys.Clock.now() - start >= 2000000000 { fail Error.Unavailable }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
     if !(private_database(root) ?? false) { fail Error.Storage }
 }
 
@@ -187,7 +196,7 @@ fn complete_job(root: str, id: str, producer: str, lock: std.os.Fd) -> Receipt
     }
     let last = job.proposal.instructions.len() - 1
     let destination = if job.proposal.instructions[last] is .Materialize { destination: name } {
-        if !reused {
+        if journal.slot.state != .Reconciling {
             journal.slot.state = .Reconciling
             save_journal(root, id, journal)?
         }

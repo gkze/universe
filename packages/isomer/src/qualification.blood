@@ -1,0 +1,50 @@
+// Qualify the exact worker image before admitting a module. The owner pins
+// the reviewed process policy. The child exercises the interpreter with
+// known programs under the same command and restrictions as real work.
+namespace isomer
+
+priv const REVIEWED_POLICY: str = "8708f58b9f53286dcfee9e7a7b5b45a02456146a6761bcdc59d7f5cfd3ca319f"
+
+fn worker_command(engine: str, mode: str) -> std.sys.Command {
+    let cmd = std.sys.command("/usr/bin/sandbox-exec")
+    cmd.args = ["-D", "PROGRAM=$engine", "-p", WORKER_POLICY, engine.clone(), mode.clone()]
+    cmd.cwd = "/"
+    cmd.env = .Some([])
+    cmd.timeout_ns = 5000000000
+    cmd
+}
+
+fn probe_interpreter() -> bool
+    needs { WasmHost, std.os.Libc, std.sys.Env }
+{
+    // The host normally permits metadata reads here. Require EPERM, not
+    // merely a missing path, and prove no variables survived the spawn.
+    if !((try std.os.lstat("/etc/hosts")) is .Err(std.os.Errno { code: 1 })) { return false }
+    if !std.sys.Env.vars().is_empty() { return false }
+    let signature = "0061736d0100000001060160017f017f"
+    let exports = "030201000503010001071602066d656d6f72790200097472616e73666f726d0000"
+    let body = "0a0e010c00410041c1003a000020000b"
+    let good = std.enc.hex_decode_vec("$signature$exports$body") ?? return false
+    let external = std.enc.hex_decode_vec("${signature}020701016101620000$exports$body") ?? return false
+    let spin = std.enc.hex_decode_vec("$signature${exports}0a0b01090003400c000b20000b") ?? return false
+    let output: [u8; 1] = [0]
+    WasmHost.transform(good[..], "x", mut output[..]) == 2 && output[0] == 65 &&
+        WasmHost.transform(external[..], "x", mut output[..]) == 0 &&
+        WasmHost.transform(spin[..], "x", mut output[..]) == 0
+}
+
+fn qualify_worker(engine: str, ticket: SandboxTicket) -> SandboxQualification
+    needs { std.sys.Process, std.sys.Fs }
+    fails { Error }
+{
+    let policy = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(WORKER_POLICY)))
+    if policy != REVIEWED_POLICY || ticket.profile.fingerprint != "wasmi/v1/${executable_id(engine)?}" { fail Error.Unavailable }
+    let result = std.sys.Process.run_status(worker_command(engine, "wasm-probe")) ?? fail Error.Unavailable
+    if result.timed_out || !(result.status is .Code { code: 0 }) { fail Error.Unavailable }
+    // Only the import-free guest gets these guarantees. No filesystem,
+    // clock, RNG, sockets, descriptors or process API enter its memory.
+    SandboxQualification { ticket: ticket.clone(), verified: [
+        .ImmutableInputs, .PrivateWrites, .CleanEnvironment, .ClosedDescriptors,
+        .NoNetwork, .NoAmbientIPC, .ControlledClock, .ControlledEntropy, .Descendants, .DependencyTrace,
+    ] }
+}

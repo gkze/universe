@@ -42,6 +42,27 @@ test "a staged binary survives reopen without exposing an abandoned or cancelled
     }
 }
 
+test "a revoked admission cannot launch after its stop marker is lost" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Turso, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let id = object_ref("pending").digest
+        let journal = admit_job(root, id)?
+        journal.slot.state = .Running
+        save_journal(root, id, journal)?
+        let ticket = ticket_of(id, journal)
+        let _ = revoke(root, ticket)?
+        std.sys.Fs.remove(stop_path(root, ticket))?
+        let result = try launch_worker(root, "/does/not/exist", ticket)
+        match move result {
+            .Ok(child) => { std.sys.PipeChild.abort(move child)
+                assert false }
+            .Err(error) => { assert error == .Cancelled }
+        }
+    }
+}
+
 test "missing, aliased or corrupt objects cannot be published or restored" {
     provide { std.sys.Host, std.os.Libc, Turso, std.mem.Arena } {
         let dir = std.test.TempDir.new()?

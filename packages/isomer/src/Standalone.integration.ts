@@ -37,6 +37,13 @@ const isolated = Effect.gen(function* () {
   return { fs, root, run, object, cwd, engine, command };
 });
 
+Testing.effect("a worker probe outside the sandbox must fail", () =>
+  Effect.gen(function* () {
+    const { command } = yield* isolated;
+    expect(yield* Effect.flip(command(["wasm-probe"]))).toBeDefined();
+  }),
+);
+
 Testing.effect("the executable agrees with the client and reopens its file and trace", () =>
   Effect.gen(function* () {
     const { fs, run, object, root } = yield* isolated;
@@ -192,12 +199,16 @@ Testing.effect("reconciliation stays pending on conflict and clears abandoned st
 );
 Testing.effect("a replay never overwrites a changed destination", () =>
   Effect.gen(function* () {
-    const { fs, resume, job } = yield* admitted;
+    const { fs, resume, job, pending } = yield* admitted;
     const result = yield* resume(job.id);
     const dest = `${result.destination}/literal`;
     yield* fs.writeFileString(dest, "edited");
     expect((yield* Effect.flip(resume(job.id))).stdout).toContain('"Storage"');
     expect(yield* fs.readFileString(dest)).toBe("edited");
+    expect(yield* pending).toEqual([job]);
+    yield* fs.writeFileString(dest, "literal");
+    expect((yield* resume(job.id)).reused).toBe(true);
+    expect(yield* pending).toEqual([]);
   }),
 );
 

@@ -306,9 +306,13 @@ the journal and verifies the candidate before publication.
 | `cancel STATE TICKET` | Revoke the exact JSON ticket before signalling a running worker. |
 
 Use a private mode-0700 state directory. A single executor owns each root.
-The database lock is released during computation. A failed materialization
-remains discoverable for reconciliation. Automatic scheduling, collection
-and recovery after power loss remain open.
+The [journal](src/work.blood) waits up to two seconds for a competing
+database operation. The executor releases that lock during computation.
+It takes the lock again to check the current ticket and spawn the worker,
+so a committed cancellation fences launch even if the stop file is missing.
+An edited destination returns to reconciliation on replay. Restore the
+expected content or move the conflicting tree aside before resuming.
+Automatic scheduling, collection and recovery after power loss remain open.
 
 For rules, planning and binding projections, the development client uses
 a separate transport.

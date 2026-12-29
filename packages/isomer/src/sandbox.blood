@@ -57,7 +57,8 @@ enum SandboxError {
     Cancelled, Exited { status: i32 }, CleanupFailed, InvalidReport,
 }
 
-shareable service Sandbox {
+// Launch is serialized with durable revocation by the single journal owner.
+service Sandbox {
     fn probe(request: SandboxRequest) -> SandboxOffer
         fails { SandboxError }
     // Recheck the ticket before launch. Return only after reaping descendants.

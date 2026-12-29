@@ -56,17 +56,26 @@ fn worker_output(mut child: std.sys.PipeChild, stop: str) -> str
     std.text.from_utf8_slice(bytes.view_of()) ?? fail SandboxError.InvalidReport
 }
 
-fn spawn_worker(engine: str, transfer: Transfer, stop: str) -> str
-    needs { std.sys.Process, std.sys.Fs, std.sys.Clock }
+// Use the same lock as revoke. Re-read the durable ticket even when the
+// cancelling owner died before writing its advisory stop file.
+fn launch_worker(root: str, engine: str, admission: Admission) -> std.sys.PipeChild
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc, Turso, std.mem.Arena }
     fails { SandboxError }
 {
-    if std.sys.Fs.exists(stop) ?? true { fail SandboxError.Cancelled }
-    let cmd = std.sys.command("/usr/bin/sandbox-exec")
-    cmd.args = ["-D", "PROGRAM=$engine", "-p", WORKER_POLICY, engine.clone(), "wasm-worker"]
-    cmd.cwd = "/"
-    cmd.env = .Some([])
-    cmd.timeout_ns = 5000000000
-    let child = std.sys.spawn_stdin(cmd) ?? fail SandboxError.Unavailable
+    let lock = std.sys.Fs.open("$root/coordinator.lock", .ReadWriteCreateNoFollow) ?? fail SandboxError.Unavailable
+    defer std.sys.Fs.close_quiet(move lock)
+    database_lock(root, lock) ?? fail SandboxError.Unavailable
+    let current = (load_journal(root, admission.id) ?? fail SandboxError.Unavailable) ?? fail SandboxError.Cancelled
+    if ticket_of(admission.id, current) != admission || current.slot.state != .Running { fail SandboxError.Cancelled }
+    std.sys.spawn_stdin(worker_command(engine, "wasm-worker")) ?? fail SandboxError.Unavailable
+}
+
+fn spawn_worker(engine: str, transfer: Transfer, root: str, admission: Admission) -> str
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc, Turso, std.mem.Arena }
+    fails { SandboxError }
+{
+    let stop = stop_path(root, admission)
+    let child = launch_worker(root, engine, admission)?
     if (try child.write_all(std.json.encode(transfer))) is .Err(_) {
         std.sys.PipeChild.abort(move child)
         fail SandboxError.Unavailable
@@ -84,8 +93,8 @@ fn spawn_worker(engine: str, transfer: Transfer, stop: str) -> str
     value.clone()
 }
 
-layer WasmWorker(engine: str, transfer: Transfer, stop: str, active: SandboxTicket): Sandbox
-    needs { std.sys.Process, std.sys.Fs, std.sys.Clock }
+layer WasmWorker(engine: str, transfer: Transfer, root: str, admission: Admission, active: SandboxTicket): Sandbox
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.os.Libc, Turso, std.mem.Arena }
 {
     fn probe(request: SandboxRequest) -> SandboxOffer
         fails { SandboxError }
@@ -98,14 +107,14 @@ layer WasmWorker(engine: str, transfer: Transfer, stop: str, active: SandboxTick
         fails { SandboxError }
     {
         if active != ticket || ticket.request.format != .Wasm || ticket.request.phase != .Execute { fail SandboxError.Unqualified }
-        let outputs = spawn_worker(engine, transfer, stop)?
+        let outputs = spawn_worker(engine, transfer, root, admission)?
         let candidate = SandboxCandidate { outputs, trace: ticket.request.manifest.clone() }
         SandboxReport { ticket: ticket.clone(), enforced: WASM_CONTROLS.clone(), candidate }
     }
     fn cancel(ticket: SandboxTicket)
         fails { SandboxError }
     {
-        if ticket == active { signal_stop(stop)? }
+        if ticket == active { signal_stop(stop_path(root, admission))? }
     }
 }
 
@@ -124,20 +133,20 @@ const WASM_CONTROLS: Vec<Control> = [
 ]
 
 fn transform(root: str, job: SnapshotV1, spec: Transform, admission: Admission) -> ObjectRef
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc }
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, Turso, std.mem.Arena }
     fails { Error }
 {
     let platforms = job.proposal.platforms
     let request = SandboxRequest { manifest: std.json.encode(spec), platforms, format: .Wasm, phase: .Execute }
     let engine = std.os.self_path() ?? fail Error.Unavailable
-    if executable_id(engine)? != job.producer { fail Error.Unavailable }
     let profile = SandboxProfile { fingerprint: "wasmi/v1/${job.producer}", platforms }
     let ticket = SandboxTicket { request, profile, generation: admission.generation, attempt: admission.attempt }
     let program = verified_object(root, spec.program) ?? fail Error.Storage
     let input = verified_object(root, spec.input) ?? fail Error.Storage
     let transfer = Transfer { program: std.enc.hex_str(program[..]), input: std.enc.hex_str(input[..]) }
-    provide { WasmWorker(engine, transfer, stop_path(root, admission), ticket) } {
-        let result = try run_sandbox(SandboxQualification { ticket: ticket.clone(), verified: WASM_CONTROLS.clone() })
+    let qualified = qualify_worker(engine, ticket)?
+    provide { WasmWorker(engine, transfer, root, admission, ticket) } {
+        let result = try run_sandbox(qualified)
         let candidate = match result {
             .Ok(c) => c.clone(),
             .Err(.InvalidRequest) => { fail Error.InvalidRequest }

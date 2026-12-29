@@ -261,7 +261,12 @@ private staging areas, never the object directory or database.
 The [text command](../packages/isomer/src/text.blood) requires no worker.
 For a [transform](../packages/isomer/src/transform.blood), the owner
 starts a second copy of the executable under a default-deny macOS
-policy. It sends only the module and input bytes to the child. The
+policy. The [owner](../packages/isomer/src/qualification.blood) checks the
+reviewed policy digest and executable identity, then tests the same launch
+configuration with known modules. The probe requires a denied host file,
+an empty environment, a correct result and rejection of imports and loops.
+The owner rechecks the durable ticket under the cancellation lock before
+spawning the real worker. It sends only the module and input bytes. The
 [Wasmi interpreter](../packages/isomer/src/worker.rs) refuses imports,
 limits memory to 1 MiB and assigns two million units of fuel. Only the
 parent stages output, checks the active attempt and updates the database.
