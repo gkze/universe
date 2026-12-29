@@ -42,7 +42,7 @@ layers leave a choice.
 
 | Section | Focus                                                                                |
 | ------- | ------------------------------------------------------------------------------------ |
-| `ED-1`  | Causal ownership, minimal coherent fix, no symptom masking                           |
+| `ED-1`  | Causal ownership, minimal coherent fix, architectural intent                         |
 | `ED-2`  | Essential vs. accidental complexity, build vs. buy, factoring, no unrequested compat |
 | `ED-3`  | Executable invariants, trust boundaries, canonical schemas                           |
 | `ED-4`  | Single semantic authority, codegen, representation-level transforms, owned pipelines |
@@ -67,6 +67,18 @@ layers leave a choice.
   symptom cleanup.
 - **ED-1.5** Give any workaround or mitigation explicit behavior, limits, and an
   intended lifetime. Never present it as a root-cause fix.
+- **ED-1.6** **Preserve architectural intent.** Before changing a boundary,
+  identify which responsibilities, dependencies, and execution paths the
+  governing requirements or decisions require or forbid. Record their source
+  and distinguish them from proposals and open choices. Existing code shows
+  what runs today. Its presence alone cannot establish what must run.
+  - Give provisional choices an exit condition. Before other work depends on
+    one, check it against the original constraints and evaluate alternatives
+    under `ED-2.4`. Repetition, sunk cost, and passing tests confer no authority.
+  - At each affected milestone, trace the actual consumer path against those
+    constraints. Correct drift within scope before building on it. If the
+    design must change, identify the conflicting evidence and resolve it under
+    `ED-A.1`–`ED-A.5`. Preserve the rationale for any superseding decision.
 
 ### 2. Minimize accidental complexity, preserve essential complexity
 
@@ -268,6 +280,14 @@ layers leave a choice.
   and why broader validation is unnecessary.
 - **ED-8.6** Challenge fixes with concrete counterexamples and rerun affected
   checks.
+- **ED-8.7** **Test architectural constraints directly.** For each material
+  constraint, identify a violation that could still produce the expected
+  output. Where feasible, enforce the constraint through the type system,
+  build rules, or an automated check that would reject that violation. For
+  example, verify that a consumer cannot bypass a required policy check even
+  when both paths return identical data. If enforcement is impractical, record
+  the evidence inspected and the remaining gap. Passing component tests alone
+  cannot establish how a consumer connects those components.
 
 ### 9. Measure and optimize causally
 
@@ -376,3 +396,7 @@ items explicitly.
    does the chosen mix of standard facilities, dependencies, and custom code
    cover required semantics with justified total ownership cost over the
    strongest plausible alternative?
+10. **ED-F.10** **Architectural intent.** Which original or superseding
+    decisions govern the affected boundaries? What evidence shows the actual
+    consumer path honors each constraint? Which choices remain provisional,
+    and what deviations or verification gaps remain?

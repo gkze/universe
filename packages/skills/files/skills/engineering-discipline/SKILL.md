@@ -54,7 +54,7 @@ uniform ceremony to every change:
 - **Substantial, cross-boundary, or high-risk work** (multiple modules, public
   or stored contracts, concurrency/recovery, security/trust boundaries, or any
   alignment pass or conformance review): maintain the task-contract ledger
-  below, run the full relevant final check (`ED-F.1`–`ED-F.9`), and use a fresh
+  below, run the full relevant final check (`ED-F.1`–`ED-F.10`), and use a fresh
   review subagent when available.
 
 ## Resolve scope and ambiguity
@@ -83,14 +83,22 @@ uniform ceremony to every change:
 For substantial, multi-turn, or high-risk work, keep a concise ledger of:
 
 - requested outcome and acceptance criteria;
+- architectural constraints, their sources, and how to detect a violation
+  (`ED-1.6`, `ED-8.7`);
 - settled constraints, decisions, and explicit budgets (resource, latency,
   compatibility, verification—a passing check never satisfies an unmeasured
-  budget); and
-- unresolved questions.
+  budget);
+- provisional choices, their exit conditions, and unresolved questions.
 
-Update the ledger whenever the user corrects you, and re-read it after context
-compaction and before finishing. Never re-ask for information the user already
-gave.
+Update the ledger when requirements or decisions change. Carry it through
+handoffs and re-read it after context compaction. Never re-ask for information
+the user already gave.
+
+Before extending a provisional approach and at each affected milestone, compare
+the actual consumer path with the ledger (`ED-F.10`). Recheck the original
+sources if intent is unclear. Distinguish an authorized change of direction
+from a deviation or an unverified assumption. Apply the scope and ambiguity
+rules above before continuing dependent work.
 
 ## Working method
 
@@ -116,9 +124,10 @@ gave.
    faithful layers, keeping checks non-mutating for read-only tasks, and
    reinspect the workspace afterward for validation side effects.
 5. **Use fresh review on high-risk changes.** When an independent review
-   subagent is available for large or high-risk work, pass it the exact scope
-   and canonical standard, then verify its findings yourself before adopting
-   them.
+   subagent is available for large or high-risk work, pass it the exact scope,
+   canonical standard, and governing requirements. Ask it to trace the consumer
+   path independently and flag drift even if tests pass. Verify its findings
+   yourself before adopting them.
 6. **Separate documented deviations.** Record higher-authority exceptions and
    their evidence separately from violations.
 
