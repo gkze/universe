@@ -1,0 +1,180 @@
+namespace isomer
+
+// Reference caller until a production adapter passes qualification.
+priv fn require_controls(controls: Vec<Control>)
+    fails { SandboxError }
+{
+    for control in REQUIRED_CONTROLS {
+        if !controls.any(|item| item == control) { fail SandboxError.Missing { control } }
+    }
+}
+
+// The owner supplies a current independent qualification for this workload.
+// The owner retains the ticket so it can cancel while this call is in flight.
+priv fn run_sandbox(qualified: SandboxQualification) -> SandboxCandidate
+    needs { Sandbox }
+    fails { SandboxError }
+{
+    let request = qualified.ticket.request
+    let profile = qualified.ticket.profile
+    if qualified.ticket.generation == 0 || qualified.ticket.attempt == 0 || request.manifest.is_empty() { fail SandboxError.InvalidRequest }
+    if profile.fingerprint.is_empty() || profile.platforms != request.platforms {
+        fail SandboxError.Unqualified
+    }
+    require_controls(qualified.verified)?
+    let live = Sandbox.probe(request)?
+    if live.profile != profile { fail SandboxError.Unqualified }
+    require_controls(live.controls)?
+    let report = Sandbox.run(qualified.ticket)?
+    if report.ticket != qualified.ticket || report.candidate.outputs.is_empty() || report.candidate.trace.is_empty() {
+        fail SandboxError.InvalidReport
+    }
+    require_controls(report.enforced)?
+    report.candidate.clone()
+}
+
+// Synthetic layers only. Neither assigns capabilities to a real technology.
+priv fn approved(platforms: Platforms, phase: SandboxPhase, profile: str) -> SandboxQualification {
+    let request = SandboxRequest { manifest: "action", platforms, format: .Native, phase }
+    let worker = SandboxProfile { fingerprint: profile.clone(), platforms }
+    SandboxQualification { ticket: SandboxTicket { request, profile: worker, generation: 1, attempt: 1 }, verified: REQUIRED_CONTROLS.clone() }
+}
+
+priv fn completed(ticket: SandboxTicket) -> SandboxReport {
+    SandboxReport {
+        ticket: ticket.clone(),
+        enforced: REQUIRED_CONTROLS.clone(),
+        candidate: SandboxCandidate { outputs: "tree", trace: "evidence" },
+    }
+}
+
+layer LocalFixture: Sandbox {
+    let cancelled: std.sync.Shared<std.sync.Mutex<Vec<SandboxTicket>>> = std.sync.Shared.new_mutex<Vec<SandboxTicket>>([])
+    fn probe(request: SandboxRequest) -> SandboxOffer
+        fails { SandboxError }
+    {
+        if request.format != .Native { fail SandboxError.Unavailable }
+        SandboxOffer { profile: SandboxProfile { fingerprint: "local", platforms: request.platforms }, controls: REQUIRED_CONTROLS.clone() }
+    }
+    fn run(ticket: SandboxTicket) -> SandboxReport
+        fails { SandboxError }
+    {
+        let stopped = std.sync.Shared.with_mutex<Vec<SandboxTicket>, bool>(cancelled, |mut entries: Vec<SandboxTicket>| {
+            entries.any(|entry| entry == ticket)
+        })
+        if stopped { fail SandboxError.Cancelled }
+        completed(ticket)
+    }
+    fn cancel(ticket: SandboxTicket) {
+        std.sync.Shared.with_mutex<Vec<SandboxTicket>, ()>(cancelled, |mut entries: Vec<SandboxTicket>| {
+            if !entries.any(|entry| entry == ticket) { entries.push(ticket.clone()) }
+        })
+    }
+}
+
+// An independent worker can report a different profile or a stale reply.
+layer WorkerFixture(offer: SandboxOffer, reply: Option<SandboxReport>): Sandbox {
+    fn probe(_request: SandboxRequest) -> SandboxOffer { offer.clone() }
+    fn run(_ticket: SandboxTicket) -> SandboxReport
+        fails { SandboxError }
+    { reply.clone() ?? fail SandboxError.CleanupFailed }
+    fn cancel(_ticket: SandboxTicket)
+        fails { SandboxError }
+    { fail SandboxError.Unavailable }
+}
+
+priv fn offered(ticket: SandboxTicket) -> SandboxOffer {
+    SandboxOffer { profile: ticket.profile.clone(), controls: REQUIRED_CONTROLS.clone() }
+}
+
+test "change the sandbox layer without changing the action or its target" {
+    let families: Vec<Platform> = [.MacOSArm64, .LinuxArm64, .LinuxX86_64]
+    let phases: Vec<SandboxPhase> = [.Discover, .Execute]
+    for execution in families {
+        for target in families {
+            for phase in phases {
+                let pair = Platforms { execution, target }
+                let local = approved(pair, phase, "local")
+                let worker = approved(pair, phase, "worker")
+                assert local.ticket.request == worker.ticket.request
+                let first = provide { LocalFixture } { run_sandbox(local)? }
+                provide { WorkerFixture(offered(worker.ticket), .Some(completed(worker.ticket))) } {
+                    assert run_sandbox(worker)? == first
+                    assert (try run_sandbox(local)) is .Err(.Unqualified)
+                }
+            }
+        }
+    }
+}
+
+test "each control must be independently verified, available and enforced" {
+    let pair = Platforms { execution: .LinuxArm64, target: .LinuxX86_64 }
+    let full = approved(pair, .Execute, "worker")
+    for missing in REQUIRED_CONTROLS {
+        let partial = [c for c in REQUIRED_CONTROLS if c != missing]
+        let expected = SandboxError.Missing { control: missing }
+        let incomplete = full.clone()
+        incomplete.verified = partial.clone()
+        let offer = offered(full.ticket)
+        offer.controls = partial.clone()
+        let report = completed(full.ticket)
+        report.enforced = partial.clone()
+        // A premature launch would surface CleanupFailed instead of Missing.
+        provide { WorkerFixture(offered(full.ticket), .None) } {
+            assert (try run_sandbox(incomplete)) is .Err(e) && e == expected
+            assert (try run_sandbox(full)) is .Err(.CleanupFailed)
+        }
+        provide { WorkerFixture(offer, .None) } {
+            assert (try run_sandbox(full)) is .Err(e) && e == expected
+        }
+        provide { WorkerFixture(offered(full.ticket), .Some(report)) } {
+            assert (try run_sandbox(full)) is .Err(e) && e == expected
+        }
+    }
+}
+
+test "reject a substituted attempt, action, phase, format, platform, profile or missing evidence" {
+    let pair = Platforms { execution: .MacOSArm64, target: .LinuxArm64 }
+    let full = approved(pair, .Discover, "worker")
+    for i in 0..10 {
+        let reply = completed(full.ticket)
+        match i {
+            0 => { reply.ticket.attempt = 2 }
+            1 => { reply.ticket.request.manifest = "other" }
+            2 => { reply.ticket.request.phase = .Execute }
+            3 => { reply.ticket.request.format = .Wasm }
+            4 => { reply.ticket.request.platforms.execution = .LinuxArm64 }
+            5 => { reply.ticket.request.platforms.target = .LinuxX86_64 }
+            6 => { reply.ticket.profile.fingerprint = "other" }
+            7 => { reply.candidate.trace = "" }
+            8 => { reply.ticket.generation = 2 }
+            _ => { reply.candidate.outputs = "" }
+        }
+        provide { WorkerFixture(offered(full.ticket), .Some(reply)) } {
+            assert (try run_sandbox(full)) is .Err(.InvalidReport)
+        }
+    }
+}
+
+test "cancellation fences only that attempt and unsupported programs never fall back" {
+    let pair = Platforms { execution: .MacOSArm64, target: .MacOSArm64 }
+    let job = approved(pair, .Execute, "local")
+    provide { LocalFixture } {
+        Sandbox.cancel(job.ticket)?
+        Sandbox.cancel(job.ticket)?
+        assert (try run_sandbox(job)) is .Err(.Cancelled)
+        job.ticket.generation = 0
+        assert (try run_sandbox(job)) is .Err(.InvalidRequest)
+        job.ticket.generation = 2
+        assert run_sandbox(job)?.outputs == "tree"
+        job.ticket.generation = 1
+        job.ticket.attempt = 2
+        assert run_sandbox(job)?.outputs == "tree"
+        job.ticket.request.format = .Wasm
+        assert (try run_sandbox(job)) is .Err(.Unavailable)
+        job.ticket.profile.platforms.target = .LinuxArm64
+        assert (try run_sandbox(job)) is .Err(.Unqualified)
+        job.ticket.request.manifest = ""
+        assert (try run_sandbox(job)) is .Err(.InvalidRequest)
+    }
+}

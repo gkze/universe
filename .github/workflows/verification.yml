@@ -49,6 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         model:
+          - packages/isomer/src/evaluation.qnt
           - packages/meerkat/src/invocation.qnt
           - packages/mise-sparkle/lib/publication.qnt
           - packages/mise-sparkle/lib/sparkle_trust.qnt

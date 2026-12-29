@@ -1,0 +1,182 @@
+namespace isomer
+
+// Executable storage design for a single replayable action, one binary output
+// and one trace. Run only in an exclusively owned, private test directory.
+// Production rule and projection databases retain their existing formats.
+priv const OBJECT_LIMIT: u64 = 67108864
+
+@derive(Eq, std.Json)
+struct ObjectRef { digest: str, length: u64 }
+
+@derive(Eq, std.Json)
+struct PublishedFile { bytes: ObjectRef, executable: bool, trace: ObjectRef }
+
+@derive(Copy, Eq, std.Json)
+enum AttemptState { Running, Cancelled, Complete }
+
+@derive(Eq, std.Json)
+struct Slot { attempt: u64, state: AttemptState, previous: Option<PublishedFile> }
+
+priv fn object_ref(bytes: [u8]) -> ObjectRef {
+    ObjectRef { digest: std.enc.hex_32(std.crypto.sha256(bytes)), length: bytes.len() }
+}
+
+priv fn object_path(root: str, id: ObjectRef) -> str
+    fails { StoreError }
+{
+    let raw: [u8; 32] = [0; 32]
+    if id.digest.len() != 64 || (try std.enc.hex_decode(id.digest, mut raw)) is .Err(_) || std.enc.hex_32(raw) != id.digest {
+        fail StoreError.InvalidData
+    }
+    "$root/sha256-${id.digest}"
+}
+
+priv fn verified_object(root: str, id: ObjectRef) -> Vec<u8>
+    needs { std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    let path = object_path(root, id)?
+    let info = std.os.lstat(path) ?? fail StoreError.InvalidData
+    if (std.sys.stat_mode(info) & 0o170000) != 0o100000 || std.sys.stat_nlink(info) != 1 ||
+        id.length > OBJECT_LIMIT || std.sys.stat_size(info) != id.length.to_i64() {
+        fail StoreError.InvalidData
+    }
+    let bytes = std.sys.Fs.read(path) ?? fail StoreError.InvalidData
+    if object_ref(bytes[..]) != id { fail StoreError.InvalidData }
+    bytes
+}
+
+priv fn stage_object(root: str, bytes: [u8]) -> ObjectRef
+    needs { std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    if bytes.len() > OBJECT_LIMIT { fail StoreError.InvalidInput }
+    let id = object_ref(bytes)
+    let path = object_path(root, id)?
+    let existing = try std.sys.Fs.lstat(path)
+    match existing {
+        .Err(error) => {
+            if error.kind != .NotFound { fail StoreError.InvalidData }
+            std.sys.Fs.write_durable(path, bytes, .Stable) ?? fail StoreError.InvalidData
+        }
+        .Ok(_) => {}
+    }
+    let _ = verified_object(root, id)?
+    id
+}
+
+// A real scheduler would enumerate the journal. Here the test supplies the
+// known action key on restart. Reopen Turso for every read and transition.
+priv fn read_slot(root: str, action: str) -> Option<Slot>
+    needs { Turso, std.mem.Arena }
+    fails { StoreError }
+{
+    let text = store_get("$root/isomer.db", "job/v1/$action")? ?? return .None
+    let slot = std.json.decode<Slot>(text) ?? fail StoreError.InvalidData
+    .Some(slot)
+}
+
+priv fn claim_slot(root: str, action: str) -> u64
+    needs { Turso, std.mem.Arena }
+    fails { StoreError }
+{
+    let slot = read_slot(root, action)? ?? Slot { attempt: 0, state: .Cancelled, previous: .None }
+    if slot.attempt == 18446744073709551615u64 { fail StoreError.InvalidData }
+    slot.attempt += 1
+    slot.state = .Running
+    store_publish("$root/isomer.db", "job/v1/$action", std.json.encode(slot))?
+    slot.attempt
+}
+
+priv fn verify_file(root: str, file: PublishedFile)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    let _ = verified_object(root, file.bytes)?
+    let _ = verified_object(root, file.trace)?
+}
+
+// The same owner lock must span the reread, closure check and transaction.
+// A terminal attempt can never commit again, including after cancellation.
+priv fn finish_slot(root: str, action: str, attempt: u64, file: Option<PublishedFile>)
+    needs { Turso, std.mem.Arena, std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    let slot = read_slot(root, action)? ?? fail StoreError.InvalidInput
+    if slot.attempt != attempt || slot.state != .Running { fail StoreError.InvalidInput }
+    if file is .Some(value) {
+        verify_file(root, value)?
+        slot.previous = file.clone()
+        slot.state = .Complete
+    } else { slot.state = .Cancelled }
+    store_publish("$root/isomer.db", "job/v1/$action", std.json.encode(slot))?
+}
+
+priv fn restore_file(root: str, action: str) -> PublishedFile
+    needs { Turso, std.mem.Arena, std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    let slot = read_slot(root, action)? ?? fail StoreError.InvalidInput
+    let file = slot.previous ?? fail StoreError.InvalidInput
+    verify_file(root, file)?
+    file
+}
+
+test "a staged binary survives reopen without exposing an abandoned or cancelled result" {
+    provide { std.sys.Host, std.os.Libc, Turso, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let key = "qualified-profile/action"
+        let first = claim_slot(root, key)?
+        let binary: Vec<u8> = [0, 255, 128, 10]
+        let blob = stage_object(root, binary[..])?
+        let old = PublishedFile { bytes: blob.clone(), executable: true, trace: stage_object(root, "first trace")? }
+        finish_slot(root, key, first, .Some(old.clone()))?
+        let abandoned = claim_slot(root, key)?
+        let next = PublishedFile { bytes: stage_object(root, binary[..])?, executable: false, trace: stage_object(root, "new trace")? }
+        assert next.bytes == blob && next != old
+        assert verified_object(root, blob)? == binary
+        assert restore_file(root, key)? == old
+        let recovered = claim_slot(root, key)?
+        assert recovered > abandoned
+        assert (try finish_slot(root, key, abandoned, .Some(next.clone()))) is .Err(.InvalidInput)
+        finish_slot(root, key, recovered, .None)?
+        assert (try finish_slot(root, key, recovered, .Some(next.clone()))) is .Err(.InvalidInput)
+        assert restore_file(root, key)? == old
+        let last = claim_slot(root, key)?
+        finish_slot(root, key, last, .Some(next.clone()))?
+        assert restore_file(root, key)? == next
+        assert (try finish_slot(root, key, last, .Some(old.clone()))) is .Err(.InvalidInput)
+        assert read_slot(root, "other-profile/action")? is .None
+        std.sys.Fs.remove(object_path(root, blob)?)?
+        assert (try restore_file(root, key)) is .Err(.InvalidData)
+    }
+}
+
+test "missing, aliased or corrupt objects cannot be published or restored" {
+    provide { std.sys.Host, std.os.Libc, Turso, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let key = "profile/action"
+        let attempt = claim_slot(root, key)?
+        let file = PublishedFile { bytes: stage_object(root, "object")?, executable: false, trace: stage_object(root, "trace")? }
+        let trace = object_path(root, file.trace)?
+        std.sys.Fs.remove(trace)?
+        assert (try finish_slot(root, key, attempt, .Some(file.clone()))) is .Err(.InvalidData)
+        assert (try restore_file(root, key)) is .Err(.InvalidInput)
+        assert stage_object(root, "trace")? == file.trace
+        finish_slot(root, key, attempt, .Some(file.clone()))?
+        std.sys.write_text(trace, "wrong")?
+        assert (try restore_file(root, key)) is .Err(.InvalidData)
+        assert (try stage_object(root, "trace")) is .Err(.InvalidData)
+        std.sys.Fs.remove(trace)?
+        std.sys.write_text("$root/other", "trace")?
+        std.sys.Fs.symlink("$root/other", trace)?
+        assert (try restore_file(root, key)) is .Err(.InvalidData)
+        assert (try stage_object(root, "trace")) is .Err(.InvalidData)
+        assert std.sys.Fs.read_text("$root/other")? == "trace"
+        assert (try object_path(root, ObjectRef { digest: "../other", length: 5 })) is .Err(.InvalidData)
+    }
+}

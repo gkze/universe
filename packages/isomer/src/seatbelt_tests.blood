@@ -1,0 +1,101 @@
+namespace isomer
+
+// Qualification only. Never put a caller's command or policy in this probe.
+// Pass paths as sandbox parameters so they cannot change the policy.
+priv const SEATBELT: Vec<str> = [
+    "(version 1)(deny default)(import \"dyld-support.sb\")",
+    "(allow process-exec sysctl-read)",
+    "(allow file-read* file-map-executable (literal \"/bin/date\") (literal \"/bin/cat\") (literal \"/bin/cp\")",
+    " (literal \"/usr/bin/env\") (literal \"/usr/bin/uuidgen\") (literal \"/usr/bin/nc\"))",
+    "(allow file-read* (literal (param \"INPUT\")))(allow file-read* file-write* (subpath (param \"OUT\")))",
+]
+
+priv fn seatbelt_trial(root: str, args: Vec<str>, denied: bool) -> str
+    needs { std.sys.Process }
+    fails { SandboxError }
+{
+    let cmd = std.sys.command("/usr/bin/sandbox-exec")
+    cmd.cwd = "/"
+    cmd.env = .Some([])
+    cmd.timeout_ns = 5000000000
+    cmd.args = ["-D", "INPUT=$root/in", "-D", "OUT=$root/out", "-p", std.text.join(SEATBELT, "\n")]
+    for arg in args { cmd.args.push(arg.clone()) }
+    let result = std.sys.Process.run_status(cmd) ?? fail SandboxError.Unavailable
+    if result.timed_out { fail SandboxError.Unavailable }
+    if denied {
+        // A crash, missing file or refused connection does not prove denial.
+        if !(result.status is .Code { code: 1 }) || !result.stderr.contains("Operation not permitted") {
+            fail SandboxError.Unqualified
+        }
+    } else if !(result.status is .Code { code: 0 }) { fail SandboxError.Unavailable }
+    result.stdout.trim()
+}
+
+priv fn inspect_seatbelt(root: str)
+    needs { std.sys.Process, std.sys.Fs }
+    fails { SandboxError }
+{
+    std.sys.Fs.make_dir_all("$root/out") ?? fail SandboxError.Unavailable
+    std.sys.write_text("$root/in", "allowed") ?? fail SandboxError.Unavailable
+    std.sys.write_text("$root/hidden", "hidden") ?? fail SandboxError.Unavailable
+    std.sys.Fs.symlink("$root/hidden", "$root/out/alias") ?? fail SandboxError.Unavailable
+    let _ = seatbelt_trial(root, ["/bin/cp", "$root/in", "$root/out/copy"], false)?
+    if (std.sys.Fs.read_text("$root/out/copy") ?? "") != "allowed" { fail SandboxError.Unqualified }
+    if seatbelt_trial(root, ["/usr/bin/env", "/bin/cat", "$root/in"], false)? != "allowed" { fail SandboxError.Unqualified }
+    let _ = seatbelt_trial(root, ["/bin/cat", "$root/hidden"], true)?
+    let _ = seatbelt_trial(root, ["/bin/cat", "$root/out/alias"], true)?
+    let _ = seatbelt_trial(root, ["/usr/bin/env", "/bin/cat", "$root/hidden"], true)?
+    let _ = seatbelt_trial(root, ["/bin/cp", "$root/in", "$root/escape"], true)?
+    std.sys.write_text("$root/out/copy", "replacement") ?? fail SandboxError.Unavailable
+    let _ = seatbelt_trial(root, ["/bin/cp", "$root/out/copy", "$root/in"], true)?
+    if (std.sys.Fs.read_text("$root/in") ?? "") != "allowed" { fail SandboxError.Unqualified }
+    let _ = seatbelt_trial(root, ["/usr/bin/nc", "-vz", "-w", "1", "127.0.0.1", "1"], true)?
+    if std.sys.Fs.exists("$root/escape") ?? true { fail SandboxError.Unqualified }
+    if seatbelt_trial(root, ["/usr/bin/env"], false)? != "" { fail SandboxError.Unqualified }
+    let wall = seatbelt_trial(root, ["/bin/date", "-u", "+%s"], false)?
+    let first = seatbelt_trial(root, ["/usr/bin/uuidgen"], false)?
+    let second = seatbelt_trial(root, ["/usr/bin/uuidgen"], false)?
+    if wall.is_empty() || first.len() != 36 || second.len() != 36 || first == second { fail SandboxError.Unavailable }
+}
+
+// This profile cannot qualify. Even a direct call must fail before launch.
+layer SeatbeltProbe(root: str): Sandbox
+    needs { std.sys.Process, std.sys.Fs }
+{
+    fn probe(request: SandboxRequest) -> SandboxOffer
+        fails { SandboxError }
+    {
+        if !std.os.macos() || request.platforms.execution != .MacOSArm64 || request.format != .Native {
+            fail SandboxError.Unavailable
+        }
+        inspect_seatbelt(root)?
+        let profile = SandboxProfile { fingerprint: "seatbelt-probe-only", platforms: request.platforms }
+        SandboxOffer { profile, controls: [.CleanEnvironment, .PrivateWrites] }
+    }
+    fn run(_ticket: SandboxTicket) -> SandboxReport
+        fails { SandboxError }
+    { fail SandboxError.Unqualified }
+    fn cancel(_ticket: SandboxTicket) {}
+}
+
+test "Seatbelt enforces fixture paths but exposes wall time and varying UUIDs" {
+    provide { std.sys.Host, std.sys.ProcSys } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let pair = Platforms { execution: .LinuxArm64, target: .MacOSArm64 }
+        let request = SandboxRequest { manifest: "probe", platforms: pair, format: .Native, phase: .Execute }
+        provide { SeatbeltProbe(root) } {
+            assert (try Sandbox.probe(request)) is .Err(.Unavailable)
+            request.platforms.execution = .MacOSArm64
+            if std.os.macos() {
+                let offer = Sandbox.probe(request)?
+                assert !offer.controls.any(|c| c == .ControlledClock || c == .ControlledEntropy)
+                let ticket = SandboxTicket { request, profile: offer.profile, generation: 1, attempt: 1 }
+                assert (try Sandbox.run(ticket)) is .Err(.Unqualified)
+            } else {
+                assert (try Sandbox.probe(request)) is .Err(.Unavailable)
+            }
+        }
+    }
+}

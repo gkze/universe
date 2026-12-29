@@ -64,6 +64,7 @@ local contracts =
     ),
     Pair("mise-sparkle/lib/sparkle_trust", "mise-sparkle/**"),
     Pair("mise-sparkle/lib/publication", "mise-sparkle/**"),
+    Pair("isomer/src/evaluation", "isomer/**"),
     Pair("meerkat/src/invocation", "meerkat/**"),
   )
 

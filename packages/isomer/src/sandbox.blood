@@ -1,0 +1,66 @@
+namespace isomer
+
+// Internal service for resolved Isolate steps. The manifest binds the executable,
+// input closure, arguments, environment, outputs, tools, SDK and policy.
+@derive(Copy, Eq)
+enum SandboxPhase { Discover, Execute }
+
+@derive(Copy, Eq)
+enum ProgramFormat { Native, Wasm }
+
+@derive(Eq)
+struct SandboxRequest {
+    manifest: str,
+    platforms: Platforms,
+    format: ProgramFormat,
+    phase: SandboxPhase,
+}
+
+// One strict policy for now. Both phases need the same isolation.
+@derive(Copy, Eq, Show)
+enum Control {
+    ImmutableInputs, PrivateWrites, CleanEnvironment, ClosedDescriptors,
+    NoNetwork, NoAmbientIPC, ControlledClock, ControlledEntropy, Descendants, DependencyTrace,
+}
+
+const REQUIRED_CONTROLS: Vec<Control> = [
+    .ImmutableInputs, .PrivateWrites, .CleanEnvironment, .ClosedDescriptors,
+    .NoNetwork, .NoAmbientIPC, .ControlledClock, .ControlledEntropy, .Descendants, .DependencyTrace,
+]
+
+// Identifies the backend build, worker image and effective policy. A change
+// requires fresh qualification. A probe alone cannot qualify a profile.
+@derive(Eq)
+struct SandboxProfile { fingerprint: str, platforms: Platforms }
+
+struct SandboxOffer { profile: SandboxProfile, controls: Vec<Control> }
+
+@derive(Eq)
+struct SandboxTicket { request: SandboxRequest, profile: SandboxProfile, generation: u64, attempt: u64 }
+
+// A trusted owner binds qualification evidence to this specific attempt.
+// Deliberately a different type from the backend's self-reported offer.
+struct SandboxQualification { ticket: SandboxTicket, verified: Vec<Control> }
+
+// References into private staging. Only the evaluator can verify and publish.
+@derive(Eq)
+struct SandboxCandidate { outputs: str, trace: str }
+
+struct SandboxReport { ticket: SandboxTicket, enforced: Vec<Control>, candidate: SandboxCandidate }
+
+@derive(Copy, Eq, Show)
+enum SandboxError {
+    InvalidRequest, Unqualified, Missing { control: Control }, Unavailable,
+    Cancelled, Exited { status: i32 }, CleanupFailed, InvalidReport,
+}
+
+shareable service Sandbox {
+    fn probe(request: SandboxRequest) -> SandboxOffer
+        fails { SandboxError }
+    // Recheck the ticket before launch. Return only after reaping descendants.
+    fn run(ticket: SandboxTicket) -> SandboxReport
+        fails { SandboxError }
+    // Idempotent, including before launch. Fence the ticket before signalling.
+    fn cancel(ticket: SandboxTicket)
+        fails { SandboxError }
+}
