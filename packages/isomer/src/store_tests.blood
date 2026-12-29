@@ -1,0 +1,58 @@
+namespace isomer
+
+test "MVCC store reopens complete values and binds arbitrary text" {
+    provide { std.sys.Host, Turso, std.mem.Arena } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/test.db"
+        let key = "k' OR 1=1 --"
+        assert store_get(path, key)? is .None
+        store_publish(path, key, "one")?
+        store_publish(path, "", "")?
+        assert store_get(path, key)? == .Some("one")
+        store_publish(path, key, "雪\n'")?
+        assert store_get(path, key)? == .Some("雪\n'")
+        assert store_get(path, "")? == .Some("")
+        assert store_get(path, "other")? is .None
+    }
+}
+
+test "MVCC store rejects relative database paths" {
+    provide { Turso, std.mem.Arena } {
+        let invalid = try store_get("relative.db", "key")
+        assert invalid is .Err(StoreError.InvalidInput)
+    }
+}
+
+test "rollback keeps the previous value and damaged bytes cannot become a hit" {
+    provide { std.sys.Host, Turso, std.mem.Arena } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/test.db"
+        store_publish(path, "key", "previous")?
+        with_store(path, |conn| {
+            let status = exec(conn, c"BEGIN IMMEDIATE")
+            if status != 0 { return status }
+            status = write_blob(conn, "key", "unfinished")
+            if status != 0 { return status }
+            exec(conn, c"ROLLBACK")
+        })?
+        assert store_get(path, "key")? == .Some("previous")
+        with_store(path, |conn| exec(conn, c"UPDATE isomer_blob SET v = X'76626164'"))?
+        let corrupt = try store_get(path, "key")
+        assert corrupt is .Err(StoreError.InvalidData)
+    }
+}
+
+test "foreign schema and a non-MVCC result are rejected" {
+    provide { std.sys.Host, Turso, std.mem.Arena } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/test.db"
+        let refused = try with_store(path, |conn| journal(conn, c"SELECT 'wal'"))
+        assert refused is .Err(StoreError.MvccUnavailable)
+        with_store(path, |conn| exec(conn, c"CREATE TABLE foreign_data (item INTEGER)"))?
+        let foreign = try store_get(path, "key")
+        assert foreign is .Err(StoreError.InvalidData)
+    }
+}

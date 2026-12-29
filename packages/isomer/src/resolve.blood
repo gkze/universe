@@ -1,0 +1,19 @@
+namespace isomer
+
+// The owner holds exclusive access from lookup through publication. A key
+// identifies a candidate. Only the goal knows whether its evidence holds.
+// A result may decline publication, e.g. when the emitter rejects its input.
+struct Resolution { answer: str, record: Option<str> }
+
+fn resolve(path: str, key: str, compute: |Option<str>| -> Resolution fails E) -> str
+    needs { Turso, std.mem.Arena }
+    fails { Error, E }
+{
+    let previous = store_get(path, key) ?? fail Error.Storage
+    let result = compute(previous)?
+    if result.answer.len() >= FRAME_LIMIT { fail Error.Limit }
+    if result.record is .Some(next) && previous != .Some(next.clone()) {
+        store_publish(path, key, next) ?? fail Error.Storage
+    }
+    result.answer
+}

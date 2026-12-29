@@ -1,0 +1,99 @@
+namespace isomer
+
+// Only deterministic stdin-to-stdout projections belong here. The host
+// supplies the trusted, immutable executable, never the request or a peer.
+@derive(std.Json, bloodeffect.Schema)
+struct Projection {
+    arguments: Vec<str>,
+    input: str,
+}
+
+@derive(std.Json, bloodeffect.Schema)
+enum Projected {
+    Success { source: str, reused: bool },
+    Failure { error: Error },
+    Rejected { diagnostic: str },
+}
+
+priv fn run_projection(program: str, request: Projection) -> Projected
+    needs { std.sys.Process }
+    fails { Error }
+{
+    let command = std.sys.command(program)
+    command.args = request.arguments.clone()
+    command.cwd = "/"
+    command.env = .Some([])
+    let child = std.sys.spawn_stdin(command) ?? fail Error.Unavailable
+    if (try child.write_all(request.input)) is .Err(_) {
+        std.sys.PipeChild.abort(move child)
+        fail Error.Unavailable
+    }
+    let result = std.sys.PipeChild.close(move child) ?? fail Error.Unavailable
+    if !(result.status is .Code { code: 0 }) || result.timed_out || result.stdout.len() == 0 {
+        return .Rejected { diagnostic: result.stderr }
+    }
+    .Success { source: result.stdout, reused: false }
+}
+
+fn executable_id(program: str) -> str
+    needs { std.sys.Fs }
+    fails { Error }
+{
+    let bytes = std.sys.Fs.read(program) ?? fail Error.Unavailable
+    std.enc.hex_32(std.crypto.sha256(bytes[..]))
+}
+
+// The cache holds intermediate values, never permission to publish a file.
+// Exact inputs in the key allow restoration after a revert. A private lock
+// spans lookup through commit so a second process can consume the first result.
+fn project(root: str, program: str, request: Projection) -> str
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc, Turso, std.mem.Arena }
+    fails { Error }
+{
+    if !program.starts_with("/") || program.contains("\x00") || request.arguments.any(|arg| arg.contains("\x00")) {
+        fail Error.InvalidRequest
+    }
+    if !(coordinator_root(root) ?? false) { fail Error.Storage }
+    let lock = std.sys.Fs.open("$root/coordinator.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive) ?? fail Error.Storage
+    if !(private_database(root) ?? false) { fail Error.Storage }
+    let path = "$root/isomer.db"
+    let tool = executable_id(program)?
+    let key = "projection/$tool/${std.json.encode(request)}"
+    resolve(path, key, |previous| {
+        if previous is .Some(source) {
+            return Resolution { answer: std.json.encode(Projected.Success { source: source.clone(), reused: true }), record: .None }
+        }
+        let answer = run_projection(program, request)?
+        let record: Option<str> = .None
+        if answer is .Success { source, .. } {
+            if executable_id(program)? != tool { fail Error.Unavailable }
+            record = .Some(source.clone())
+        }
+        Resolution { answer: std.json.encode(answer), record }
+    })?
+}
+
+priv fn projection_request(payload: [u8], root: [u8], program: [u8]) -> str
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc, Turso, std.mem.Arena }
+    fails { Error }
+{
+    if payload.len() >= FRAME_LIMIT { fail Error.Limit }
+    let text = std.text.from_utf8_slice(payload) ?? fail Error.InvalidRequest
+    let request = std.json.decode<Projection>(text) ?? fail Error.InvalidRequest
+    let directory = std.text.from_utf8_slice(root) ?? fail Error.InvalidRequest
+    let executable = std.text.from_utf8_slice(program) ?? fail Error.InvalidRequest
+    if directory.contains("\x00") { fail Error.InvalidRequest }
+    project(directory, executable, request)?
+}
+
+@export("isomer_project")
+pub fn project_frame(payload: [u8], root: [u8], program: [u8], mut output: [u8]) -> u32 {
+    if output.len() < FRAME_LIMIT { return 0 }
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Turso, std.mem.Arena } {
+        let encoded = try { projection_request(payload, root, program)? } catch { error => std.json.encode(Projected.Failure { error }) }
+        if encoded.len() >= FRAME_LIMIT { encoded = std.json.encode(Projected.Failure { error: .Limit }) }
+        write_reply(encoded, mut output)
+    }
+}

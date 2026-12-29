@@ -1,0 +1,174 @@
+/// A pure, from-scratch oracle. Goal and input indices are local to one environment.
+namespace isomer
+
+@derive(Copy, Eq, Show, std.Json, bloodeffect.Schema)
+pub enum Rule {
+    Flag { slot: u64 },
+    Present { slot: u64 },
+    Negate { child: u64 },
+    Select { condition: u64, yes: u64, no: u64 },
+}
+
+@derive(Eq, Show, std.Json, bloodeffect.Schema)
+pub enum Input {
+    Flag { value: bool },
+    Missing,
+    Content { text: str },
+    Denied,
+    Failed,
+}
+
+@derive(std.Json, bloodeffect.Schema)
+pub struct Observation {
+    pub input: Input,
+    pub tracked: bool = true,
+}
+
+pub struct Environment {
+    pub rules: Vec<Rule>,
+    pub inputs: Vec<Observation>,
+}
+
+@derive(Copy, Eq, Show, std.Json, bloodeffect.Schema)
+pub enum Error {
+    UnknownGoal { goal: u64 },
+    UnknownInput { slot: u64 },
+    Denied { slot: u64 },
+    Failed { slot: u64 },
+    WrongKind { slot: u64 },
+    Cycle { goal: u64 },
+    InvalidRequest,
+    Storage,
+    Unavailable,
+    Limit,
+}
+
+/// Children precede their parent. Edges index occurrences, not unique goals.
+@derive(Eq, Show, std.Json, bloodeffect.Schema)
+pub enum Evidence {
+    Read { slot: u64, input: Input, tracked: bool },
+    Negate { child: u64 },
+    Select { condition: u64, selected: u64 },
+}
+
+@derive(Eq, Show, std.Json, bloodeffect.Schema)
+pub struct Record {
+    pub goal: u64,
+    pub answer: bool,
+    pub evidence: Evidence,
+}
+
+@derive(Eq, Show, std.Json, bloodeffect.Schema)
+pub struct Evaluation {
+    pub answer: bool,
+    pub records: Vec<Record>,
+    pub tracked: bool,
+}
+
+priv fn read(env: Environment, slot: u64, presence: bool, goal: u64) -> Record
+    fails { Error }
+{
+    if slot >= env.inputs.len() { fail Error.UnknownInput { slot } }
+    let observation = env.inputs[slot]
+    let answer = observed_answer(slot, presence, observation.input)?
+    let evidence = Evidence.Read { slot, input: observation.input.clone(), tracked: observation.tracked }
+    Record { goal, answer, evidence }
+}
+
+fn observed_answer(slot: u64, presence: bool, input: Input) -> bool
+    fails { Error }
+{
+    match input {
+        .Denied => fail Error.Denied { slot },
+        .Failed => fail Error.Failed { slot },
+        .Flag { value } => {
+            if presence { fail Error.WrongKind { slot } }
+            value
+        }
+        .Missing => {
+            if !presence { fail Error.WrongKind { slot } }
+            false
+        }
+        .Content { .. } => {
+            if !presence { fail Error.WrongKind { slot } }
+            true
+        }
+    }
+}
+
+// Apply the same output budget to both independent graph walks.
+struct TraceBudget {
+    tracked: bool = true,
+    remaining: u64 = 16777216,
+}
+
+fn account(mut budget: TraceBudget, index: u64, evidence: Evidence)
+    fails { Error }
+{
+    if index >= 65536 { fail Error.Limit }
+    if evidence is .Read { tracked: false, .. } { budget.tracked = false }
+    if evidence is .Read { input: .Content { text }, .. } {
+        if text.len() > budget.remaining { fail Error.Limit }
+        budget.remaining -= text.len()
+    }
+}
+
+@derive(Copy)
+priv enum Frame {
+    Negate { parent: u64 },
+    Choose { parent: u64, yes: u64, no: u64 },
+    Finish { parent: u64, condition: u64 },
+}
+
+/// An explicit stack keeps deep demands off the native call stack. Only
+/// unfinished goals are active, so a repeated child is evaluated afresh.
+pub fn evaluate(goal: u64, env: Environment) -> Evaluation
+    fails { Error }
+{
+    let active: Vec<bool> = []
+    for _ in env.rules { active.push(false) }
+    let stack: Vec<Frame> = []
+    let records: Vec<Record> = []
+    let budget = TraceBudget {}
+    let current = goal
+    loop {
+        if current >= env.rules.len() { fail Error.UnknownGoal { goal: current } }
+        if active[current] { fail Error.Cycle { goal: current } }
+        active[current] = true
+        let record = match env.rules[current] {
+            .Flag { slot } => read(env, slot, false, current)?,
+            .Present { slot } => read(env, slot, true, current)?,
+            .Negate { child } => {
+                stack.push(.Negate { parent: current })
+                current = child
+                continue
+            }
+            .Select { condition, yes, no } => {
+                stack.push(.Choose { parent: current, yes, no })
+                current = condition
+                continue
+            }
+        }
+        loop {
+            let index = records.len()
+            account(mut budget, index, record.evidence)?
+            let answer = record.answer
+            active[record.goal] = false
+            records.push(record)
+            let frame = stack.pop() ?? return Evaluation { answer, records, tracked: budget.tracked }
+            match frame {
+                .Negate { parent } => {
+                    record = Record { goal: parent, answer: !answer, evidence: .Negate { child: index } }
+                }
+                .Choose { parent, yes, no } => {
+                    stack.push(.Finish { parent, condition: index })
+                    current = if answer { yes } else { no }
+                    break
+                }
+                .Finish { parent, condition } => {
+                    record = Record { goal: parent, answer, evidence: .Select { condition, selected: index } }
+                }
+            }
+        }
+    }
+}

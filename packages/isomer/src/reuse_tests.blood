@@ -1,0 +1,101 @@
+namespace isomer
+
+priv fn fixture(left: bool, a: Input, b: Input, invert: bool) -> Environment {
+    let rules: Vec<Rule> = [
+        .Flag { slot: 0 }, .Present { slot: 1 }, .Present { slot: 2 },
+        .Select { condition: 0, yes: 1, no: 2 }, .Negate { child: 3 },
+    ]
+    if !invert { rules[4] = .Select { condition: 0, yes: 1, no: 2 } }
+    Environment {
+        rules,
+        inputs: [Observation { input: .Flag { value: left } }, Observation { input: a.clone() }, Observation { input: b.clone() }],
+    }
+}
+
+priv fn worlds() -> Vec<Environment> {
+    let files: Vec<Input> = [.Missing, .Content { text: "red" }, .Content { text: "blue" }]
+    let out: Vec<Environment> = []
+    for left in [true, false] {
+        for a in files {
+            for b in files {
+                for invert in [true, false] { out.push(fixture(left, a, b, invert)) }
+            }
+        }
+    }
+    out
+}
+
+test "incremental evidence agrees with fresh for every pair of snapshots" {
+    let inputs = worlds()
+    assert inputs.len() == 36
+    let cold = Snapshot { rules: [], records: [] }
+    for before in inputs {
+        let initial = incremental(4, before, cold)?
+        assert initial.reused == 0 && initial.evaluation == evaluate(4, before)?
+        let old = Snapshot { rules: before.rules.clone(), records: initial.evaluation.records }
+        for after in inputs {
+            let result = incremental(4, after, old)?
+            assert result.evaluation == evaluate(4, after)?
+        }
+    }
+}
+
+test "reuse stops at equal outputs and replaces stale branch evidence" {
+    let env = fixture(true, .Content { text: "red" }, .Missing, true)
+    let initial = evaluate(4, env)?
+    let old = Snapshot { rules: env.rules.clone(), records: initial.records }
+    env.inputs[2].input = .Denied
+    assert incremental(4, env, old)?.reused == 4
+    env.inputs[1].input = .Content { text: "blue" }
+    let edited = incremental(4, env, old)?
+    assert edited.reused == 3 && edited.evaluation == evaluate(4, env)?
+    env.inputs[0].input = .Flag { value: false }
+    assert (try incremental(4, env, old)) is .Err(.Denied { slot: 2 })
+    env.inputs[2].input = .Content { text: "red" }
+    let switched = incremental(4, env, old)?
+    assert switched.reused == 1 && switched.evaluation == evaluate(4, env)?
+    env.inputs[2].input = .Missing
+    assert incremental(4, env, old)?.reused == 0
+    env.rules[2] = .Negate { child: 4 }
+    assert (try incremental(4, env, old)) is .Err(.Cycle { goal: 4 })
+}
+
+priv fn success(text: str) -> Run
+    fails { Error }
+{
+    let reply = std.json.decode<Reply>(text) ?? fail Error.InvalidRequest
+    let .Success { evaluation, reused } = reply else { fail Error.InvalidRequest }
+    Run { evaluation, reused }
+}
+
+test "failed and untracked requests leave a committed answer intact" {
+    provide { std.sys.Host, Turso, std.mem.Arena } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/isomer.db"
+        let input = r#"{"goal":0,"rules":[{"Present":{"slot":0}}],"inputs":[{"input":"Missing","tracked":true}]}"#
+        let cold = success(stored_reply(path, "one", input)?)?
+        assert cold.reused == 0 && !cold.evaluation.answer
+        assert handle_request(path, "one", input.replace("Missing", "Denied")) == failure(.Denied { slot: 0 })
+        assert handle_request(path, "one", "invalid") == failure(.InvalidRequest)
+        let other = input.replace("true", "false").replace("\"Missing\"", r#"{"Content":{"text":"blue"}}"#)
+        let volatile = success(stored_reply(path, "one", other)?)?
+        assert volatile.evaluation.answer && !volatile.evaluation.tracked && volatile.reused == 0
+        let changed = success(stored_reply(path, "two", input)?)?
+        assert changed.reused == 0 && changed.evaluation == cold.evaluation
+        let warm = success(stored_reply(path, "one", input)?)?
+        assert warm.reused == 1 && warm.evaluation == cold.evaluation
+    }
+}
+
+test "inconsistent stored answers cannot change a fresh observation" {
+    let env = fixture(true, .Missing, .Missing, true)
+    let expected = evaluate(4, env)?
+    for index in 0..expected.records.len() {
+        let old = Snapshot { rules: env.rules.clone(), records: expected.records.clone() }
+        old.records[index].answer = !old.records[index].answer
+        let result = incremental(4, env, old)?
+        assert result.evaluation == expected
+        assert result.reused < expected.records.len()
+    }
+}

@@ -6,6 +6,7 @@
 resolver = "3"
 members = [
   "packages/blood-effect",
+  "packages/isomer",
   "packages/openpgp-card",
   "packages/oxlint-effect",
   "packages/sequoia-secure-enclave",
@@ -63,3 +64,9 @@ unused_results = "warn"
 strip = "symbols"
 lto = "fat"
 codegen-units = 1
+
+# Blood links this static archive separately from Cargo's release LTO.
+[profile.isomer]
+inherits = "release"
+lto = false
+codegen-units = 16

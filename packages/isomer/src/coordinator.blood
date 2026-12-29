@@ -1,0 +1,446 @@
+namespace isomer
+
+// One request per connection. Only immutable requests belong here. Mutable
+// observations and effects must be resolved at the edge of this protocol.
+const FRAME_LIMIT: u64 = 65536
+// Allow the enclosing owner identity without decreasing the public limit.
+const OWNER_LIMIT: u64 = FRAME_LIMIT + 128
+// A peer reuses one frame buffer for its reply. At most 16 MiB of
+// accumulated frame data plus the current handler and allocator overhead.
+const PEER_LIMIT: u64 = 256
+const EXPIRY_NS: u64 = 5000000000
+const OWNER_IDLE_NS: u64 = 2000000000
+
+struct Incoming {
+    token: u64
+    started: u64
+    bytes: std.bytes.Bytes
+    sending: bool = false
+    ready: bool = false
+}
+
+fn request_of(bytes: std.bytes.Bytes) -> Option<str> {
+    line_of(bytes, FRAME_LIMIT)
+}
+
+fn line_of(bytes: std.bytes.Bytes, limit: u64) -> Option<str> {
+    let n = bytes.len()
+    if n < 2 || n > limit || bytes.view_of()[n - 1] != '\n' { return .None }
+    for b in bytes.view_range(0, n - 1) {
+        if b == '\r' || b == '\n' || b == 0 { return .None }
+    }
+    let body = bytes.to_str_range(0, n - 1) ?? { return .None }
+    .Some(body)
+}
+
+fn valid_line(text: str) -> bool {
+    text.len() > 0 && text.len() < FRAME_LIMIT && !text.contains("\r") && !text.contains("\n") && !text.contains("\x00")
+}
+
+// A complete request owns its place in a cohort. A connected socket with
+// no complete frame cannot inherit any work that has already finished.
+fn receive(fd: std.os.Fd, mut peer: Incoming) -> bool
+    needs { std.sys.Net }
+    fails { std.sys.IoError }
+{
+    // Require EOF after the delimiter. A second frame must be rejected
+    // even when its bytes arrive in a later write.
+    while peer.bytes.len() <= FRAME_LIMIT {
+        let room = FRAME_LIMIT + 1 - peer.bytes.len()
+        let count = std.sys.Net.recv_upto(fd, mut peer.bytes, room)?
+        if count == 0 {
+            if request_of(peer.bytes) is .None { return true }
+            peer.ready = true
+            return false
+        }
+    }
+    true
+}
+
+fn flush_reply(fd: std.os.Fd, mut peer: Incoming) -> bool
+    needs { std.sys.Net }
+    fails { std.sys.IoError }
+{
+    let sent = std.sys.Net.send_from(fd, peer.bytes, 0)?
+    peer.bytes.consume(sent)
+    peer.bytes.len() == 0
+}
+
+fn queue_reply(fd: std.os.Fd, mut peer: Incoming, mut poller: std.sys.Poller, line: str)
+    needs { std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError }
+{
+    peer.bytes.clear()
+    peer.bytes.push_str(line)
+    peer.sending = true
+    peer.ready = false
+    peer.started = std.sys.Clock.now()
+    std.sys.Poll.modify_fd(mut poller, fd.borrow(), std.sys.Token { raw: peer.token }, std.sys.Interest.of(.Writable))?
+}
+
+fn register_peer(fd: std.os.Fd, mut poller: std.sys.Poller, token: u64) -> bool
+    needs { std.sys.Poll, std.sys.Unix, std.sys.Net }
+    fails { std.sys.IoError }
+{
+    let uid = std.os.current_euid() ?? { return false }
+    if std.sys.Unix.peer(fd)?.uid() != uid { return false }
+    std.sys.Net.set_nonblocking(fd, true)?
+    std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: token }, std.sys.Interest.of(.Readable))?
+    true
+}
+
+fn drop_peer(mut poller: std.sys.Poller, mut sockets: Vec<std.os.Fd>, mut peers: Vec<Incoming>, index: u64)
+    needs { std.sys.Poll, std.sys.Net }
+{
+    let fd = sockets.swap_remove(index) ?? { return }
+    defer std.sys.Net.close_quiet(move fd)
+    // Closing the descriptor also removes it from the kernel poll set.
+    let _ = std.sys.Poll.deregister_fd(mut poller, fd.borrow()) ?? ()
+    let _ = peers.swap_remove(index) ?? { return }
+}
+
+// Drain the listen queue before publishing a reply. This includes clients
+// arriving during evaluation without exposing a result to future clients.
+fn admit(listener: std.os.Fd, mut poller: std.sys.Poller, mut sockets: Vec<std.os.Fd>, mut peers: Vec<Incoming>, mut serial: u64)
+    needs { std.sys.Poll, std.sys.Net, std.sys.Unix, std.sys.Clock }
+    fails { std.sys.IoError }
+{
+    for _ in 0..PEER_LIMIT {
+        let fd = try { std.sys.Unix.accept(listener)? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => { return }
+            // A connection cancelled before accept can report EINVAL on Darwin.
+            std.sys.IoError { kind: .Invalid, .. } | std.sys.IoError { kind: .BrokenPipe, .. } => { continue }
+            std.sys.IoError { kind: .Other { code }, path } => {
+                if code == std.os.ECONNABORTED || code == std.os.ECONNRESET { continue }
+                fail std.sys.IoError { kind: .Other { code }, path }
+            }
+            e => fail e
+        }
+        serial += 1
+        if peers.len() < PEER_LIMIT && (register_peer(fd, mut poller, serial) ?? false) {
+            peers.push(Incoming { token: serial, started: std.sys.Clock.now(), bytes: std.bytes.Bytes.new() })
+            sockets.push_linear(move fd)
+        } else {
+            std.sys.Net.close_quiet(move fd)
+        }
+    }
+}
+
+fn fill_ready(mut poller: std.sys.Poller, mut sockets: Vec<std.os.Fd>, mut peers: Vec<Incoming>)
+    needs { std.sys.Poll, std.sys.Net }
+{
+    let i = peers.len()
+    while i > 0 {
+        i -= 1
+        if peers[i].sending || peers[i].ready { continue }
+        let closed = try { receive(sockets.view_linear()[i], mut peers[i])? } catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => false
+            std.sys.IoError { .. } => true
+        }
+        if closed { drop_peer(mut poller, mut sockets, mut peers, i) }
+    }
+}
+
+// One runtime owns the evaluator. A failed write only releases its own
+// subscriber. The identity is the exact immutable request in this store.
+fn listen_coordinator(socket: str, idle: bool, path: str, generation: str)
+    needs { Turso, std.mem.Arena, std.os.Libc, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Net }
+    fails { std.sys.IoError }
+{
+    let listener = std.sys.Unix.listen(socket, 256)?
+    defer std.sys.Fs.close_quiet(move listener)
+    let bound = try std.os.lstat(socket)
+    defer {
+        // A client may still be crossing the idle boundary. Never remove
+        // someone else's replacement at this path during shutdown.
+        let current = try std.os.lstat(socket)
+        if bound is .Ok(before) && current is .Ok(after) && std.sys.stat_dev(before) == std.sys.stat_dev(after) && std.sys.stat_ino(before) == std.sys.stat_ino(after) {
+            let _ = std.sys.Fs.remove(socket) ?? ()
+        }
+    }
+    std.sys.Net.set_nonblocking(listener, true)?
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    let sockets: Vec<std.os.Fd> = std.Vec.new_linear()
+    defer sockets.drain_with(|move fd| std.sys.Net.close_quiet(move fd))
+    drive_coordinator(listener, mut poller, mut sockets, idle, path, generation)?
+}
+
+fn drive_coordinator(listener: std.os.Fd, mut poller: std.sys.Poller, mut sockets: Vec<std.os.Fd>, idle: bool, path: str, generation: str)
+    needs { Turso, std.mem.Arena, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Net }
+    fails { std.sys.IoError }
+{
+    let events: Vec<std.sys.PollEvent> = []
+    let peers: Vec<Incoming> = []
+    let serial: u64 = 0
+    let active = std.sys.Clock.now()
+    while serial < 9223372036854775807u64 {
+        events.clear()
+        let pending = for peer in peers { if peer.ready { break true } } else { false }
+        let timeout: Option<u64> = if pending {
+            .Some(0)
+        } else if peers.len() > 0 {
+            .Some(250000000)
+        } else if idle {
+            let elapsed = std.sys.Clock.now() - active
+            if elapsed >= OWNER_IDLE_NS { return }
+            .Some(OWNER_IDLE_NS - elapsed)
+        } else { .None }
+        let _ = std.sys.Poll.wait(mut poller, mut events, timeout)?
+        for event in events {
+            if event.token.raw == 0 {
+                admit(listener, mut poller, mut sockets, mut peers, mut serial)?
+                continue
+            }
+            let index: u64 = 0
+            while index < peers.len() && peers[index].token != event.token.raw { index += 1 }
+            if index == peers.len() { continue }
+            if !peers[index].sending { continue }
+            let finished = try { flush_reply(sockets.view_linear()[index], mut peers[index])? } catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => false
+                std.sys.IoError { .. } => true
+            }
+            if finished { drop_peer(mut poller, mut sockets, mut peers, index) }
+        }
+        // Read every currently available frame before choosing the next
+        // demand. Drain arrivals once more before exposing the reply. Never
+        // hold an answer in an evictable table or across a publication.
+        fill_ready(mut poller, mut sockets, mut peers)
+        // Run at most one cohort before servicing pending writes.
+        loop {
+            let first: u64 = 0
+            while first < peers.len() && !peers[first].ready { first += 1 }
+            if first == peers.len() { break }
+            let body = request_of(peers[first].bytes) ?? { drop_peer(mut poller, mut sockets, mut peers, first); continue }
+            let key: [u8] = body
+            let body_reply = handle_request(path, generation, body)
+            let reply = std.json.decode<Reply>(body_reply) ?? Reply.Failure { error: .Unavailable }
+            let result = std.json.encode(OwnerReply { generation: generation.clone(), reply })
+            let valid = result.len() < OWNER_LIMIT && valid_line(body_reply)
+            let line = if valid { "$result\n" } else { "" }
+            admit(listener, mut poller, mut sockets, mut peers, mut serial)?
+            fill_ready(mut poller, mut sockets, mut peers)
+            let j = peers.len()
+            while j > 0 {
+                j -= 1
+                if !peers[j].ready || peers[j].bytes.view_range(0, peers[j].bytes.len() - 1) != key { continue }
+                if !valid { drop_peer(mut poller, mut sockets, mut peers, j); continue }
+                let queued = try queue_reply(sockets.view_linear()[j], mut peers[j], mut poller, line)
+                if queued is .Err(_) { drop_peer(mut poller, mut sockets, mut peers, j) }
+            }
+            break
+        }
+        let now = std.sys.Clock.now()
+        if peers.len() > 0 || events.len() > 0 { active = now }
+        let index = peers.len()
+        while index > 0 {
+            index -= 1
+            if now - peers[index].started > EXPIRY_NS { drop_peer(mut poller, mut sockets, mut peers, index) }
+        }
+    }
+}
+
+// Execute the packaged coordinator beside the library. No shell, lookup path,
+// inherited deployment variables or parent I/O streams enter the owner.
+fn launch_owner(root: str, engine: str)
+    needs { std.sys.Process, std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let program = std.sys.Fs.resolve(engine)?
+    if !program.starts_with("/") || program != engine { fail std.sys.IoError { kind: .Invalid, path: program } }
+    let command = std.sys.command(program)
+    command.args = ["serve-idle", root.clone()]
+    command.cwd = "/"
+    command.env = .Some([])
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null,
+        own_group: true, reset_sigpipe: true, detached: true
+    })?
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => {}
+        .Err(std.sys.IoDetachError { child: pending, error }) => {
+            std.sys.IoChild.abort(move pending)
+            fail error
+        }
+    }
+}
+
+fn wait_ready(mut poller: std.sys.Poller, deadline: u64)
+    needs { std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError }
+{
+    let events: Vec<std.sys.PollEvent> = []
+    while events.len() == 0 {
+        let now = std.sys.Clock.now()
+        if now >= deadline { fail std.sys.IoError { kind: .TimedOut, path: "coordinator socket" } }
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(deadline - now))?
+    }
+}
+
+// All clients and the owner run as the same user. The private directory
+// must have a stable canonical path for the lifetime of the owner.
+fn coordinator_root(root: str) -> bool
+    needs { std.sys.Fs, std.os.Libc }
+    fails { std.sys.IoError, std.os.Errno }
+{
+    let uid = std.os.current_euid() ?? { return false }
+    let info = std.os.lstat(root)?
+    if std.sys.stat_uid(info) != uid || (std.sys.stat_mode(info) & 0o170777) != 0o040700 || std.sys.Fs.resolve(root)? != root { return false }
+    for leaf in ["coordinator.lock", "startup.lock", "coordinator.sock"] {
+        let node = try { std.os.lstat("$root/$leaf")? } catch {
+            std.os.Errno { code } => {
+                if code == std.os.ENOENT { continue }
+                fail std.os.Errno { code }
+            }
+        }
+        let kind = if leaf == "coordinator.sock" { 0o140000 } else { 0o100000 }
+        if std.sys.stat_uid(node) != uid || (std.sys.stat_mode(node) & 0o170000) != kind || std.sys.stat_nlink(node) != 1 { return false }
+    }
+    true
+}
+
+// Inspect the database under the owner lock. Include future sidecar names
+// and case variants on case-insensitive volumes. Clients never probe the DB.
+fn private_database(root: str) -> bool
+    needs { std.sys.Fs, std.os.Libc }
+    fails { std.sys.IoError, std.os.Errno }
+{
+    let uid = std.os.current_euid() ?? { return false }
+    let entries = std.sys.Fs.list(root)?
+    for entry in entries {
+        let name = std.text.ascii_lower_str(entry.name)
+        if name != "isomer.db" && !name.starts_with("isomer.db-") { continue }
+        let node = std.os.lstat("$root/${entry.name}")?
+        if std.sys.stat_uid(node) != uid || (std.sys.stat_mode(node) & 0o170000) != 0o100000 || std.sys.stat_nlink(node) != 1 { return false }
+    }
+    true
+}
+
+// Only the lock holder can remove a stale endpoint and invoke the handler.
+// Keep database initialization and disposal inside this ownership boundary.
+fn serve_coordinator(root: str, idle: bool, generation: str) -> u8
+    needs { Turso, std.mem.Arena, std.os.Libc, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Net, std.sys.Process }
+    fails { std.sys.IoError, std.os.Errno }
+{
+    if !coordinator_root(root)? { return 1 }
+    std.sys.Process.ignore_sigpipe()
+    let lock = std.sys.Fs.open("$root/coordinator.lock", .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    if !private_database(root)? { return 1 }
+    let socket = "$root/coordinator.sock"
+    let old = try std.os.lstat(socket)
+    if old is .Ok(info) {
+        if (std.sys.stat_mode(info) & 0o170000) != 0o140000 { return 1 }
+        std.sys.Fs.remove(socket)?
+    }
+    listen_coordinator(socket, idle, "$root/isomer.db", generation)?
+    0
+}
+
+enum Exchange { Absent, Interrupted, Rejected, Reply { line: str } }
+
+fn exchange(fd: std.os.Fd, payload: str, deadline: u64) -> Exchange
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock }
+    fails { std.sys.IoError }
+{
+    let poller = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poller) }
+    std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Writable))?
+    wait_ready(mut poller, deadline)?
+    let uid = std.os.current_euid() ?? { return .Rejected }
+    if std.sys.Unix.peer(fd)?.uid() != uid { return .Rejected }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("$payload\n")
+    while bytes.len() > 0 {
+        let sent = std.sys.Net.send_from(fd, bytes, 0)?
+        if sent == 0 { return .Interrupted }
+        bytes.consume(sent)
+        if bytes.len() > 0 { wait_ready(mut poller, deadline)? }
+    }
+    std.sys.Net.shutdown_write(fd)?
+    std.sys.Poll.modify_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    while bytes.len() <= OWNER_LIMIT {
+        wait_ready(mut poller, deadline)?
+        let limit = OWNER_LIMIT + 1 - bytes.len()
+        if std.sys.Net.recv_upto(fd, mut bytes, limit)? == 0 { break }
+    }
+    if bytes.len() == 0 { return .Interrupted }
+    let line = line_of(bytes, OWNER_LIMIT) ?? { return .Rejected }
+    .Reply { line }
+}
+
+fn attempt_coordinator(socket: str, payload: str, deadline: u64) -> Exchange
+    needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc }
+    fails { std.sys.IoError, std.os.Errno }
+{
+    let fd = try { std.os.unix_connect_nonblocking(socket)? } catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT || code == std.os.ECONNREFUSED || code == std.os.EAGAIN { return .Absent }
+            fail std.os.Errno { code }
+        }
+    }
+    defer std.sys.Net.close_quiet(move fd)
+    try { exchange(fd, payload, deadline)? } catch {
+        std.sys.IoError { kind: .BrokenPipe, .. } => .Interrupted
+        std.sys.IoError { kind: .Other { code }, path } => {
+            if code == std.os.ECONNRESET || code == std.os.ENOTCONN || code == std.os.ECONNREFUSED { return .Interrupted }
+            fail std.sys.IoError { kind: .Other { code }, path }
+        }
+        e => fail e
+    }
+}
+
+fn owner_absent(root: str) -> bool
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let lock = std.sys.Fs.open("$root/coordinator.lock", .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move lock)
+    if (try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)) is .Err(_) { return false }
+    true
+}
+
+// Each exchange may start at most one owner. A lost connection to that
+// owner must still allow its replacement within the original deadline.
+struct Recovery {
+    launched: bool = false,
+    replayed: bool = false,
+}
+
+fn retry_interrupted(mut recovery: Recovery) -> bool {
+    if recovery.replayed { return false }
+    recovery.launched = false
+    recovery.replayed = true
+    true
+}
+
+// Coalescing is safe only for immutable, replayable computations. A lost
+// connection permits one replay. A complete reply is always definitive.
+fn request_coordinator(root: str, payload: str, engine: str) -> Option<str>
+    needs { std.os.Libc, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Net, std.sys.Process }
+    fails { std.sys.IoError, std.os.Errno }
+{
+    if !valid_line(payload) || !coordinator_root(root)? { return .None }
+    let deadline = std.sys.Clock.now() + EXPIRY_NS
+    let startup = std.sys.Fs.open("$root/startup.lock", .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move startup)
+    let recovery = Recovery {}
+    while std.sys.Clock.now() < deadline {
+        match attempt_coordinator("$root/coordinator.sock", payload, deadline)? {
+            .Reply { line } => { return .Some(line) }
+            .Rejected => { return .None }
+            .Interrupted => {
+                if !retry_interrupted(mut recovery) { return .None }
+            }
+            .Absent => {
+                if !recovery.launched && (try std.sys.Fs.lock(startup, .ExclusiveNonBlocking)) is .Ok(_) {
+                    if owner_absent(root)? { launch_owner(root, engine)?; recovery.launched = true }
+                }
+                std.sys.Clock.sleep(std.time.millis(10))
+            }
+        }
+    }
+    .None
+}

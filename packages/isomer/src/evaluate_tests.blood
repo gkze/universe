@@ -1,0 +1,101 @@
+namespace isomer
+
+priv fn example(left: bool, a: Input, b: Input) -> Environment {
+    Environment {
+        rules: [
+            .Flag { slot: 0 }, .Present { slot: 1 }, .Present { slot: 2 },
+            .Select { condition: 0, yes: 1, no: 2 }, .Negate { child: 3 },
+        ],
+        inputs: [
+            Observation { input: .Flag { value: left } },
+            Observation { input: a.clone() },
+            Observation { input: b.clone() },
+        ],
+    }
+}
+
+test "all 36 Quint snapshots agree with fresh including ordered evidence" {
+    let files: Vec<Input> = [.Missing, .Content { text: "red" }, .Content { text: "blue" }]
+    let count: u64 = 0
+    for left in [true, false] {
+        for a in files {
+            for b in files {
+                let env = example(left, a, b)
+                let slot: u64 = if left { 1 } else { 2 }
+                let file: view Input = if left { a } else { b }
+                let present = file != Input.Missing
+                for negate in [true, false] {
+                    let result = evaluate(if negate { 4 } else { 3 }, env)?
+                    let expected: Vec<Record> = [
+                        Record { goal: 0, answer: left, evidence: .Read { slot: 0, input: .Flag { value: left }, tracked: true } },
+                        Record { goal: slot, answer: present, evidence: .Read { slot, input: file.to_owned(), tracked: true } },
+                        Record { goal: 3, answer: present, evidence: .Select { condition: 0, selected: 1 } },
+                    ]
+                    if negate { expected.push(Record { goal: 4, answer: !present, evidence: .Negate { child: 2 } }) }
+                    assert result.tracked && result.answer == (present != negate)
+                    assert result.records == expected
+                    count += 1
+                }
+            }
+        }
+    }
+    assert count == 36
+}
+
+test "absence differs from empty content, denied access and provider failure" {
+    assert evaluate(3, example(true, .Content { text: "" }, .Failed))?.answer
+    assert !evaluate(3, example(false, .Denied, .Missing))?.answer
+    assert (try evaluate(4, example(true, .Denied, .Missing))) is .Err(.Denied { slot: 1 })
+    assert (try evaluate(3, example(false, .Missing, .Failed))) is .Err(.Failed { slot: 2 })
+    assert (try evaluate(3, example(true, .Flag { value: true }, .Missing))) is .Err(.WrongKind { slot: 1 })
+}
+
+test "untracked evidence contaminates precisely the demanded path" {
+    let env = example(true, .Missing, .Missing)
+    env.inputs[2].tracked = false
+    assert evaluate(4, env)?.tracked
+    env.inputs[0].input = .Flag { value: false }
+    let result = evaluate(4, env)?
+    assert !result.tracked && result.answer
+    assert result.records[1].evidence is .Read { slot: 2, tracked: false, .. }
+    env.inputs[0].input = .Denied
+    assert (try evaluate(3, env)) is .Err(.Denied { slot: 0 })
+}
+
+test "repeat a completed demand but reject cycles only on the active path" {
+    let env = Environment {
+        rules: [.Flag { slot: 0 }, .Select { condition: 0, yes: 0, no: 2 }, .Negate { child: 1 }],
+        inputs: [Observation { input: .Flag { value: true } }],
+    }
+    let result = evaluate(1, env)?
+    assert result.records.len() == 3
+    assert result.records[0] == result.records[1]
+    assert result.records[2].evidence == Evidence.Select { condition: 0, selected: 1 }
+    env.inputs[0].input = .Flag { value: false }
+    assert (try evaluate(1, env)) is .Err(.Cycle { goal: 1 })
+    env.rules[1] = .Negate { child: 1 }
+    assert (try evaluate(1, env)) is .Err(.Cycle { goal: 1 })
+}
+
+test "invalid references fail on demand without reading the other branch" {
+    let env = Environment {
+        rules: [.Flag { slot: 0 }, .Select { condition: 0, yes: 2, no: 3 }, .Present { slot: 1 }],
+        inputs: [Observation { input: .Flag { value: true } }],
+    }
+    assert (try evaluate(1, env)) is .Err(.UnknownInput { slot: 1 })
+    env.inputs[0].input = .Flag { value: false }
+    assert (try evaluate(1, env)) is .Err(.UnknownGoal { goal: 3 })
+    env.inputs[0].input = .Missing
+    assert (try evaluate(1, env)) is .Err(.WrongKind { slot: 0 })
+}
+
+test "deep demands unwind in dependency order" {
+    let rules: Vec<Rule> = [.Flag { slot: 0 }]
+    for child in 0u64..10001u64 { rules.push(.Negate { child }) }
+    let result = evaluate(10001, Environment { rules, inputs: [Observation { input: .Flag { value: true } }] })?
+    assert !result.answer && result.records.len() == 10002
+    for i in 1..result.records.len() {
+        assert result.records[i].goal == i
+        assert result.records[i].evidence == Evidence.Negate { child: i - 1 }
+    }
+}

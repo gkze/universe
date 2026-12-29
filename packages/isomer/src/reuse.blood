@@ -1,0 +1,141 @@
+namespace isomer
+
+/// A candidate is local to one private store. Every node still has to
+/// validate its rule and the exact arguments it consumed in this run.
+@derive(std.Json)
+struct Snapshot {
+    rules: Vec<Rule>,
+    records: Vec<Record>,
+}
+
+struct Run {
+    evaluation: Evaluation,
+    reused: u64,
+}
+
+@derive(Copy)
+struct Pending {
+    goal: u64,
+    first: Option<u64> = .None,
+    selected: Option<u64> = .None,
+}
+
+// An occurrence index cannot substitute for the answer at that index.
+// A selector change always replaces the branch even for equal answers.
+priv fn equivalent(old: Snapshot, previous: Record, next: Evidence, records: Vec<Record>) -> bool {
+    match previous.evidence {
+        .Read { .. } => previous.evidence == next,
+        .Negate { child } => {
+            let .Negate { child: current } = next else { return false }
+            child < old.records.len() && old.records[child].goal == records[current].goal &&
+                old.records[child].answer == records[current].answer
+        }
+        .Select { condition, selected } => {
+            let .Select { condition: flag, selected: branch } = next else { return false }
+            condition < old.records.len() && selected < old.records.len() &&
+                old.records[condition].goal == records[flag].goal && old.records[selected].goal == records[branch].goal &&
+                old.records[condition].answer == records[flag].answer &&
+                old.records[selected].answer == records[branch].answer
+        }
+    }
+}
+
+// A checksum establishes byte integrity. Check record semantics before
+// trusting an answer, including the postorder of referenced occurrences.
+priv fn answer_of(rule: Rule, evidence: Evidence, records: Vec<Record>, end: u64) -> bool
+    fails { Error }
+{
+    match evidence {
+        .Read { slot, input, .. } => {
+            let presence = rule is .Present { .. }
+            if !presence && !(rule is .Flag { .. }) { fail Error.Storage }
+            observed_answer(slot, presence, input)?
+        }
+        .Negate { child } => {
+            if child >= end { fail Error.Storage }
+            !records[child].answer
+        }
+        .Select { condition, selected } => {
+            if condition >= selected || selected >= end { fail Error.Storage }
+            records[selected].answer
+        }
+    }
+}
+
+priv fn cached(old: Snapshot, positions: Vec<Option<u64>>, goal: u64, rule: Rule,
+    next: Evidence, records: Vec<Record>) -> Option<bool>
+{
+    let .Some(index) = positions[goal] else { return .None }
+    if old.rules[goal] != rule { return .None }
+    let previous = old.records[index]
+    if !equivalent(old, previous, next, records) { return .None }
+    let answer = answer_of(rule, previous.evidence, old.records, index) ?? return .None
+    if previous.answer != answer { return .None }
+    .Some(previous.answer)
+}
+
+/// Walk the current graph independently of the oracle. Each frame suspends
+/// until its demanded child completes. The prior graph never directs reads.
+fn incremental(goal: u64, env: Environment, old: Snapshot) -> Run
+    fails { Error }
+{
+    let positions = std.Vec.filled<Option<u64>>(env.rules.len(), .None)
+    for i in 0..old.records.len() {
+        let key = old.records[i].goal
+        if key >= old.rules.len() { fail Error.Storage }
+        if key < positions.len() { positions[key] = .Some(i) }
+    }
+    let active = std.Vec.filled<bool>(env.rules.len(), false)
+    let stack: Vec<Pending> = [Pending { goal }]
+    let records: Vec<Record> = []
+    let reused: u64 = 0
+    let budget = TraceBudget {}
+    loop {
+        let task = stack.pop() ?? fail Error.InvalidRequest
+        let key = task.goal
+        if key >= env.rules.len() { fail Error.UnknownGoal { goal: key } }
+        if task.first is .None {
+            if active[key] { fail Error.Cycle { goal: key } }
+            active[key] = true
+        }
+        let rule = env.rules[key]
+        let evidence = match rule {
+            .Negate { child } => {
+                let .Some(index) = task.first else {
+                    stack.push(task)
+                    stack.push(Pending { goal: child })
+                    continue
+                }
+                Evidence.Negate { child: index }
+            }
+            .Select { condition, yes, no } => {
+                let .Some(flag) = task.first else {
+                    stack.push(task)
+                    stack.push(Pending { goal: condition })
+                    continue
+                }
+                let .Some(branch) = task.selected else {
+                    stack.push(task)
+                    stack.push(Pending { goal: if records[flag].answer { yes } else { no } })
+                    continue
+                }
+                Evidence.Select { condition: flag, selected: branch }
+            }
+            .Flag { slot } => read(env, slot, false, key)?.evidence,
+            .Present { slot } => read(env, slot, true, key)?.evidence,
+        }
+        let index = records.len()
+        account(mut budget, index, evidence)?
+        let hit: Option<bool> = if budget.tracked { cached(old, positions, key, rule, evidence, records) } else { .None }
+        let answer = if hit is .Some(value) {
+            reused += 1
+            value
+        } else { answer_of(rule, evidence, records, index)? }
+        records.push(Record { goal: key, answer, evidence })
+        active[key] = false
+        if stack.is_empty() { return Run { evaluation: Evaluation { answer, records, tracked: budget.tracked }, reused } }
+        let parent = stack.len() - 1
+        if stack[parent].first is .None { stack[parent].first = .Some(index) }
+        else { stack[parent].selected = .Some(index) }
+    }
+}

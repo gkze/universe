@@ -1,0 +1,176 @@
+namespace isomer
+
+// Platform families constrain tool selection. They never identify a toolchain.
+@derive(Copy, Eq, std.Json, bloodeffect.Schema)
+enum Platform { MacOSArm64, LinuxArm64, LinuxX86_64 }
+
+@derive(Copy, Eq, std.Json, bloodeffect.Schema)
+struct Platforms { execution: Platform, target: Platform }
+
+@derive(Copy, Eq, std.Json, bloodeffect.Schema)
+enum ArtifactKind { File, Directory, Tool, Executable, Receipt }
+
+// Postorder keeps nesting out of the decoder. References are local to one
+// proposal. Only Blood interprets edges, output kinds and requirements.
+@derive(std.Json, bloodeffect.Schema)
+enum Instruction {
+    Text { content: str },
+    Tree { names: Vec<str> },
+    Source { path: str },
+    Tool { path: str, platform: Platform },
+    SwiftProduct { package: str, product: str },
+    Action { arguments: Vec<str>, output: str },
+    MacApplication,
+    Materialize { destination: str },
+}
+
+@derive(std.Json, bloodeffect.Schema)
+struct Proposal { platforms: Platforms, instructions: Vec<Instruction>, expected: ArtifactKind }
+
+@derive(Copy, Eq, std.Json, bloodeffect.Schema)
+enum Requirement { Pure, Observe, Isolate, Reconcile }
+
+@derive(Eq, std.Json, bloodeffect.Schema)
+enum Identity { Content { sha256: str }, Pending }
+
+@derive(std.Json, bloodeffect.Schema)
+struct Step {
+    kind: ArtifactKind,
+    requirement: Requirement,
+    dependencies: Vec<u64>,
+    identity: Identity,
+}
+
+@derive(std.Json, bloodeffect.Schema)
+enum Planned {
+    Success { proposal: Proposal, steps: Vec<Step> },
+    Failure { error: Error },
+}
+
+priv fn component(name: str) -> bool {
+    if name == "" || name == "." || name == ".." || name.len() > 255 { return false }
+    let bytes: [u8] = name
+    for c in bytes {
+        if !std.text.is_ascii_alnum(c) && c != '.' && c != '_' && c != '-' { return false }
+    }
+    true
+}
+
+priv fn relative(path: str) -> bool { path != "" && !path.split("/").any(|name| !component(name)) }
+
+priv fn content(value: str) -> Identity {
+    let bytes: [u8] = value
+    .Content { sha256: std.enc.hex_32(std.crypto.sha256(bytes)) }
+}
+
+priv fn pending(kind: ArtifactKind, requirement: Requirement, dependencies: Vec<u64>) -> Step {
+    Step { kind, requirement, dependencies: dependencies.clone(), identity: .Pending }
+}
+
+priv fn directory(names: Vec<str>, steps: Vec<Step>, mut stack: Vec<u64>) -> Step
+    fails { Error }
+{
+    if names.len() > stack.len() { fail Error.InvalidRequest }
+    let entries: Vec<str> = []
+    let aliases: Vec<str> = []
+    let dependencies: Vec<u64> = []
+    let start = stack.len() - names.len()
+    for i in 0..names.len() {
+        let name = names[i]
+        if !component(name) { fail Error.InvalidRequest }
+        aliases.push(std.text.ascii_lower_str(name))
+        let child = stack[start + i]
+        if steps[child].kind != .File && steps[child].kind != .Directory { fail Error.InvalidRequest }
+        dependencies.push(child)
+        if steps[child].identity is .Content { sha256 } { entries.push("$name:$sha256") }
+    }
+    aliases.sort()
+    for i in 0..names.len() {
+        if i > 0 && aliases[i] == aliases[i - 1] { fail Error.InvalidRequest }
+        let _ = stack.pop() ?? fail Error.InvalidRequest
+    }
+    let result = pending(.Directory, .Pure, dependencies)
+    if entries.len() == names.len() {
+        entries.sort()
+        result.identity = content("tree\x00${std.json.encode(entries)}")
+    }
+    result
+}
+
+priv fn take_child(kind: ArtifactKind, steps: Vec<Step>, mut stack: Vec<u64>) -> u64
+    fails { Error }
+{
+    let index = stack.pop() ?? fail Error.InvalidRequest
+    if steps[index].kind != kind { fail Error.InvalidRequest }
+    index
+}
+
+priv fn lower(op: Instruction, platforms: Platforms, steps: Vec<Step>, mut stack: Vec<u64>) -> Step
+    fails { Error }
+{
+    match op {
+        .Text { content: text } => Step { kind: .File, requirement: .Pure, dependencies: [], identity: content("file\x00$text") },
+        .Tree { names } => directory(names, steps, mut stack)?,
+        .Source { path } => {
+            if !relative(path) { fail Error.InvalidRequest }
+            pending(.File, .Observe, [])
+        }
+        .Tool { path, platform } => {
+            if platform != platforms.execution || !relative(path) { fail Error.InvalidRequest }
+            pending(.Tool, .Observe, [])
+        }
+        .SwiftProduct { package, product } => {
+            if !relative(package) || !component(product) { fail Error.InvalidRequest }
+            pending(.Executable, .Isolate, [])
+        }
+        .Action { arguments, output } => {
+            if !component(output) || arguments.any(|arg| arg.contains("\x00")) { fail Error.InvalidRequest }
+            let inputs = take_child(.Directory, steps, mut stack)?
+            let tool = take_child(.Tool, steps, mut stack)?
+            pending(.Directory, .Isolate, [tool, inputs])
+        }
+        .MacApplication => {
+            if platforms.target != .MacOSArm64 { fail Error.InvalidRequest }
+            let assets = take_child(.Directory, steps, mut stack)?
+            let binary = take_child(.Executable, steps, mut stack)?
+            pending(.Directory, .Isolate, [binary, assets])
+        }
+        .Materialize { destination } => {
+            if !relative(destination) { fail Error.InvalidRequest }
+            let tree = take_child(.Directory, steps, mut stack)?
+            pending(.Receipt, .Reconcile, [tree])
+        }
+    }
+}
+
+fn plan(proposal: Proposal) -> Vec<Step>
+    fails { Error }
+{
+    let stack: Vec<u64> = []
+    let steps: Vec<Step> = []
+    for op in proposal.instructions {
+        let step = lower(op, proposal.platforms, steps, mut stack)?
+        stack.push(steps.len())
+        steps.push(move step)
+    }
+    if stack.len() != 1 || steps[stack[0]].kind != proposal.expected { fail Error.InvalidRequest }
+    steps
+}
+
+priv fn inspect_plan(payload: [u8]) -> str
+    fails { Error }
+{
+    if payload.len() >= FRAME_LIMIT { fail Error.Limit }
+    let text = std.text.from_utf8_slice(payload) ?? fail Error.InvalidRequest
+    let proposal = std.json.decode<Proposal>(text) ?? fail Error.InvalidRequest
+    let encoded = std.json.encode(Planned.Success { proposal: proposal.clone(), steps: plan(proposal)? })
+    if encoded.len() >= FRAME_LIMIT { fail Error.Limit }
+    encoded
+}
+
+@export("isomer_plan")
+pub fn plan_frame(payload: [u8], mut output: [u8]) -> u32 {
+    if output.len() < FRAME_LIMIT { return 0 }
+    let reply = try { inspect_plan(payload)? } catch { error => std.json.encode(Planned.Failure { error }) }
+    write_reply(reply, mut output)
+}

@@ -1,0 +1,14 @@
+Package {
+    name: "isomer"
+    version: "0.1.0"
+    src: "src"
+    entry: "isomer.main"
+    caps: [.Fs, .Env, .Stdio, .Clock, .Net, .Process]
+    test_caps: [.Fs, .Env, .Stdio, .Clock, .Net, .Process]
+    deps: [Dep { name: "bloodeffect" }]
+    ffi: Ffi {
+        symbols: ["turso_*", "memcpy", "isomer_frame_limit", "isomer_evaluate", "isomer_project", "isomer_plan"]
+        common: Link { libs: ["isomer_turso"], lib_dirs: [".build/isomer"] }
+        macos: Link { frameworks: ["CoreFoundation"] }
+    }
+}

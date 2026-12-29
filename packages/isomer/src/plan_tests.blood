@@ -1,0 +1,63 @@
+namespace isomer
+
+priv fn prototype(instructions: Vec<Instruction>, expected: ArtifactKind) -> Proposal {
+    Proposal {
+        platforms: Platforms { execution: .LinuxX86_64, target: .MacOSArm64 },
+        instructions: instructions.clone(),
+        expected,
+    }
+}
+
+test "reject malformed graphs independently of the Effect constructors" {
+    let file = Instruction.Text { content: "payload" }
+    let empty = Instruction.Tree { names: [] }
+    let action = Instruction.Action { arguments: [], output: "generated" }
+    let tool = Instruction.Tool { path: "bin/generator", platform: .LinuxX86_64 }
+    let cases: Vec<Proposal> = [
+        prototype([], .File),
+        prototype([.Tool { path: "bin/generator", platform: .MacOSArm64 }], .Tool),
+        prototype([file.clone(), file.clone()], .File),
+        prototype([file.clone()], .Directory),
+        prototype([.Tree { names: ["missing"] }], .Directory),
+        prototype([file.clone(), file.clone(), .Tree { names: ["dup", "dup"] }], .Directory),
+        prototype([file.clone(), file.clone(), .Tree { names: ["Readme", "README"] }], .Directory),
+        prototype([file.clone(), .Tree { names: ["dir/file"] }], .Directory),
+        prototype([tool.clone(), .Tree { names: ["alias"] }], .Directory),
+        prototype([file.clone(), empty.clone(), action.clone()], .Directory),
+        prototype([.SwiftProduct { package: "pkg", product: "app" }, empty.clone(), action.clone()], .Directory),
+        prototype([tool.clone(), empty.clone(), .Action { arguments: ["a\x00b"], output: "out" }], .Directory),
+        prototype([tool.clone(), empty.clone(), .Action { arguments: [], output: ".." }], .Directory),
+        prototype([empty.clone(), .Materialize { destination: "../outside" }], .Receipt),
+    ]
+    for candidate in cases {
+        let result = try plan(candidate)
+        assert result is .Err(Error.InvalidRequest)
+    }
+    for path in ["", ".", "dir/..", "dir//file", "/absolute", "trailing/", "a\x00b", "a\\b"] {
+        let result = try plan(prototype([.Source { path: path.clone() }], .File))
+        assert result is .Err(Error.InvalidRequest)
+    }
+}
+
+test "identity distinguishes membership, bytes, names, nesting and kind" {
+    let file = Instruction.Text { content: "" }
+    let empty = Instruction.Tree { names: [] }
+    let wrap = Instruction.Tree { names: ["name"] }
+    let samples: Vec<Proposal> = [
+        prototype([file.clone()], .File),
+        prototype([empty.clone()], .Directory),
+        prototype([empty.clone(), wrap.clone()], .Directory),
+        prototype([file.clone(), wrap.clone()], .Directory),
+        prototype([file.clone(), .Tree { names: ["Name"] }], .Directory),
+        prototype([.Text { content: "\x00" }, wrap.clone()], .Directory),
+        prototype([file.clone(), wrap.clone(), wrap.clone()], .Directory),
+    ]
+    let seen: Vec<Identity> = []
+    for sample in samples {
+        let steps = plan(sample)?
+        let identity = steps[steps.len() - 1].identity
+        assert identity != .Pending
+        assert !seen.any(|previous| previous == identity)
+        seen.push(identity.clone())
+    }
+}

@@ -1,0 +1,97 @@
+namespace isomer
+
+@derive(std.Json, bloodeffect.Schema)
+struct Request { goal: u64, rules: Vec<Rule>, inputs: Vec<Observation> }
+
+@derive(std.Json, bloodeffect.Schema)
+enum Reply {
+    Success { evaluation: Evaluation, reused: u64 },
+    Failure { error: Error },
+}
+
+// Socket identity stays out of the public evaluation result.
+@derive(std.Json, bloodeffect.Schema)
+struct OwnerReply { generation: str, reply: Reply }
+
+fn failure(error: Error) -> str { std.json.encode(Reply.Failure { error }) }
+
+priv fn safe_rule(rule: Rule) -> bool {
+    let max = 9007199254740991u64
+    match rule {
+        .Flag { slot } => slot <= max,
+        .Present { slot } => slot <= max,
+        .Negate { child } => child <= max,
+        .Select { condition, yes, no } => condition <= max && yes <= max && no <= max,
+    }
+}
+
+fn decode_request(payload: str) -> Request
+    fails { Error }
+{
+    if payload.len() >= FRAME_LIMIT { fail Error.Limit }
+    let request = std.json.decode<Request>(payload) ?? fail Error.InvalidRequest
+    if request.goal > 9007199254740991 || request.rules.any(|rule| !safe_rule(rule)) { fail Error.InvalidRequest }
+    request
+}
+
+fn response(result: Run) -> str
+    fails { Error }
+{
+    let encoded = std.json.encode(Reply.Success { evaluation: result.evaluation.clone(), reused: result.reused })
+    if encoded.len() >= FRAME_LIMIT { fail Error.Limit }
+    encoded
+}
+
+fn fresh_reply(request: Request) -> str
+    fails { Error }
+{
+    let env = Environment { rules: request.rules.clone(), inputs: request.inputs.clone() }
+    response(Run { evaluation: evaluate(request.goal, env)?, reused: 0 })?
+}
+
+// Scope is the private directory. A root index only locates a candidate.
+// The Boolean semantics and full rule descriptors govern reuse within it.
+fn stored_reply(path: str, generation: str, payload: str) -> str
+    needs { Turso, std.mem.Arena }
+    fails { Error }
+{
+    let request = decode_request(payload)?
+    if request.inputs.any(|item| !item.tracked) { return fresh_reply(request)? }
+    let goal = request.goal
+    let key = "boolean-presence-select/$generation/$goal"
+    resolve(path, key, |previous| {
+        let old = if previous is .Some(text) {
+            std.json.decode<Snapshot>(text) ?? fail Error.Storage
+        } else { Snapshot { rules: [], records: [] } }
+        let env = Environment { rules: request.rules.clone(), inputs: request.inputs.clone() }
+        let run = incremental(goal, env, old)?
+        let answer = response(run)?
+        let encoded = std.json.encode(Snapshot { rules: env.rules, records: run.evaluation.records })
+        Resolution { answer, record: .Some(encoded) }
+    })?
+}
+
+fn handle_request(path: str, generation: str, payload: str) -> str
+    needs { Turso, std.mem.Arena }
+{
+    try { stored_reply(path, generation, payload)? } catch { error => failure(error) }
+}
+
+// Explicit roots, in dependency order. The compiler derives every field,
+// variant and type from the same declarations that encode native replies.
+fn schemas() -> Vec<bloodeffect.Declaration> {
+    [
+        bloodeffect.declaration<Rule>(), bloodeffect.declaration<Input>(),
+        bloodeffect.declaration<Observation>(), bloodeffect.declaration<Request>(),
+        bloodeffect.declaration<Error>(), bloodeffect.declaration<Evidence>(),
+        bloodeffect.declaration<Record>(), bloodeffect.declaration<Evaluation>(),
+        bloodeffect.declaration<Reply>(), bloodeffect.declaration<OwnerReply>(),
+        bloodeffect.declaration<Projection>(),
+        bloodeffect.declaration<Projected>(),
+        bloodeffect.declaration<Platform>(), bloodeffect.declaration<Platforms>(),
+        bloodeffect.declaration<ArtifactKind>(), bloodeffect.declaration<Instruction>(),
+        bloodeffect.declaration<Proposal>(), bloodeffect.declaration<Requirement>(),
+        bloodeffect.declaration<Identity>(), bloodeffect.declaration<Step>(),
+        bloodeffect.declaration<Planned>(),
+    ]
+}

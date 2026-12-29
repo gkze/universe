@@ -1,0 +1,80 @@
+namespace isomer
+
+test "coordinator requires one nonempty UTF-8 line with no trailing data" {
+    let frame = std.bytes.Bytes.new()
+    frame.push_str("one ☃ two")
+    assert request_of(frame) is .None
+    frame.push_byte('\n')
+    assert (request_of(frame) ?? "") == "one ☃ two"
+    for malformed in ["", "\n", "bad\r\n", "bad\x00data\n", "a\nb\n", "a\nb"] {
+        frame.clear()
+        frame.push_str(malformed)
+        assert request_of(frame) is .None
+    }
+    frame.clear()
+    frame.push_byte(255)
+    frame.push_byte('\n')
+    assert request_of(frame) is .None
+}
+
+test "coordinator frame limit includes the delimiter" {
+    let frame = std.bytes.Bytes.new()
+    for _ in 0..FRAME_LIMIT - 1 { frame.push_byte('x') }
+    frame.push_byte('\n')
+    assert (request_of(frame) ?? "").len() == FRAME_LIMIT - 1
+    frame.clear()
+    for _ in 0..FRAME_LIMIT { frame.push_byte('x') }
+    frame.push_byte('\n')
+    assert request_of(frame) is .None
+}
+
+test "coordinator refuses noncanonical paths and foreign endpoints" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        assert coordinator_root(root)?
+        assert !coordinator_root("$root/.")?
+        let foreign = std.sys.Fs.open("$root/coordinator.sock", .ReadWriteCreateNoFollow)?
+        defer std.sys.Fs.close_quiet(move foreign)
+        assert !coordinator_root(root)?
+    }
+}
+
+test "database and sidecar symlinks refuse ownership before opening storage" {
+    provide { std.sys.Host, std.os.Libc } {
+        for name in ["isomer.db", "isomer.db-wal", "isomer.db-shm", "ISOMER.DB-mvcc", "isomer.db-future"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let root = std.sys.Fs.resolve(dir.path())?
+            assert private_database(root)?
+            std.sys.Fs.symlink("missing", "$root/$name")?
+            assert !private_database(root)?
+        }
+    }
+}
+
+test "a previous engine cannot supply either success or failure to a new evaluator" {
+    let request = Request { goal: 0, rules: [.Present { slot: 0 }], inputs: [Observation { input: .Missing }] }
+    let fresh = fresh_reply(request)?
+    let wrong = Request { goal: 0, rules: [.Present { slot: 0 }], inputs: [Observation { input: .Content { text: "old" } }] }
+    let success = std.json.decode<Reply>(fresh_reply(wrong)?)?
+    for reply in [success, Reply.Failure { error: .Storage }] {
+        let line = std.json.encode(OwnerReply { generation: "old", reply: reply.clone() })
+        assert checked_answer(line, "new", request)? == fresh
+        assert checked_answer(line, "old", request)? == std.json.encode(reply)
+    }
+    let bad = try checked_answer("invalid", "new", request)
+    assert bad is .Err(Error.Unavailable)
+}
+
+test "a lost exchange permits one replacement even after a cold launch" {
+    for cold in [false, true] {
+        let recovery = Recovery { launched: cold }
+        assert retry_interrupted(mut recovery)
+        assert !recovery.launched
+        recovery.launched = true
+        assert !retry_interrupted(mut recovery)
+        assert recovery.launched
+    }
+}
