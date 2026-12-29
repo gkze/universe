@@ -1,0 +1,245 @@
+// Own standalone admission, replay, cancellation and publication for main.
+// Persist snapshot references in Turso, delegate computation to the tree
+// evaluator and recheck the ticket before accepting its result.
+namespace isomer
+
+const WORK: str = "realize/v1/"
+
+@derive(std.Json, bloodeffect.Schema)
+struct Receipt {
+    id: str,
+    artifact: str,
+    destination: str,
+    reused: bool,
+    attempt: u64,
+}
+
+@derive(Eq, std.Json, bloodeffect.Schema)
+struct Admission { id: str, generation: u64, attempt: u64 }
+
+@derive(std.Json)
+struct Journal { generation: u64, slot: Slot }
+
+fn ticket_of(id: str, journal: Journal) -> Admission {
+    Admission { id: id.clone(), generation: journal.generation, attempt: journal.slot.attempt }
+}
+
+fn stop_path(root: str, ticket: Admission) -> str {
+    "$root/stop-${ticket.id}-${ticket.generation}-${ticket.attempt}"
+}
+
+fn load_journal(root: str, id: str) -> Option<Journal>
+    needs { Turso, std.mem.Arena }
+    fails { Error }
+{
+    let _ = object_path(root, ObjectRef { digest: id.clone(), length: 0 }) ?? fail Error.InvalidRequest
+    let text = (store_get("$root/isomer.db", "$WORK$id") ?? fail Error.Storage) ?? return .None
+    let journal = std.json.decode<Journal>(text) ?? fail Error.Storage
+    if journal.generation == 0 || journal.slot.attempt == 0 { fail Error.Storage }
+    .Some(journal)
+}
+
+fn save_journal(root: str, id: str, journal: Journal)
+    needs { Turso, std.mem.Arena }
+    fails { Error }
+{
+    store_publish("$root/isomer.db", "$WORK$id", std.json.encode(journal)) ?? fail Error.Storage
+}
+
+fn pending_jobs(root: str) -> Vec<Admission>
+    needs { Turso, std.mem.Arena }
+    fails { Error }
+{
+    let keys = store_keys("$root/isomer.db", WORK) ?? fail Error.Storage
+    let jobs: Vec<Admission> = []
+    for id in keys {
+        let journal = load_journal(root, id)? ?? fail Error.Storage
+        let state = journal.slot.state
+        if state == .Queued || state == .Running || state == .Reconciling { jobs.push(ticket_of(id, journal)) }
+    }
+    jobs
+}
+
+fn revoke(root: str, ticket: Admission) -> str
+    needs { Turso, std.mem.Arena, std.sys.Fs }
+    fails { Error }
+{
+    let journal = load_journal(root, ticket.id)? ?? fail Error.InvalidRequest
+    if ticket_of(ticket.id, journal) != ticket { fail Error.InvalidRequest }
+    let state = journal.slot.state
+    if state != .Queued && state != .Running && state != .Cancelled { fail Error.InvalidRequest }
+    if state != .Cancelled {
+        journal.slot.state = .Cancelled
+        save_journal(root, ticket.id, journal)?
+    }
+    // Publication rights are gone before an active owner can observe the stop.
+    signal_stop(stop_path(root, ticket)) ?? fail Error.Storage
+    std.json.encode(ticket)
+}
+
+// A running slot references a pinned immutable request by digest. Its
+// lifetime ends under the same exclusive lock as candidate publication.
+fn load_job(root: str, id: str, producer: str) -> (SnapshotV1, ObjectRef)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let key = ObjectRef { digest: id.clone(), length: 0 }
+    let path = object_path(root, key) ?? fail Error.InvalidRequest
+    let info = std.sys.Fs.lstat(path) ?? fail Error.Storage
+    if info.len > FRAME_LIMIT * 4 { fail Error.Storage }
+    key.length = info.len
+    let bytes = verified_object(root, key) ?? fail Error.Storage
+    let text = std.bytes.to_str(bytes[..]) ?? fail Error.Storage
+    let job = std.json.decode<SnapshotV1>(text) ?? fail Error.Storage
+    if std.json.encode(job) != text { fail Error.Storage }
+    if job.producer != producer { fail Error.Unavailable }
+    for input in job.inputs {
+        let _ = verified_object(root, input) ?? fail Error.Storage
+    }
+    (job, key)
+}
+
+fn artifact_node(kind: ArtifactKind, file: PublishedFile) -> Node
+    fails { Error }
+{
+    if file.executable { fail Error.Storage }
+    if kind == .File { return .File { data: file.bytes.clone(), executable: false } }
+    if kind != .Directory && kind != .Receipt { fail Error.InvalidRequest }
+    .Directory { manifest: file.bytes.clone() }
+}
+
+fn admit_job(root: str, id: str) -> Journal
+    needs { Turso, std.mem.Arena }
+    fails { Error }
+{
+    let generation: u64 = 1
+    if load_journal(root, id)? is .Some(prior) {
+        if prior.slot.state != .Cancelled && prior.slot.state != .Failed { return prior.clone() }
+        if prior.generation >= 9007199254740991 { fail Error.Limit }
+        generation = prior.generation + 1
+    }
+    let journal = Journal { generation, slot: Slot { attempt: 1, state: .Queued, previous: .None } }
+    save_journal(root, id, journal)?
+    journal
+}
+
+fn database_lock(root: str, lock: std.os.Fd)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking) ?? fail Error.Unavailable
+    if !(private_database(root) ?? false) { fail Error.Storage }
+}
+
+fn produce(root: str, ticket: Admission, job: SnapshotV1, steps: Vec<Step>, lock: std.os.Fd) -> Node
+    needs { Turso, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock }
+    fails { Error }
+{
+    // Keep exclusive execution ownership, but let cancellation and inspection
+    // use the database while the bounded worker is running.
+    std.sys.Fs.lock(lock, .Unlock) ?? fail Error.Storage
+    let result = try realize_tree(root, job, steps, ticket)
+    database_lock(root, lock)?
+    let current = load_journal(root, ticket.id)? ?? fail Error.Storage
+    if ticket_of(ticket.id, current) != ticket || current.slot.state != .Running { fail Error.Cancelled }
+    match result {
+        .Ok(node) => node.clone(),
+        .Err(error) => {
+            current.slot.state = .Failed
+            save_journal(root, ticket.id, current)?
+            fail error
+        }
+    }
+}
+
+fn complete_job(root: str, id: str, producer: str, lock: std.os.Fd) -> Receipt
+    needs { Turso, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock }
+    fails { Error }
+{
+    let journal = load_journal(root, id)? ?? fail Error.InvalidRequest
+    if journal.slot.state == .Cancelled { fail Error.Cancelled }
+    if journal.slot.state == .Failed { fail Error.InvalidRequest }
+    let (job, request) = load_job(root, id, producer)?
+    let steps = validate_job(job.proposal)?
+    let reused = journal.slot.state == .Complete || journal.slot.state == .Reconciling
+    let file = if reused {
+        verified_result(root, journal.slot) ?? fail Error.Storage
+    } else {
+        if journal.slot.state == .Running {
+            if journal.slot.attempt >= 9007199254740991 { fail Error.Limit }
+            journal.slot.attempt += 1
+        }
+        journal.slot.state = .Running
+        save_journal(root, id, journal)?
+        let node = produce(root, ticket_of(id, journal), job, steps, lock)?
+        let data = match node {
+            .File { data, .. } => data.clone(),
+            .Directory { manifest } => manifest.clone(),
+        }
+        PublishedFile { bytes: data, trace: request.clone(), executable: false }
+    }
+    if file.trace != request { fail Error.Storage }
+    let node = artifact_node(job.proposal.expected, file)?
+    walk_tree(root, node, "", .Verify)?
+    if !reused {
+        verify_file(root, file) ?? fail Error.Storage
+        journal.slot.previous = .Some(file.clone())
+    }
+    let last = job.proposal.instructions.len() - 1
+    let destination = if job.proposal.instructions[last] is .Materialize { destination: name } {
+        if !reused {
+            journal.slot.state = .Reconciling
+            save_journal(root, id, journal)?
+        }
+        materialize(root, id, name, node)?
+    } else { "" }
+    if journal.slot.state != .Complete {
+        journal.slot.state = .Complete
+        save_journal(root, id, journal)?
+    }
+    Receipt { id: id.clone(), artifact: file.bytes.digest.clone(), destination, attempt: journal.slot.attempt, reused }
+}
+
+fn serialized_work(args: Vec<str>, input: str, lock: std.os.Fd) -> str
+    needs { Turso, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Process, std.sys.Clock, DeclarationHost }
+    fails { Error }
+{
+    let root = args[1]
+    let mode = args[0]
+    let executor = std.sys.Fs.open("$root/execution.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move executor)
+    std.sys.Fs.lock(executor, .Exclusive) ?? fail Error.Unavailable
+    database_lock(root, lock)?
+    if mode == "text" {
+        let trace = declare_text(input)?
+        publish_text(root, input, trace) ?? fail Error.Storage
+        return trace
+    }
+    let producer = executable_id(std.os.self_path() ?? fail Error.Unavailable)?
+    let id = if mode == "resume" { args[2].clone() } else {
+        let proposal = if mode == "transform" { declare_transform(input)? } else { std.json.decode<Proposal>(input) ?? fail Error.InvalidRequest }
+        let saved = snapshot_inputs(root, args[2], producer, proposal)?
+        let journal = admit_job(root, saved.digest)?
+        if mode == "submit" { return std.json.encode(ticket_of(saved.digest, journal)) }
+        saved.digest.clone()
+    }
+    std.json.encode(complete_job(root, id, producer, lock)?)
+}
+
+fn work(args: Vec<str>) -> str
+    needs { Turso, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Stdio, std.sys.Process, std.sys.Clock, DeclarationHost }
+    fails { Error }
+{
+    let root = args[1]
+    let mode = args[0]
+    let control = mode == "pending" || mode == "cancel"
+    let input = if control || mode == "resume" { "" } else { input_text()? }
+    if !(coordinator_root(root) ?? false) { fail Error.InvalidRequest }
+    let lock = std.sys.Fs.open("$root/coordinator.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move lock)
+    if !control { return serialized_work(args, input, lock)? }
+    database_lock(root, lock)?
+    if mode == "pending" { return std.json.encode(pending_jobs(root)?) }
+    let ticket = std.json.decode<Admission>(args[2]) ?? fail Error.InvalidRequest
+    revoke(root, ticket)?
+}

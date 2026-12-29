@@ -253,6 +253,28 @@ The [Cargo workspace](../Cargo.toml) owns the [lockfile](../Cargo.lock),
 `oxlint-effect-codegen` step runs it and fails when the regenerated loader or
 declarations differ from the checkout.
 
+[Isomer](../packages/isomer) builds itself during [setup](../mise.toml).
+The order matters on a clean checkout. The
+[binding generator](../packages/blood-effect) needs the native lint module
+to check generated code, and the integration tests need a working Isomer
+library. Other packages still use their own build commands.
+
+```mermaid
+flowchart TD
+  accTitle: Setup dependencies for the Isomer integration tests
+  accDescr: Building the lint addon enables the binding check.
+  tools["Tools and workspace dependencies"] --> lint["oxlint-effect build"]
+  tools --> native["Isomer native build"]
+  native --> check["Check generated bindings"]
+  lint --> check
+  check --> tests["Isomer integration tests"]
+```
+
+For the steps inside the native build, see the
+[product graph](../packages/isomer/internals.md#native-build-reuse).
+The [app planning example](../packages/isomer/README.md#plan-a-computation)
+shows how to inspect dependencies without building an application.
+
 ## Quality gates
 
 [hk](https://hk.jdx.dev) runs one shared step list

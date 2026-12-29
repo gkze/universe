@@ -1,3 +1,8 @@
+/**
+ * Supply Bindings with a cached blood-effect emitter. Send normalized inputs
+ * through Frame to the Blood projection store and run the direct emitter
+ * when a valid request exceeds the transport limit.
+ */
 import { Effect, FileSystem, Schema } from "effect";
 import { InvalidExport, runEmitter } from "@universe/blood-effect/Generate";
 import { Projected, Projection } from "#Schema";

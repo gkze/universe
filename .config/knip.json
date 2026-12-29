@@ -37,7 +37,8 @@
       "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"]
     },
     "packages/isomer": {
-      "entry": ["src/**/*.{test,integration}.ts"],
+      // Blood's bootstrap bundles Declare for the embedded runtime.
+      "entry": ["src/Declare.ts!", "src/**/*.{test,integration}.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"]
     },
     "packages/macos-desktop": {

@@ -1,3 +1,5 @@
+// Check framing and recovery in the coordinator without starting a server.
+// The client relies on complete requests and bounded retries after disconnects.
 namespace isomer
 
 test "coordinator requires one nonempty UTF-8 line with no trailing data" {

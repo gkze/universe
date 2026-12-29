@@ -1,4 +1,6 @@
-/// A pure, from-scratch oracle. Goal and input indices are local to one environment.
+// Define rule values and evaluate a goal from scratch in one environment.
+// The protocol exposes these results and the incremental evaluator reuses
+// the same observation semantics. Indices are local to that environment.
 namespace isomer
 
 @derive(Copy, Eq, Show, std.Json, bloodeffect.Schema)
@@ -40,6 +42,7 @@ pub enum Error {
     InvalidRequest,
     Storage,
     Unavailable,
+    Cancelled,
     Limit,
 }
 
@@ -97,6 +100,7 @@ fn observed_answer(slot: u64, presence: bool, input: Input) -> bool
 }
 
 // Apply the same output budget to both independent graph walks.
+@derive(Copy)
 struct TraceBudget {
     tracked: bool = true,
     remaining: u64 = 16777216,

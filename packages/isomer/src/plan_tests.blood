@@ -1,3 +1,5 @@
+// Check the planner with hand-built proposals, independent of Goals.ts.
+// Verify the identities and refusals consumed by inspection and admission.
 namespace isomer
 
 priv fn prototype(instructions: Vec<Instruction>, expected: ArtifactKind) -> Proposal {

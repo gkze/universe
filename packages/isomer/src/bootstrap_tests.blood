@@ -1,3 +1,5 @@
+// Exercise the bootstrap driver’s input selection and cleanup in isolation.
+// Guard the build owner against accidental reuse or writes into active products.
 namespace isomer.bootstrap
 
 test "targeted cleanup never follows a profile or nested alias into active products" {

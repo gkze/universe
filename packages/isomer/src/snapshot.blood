@@ -1,0 +1,122 @@
+// Validate a plan and copy its declared inputs into the artifact store.
+// The work journal retains the snapshot digest so replay can reconstruct the
+// tree without reopening the caller’s source directory.
+namespace isomer
+
+// The input directory is a read grant for this invocation only. Persist the
+// selected bytes, never the authority to reopen a path after a restart.
+@derive(std.Json)
+struct SnapshotV1 {
+    producer: str,
+    proposal: Proposal,
+    inputs: Vec<ObjectRef>,
+}
+
+const MAX_STEPS: u64 = 256
+const MAX_DEPTH: u64 = 32
+
+fn validate_job(proposal: Proposal) -> Vec<Step>
+    fails { Error }
+{
+    if !std.os.macos() || std.os.host_arch_raw() != .Some(.Aarch64) ||
+        proposal.platforms.execution != .MacOSArm64 { fail Error.Unavailable }
+    if proposal.instructions.len() > MAX_STEPS { fail Error.Limit }
+    let steps = plan(proposal)?
+    let depths: Vec<u64> = []
+    for i in 0..steps.len() {
+        let step = steps[i]
+        let depth: u64 = 1
+        for child in step.dependencies {
+            if depths[child] >= depth { depth = depths[child] + 1 }
+        }
+        if depth > MAX_DEPTH { fail Error.Limit }
+        depths.push(depth)
+        match proposal.instructions[i] {
+            .Text { .. } => {}
+            .Tree { .. } => {}
+            .Source { path } => { if path.split("/").len() > MAX_DEPTH { fail Error.Limit } }
+            .Wasm { path } => { if path.split("/").len() > MAX_DEPTH { fail Error.Limit } }
+            .Action { arguments, .. } => {
+                // The transformer receives one immutable file at offset zero.
+                let inputs = step.dependencies[1]
+                let .Tree { names } = proposal.instructions[inputs] else { fail Error.InvalidRequest }
+                if names.len() != 1 || arguments != names || steps[steps[inputs].dependencies[0]].kind != .File { fail Error.InvalidRequest }
+            }
+            .Materialize { destination } => { if !component(destination) { fail Error.InvalidRequest } }
+            _ => { fail Error.Unavailable }
+        }
+    }
+    if proposal.expected == .Tool { fail Error.InvalidRequest }
+    steps
+}
+
+fn read_source(base: std.os.DirFd, path: str, limit: u64) -> Vec<u8>
+    needs { std.os.Libc }
+    fails { Error }
+{
+    if !relative(path) { fail Error.InvalidRequest }
+    let parts = path.split("/")
+    let dir = base.open_dir_at_nofollow(".") ?? fail Error.InvalidRequest
+    for i in 0..(parts.len() - 1) {
+        let next = try dir.open_dir_at_nofollow(parts[i])
+        std.os.DirFd.close_quiet(move dir)
+        dir = match move next { .Ok(value) => move value, .Err(_) => { fail Error.InvalidRequest } }
+    }
+    defer std.os.DirFd.close_quiet(move dir)
+    let name = parts[parts.len() - 1]
+    let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = dir.open_at_bytes(name, flags, 0) ?? fail Error.InvalidRequest
+    defer std.os.close_quiet(move fd)
+    let info = fd.fstat() ?? fail Error.Storage
+    if (std.sys.stat_mode(info) & 0o170000) != 0o100000 || std.sys.stat_nlink(info) != 1 { fail Error.InvalidRequest }
+    let size = std.sys.stat_size(info)
+    if size < 0 || size.to_u64() > limit { fail Error.Limit }
+    let bytes = std.Vec.filled<u8>(size.to_u64() + 1, 0)
+    let n: u64 = 0
+    while n < bytes.len() {
+        let read = fd.read(mut bytes[n..]) ?? fail Error.Storage
+        if read == 0 { break }
+        n += read
+    }
+    if n != size.to_u64() { fail Error.Storage }
+    bytes[..n].to_vec()
+}
+
+fn snapshot_inputs(root: str, base: str, producer: str, proposal: Proposal) -> ObjectRef
+    needs { std.os.Libc, std.sys.Fs }
+    fails { Error }
+{
+    let steps = validate_job(proposal)?
+    if (std.sys.Fs.resolve(base) ?? "") != base || base == "/" || base == root ||
+        root.starts_with("$base/") || base.starts_with("$root/") { fail Error.InvalidRequest }
+    let dir = std.os.DirFd.open_dir_nofollow(base) ?? fail Error.InvalidRequest
+    defer std.os.DirFd.close_quiet(move dir)
+    let inputs: Vec<ObjectRef> = []
+    let paths: Vec<str> = []
+    let remaining: u64 = OBJECT_LIMIT
+    let bounded: Vec<u64> = []
+    for step in steps {
+        if step.requirement == .Isolate { bounded.push(steps[step.dependencies[1]].dependencies[0]) }
+    }
+    for i in 0..steps.len() {
+        let path = match proposal.instructions[i] {
+            .Source { path } => path.clone(),
+            .Wasm { path } => path.clone(),
+            _ => { continue }
+        }
+        let limited = steps[i].kind == .Tool || bounded.any(|item| item == i)
+        let limit = if limited && remaining > FRAME_LIMIT { FRAME_LIMIT } else { remaining }
+        let object = if paths.find_index(|existing| existing == path) is .Some(index) {
+            inputs[index].clone()
+        } else {
+            let bytes = read_source(dir, path, limit)?
+            stage_object(root, bytes[..]) ?? fail Error.Storage
+        }
+        if object.length > limit { fail Error.Limit }
+        remaining -= object.length
+        inputs.push(move object)
+        paths.push(path)
+    }
+    let request = SnapshotV1 { producer: producer.clone(), proposal: proposal.clone(), inputs }
+    stage_object(root, std.json.encode(request)) ?? fail Error.Storage
+}

@@ -9,7 +9,13 @@ crate-type = ["staticlib"]
 path = "src/turso.rs"
 
 [dependencies]
+rquickjs = "=0.15.0"
 turso_sdk_kit = { version = "=0.8.4", default-features = false }
+wasmi = {
+  version = "=1.1.0",
+  default-features = false,
+  features = ["extra-checks", "prefer-btree-collections"]
+}
 
 [lints]
 workspace = true

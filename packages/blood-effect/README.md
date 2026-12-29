@@ -48,6 +48,11 @@ if the native addon is missing.
 The generated module locates the library relative to itself at runtime.
 Keep the generated module with its consumer and rebuild the library locally.
 
+For checked-in modules, pass `provenance` with a project-relative `source`,
+a short `purpose` and a `regenerate` command. The generator adds those fields
+and the SHA-256 of the ABI header or schema declarations before formatting
+and comparison. A cache hit still checks the whole file.
+
 ## Generate JSON schemas from Blood declarations
 
 This independent path needs no C header. For default JSON records and
@@ -63,6 +68,28 @@ schemas. The emitter binds nested calls before they exceed the lint
 limit and derives references to eager dependencies from their schema
 types. The [consumer test](src/Generate.integration.ts) compiles a
 recursive tree with an eager leaf. See [Isomer](../isomer) for a consumer.
+
+In Isomer, one [generation request](../isomer/src/Bindings.ts) supplies
+two different descriptions of the same boundary. The service describes
+how to call a function. The schema describes how to read its messages.
+
+```mermaid
+flowchart TD
+  accTitle: Two inputs to the Isomer binding generator
+  accDescr: The C header and protocol declarations feed separate emitters.
+  header["isomer.h"] -->|Clang| service["Service emitter"]
+  declarations["engine schema"] --> schema["Schema emitter"]
+  service -->|Native.ts candidate| checks["Format and lint both modules"]
+  schema -->|Schema.ts candidate| checks
+  checks -->|Pass| compare["Compare both destinations"]
+  checks -->|Diagnostic| stop["Leave both files untouched"]
+```
+
+For example, adding a variant to a reply can change
+[Schema.ts](../isomer/src/Schema.ts) while the function still takes
+the same byte buffers in [Native.ts](../isomer/src/Native.ts).
+Use the [binding check](../isomer/README.md#measure-binding-reuse) to
+see which generator ran and whether either file changed.
 
 The schema describes canonical encoded values. Strings, booleans, named
 references and up to 64 nested vector layers are supported. JSON indices
@@ -94,3 +121,14 @@ such as unpaired pointers and callbacks fail generation.
 Generated modules use [Bun FFI](https://bun.sh/docs/runtime/ffi), which is
 experimental. Calls run synchronously on the worker. Keep the meaning of
 status codes, ownership of native handles, and retry rules in the consumer.
+
+## Generate Blood imports from native exports
+
+The [import emitter](src/imports.rs) uses [Syn](https://docs.rs/syn/)
+to inspect selected C exports in [Rust](https://www.rust-lang.org/) sources.
+The [Isomer bootstrap](../isomer/src/bootstrap.blood) supplies the symbol
+selection and pointer roles. A pointer alone cannot say whether its caller
+is lending a slice, passing a handle or receiving an output. The emitter
+checks the signature against these roles and reads the integer representation
+of a fieldless status enum from the pinned SDK. An ambiguous export, missing
+annotation or unsupported representation stops generation before linking.

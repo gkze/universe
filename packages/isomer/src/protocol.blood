@@ -1,3 +1,6 @@
+// Define the rule messages used by the entry point and coordinator. Connect
+// fresh and incremental evaluation to the store, and select the Blood types
+// that the engine exports for generation of Schema.ts.
 namespace isomer
 
 @derive(std.Json, bloodeffect.Schema)
@@ -92,6 +95,7 @@ fn schemas() -> Vec<bloodeffect.Declaration> {
         bloodeffect.declaration<ArtifactKind>(), bloodeffect.declaration<Instruction>(),
         bloodeffect.declaration<Proposal>(), bloodeffect.declaration<Requirement>(),
         bloodeffect.declaration<Identity>(), bloodeffect.declaration<Step>(),
-        bloodeffect.declaration<Planned>(),
+        bloodeffect.declaration<Planned>(), bloodeffect.declaration<Route>(),
+        bloodeffect.declaration<Intent>(), bloodeffect.declaration<Declared>(), bloodeffect.declaration<Receipt>(), bloodeffect.declaration<Admission>(),
     ]
 }

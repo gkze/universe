@@ -1,3 +1,5 @@
+// Compare incremental reuse with fresh evaluation across input and rule edits.
+// Check the evidence and reuse counts the protocol reports to its callers.
 namespace isomer
 
 priv fn fixture(left: bool, a: Input, b: Input, invert: bool) -> Environment {

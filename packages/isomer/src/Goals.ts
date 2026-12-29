@@ -1,4 +1,8 @@
-import type { Environment, Kind, PlanGoal } from "#Declaration";
+/**
+ * Compose typed artifacts and execution requests for Client and the embedded
+ * declaration program. Declaration records the graph without performing I/O.
+ */
+import type { Environment, Kind, PlanGoal, RealizeGoal } from "#Declaration";
 import { Declaration } from "#Declaration";
 
 export type Artifact<Output extends Kind> = Declaration<Output>;
@@ -7,6 +11,7 @@ type Tree = Artifact<"Directory">;
 export const Files = {
   text: (content: string): Artifact<"File"> => new Declaration("File", { Text: { content } }),
   source: (path: string): Artifact<"File"> => new Declaration("File", { Source: { path } }),
+  wasm: (path: string): Artifact<"Tool"> => new Declaration("Tool", { Wasm: { path } }),
   tool: (path: string, platform: Environment["execution"]): Artifact<"Tool"> =>
     new Declaration("Tool", { Tool: { path, platform } }),
   tree: (entries: Readonly<Record<string, Artifact<"File" | "Directory">>>): Tree => {
@@ -50,3 +55,15 @@ export const materialize = (tree: Tree, destination: string): Artifact<"Receipt"
 
 export const plan = (artifact: Artifact<Kind>, platforms: Environment): PlanGoal =>
   Object.freeze({ target: "plan", artifact, platforms: Object.freeze({ ...platforms }) });
+
+// Snapshot only the declared paths. Materializations stay beneath the private state root.
+export const realize = (
+  goal: PlanGoal,
+  workspace: { readonly state: string; readonly sources: string },
+): RealizeGoal =>
+  Object.freeze({
+    target: "realize",
+    plan: goal,
+    state: workspace.state,
+    sources: workspace.sources,
+  });

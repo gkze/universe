@@ -317,5 +317,5 @@ description = "Exercise native Isomer owner election, coalescing and recovery"
 depends = ["isomer:build"]
 run = [
   "bun --no-install packages/isomer/src/Bin.ts schema --check",
-  "bun --no-install test --timeout 30000 ./packages/isomer/src/Bindings.integration.ts ./packages/isomer/src/Coordinator.integration.ts ./packages/isomer/src/Goals.integration.ts ./packages/isomer/src/Native.integration.ts",
+  "bun --no-install test --timeout 30000 ./packages/isomer/src/Bindings.integration.ts ./packages/isomer/src/Coordinator.integration.ts ./packages/isomer/src/Goals.integration.ts ./packages/isomer/src/Native.integration.ts ./packages/isomer/src/Standalone.integration.ts",
 ]

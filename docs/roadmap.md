@@ -21,6 +21,9 @@ the [user](../apps/user-gkze/README.md#account-maintenance).
 - **Make [Isomer](../packages/isomer) build Universe.** Follow the
   [target ladder and measurements](isomer.md) from generating its own
   bindings through reproducible applications and device convergence.
+  Try the [self-build](../packages/isomer/README.md#measure-binding-reuse)
+  or inspect the [proposed app graph](../packages/isomer/README.md#plan-a-computation)
+  without compiling the app.
 
 - **Install macOS apps without [Homebrew](https://brew.sh).** Publish
   [mise-sparkle](../packages/mise-sparkle) as a signed packslip release

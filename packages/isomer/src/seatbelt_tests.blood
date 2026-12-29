@@ -1,3 +1,5 @@
+// Probe macOS sandbox behavior with fixed commands and disposable paths.
+// These observations guide worker qualification and cannot authorize a job.
 namespace isomer
 
 // Qualification only. Never put a caller's command or policy in this probe.

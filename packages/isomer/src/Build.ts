@@ -1,5 +1,7 @@
 /**
- * Bootstrap cannot depend on a generated service or an existing library.
+ * Own the build and bindings goals that Client dispatches. Run the Blood
+ * bootstrap under Generation’s lock and activate its products only after
+ * Bindings validates the matching modules. Neither module is needed to start.
  */
 import { Clock, Effect, FileSystem, Path, Schema } from "effect";
 import { OwnershipError, claim } from "#Generation";
@@ -22,16 +24,25 @@ const report = Schema.fromJsonString(
 );
 
 const compile = Effect.fn("Isomer.compile")(function* (
-  slot: string,
-  next: string,
+  { slot, next }: { readonly slot: string; readonly next: string },
   mode: "fresh" | "reuse" | "overlap",
+  check: boolean,
 ) {
   const cwd = (yield* Path.Path).resolve(import.meta.dir, "../../..");
   const start = yield* Clock.currentTimeNanos;
   const output = yield* Run.text(
     ChildProcess.make(
       "blood",
-      ["run", "--release", "packages/isomer/src/bootstrap.blood", "--", slot, next, mode],
+      [
+        "run",
+        "--release",
+        "packages/isomer/src/bootstrap.blood",
+        "--",
+        slot,
+        next,
+        mode,
+        check ? "check" : "write",
+      ],
       {
         cwd,
         // Turso otherwise embeds the checkout revision or the wall clock.
@@ -108,7 +119,7 @@ const publishCompletion = Effect.fn("Isomer.publishCompletion")(function* (
   return proposals.includes("next");
 });
 
-const stage = Effect.fn("Isomer.stage")(function* (build: string, fresh: boolean) {
+const stage = Effect.fn("Isomer.stage")(function* (build: string, { fresh, check }: BuildGoal) {
   const fs = yield* FileSystem.FileSystem;
   const mode = yield* claimWriter(build, fresh);
   const current = `${build}/current`;
@@ -118,7 +129,7 @@ const stage = Effect.fn("Isomer.stage")(function* (build: string, fresh: boolean
   // A child that starts after this request has been superseded must
   // never write into a slot selected by an earlier parent.
   yield* AtomicFile.write(`${build}/request`, next);
-  const metrics = yield* Effect.uninterruptible(compile(slot, next, mode));
+  const metrics = yield* Effect.uninterruptible(compile({ slot, next }, mode, check));
   const changed = yield* publishCompletion(build, temp);
   return {
     directory: changed ? `${build}/${slot}` : current,
@@ -137,7 +148,7 @@ export const buildGoal = Effect.fn("Isomer.build")(function* (goal: BuildGoal) {
     yield* claim(build, goal.check ? "shared" : "exclusive");
     return yield* bindings(goal, build, `${build}/current`);
   }
-  const candidate = yield* stage(build, goal.fresh);
+  const candidate = yield* stage(build, goal);
   const result = yield* bindings(goal, build, candidate.directory);
   yield* candidate.activate;
   return { ...result, ...candidate.metrics, activated: candidate.changed };

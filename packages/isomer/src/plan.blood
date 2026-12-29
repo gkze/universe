@@ -1,3 +1,6 @@
+// Validate the proposal produced by Declaration.ts and compute dependencies,
+// identities and platform requirements. Both inspection and snapshot admission
+// use this planner before any tool can run.
 namespace isomer
 
 // Platform families constrain tool selection. They never identify a toolchain.
@@ -18,6 +21,7 @@ enum Instruction {
     Tree { names: Vec<str> },
     Source { path: str },
     Tool { path: str, platform: Platform },
+    Wasm { path: str },
     SwiftProduct { package: str, product: str },
     Action { arguments: Vec<str>, output: str },
     MacApplication,
@@ -119,6 +123,10 @@ priv fn lower(op: Instruction, platforms: Platforms, steps: Vec<Step>, mut stack
             if platform != platforms.execution || !relative(path) { fail Error.InvalidRequest }
             pending(.Tool, .Observe, [])
         }
+        .Wasm { path } => {
+            if !relative(path) { fail Error.InvalidRequest }
+            pending(.Tool, .Observe, [])
+        }
         .SwiftProduct { package, product } => {
             if !relative(package) || !component(product) { fail Error.InvalidRequest }
             pending(.Executable, .Isolate, [])
@@ -157,20 +165,19 @@ fn plan(proposal: Proposal) -> Vec<Step>
     steps
 }
 
-priv fn inspect_plan(payload: [u8]) -> str
+fn inspect_plan(payload: [u8]) -> str
     fails { Error }
 {
     if payload.len() >= FRAME_LIMIT { fail Error.Limit }
     let text = std.text.from_utf8_slice(payload) ?? fail Error.InvalidRequest
     let proposal = std.json.decode<Proposal>(text) ?? fail Error.InvalidRequest
+    planned_reply(proposal)?
+}
+
+fn planned_reply(proposal: Proposal) -> str
+    fails { Error }
+{
     let encoded = std.json.encode(Planned.Success { proposal: proposal.clone(), steps: plan(proposal)? })
     if encoded.len() >= FRAME_LIMIT { fail Error.Limit }
     encoded
-}
-
-@export("isomer_plan")
-pub fn plan_frame(payload: [u8], mut output: [u8]) -> u32 {
-    if output.len() < FRAME_LIMIT { return 0 }
-    let reply = try { inspect_plan(payload)? } catch { error => std.json.encode(Planned.Failure { error }) }
-    write_reply(reply, mut output)
 }

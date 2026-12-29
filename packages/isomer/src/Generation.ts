@@ -1,6 +1,7 @@
 /**
- * A managed generation pairs the native products with both generated modules.
- * This module also runs before either generated module exists.
+ * Coordinate Build, Bindings, and native readers with Darwin file locks.
+ * Certify the active library, header, and Effect modules by digest without
+ * loading generated code during bootstrap.
  */
 import { Data, Effect, FileSystem, Schedule } from "effect";
 // oxlint-disable-next-line import/no-nodejs-modules -- Effect lacks Darwin's atomic shared and exclusive open flags.
@@ -79,6 +80,21 @@ const certified = Effect.fn("Isomer.certified")(function* (
     ),
   );
 });
+
+const regenerate = "mise run isomer:bindings";
+export const origins = {
+  service: {
+    source: "packages/isomer/src/entry.blood",
+    purpose: "Expose Blood calls and buffer schemas to Frame and its Evaluate worker.",
+    regenerate,
+  },
+  schema: {
+    source: "packages/isomer/src/protocol.blood",
+    purpose:
+      "Give Protocol, Rules, and Declaration the runtime schemas and types exported by Blood.",
+    regenerate,
+  },
+} as const;
 
 export const output = `${import.meta.dir}/Native.ts`;
 export const schema = `${import.meta.dir}/Schema.ts`;

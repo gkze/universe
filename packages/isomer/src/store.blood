@@ -1,28 +1,14 @@
+// Wrap the generated Turso service with checked statements and transactions.
+// The resolver and work journal use this store for durable metadata while
+// artifact bytes live in the private object directory.
 namespace isomer
 
-pub extern service Turso {
-    fn new_db(@ptr config: [u64], @ptr mut db: [u64], @ptr mut err: [u64]) -> i32 = "turso_database_new";
-    fn open(db: u64, @ptr mut err: [u64]) -> i32 = "turso_database_open";
-    fn release(msg: u64) = "turso_str_deinit";
-    fn connect(db: u64, @ptr mut conn: [u64], @ptr mut err: [u64]) -> i32 = "turso_database_connect";
-    fn deinit(db: u64) = "turso_database_deinit";
-    fn close(conn: u64, err: u64) -> i32 = "turso_connection_close";
-    fn free_connection(conn: u64) = "turso_connection_deinit";
-    fn prepare(conn: u64, sql: std.ffi.CStr, @ptr mut stmt: [u64], err: u64) -> i32 = "turso_connection_prepare_single";
-    fn step(stmt: u64, err: u64) -> i32 = "turso_statement_step";
-    fn finish(stmt: u64, err: u64) -> i32 = "turso_statement_finalize";
-    fn free(stmt: u64) = "turso_statement_deinit";
-    fn bind(stmt: u64, pos: u64, data: [u8]) -> i32 = "turso_statement_bind_positional_blob";
-    fn size(stmt: u64, col: u64) -> i64 = "turso_statement_row_value_bytes_count";
-    fn data(stmt: u64, col: u64) -> u64 = "turso_statement_row_value_bytes_ptr";
-    fn copy(@ptr mut dest: [u8], src: u64, size: u64) -> u64 = "memcpy";
-}
-
 // Synchronous Turso SDK 0.8.4. Positive step codes are distinct from OK.
-priv const DONE: i32 = 1
-priv const ROW: i32 = 2
-priv const MALFORMED: i32 = -1
-priv const NOT_MVCC: i32 = -2
+priv const DONE: u32 = 1
+priv const ROW: u32 = 2
+// Reserve the two highest values for local checks outside the SDK status range.
+priv const MALFORMED: u32 = 4294967295
+priv const NOT_MVCC: u32 = 4294967294
 priv const DDL: str = "CREATE TABLE isomer_blob (k BLOB PRIMARY KEY NOT NULL, v BLOB NOT NULL, stamp BLOB NOT NULL)"
 
 @derive(Copy, Eq, Show)
@@ -30,10 +16,10 @@ pub enum StoreError {
     InvalidInput,
     InvalidData,
     MvccUnavailable,
-    Database { status: i32 },
+    Database { status: u32 },
 }
 
-priv fn sql_status(status: i32)
+priv fn sql_status(status: u32)
     fails { StoreError }
 {
     if status == MALFORMED { fail StoreError.InvalidData }
@@ -41,7 +27,7 @@ priv fn sql_status(status: i32)
     if status != 0 { fail StoreError.Database { status } }
 }
 
-priv fn statement(conn: u64, sql: std.ffi.CStr, body: |u64| -> i32) -> i32
+priv fn statement(conn: u64, sql: std.ffi.CStr, body: |u64| -> u32) -> u32
     needs { Turso }
 {
     let stmt: [u64; 1] = [0]
@@ -55,7 +41,7 @@ priv fn statement(conn: u64, sql: std.ffi.CStr, body: |u64| -> i32) -> i32
     0
 }
 
-priv fn done(stmt: u64) -> i32
+priv fn done(stmt: u64) -> u32
     needs { Turso }
 {
     let status = Turso.step(stmt, 0)
@@ -63,7 +49,7 @@ priv fn done(stmt: u64) -> i32
     status
 }
 
-priv fn exec(conn: u64, sql: std.ffi.CStr) -> i32
+priv fn exec(conn: u64, sql: std.ffi.CStr) -> u32
     needs { Turso }
 {
     statement(conn, sql, |stmt| done(stmt))
@@ -76,15 +62,13 @@ priv fn column(stmt: u64, index: u64, limit: i64) -> Option<str>
 {
     let size = Turso.size(stmt, index)
     if size <= 0 || size > limit { return .None }
-    let ptr = Turso.data(stmt, index)
-    if ptr == 0 { return .None }
     let bytes = std.Vec.filled<u8>(size.to_u64(), 0)
-    let _ = Turso.copy(mut bytes[..], ptr, size.to_u64())
+    if Turso.column(stmt, index, mut bytes[..]) != bytes.len() { return .None }
     let value = std.bytes.to_str(bytes[..]) ?? return .None
     .Some(value.clone())
 }
 
-priv fn journal(conn: u64, sql: std.ffi.CStr) -> i32
+priv fn journal(conn: u64, sql: std.ffi.CStr) -> u32
     needs { Turso }
 {
     statement(conn, sql, |stmt| {
@@ -121,7 +105,7 @@ priv fn initialize(conn: u64)
     }
 }
 
-priv fn with_store(path: str, body: |u64| -> i32)
+priv fn with_store(path: str, body: |u64| -> u32)
     needs { Turso, std.mem.Arena }
     fails { StoreError }
 {
@@ -176,7 +160,7 @@ pub fn store_get(path: str, key: str) -> Option<str>
     result
 }
 
-priv fn write_blob(conn: u64, key: str, value: str) -> i32
+priv fn write_blob(conn: u64, key: str, value: str) -> u32
     needs { Turso }
 {
     statement(conn, c"INSERT OR REPLACE INTO isomer_blob(k,v,stamp) VALUES (?,?,?)", |stmt| {
@@ -203,4 +187,29 @@ pub fn store_publish(path: str, key: str, value: str)
         if status != 0 { let _ = exec(conn, c"ROLLBACK") }
         status
     })?
+}
+
+// Prefix bounds are encoded in the same byte ordering as store_get.
+// The caller verifies each matching record through the normal stamped read.
+fn store_keys(path: str, prefix: str) -> Vec<str>
+    needs { Turso, std.mem.Arena }
+    fails { StoreError }
+{
+    let keys: Vec<str> = []
+    with_store(path, |conn| statement(conn, c"SELECT k FROM isomer_blob WHERE k>=? AND k<? ORDER BY k", |stmt| {
+        let lower = Turso.bind(stmt, 1, "k$prefix")
+        if lower != 0 { return lower }
+        let upper = Turso.bind(stmt, 2, "k$prefix~")
+        if upper != 0 { return upper }
+        let row = Turso.step(stmt, 0)
+        while row == ROW {
+            let key = column(stmt, 0, 256) ?? return MALFORMED
+            let suffix = key.strip_prefix("k$prefix") ?? return MALFORMED
+            keys.push(suffix.clone())
+            row = Turso.step(stmt, 0)
+        }
+        if row == DONE { return 0 }
+        row
+    }))?
+    keys
 }

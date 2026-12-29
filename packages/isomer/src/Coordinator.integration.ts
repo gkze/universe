@@ -1,5 +1,6 @@
 /**
- * Run against the real coordinator with mise run isomer:integration.
+ * Exercise real coordinator processes through the development client. Verify
+ * that concurrent callers share an owner and recover after interruption.
  */
 import * as Testing from "effected/bun/testing";
 import { Data, Deferred, Effect, Exit, Fiber, FileSystem, Path, Schedule, Schema } from "effect";

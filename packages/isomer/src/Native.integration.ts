@@ -1,5 +1,6 @@
 /**
- * Exercise the shipped library, including refusal when it is absent.
+ * Exercise the generated service and the real Blood library together. Cover
+ * failure paths that Frame and its callers must handle at the ABI boundary.
  */
 import * as Testing from "effected/bun/testing";
 import { Effect, FileSystem, Path, Stream } from "effect";
@@ -57,14 +58,30 @@ Testing.effect("short outputs refuse the call without changing caller memory", (
     const api = yield* Native;
     const output = new Uint8Array((yield* api.isomer_frame_limit()) - 1).fill(1);
     const empty = new Uint8Array();
-    const count = yield* api.isomer_evaluate({
+    const count = yield* api.isomer_call({
+      route: new TextEncoder().encode(JSON.stringify("Fresh")),
       payload: empty,
-      engine: empty,
-      root: empty,
       output,
     });
     expect(count).toBe(0);
     expect(output.every((byte) => byte === 1)).toBe(true);
+  }).pipe(Effect.provide(NativeLive)),
+);
+
+Testing.effect("unknown routes and malformed headers cannot write a reply", () =>
+  Effect.gen(function* () {
+    const api = yield* Native;
+    const output = new Uint8Array(yield* api.isomer_frame_limit()).fill(1);
+    const payload = new Uint8Array();
+    const invalidUtf8 = 255;
+    for (const route of [
+      new TextEncoder().encode('"Unknown"'),
+      Uint8Array.of(invalidUtf8),
+      new Uint8Array(output.length),
+    ]) {
+      expect(yield* api.isomer_call({ route, payload, output })).toBe(0);
+      expect(output.every((byte) => byte === 1)).toBe(true);
+    }
   }).pipe(Effect.provide(NativeLive)),
 );
 

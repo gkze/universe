@@ -15,6 +15,33 @@ trees. It never reads the proposed source paths, spawns the proposed tool,
 creates a bundle or activates a device. The execution and publication
 requirements below govern future adapters. No general executor qualifies yet.
 
+Both clients reach the same planner. Inspection returns steps. Explicit
+realization admits a bounded subset of goals to a local journal. The
+[standalone transform](../packages/isomer/README.md#run-a-transform)
+shows where the owner can invoke a tool.
+
+```mermaid
+flowchart TD
+  accTitle: Two ways to reach the Isomer planner
+  accDescr: Inspection stops at the plan. Realization pins inputs for replay.
+  client["Bun client"] -->|Typed goal| worker["Worker and native library"]
+  text["Text or transform intent"] --> js["Embedded Effect program"]
+  js -->|GoalV1| check["Check proposal against input"]
+  worker --> planner["Blood planner"]
+  check --> planner
+  planner -->|Inspect| inspect["Return steps"]
+  planner -->|Realize| journal["Pin inputs and admit work"]
+  journal --> run["Compute and verify artifact"]
+  run --> receipt["Return receipt"]
+  planner -->|Text command| store["Store or verify file and trace"]
+  store --> output["Print plan"]
+```
+
+Try the [text command](../packages/isomer/README.md#run-the-standalone-text-goal)
+and the [app plan](../packages/isomer/README.md#plan-a-computation) side by
+side. The former knows every byte of its input. The latter knows the name
+of a resource file and has yet to read it.
+
 ## Separate the decisions
 
 [Mokhov, Mitchell and Peyton Jones, *Build systems à la carte: Theory and practice*](https://doi.org/10.1017/S0956796820000088)
@@ -74,7 +101,7 @@ reaches the [target ladder](isomer.md#target-ladder).
 | [Pants inference](https://www.pantsbuild.org/dev/docs/introduction/how-does-pants-work) and [process digests](https://www.pantsbuild.org/2.33/docs/writing-plugins/the-rules-api/processes) | Infer likely owners and construct a minimal input tree. Resolve ambiguous imports with the native toolchain or widen the unit. | A new module shadows an existing import without editing its consumer. |
 | [Buck2 dynamic dependencies](https://buck2.build/docs/rule_authors/dynamic_dependencies/) | Let the contents of a declared discovery artifact select later work. Preserve output types while dependencies are unresolved. | A generated manifest switches dependencies without changing the final bytes. |
 | [Nix store objects](https://nix.dev/manual/nix/stable/store/store-object) | Retain references separately from a tree's contents. Verify the runtime closure before transfer, materialization and collection. | A copied executable loses a referenced library after collection. |
-| [Tangram commands and checkout](https://www.tangram.dev/docs/introduction) | Keep command evaluation, immutable results and local checkout distinct. Retain typed declarations, with no second build runtime. | A deleted destination requires restoration although the computation is reusable. |
+| [Tangram commands and checkout](https://github.com/tangramdotdev/tangram) | Keep command evaluation, immutable results and local checkout distinct. Retain typed declarations, with no second build runtime. | A deleted destination requires restoration although the computation is reusable. |
 | [Brioche recipes](https://brioche.dev/docs/core-concepts/recipes/) and [artifacts](https://brioche.dev/docs/core-concepts/artifacts/) | Compose files and trees directly alongside process outputs. Identity of literal content is independent of the producing machine. | Empty file and empty tree collide, or map insertion order changes a tree identity. |
 | [Please caching](https://please.build/cache.html) | Measure reuse of intact local outputs separately from retrieving a cached successful result. | Disabling a remote cache still leaves warm local products in a supposed clean control. |
 | [Shake](https://shakebuild.com/) and [rustc incremental queries](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation-in-detail.html) | Discover dependencies during evaluation. Stop validating an obsolete branch after its selector changes. | A removed dependency fails even though the new branch never requests it. |
@@ -127,6 +154,39 @@ toolchain for that pair. Running its tests requires a compatible runner.
 No implicit emulation or native fallback. The [bootstrap](../packages/isomer/src/Build.ts)
 still requires macOS. Linux plans exercise the contract only.
 
+### Plan a generator for another platform
+
+Suppose an ARM64 Linux worker will generate a client for x86-64 Linux.
+Which version of the generator should you supply? The worker has to run
+it, so the generator must be an ARM64 Linux executable.
+
+In the [app example](../packages/isomer/README.md#plan-a-computation),
+replace the import from `@universe/isomer/Goals` and the definitions of
+`app` and `goal` with this [generator declaration](../packages/isomer/src/Goals.integration.ts).
+Leave the rest of the command intact.
+
+```ts
+import { Files, action, plan } from "@universe/isomer/Goals";
+
+const generator = action({
+  executable: Files.tool("bin/openapi-blood", "LinuxArm64"),
+  inputs: Files.tree({ "api.yaml": Files.source("spec/antfly.yaml") }),
+  arguments: ["api.yaml", "antflysdk", "client"],
+  output: "client",
+});
+const goal = plan(generator, { execution: "LinuxArm64", target: "LinuxX86_64" });
+```
+
+The last row requests an isolated action with two inputs, the tool and
+the directory. The output remains `Pending`. To inspect a rejected plan,
+change only the tool's platform to `LinuxX86_64` and replace the body
+of the `inspect` callback with the expression below. `Effect.flip` lets
+you print the typed error. Expect `InvalidRequest` before either path opens.
+
+```ts
+evaluate(goal).pipe(Effect.flip, Effect.flatMap(({ error }) => Console.log(error)))
+```
+
 ## One executable per host
 
 Ship one `isomer` executable for each supported host. It contains the
@@ -136,11 +196,14 @@ runtime, loading a separate Isomer library or starting a service. Keep the
 writable database and immutable files outside the executable. Upgrading the
 program must preserve them. Tools requested by a build remain explicit inputs.
 
-Start with the [Blood entry point](../packages/isomer/src/main.blood) and
-the [native link](../packages/isomer/package.blood) already used for the
-[Turso archive](../packages/isomer/src/turso.rs). Try linking
-[QuickJS](https://bellard.org/quickjs/) through [rquickjs](https://docs.rs/rquickjs/)
-and embedding a build-time JavaScript bundle. Treat the engine as replaceable.
+The [Blood entry point](../packages/isomer/src/main.blood) now runs a
+[closed text goal](../packages/isomer/README.md#run-the-standalone-text-goal)
+and [journaled work](../packages/isomer/src/work.blood)
+on ARM64 macOS. The [native link](../packages/isomer/package.blood)
+includes [QuickJS](https://bellard.org/quickjs/) through [rquickjs](https://docs.rs/rquickjs/)
+in the [Turso archive](../packages/isomer/src/turso.rs). The
+[host](../packages/isomer/src/host.rs) embeds a build-time JavaScript
+bundle. The engine stays replaceable behind a versioned proposal.
 Keep the [empty-seed bootstrap](../packages/isomer/src/bootstrap.blood)
 independent of the product. The current [Bun](https://bun.sh) client uses
 [workers](../packages/isomer/src/Frame.ts) and a [dynamic library](../packages/isomer/src/Native.ts).
@@ -177,7 +240,8 @@ before accepting them. A worker can run the same executable with restricted
 authority. A JavaScript context alone cannot protect the owner from a
 runtime fault. External build tools still need their own isolation.
 
-First run a closed `Files.text` goal end to end. Compare the plan and errors
+For each new host, run the [closed text case](../packages/isomer/src/Standalone.integration.ts)
+end to end. Compare the plan and errors
 with the existing client. Publish the file and trace, exit, reopen and
 verify the bytes. Reject a corrupt object. Repeat with only the executable
 and an empty search path on each host. Exercise the actual Effect bundle,
@@ -193,6 +257,24 @@ and ownership in local Turso.** Follow the separation between the
 and retain [Nix-style runtime references](https://nix.dev/manual/nix/stable/store/store-object).
 The owner alone writes both stores. Give workers read-only snapshots and
 private staging areas, never the object directory or database.
+
+The [text command](../packages/isomer/src/text.blood) requires no worker.
+For a [transform](../packages/isomer/src/transform.blood), the owner
+starts a second copy of the executable under a default-deny macOS
+policy. It sends only the module and input bytes to the child. The
+[Wasmi interpreter](../packages/isomer/src/worker.rs) refuses imports,
+limits memory to 1 MiB and assigns two million units of fuel. Only the
+parent stages output, checks the active attempt and updates the database.
+
+```mermaid
+flowchart TD
+  accTitle: Ownership of transform artifacts and publication
+  accDescr: Only the owner can commit references to verified objects.
+  owner["Blood owner"] -->|Module and input bytes| worker["Isolated worker"]
+  worker -->|Output bytes| owner
+  owner -->|1. Verify and pin bytes| objects[("Immutable objects")]
+  owner -->|2. Commit references| db[("Local Turso journal")]
+```
 
 | Data | Authority | What a restart can recover |
 | --- | --- | --- |
@@ -266,7 +348,12 @@ Today the [coordinator](../packages/isomer/src/coordinator.blood) groups
 requests in memory and permits one client replay after connection loss.
 The [rule evaluator](../packages/isomer/src/protocol.blood) and
 [projection evaluator](../packages/isomer/src/projection.blood) store
-completed values. **There is no production durable work queue.**
+completed values. The [standalone journal](../packages/isomer/src/work.blood)
+persists admissions separately. Callers can list unfinished jobs and resume
+them by ID with the same executable after the sources disappear. Cancellation
+requires the exact generation and attempt. A materialization conflict
+remains visible until the destination can be reconciled. There is no
+background scheduler.
 
 For recoverable execution, persist the authorized immutable request or a
 verified reference before acknowledging admission. Enumerate unfinished
@@ -277,14 +364,36 @@ the worker. Retain the last complete candidate while a replacement runs.
 An action may run more than once. Only the current attempt may commit.
 Reconcile external effects against live state before considering a retry.
 
+Consider a crash while replacing result A with result B. A reader can
+still use A if it passes validation. The presence of B's bytes alone
+cannot tell the reader which result to use.
+
+```mermaid
+sequenceDiagram
+  accTitle: Crash points when replacing a published result
+  accDescr: The commit determines which result recovery can see.
+  participant O as Owner
+  participant F as Object store
+  participant J as Journal
+  O->>J: Claim attempt for B while retaining A
+  O->>F: Stage and verify B and its trace
+  Note over F,J: Crash here leaves A published
+  O->>J: Commit B and finish the attempt together
+  Note over F,J: Crash here leaves B published
+  O->>J: Reopen and read committed references
+  J-->>O: B is complete
+  O->>F: Verify B and its trace before reuse
+```
+
 The [storage experiment](../packages/isomer/src/artifact_tests.blood)
 uses one known action key, one binary file and one trace under a single
 owner. It reopens the database for each transition. It bounds whole-object
 reads at 64 MiB. The [model](../packages/isomer/src/evaluation.qnt) checks
 stale and cancelled attempts and all subsets of the old and new objects.
 See the [restart results](isomer.md#storage-and-worker-experiments).
-Production work still needs streaming I/O, race-safe handles, directory
-manifests, a discoverable journal, ownership recovery and collection.
+The [tree implementation](../packages/isomer/src/tree.blood) extends this
+to directory manifests and verifies each referenced object. Streaming I/O,
+automatic recovery, concurrent collection and power-loss testing remain open.
 
 ## Replacing a sandbox backend
 
@@ -296,15 +405,40 @@ producing x86-64 Linux output. The guest needs its own qualification.
 Switching to [WebAssembly](https://webassembly.org/) changes the program
 format and requires a compatible artifact and a new request.
 
-The [reference caller and two fixture layers](../packages/isomer/src/sandbox_tests.blood)
-exercise this draft. No production code dispatches a plan yet. The owner
-first resolves an `Isolate` step to a request. Its manifest reference
+The [contract tests](../packages/isomer/src/sandbox_tests.blood) exercise
+two fixture layers. The [standalone backend](../packages/isomer/src/transform.blood)
+accepts only the closed transform described above. The owner first resolves
+an `Isolate` step to a request. Its manifest reference
 identifies an immutable description of the action inputs listed above.
 The request also names the execution and target platforms, program format
 and phase. Discovery and execution require the same controls. The ticket
 adds the selected profile, a nonzero owner generation and a fresh, nonzero
 attempt number. Reject a report from a previous owner even when its attempt
 number matches. Keep both counters out of action identity.
+
+```mermaid
+sequenceDiagram
+  accTitle: Proposed sandbox protocol for a single attempt
+  accDescr: The owner revokes publication rights before cancelling work.
+  participant O as Owner
+  participant S as Sandbox backend
+  O->>S: probe(request)
+  S-->>O: Profile and controls
+  alt Profile fails qualification
+    O->>O: Refuse launch
+  else Profile qualifies
+    O->>S: run(ticket)
+    alt Work finishes
+      S-->>O: Ticket, controls and staged references
+      O->>O: Check ownership, outputs and trace
+    else Caller cancels the attempt
+      O->>O: Revoke publication rights
+      O->>S: cancel(ticket)
+      S-->>O: Confirm cleanup
+      O->>O: Discard late results
+    end
+  end
+```
 
 | Operation | Backend responsibility | Owner responsibility |
 | --- | --- | --- |

@@ -1,28 +1,17 @@
-import { Deferred, Effect, Fiber, FileSystem, Schema, Semaphore } from "effect";
+/**
+ * Adapt Native’s generated call schema for Rules and Projection. Send each
+ * batch to Evaluate and keep the generation in use until the worker exits.
+ */
+import { Deferred, Effect, Fiber, FileSystem, Schema, Semaphore, Struct } from "effect";
 import { Native, NativeLive, Schemas } from "#Native";
 import { BloodError } from "@universe/blood-effect/Runtime";
+import type { Route } from "#Schema";
 // oxlint-disable-next-line import/no-nodejs-modules -- Bun exposes workerData and exit status through worker_threads.
 import { Worker } from "node:worker_threads";
 import { reader } from "#Generation";
 
-export const Frame = Schema.Union([
-  Schema.Struct({
-    operation: Schema.Literal("plan"),
-    payload: Schemas.isomer_plan.input.fields.payload,
-  }),
-  Schema.Struct({
-    operation: Schema.Literal("project"),
-    payload: Schemas.isomer_project.input.fields.payload,
-    root: Schema.String,
-    program: Schema.String,
-  }),
-  Schema.Struct({
-    operation: Schema.Literal("evaluate"),
-    engine: Schema.String,
-    payload: Schemas.isomer_evaluate.input.fields.payload,
-    root: Schema.optionalKey(Schema.String),
-  }),
-]);
+// The worker allocates the only writable field after receiving the call.
+export const Frame = Schema.Struct(Struct.omit(Schemas.isomer_call.input.fields, ["output"]));
 export const Fault = Schema.Struct({
   operation: Schema.String,
   cause: Schema.String,
@@ -76,13 +65,17 @@ export const frameLimit = Effect.scoped(Effect.andThen(reader, nativeLimit));
 // and let admitted calls release their own native scopes even if the waiting
 // fiber is interrupted. Waiting for admission remains interruptible.
 const workers = Semaphore.makeUnsafe(navigator.hardwareConcurrency);
-const submit = Effect.fn("Isomer.submit")(function* (frames: readonly (typeof Frame.Type)[]) {
+const submit = Effect.fn("Isomer.submit")(function* (
+  operation: typeof Route.Type,
+  payloads: readonly Uint8Array<ArrayBuffer>[],
+) {
   const limit = yield* nativeLimit;
+  const route = new TextEncoder().encode(JSON.stringify(operation));
   // Retain one byte of overflow for native rejection. A subarray alone can
   // clone the entire backing store, or share it across the native call.
-  const owned = frames.map((frame) => ({
-    ...frame,
-    payload: Uint8Array.from(frame.payload.subarray(0, limit + 1)),
+  const owned = payloads.map((payload) => ({
+    route,
+    payload: Uint8Array.from(payload.subarray(0, limit + 1)),
   }));
   return yield* invoke(owned).pipe(Effect.uninterruptible, workers.withPermits(1));
 });
@@ -91,16 +84,24 @@ const submit = Effect.fn("Isomer.submit")(function* (frames: readonly (typeof Fr
 // public calls the detached fiber owns the read lock until native exit.
 // Cancellation interrupts admission and releases the caller immediately.
 const single = Effect.fn("Isomer.single")(
-  function* (frame: Exclude<typeof Frame.Type, { operation: "project" }>) {
+  function* (
+    payload: Uint8Array<ArrayBuffer>,
+    operation: Extract<typeof Route.Type, string> | { readonly root: string },
+  ) {
     yield* reader;
-    let resolved = frame;
-    if (frame.operation === "evaluate" && frame.root !== undefined) {
-      const directory = yield* (yield* FileSystem.FileSystem).realPath(
-        `${import.meta.dir}/../.build/current`,
-      );
-      resolved = { ...frame, engine: `${directory}/engine` };
+    if (typeof operation !== "string" && !operation.root.isWellFormed()) {
+      return yield* failure("Invalid Unicode in root");
     }
-    const [reply] = yield* submit([resolved]);
+    const route =
+      typeof operation === "string"
+        ? operation
+        : {
+            Evaluate: {
+              root: operation.root,
+              engine: `${yield* (yield* FileSystem.FileSystem).realPath(`${import.meta.dir}/../.build/current`)}/engine`,
+            },
+          };
+    const [reply] = yield* submit(route, [payload]);
     if (reply === undefined) {
       return yield* failure("Missing reply");
     }
@@ -119,23 +120,17 @@ const single = Effect.fn("Isomer.single")(
 );
 
 export const planFrame = (payload: Uint8Array<ArrayBuffer>): ReturnType<typeof single> =>
-  single({ operation: "plan", payload });
+  single(payload, "Plan");
 
 export const evaluateFrame = Effect.fn("Isomer.evaluateFrame")(function* (
   payload: Uint8Array<ArrayBuffer>,
   root?: string,
 ) {
-  return yield* single({
-    operation: "evaluate",
-    engine: "",
-    payload,
-    ...(root === undefined ? {} : { root }),
-  });
+  return yield* single(payload, root === undefined ? "Fresh" : { root });
 });
 
 export const projectFrames = (
   payloads: readonly Uint8Array<ArrayBuffer>[],
   root: string,
   program: string,
-): ReturnType<typeof submit> =>
-  submit(payloads.map((payload) => ({ operation: "project", payload, root, program })));
+): ReturnType<typeof submit> => submit({ Project: { root, program } }, payloads);

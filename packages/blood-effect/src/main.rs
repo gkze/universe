@@ -1,6 +1,7 @@
 mod abi;
 mod ast;
 mod declarations;
+mod imports;
 mod service;
 
 use std::io::{self, Read, Write};
@@ -17,7 +18,10 @@ fn main() -> Result<(), String> {
         }
         [mode] if mode == "observe" => abi::observe(&input)?,
         [mode] if mode == "schema" => declarations::emit(&input)?,
-        _ => return Err("expected observe, service or schema".into()),
+        [mode, namespace, service, functions @ ..] if mode == "imports" => {
+            imports::emit(&input, namespace, service, functions)?
+        }
+        _ => return Err("expected observe, service, imports or schema".into()),
     };
     io::stdout()
         .write_all(source.as_bytes())

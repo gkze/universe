@@ -1,3 +1,6 @@
+// Connect the rule evaluator and projection cache to the key-value store.
+// Under the caller’s lock, read a candidate and publish only the replacement
+// selected by a successful computation.
 namespace isomer
 
 // The owner holds exclusive access from lookup through publication. A key

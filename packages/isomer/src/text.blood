@@ -1,0 +1,86 @@
+// Call the embedded declaration program through DeclarationHost. Check that
+// the proposal respects the caller’s intent before the work owner admits it
+// or publishes the closed text result.
+namespace isomer
+
+@derive(std.Json, bloodeffect.Schema)
+enum Declared { GoalV1 { proposal: Proposal }, Limit }
+
+@derive(std.Json, bloodeffect.Schema)
+enum Intent { Text { content: str }, Transform { tool: str, source: str, destination: str } }
+
+fn embedded(intent: Intent) -> Proposal
+    needs { DeclarationHost }
+    fails { Error }
+{
+    let text = std.json.encode(intent)
+    if text.len() >= FRAME_LIMIT { fail Error.Limit }
+    let output = std.Vec.filled<u8>(FRAME_LIMIT, 0)
+    let count = DeclarationHost.declare(text, mut output[..])
+    if count == 0 { fail Error.Unavailable }
+    if count >= FRAME_LIMIT { fail Error.Limit }
+    let json = std.bytes.to_str(output[0..count]) ?? fail Error.InvalidRequest
+    let value = std.json.decode<Declared>(json) ?? fail Error.InvalidRequest
+    let .GoalV1 { proposal } = value else { fail Error.Limit }
+    if proposal.platforms.execution != .MacOSArm64 || proposal.platforms.target != .MacOSArm64 { fail Error.InvalidRequest }
+    proposal.clone()
+}
+
+fn declare_transform(input: str) -> Proposal
+    needs { DeclarationHost }
+    fails { Error }
+{
+    let intent = std.json.decode<Intent>(input) ?? fail Error.InvalidRequest
+    let .Transform { tool, source, destination } = intent else { fail Error.InvalidRequest }
+    let proposal = embedded(intent)?
+    for item in proposal.instructions {
+        match item {
+            .Wasm { path } => { if path != tool { fail Error.InvalidRequest } }
+            .Source { path } => { if path != source { fail Error.InvalidRequest } }
+            .Materialize { destination: name } => { if name != destination { fail Error.InvalidRequest } }
+            _ => {}
+        }
+    }
+    proposal
+}
+
+fn declare_text(text: str) -> str
+    needs { DeclarationHost }
+    fails { Error }
+{
+    let proposal = embedded(.Text { content: text.clone() })?
+    if proposal.instructions.len() != 1 || proposal.expected != .File {
+        fail Error.InvalidRequest
+    }
+    let .Text { content } = proposal.instructions[0] else { fail Error.InvalidRequest }
+    if content != text { fail Error.InvalidRequest }
+    planned_reply(proposal)?
+}
+
+// A closed literal has no ambient observations. The canonical plan is its
+// complete trace. The versioned key separates this contract from other jobs.
+fn publish_text(root: str, text: str, trace: str)
+    needs { Turso, std.mem.Arena, std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    let expected = PublishedFile { bytes: object_ref(text), executable: false, trace: object_ref(trace) }
+    let key = "literal/v1/${expected.trace.digest}"
+    if read_slot(root, key)? is .Some(slot) && slot.state == .Complete {
+        if verified_result(root, slot)? != expected { fail StoreError.InvalidData }
+        return
+    }
+    let attempt = claim_slot(root, key)?
+    let file = PublishedFile { bytes: stage_object(root, text)?, executable: false, trace: stage_object(root, trace)? }
+    finish_slot(root, key, attempt, .Some(file))?
+}
+
+fn input_text() -> str
+    needs { std.sys.Stdio }
+    fails { Error }
+{
+    let input = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut input) ?? fail Error.Unavailable) != 0 {
+        if input.len() >= FRAME_LIMIT { fail Error.Limit }
+    }
+    std.text.from_utf8_slice(input.view_of()) ?? fail Error.InvalidRequest
+}

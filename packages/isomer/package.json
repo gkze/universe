@@ -13,6 +13,7 @@
     "./Bindings": null,
     "./Build": null,
     "./Declaration": null,
+    "./Declare": null,
     "./Evaluate": null,
     "./Frame": null,
     "./Generation": null,

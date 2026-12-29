@@ -1,3 +1,5 @@
+// Exercise the store through the generated Turso service. Verify that values
+// survive reopening and damaged records cannot pass as valid cache entries.
 namespace isomer
 
 test "MVCC store reopens complete values and binds arbitrary text" {

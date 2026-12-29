@@ -1,3 +1,5 @@
+// Check the shared resolver against Turso. Failed computations must leave
+// prior candidates intact for rule and projection callers.
 namespace isomer
 
 test "only a complete successful answer may replace the candidate" {

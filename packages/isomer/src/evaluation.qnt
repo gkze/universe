@@ -1,3 +1,7 @@
+// Model dependency tracking, publication and recovery independently of Blood.
+// Quint compares incremental results with a fresh evaluation and checks the
+// ownership rules implemented by the artifact store and execution journal.
+
 // A parent asks whether the selected file isPresent, optionally negating the
 // answer. The child observes content. Only presence crosses the parent edge.
 module evaluation {

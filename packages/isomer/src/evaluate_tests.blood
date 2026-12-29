@@ -1,3 +1,5 @@
+// Check the fresh rule evaluator against explicit inputs and expected evidence.
+// These cases establish the behavior that incremental reuse must preserve.
 namespace isomer
 
 priv fn example(left: bool, a: Input, b: Input) -> Environment {

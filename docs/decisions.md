@@ -299,6 +299,24 @@ checks both the result and the observations retained for the next demand.
 Keeping storage out of the model lets different implementations share
 the same correctness test.
 
+For example, a check reads whichever file a setting selects. Both files
+exist. After switching the setting, a test that checks only the Boolean
+answer would miss a stale dependency. The next edit exposes the bug.
+
+```mermaid
+flowchart TD
+  accTitle: Two identical answers can predict different outcomes
+  accDescr: After switching from A to B, deleting B exposes a stale read of A.
+  start["Select A · both files exist"] --> switch["Select B"]
+  switch --> good["Yes · record B"]
+  switch --> stale["Yes · incorrectly keep A"]
+  good -->|Delete B| right["No · agrees with fresh evaluation"]
+  stale -->|Delete B| wrong["Yes · stale result"]
+```
+
+Run the [file selection example](../packages/isomer/README.md#how-reuse-works)
+to check both the answer and the dependency.
+
 The [Effect client](../packages/isomer/src/Client.ts) calls the
 [generated native service](../packages/isomer/src/Native.ts) in a
 [Bun worker](../packages/isomer/src/Evaluate.ts). A worker keeps synchronous
@@ -369,6 +387,13 @@ and leaves one owner responsible for [publication and recovery](isomer-design.md
 Keep runtime selection behind the [request boundary](isomer-design.md#one-executable-per-host)
 until the real bundle passes on each host. Remote object storage and
 result discovery remain independent extensions.
+
+For the first executable tool, run an import-free [WebAssembly](https://webassembly.org/)
+module in a [restricted child](../packages/isomer/src/transform.blood)
+using [Wasmi](https://github.com/wasmi-labs/wasmi). Reusing the engine
+binary preserves single-file distribution. The child gets bounded data
+and a fuel budget. The parent keeps the database and can reject a partial
+reply after a trap or process exit. Qualify native toolchains separately.
 
 ### Bootstrap from an empty seed (2026-12-28)
 
@@ -450,6 +475,11 @@ returns typed declarations for canonical JSON. The [schema emitter](../packages/
 validates references and constructs syntax nodes. This replaces source assembly
 in Blood and the separate TypeScript printer session. The
 [Isomer client](../packages/isomer/src/Protocol.ts) decodes the native tags directly.
+For the reverse direction, [derive Blood imports](../packages/blood-effect/src/imports.rs)
+from selected Rust exports. Keep the pointer roles the ABI cannot express
+in the [bootstrap](../packages/isomer/src/bootstrap.blood). Record the
+source, input digest and regeneration command on generated Isomer files.
+
 For existing compiler headers, [ABI generation](../packages/blood-effect/src/abi.rs)
 uses Clang declarations and the exact C names exposed by Bun. A per-function
 Blood deriver can inspect annotated functions but requires registration and

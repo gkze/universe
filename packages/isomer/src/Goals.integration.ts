@@ -1,5 +1,6 @@
 /**
- * Exercise typed declarations through the generated native boundary.
+ * Send Goals through Client to the Blood planner. Check that callers see
+ * stable identities, platform requirements and refusals for ambiguous trees.
  */
 import * as Testing from "effected/bun/testing";
 import { Files, MacOS, Swift, action, materialize, plan } from "#Goals";

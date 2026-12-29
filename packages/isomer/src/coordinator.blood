@@ -1,3 +1,6 @@
+// Elect a private socket owner for rule requests from the native entry point.
+// Drive each connection to a complete protocol reply and serialize access to
+// the store. Artifact and projection owners share the root validation rules.
 namespace isomer
 
 // One request per connection. Only immutable requests belong here. Mutable
@@ -287,7 +290,7 @@ fn coordinator_root(root: str) -> bool
     let uid = std.os.current_euid() ?? { return false }
     let info = std.os.lstat(root)?
     if std.sys.stat_uid(info) != uid || (std.sys.stat_mode(info) & 0o170777) != 0o040700 || std.sys.Fs.resolve(root)? != root { return false }
-    for leaf in ["coordinator.lock", "startup.lock", "coordinator.sock"] {
+    for leaf in ["coordinator.lock", "startup.lock", "coordinator.sock", "execution.lock"] {
         let node = try { std.os.lstat("$root/$leaf")? } catch {
             std.os.Errno { code } => {
                 if code == std.os.ENOENT { continue }
@@ -404,6 +407,7 @@ fn owner_absent(root: str) -> bool
 
 // Each exchange may start at most one owner. A lost connection to that
 // owner must still allow its replacement within the original deadline.
+@derive(Copy)
 struct Recovery {
     launched: bool = false,
     replayed: bool = false,

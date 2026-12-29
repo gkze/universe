@@ -1,3 +1,8 @@
+/**
+ * Represent the immutable artifact graph built by Goals. Lower it to a
+ * bounded proposal for Declare and Rules using only the types from Schema,
+ * so the embedded program can be bundled before generation.
+ */
 import { Array, Chunk } from "effect";
 import type { ArtifactKind, Instruction, Platforms, Proposal } from "#Schema";
 
@@ -7,6 +12,13 @@ export type PlanGoal = {
   readonly target: "plan";
   readonly artifact: Declaration<Kind>;
   readonly platforms: Environment;
+};
+
+export type RealizeGoal = {
+  readonly target: "realize";
+  readonly plan: PlanGoal;
+  readonly state: string;
+  readonly sources: string;
 };
 
 type Operation = typeof Instruction.Type;

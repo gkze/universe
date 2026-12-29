@@ -1,3 +1,5 @@
+// Declare the engine entry point, capabilities and native symbols for Blood.
+// The bootstrap builds the linked archive and the CLI loads the resulting library.
 Package {
     name: "isomer"
     version: "0.1.0"
@@ -7,7 +9,7 @@ Package {
     test_caps: [.Fs, .Env, .Stdio, .Clock, .Net, .Process]
     deps: [Dep { name: "bloodeffect" }]
     ffi: Ffi {
-        symbols: ["turso_*", "memcpy", "isomer_frame_limit", "isomer_evaluate", "isomer_project", "isomer_plan"]
+        symbols: ["turso_*", "isomer_declare", "isomer_column", "isomer_transform", "isomer_frame_limit", "isomer_call"]
         common: Link { libs: ["isomer_turso"], lib_dirs: [".build/isomer"] }
         macos: Link { frameworks: ["CoreFoundation"] }
     }

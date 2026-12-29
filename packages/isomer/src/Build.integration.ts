@@ -1,6 +1,7 @@
 /**
- * Replay the toolchains independently. Deliberately bypass the bootstrap
- * recipe and its compiler database so a false warm hit cannot pass here.
+ * Check Build against isolated Cargo and Blood invocations. Compare the
+ * products and both Effect modules byte for byte so the qualification task
+ * can detect an incorrect cache hit or an unnecessary activation.
  */
 import * as Testing from "effected/bun/testing";
 import { Effect, FileSystem, Path, Schema } from "effect";
@@ -9,6 +10,7 @@ import { ChildProcess } from "effect/process";
 import { Run } from "effected/commands/Run";
 import { evaluate } from "#Client";
 import { expect } from "bun:test";
+import { origins } from "#Generation";
 
 const reference = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -29,6 +31,17 @@ const reference = Effect.gen(function* () {
 type Reference = Effect.Success<typeof reference>;
 
 const dependencies = Effect.fn(function* ({ build, active, temp, run }: Reference) {
+  const entry = `${temp}/declare.js`;
+  yield* run("bun", [
+    "build",
+    "packages/isomer/src/Declare.ts",
+    "--target=browser",
+    "--format=iife",
+    "--minify",
+    "--outfile",
+    entry,
+  ]);
+  yield* run("cmp", [entry, `${build}/declare.js`]);
   yield* run("cargo", [
     "build",
     "--locked",
@@ -69,11 +82,12 @@ const products = Effect.fn(function* ({ active, temp, run }: Reference) {
     emit: direct(`${temp}/isomer/blood-effect`),
     modules: [
       {
+        provenance: origins.service,
         header: `${temp}/isomer.h`,
         library: `${active}/isomer.dylib`,
         output: `${import.meta.dir}/Native.ts`,
       },
-      { declarations, output: `${import.meta.dir}/Schema.ts` },
+      { declarations, provenance: origins.schema, output: `${import.meta.dir}/Schema.ts` },
     ],
   });
 });

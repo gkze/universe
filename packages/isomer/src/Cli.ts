@@ -1,3 +1,7 @@
+/**
+ * Expose Isomer to Bin and the Universe CLI. Send build requests to Client
+ * and bounded stdin to Frame. Loading the CLI must work before generation.
+ */
 import { Argument, Command, Flag } from "effect/cli";
 import { Clock, Console, Effect, Option, Stdio, Stream } from "effect";
 import { evaluate } from "#Client";

@@ -1,9 +1,10 @@
 /**
- * The generated interface is the seed for the next build. Keep the
- * independent direct path loadable with neither generated source present.
+ * Turn the engine’s schema dump and ABI header into Effect modules for Build.
+ * Use Projection only after Generation certifies the current pair. The direct
+ * blood-effect path must work before either generated module exists.
  */
 import { InvalidExport, direct, generate } from "@universe/blood-effect/Generate";
-import { activeCertified, certify, output, schema } from "#Generation";
+import { activeCertified, certify, origins, output, schema } from "#Generation";
 import { ChildProcess } from "effect/process";
 import { Effect } from "effect";
 import { Run } from "effected/commands/Run";
@@ -55,8 +56,8 @@ export const bindings = Effect.fn("Isomer.bindings")(function* (
     check: options.check,
     emit,
     modules: [
-      { header, library: `${build}/current/isomer.dylib`, output },
-      { declarations, output: schema },
+      { header, library: `${build}/current/isomer.dylib`, output, provenance: origins.service },
+      { declarations, output: schema, provenance: origins.schema },
     ],
   });
   if (

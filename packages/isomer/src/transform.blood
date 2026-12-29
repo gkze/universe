@@ -1,0 +1,153 @@
+// Implement the sandbox service for a single WebAssembly transform. The owner
+// exchanges bytes with a restricted copy of the engine. Only the child calls
+// the generated WasmHost service and returns a candidate to the tree evaluator.
+namespace isomer
+
+// One closed transform. The exact executable binds the interpreter,
+// validation policy, fuel and memory limits to this worker profile.
+@derive(std.Json)
+struct Transform { program: ObjectRef, input: ObjectRef }
+
+// A private pipe supplies the complete input and carries the result. The
+// child has no ambient data paths and never receives a database handle.
+@derive(std.Json)
+struct Transfer { program: str, input: str }
+
+fn run_worker() -> u8
+    needs { WasmHost, std.sys.Stdio }
+    fails { Error }
+{
+    let bytes = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut bytes) ?? fail Error.Unavailable) != 0 {
+        if bytes.len() > FRAME_LIMIT * 5 { fail Error.Limit }
+    }
+    let text = std.text.from_utf8_slice(bytes.view_of()) ?? fail Error.InvalidRequest
+    let transfer = std.json.decode<Transfer>(text) ?? fail Error.InvalidRequest
+    let program = std.enc.hex_decode_vec(transfer.program) ?? fail Error.InvalidRequest
+    let input = std.enc.hex_decode_vec(transfer.input) ?? fail Error.InvalidRequest
+    let output = std.Vec.filled<u8>(FRAME_LIMIT, 0)
+    let count = WasmHost.transform(program[..], input[..], mut output[..])
+    if count == 0 || count > FRAME_LIMIT + 1 { return 2 }
+    std.sys.Stdio.write_out(std.json.encode(std.enc.hex_str(output[..count - 1]))) ?? fail Error.Unavailable
+    0
+}
+
+// Only this fixed host image can execute. No rule text comes from a goal.
+const WORKER_POLICY: str = r#"(version 1)(deny default)(import "dyld-support.sb")
+(allow process-exec file-read* file-map-executable (literal (param "PROGRAM")))
+(allow sysctl-read)"#
+
+fn worker_output(mut child: std.sys.PipeChild, stop: str) -> str
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock }
+    fails { SandboxError }
+{
+    let bytes = std.bytes.Bytes.new()
+    let start = std.sys.Clock.now()
+    loop {
+        if std.sys.Fs.exists(stop) ?? true { fail SandboxError.Cancelled }
+        if std.sys.Clock.now() - start >= 5000000000 { fail SandboxError.Unavailable }
+        let count = try { child.read_within(mut bytes, 10000000)? } catch {
+            std.sys.IoError { kind: .TimedOut, .. } => { continue }
+            _ => { fail SandboxError.Unavailable }
+        }
+        if count == 0 { break }
+        if bytes.len() > FRAME_LIMIT * 2 + 2 { fail SandboxError.InvalidReport }
+    }
+    std.text.from_utf8_slice(bytes.view_of()) ?? fail SandboxError.InvalidReport
+}
+
+fn spawn_worker(engine: str, transfer: Transfer, stop: str) -> str
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock }
+    fails { SandboxError }
+{
+    if std.sys.Fs.exists(stop) ?? true { fail SandboxError.Cancelled }
+    let cmd = std.sys.command("/usr/bin/sandbox-exec")
+    cmd.args = ["-D", "PROGRAM=$engine", "-p", WORKER_POLICY, engine.clone(), "wasm-worker"]
+    cmd.cwd = "/"
+    cmd.env = .Some([])
+    cmd.timeout_ns = 5000000000
+    let child = std.sys.spawn_stdin(cmd) ?? fail SandboxError.Unavailable
+    if (try child.write_all(std.json.encode(transfer))) is .Err(_) {
+        std.sys.PipeChild.abort(move child)
+        fail SandboxError.Unavailable
+    }
+    child.close_stdin()
+    let result = try worker_output(mut child, stop)
+    if result is .Err(err) {
+        std.sys.PipeChild.abort(move child)
+        fail err
+    }
+    let exit = std.sys.PipeChild.close_exit(move child) ?? fail SandboxError.CleanupFailed
+    if exit is .Code { code: 2 } { fail SandboxError.InvalidRequest }
+    if !(exit is .Code { code: 0 }) { fail SandboxError.Unavailable }
+    let .Ok(value) = result else { fail SandboxError.InvalidReport }
+    value.clone()
+}
+
+layer WasmWorker(engine: str, transfer: Transfer, stop: str, active: SandboxTicket): Sandbox
+    needs { std.sys.Process, std.sys.Fs, std.sys.Clock }
+{
+    fn probe(request: SandboxRequest) -> SandboxOffer
+        fails { SandboxError }
+    {
+        if !std.os.macos() || request != active.request || request.phase != .Execute || request.format != .Wasm { fail SandboxError.Unavailable }
+        if !(std.sys.Fs.exists("/usr/bin/sandbox-exec") ?? false) { fail SandboxError.Unavailable }
+        SandboxOffer { profile: active.profile.clone(), controls: WASM_CONTROLS.clone() }
+    }
+    fn run(ticket: SandboxTicket) -> SandboxReport
+        fails { SandboxError }
+    {
+        if active != ticket || ticket.request.format != .Wasm || ticket.request.phase != .Execute { fail SandboxError.Unqualified }
+        let outputs = spawn_worker(engine, transfer, stop)?
+        let candidate = SandboxCandidate { outputs, trace: ticket.request.manifest.clone() }
+        SandboxReport { ticket: ticket.clone(), enforced: WASM_CONTROLS.clone(), candidate }
+    }
+    fn cancel(ticket: SandboxTicket)
+        fails { SandboxError }
+    {
+        if ticket == active { signal_stop(stop)? }
+    }
+}
+
+fn signal_stop(path: str)
+    needs { std.sys.Fs }
+    fails { SandboxError }
+{
+    std.sys.Fs.write_atomic(path, "cancelled") ?? fail SandboxError.CleanupFailed
+}
+
+// The import-free integer profile has one private memory. Its only
+// observations are the two exact byte inputs. Never inherit new controls.
+const WASM_CONTROLS: Vec<Control> = [
+    .ImmutableInputs, .PrivateWrites, .CleanEnvironment, .ClosedDescriptors,
+    .NoNetwork, .NoAmbientIPC, .ControlledClock, .ControlledEntropy, .Descendants, .DependencyTrace,
+]
+
+fn transform(root: str, job: SnapshotV1, spec: Transform, admission: Admission) -> ObjectRef
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let platforms = job.proposal.platforms
+    let request = SandboxRequest { manifest: std.json.encode(spec), platforms, format: .Wasm, phase: .Execute }
+    let engine = std.os.self_path() ?? fail Error.Unavailable
+    if executable_id(engine)? != job.producer { fail Error.Unavailable }
+    let profile = SandboxProfile { fingerprint: "wasmi/v1/${job.producer}", platforms }
+    let ticket = SandboxTicket { request, profile, generation: admission.generation, attempt: admission.attempt }
+    let program = verified_object(root, spec.program) ?? fail Error.Storage
+    let input = verified_object(root, spec.input) ?? fail Error.Storage
+    let transfer = Transfer { program: std.enc.hex_str(program[..]), input: std.enc.hex_str(input[..]) }
+    provide { WasmWorker(engine, transfer, stop_path(root, admission), ticket) } {
+        let result = try run_sandbox(SandboxQualification { ticket: ticket.clone(), verified: WASM_CONTROLS.clone() })
+        let candidate = match result {
+            .Ok(c) => c.clone(),
+            .Err(.InvalidRequest) => { fail Error.InvalidRequest }
+            .Err(.Cancelled) => { fail Error.Cancelled }
+            .Err(_) => { fail Error.Unavailable }
+        }
+        if candidate.trace != ticket.request.manifest { fail Error.Storage }
+        let hex = std.json.decode<str>(candidate.outputs) ?? fail Error.Storage
+        let output = std.enc.hex_decode_vec(hex) ?? fail Error.Storage
+        if output.len() > FRAME_LIMIT { fail Error.Storage }
+        stage_object(root, output[..]) ?? fail Error.Storage
+    }
+}

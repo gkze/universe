@@ -1,3 +1,6 @@
+// Validate stored rule evidence against the current environment. The protocol
+// uses this evaluator to reuse unchanged answers and recompute invalidated
+// nodes with the same semantics as a fresh evaluation.
 namespace isomer
 
 /// A candidate is local to one private store. Every node still has to

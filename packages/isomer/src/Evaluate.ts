@@ -1,5 +1,6 @@
 /**
- * One scoped library per batch. Only caller-owned buffers cross the C ABI.
+ * Run a batch from Frame in a Bun worker. Borrow caller-owned buffers for
+ * the generated Native calls and return replies or a fault before exit.
  */
 import { Effect, Schema } from "effect";
 import { Native, NativeLive } from "#Native";
@@ -9,38 +10,10 @@ import { BloodError } from "@universe/blood-effect/Runtime";
 import type { Fault } from "#Frame";
 import { Frame } from "#Frame";
 
-const encoder = new TextEncoder();
-const dispatch = Effect.fn("Isomer.dispatch")(function* (
-  frame: typeof Frame.Type,
-  output: Uint8Array<ArrayBuffer>,
-) {
-  const api = yield* Native;
-  if (frame.operation === "plan") {
-    return yield* api.isomer_plan({ payload: frame.payload, output });
-  }
-  const { payload, root } = frame;
-  if (root !== undefined && !root.isWellFormed()) {
-    return yield* new BloodError({ operation: "encode root", cause: "Invalid Unicode" });
-  }
-  return yield* frame.operation === "project"
-    ? api.isomer_project({
-        payload,
-        root: encoder.encode(root),
-        program: encoder.encode(frame.program),
-        output,
-      })
-    : api.isomer_evaluate({
-        payload,
-        root: encoder.encode(root),
-        engine: encoder.encode(frame.engine),
-        output,
-      });
-});
-
 const call = Effect.fn("Isomer.call")(function* (frame: typeof Frame.Type) {
   const api = yield* Native;
   const output = new Uint8Array(yield* api.isomer_frame_limit());
-  const count = yield* dispatch(frame, output);
+  const count = yield* api.isomer_call({ ...frame, output });
   if (count === 0 || count >= output.length) {
     return yield* new BloodError({ operation: "read reply", cause: "Invalid frame length" });
   }
@@ -50,7 +23,9 @@ const call = Effect.fn("Isomer.call")(function* (frame: typeof Frame.Type) {
   });
 });
 
-const evaluate = Schema.decodeUnknownEffect(Schema.Array(Frame))(workerData).pipe(
+const evaluate = Schema.decodeUnknownEffect(Schema.Array(Frame), { onExcessProperty: "error" })(
+  workerData,
+).pipe(
   Effect.flatMap((frames) => Effect.forEach(frames, call)),
   Effect.provide(NativeLive),
 );

@@ -1,3 +1,7 @@
+/**
+ * Check the public Client and Protocol boundary with generated request and
+ * reply variants. Invalid callers must fail before they can trigger a build.
+ */
 import * as Testing from "effected/bun/testing";
 import { decodeReply, encodeRequest } from "#Protocol";
 import { Effect } from "effect";

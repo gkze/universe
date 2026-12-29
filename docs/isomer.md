@@ -10,7 +10,12 @@ cost before moving to [oxlint-effect](../packages/oxlint-effect).
 The [design checkpoint](isomer-design.md) adds typed plans and a bounded
 reuse model for ARM64 macOS, ARM64 Linux and x86-64 Linux. Only macOS
 has run the native checks. The [storage and worker experiments](#storage-and-worker-experiments)
-cover local restart and an isolation refusal. No general worker qualifies yet.
+cover durable admission, recovery and a restricted transform on ARM64 macOS.
+General native tools still need qualification.
+
+Use the [walkthrough](../packages/isomer) to try the current build.
+Use the [scorecard](#scorecard-for-every-step) to judge a change and
+[current evidence](#current-evidence) to see which tests have run.
 
 ## Target ladder
 
@@ -19,6 +24,20 @@ workloads. Each row adds a capability or a failure mode. Keep the step
 numbers stable and update the current step, evidence and open costs when
 a result changes. A package's existing tests provide a control. They do
 not qualify [Isomer](../packages/isomer) to take over the work.
+
+```mermaid
+flowchart TD
+  accTitle: Proposed progression from self-build to device management
+  accDescr: The self-build is current. Dashed arrows mark proposed work.
+  foundations["0–1 · Model and bindings"] --> current[["2 · Build Isomer itself"]]
+  current -.-> consumers["3–7 · Native consumers and generators"]
+  consumers -.-> app["8–9 · Build and package Meerkat"]
+  app -.-> checks["10–11 · Repository checks and shared builds"]
+  checks -.-> device["12–13 · Installation and device setup"]
+```
+
+The double border marks the current step. Dashed arrows show proposed
+work. A successful experiment on a later step leaves earlier gates in place.
 
 | Step | Target | What the next comparison must establish | State |
 | ---: | --- | --- | --- |
@@ -92,6 +111,19 @@ the change. Toolchain evidence must justify the smaller action.
   started and hit its own cache gets separate credit. Restoring bytes
   can avoid a computation while still requiring a write.
 
+### Score one change
+
+Suppose a protocol edit requires only the schema generator. Both
+generators produce the right files, but Isomer runs both of them.
+At the level of generator invocations, **R** is `{schema}` and **S**
+is `{service, schema}`. Recall is 100% (one of one required), precision
+is 50% (one of two selected) and amplification is 2×. Counting just
+the files that changed on disk would hide the extra invocation.
+
+Now suppose Isomer runs only the service generator. The count looks
+ideal, but it selected the wrong work. Recall and precision both drop
+to zero. The missing schema invocation disqualifies the run.
+
 ## Comparison targets
 
 Carry forward these experimental targets for comparable workloads.
@@ -111,6 +143,43 @@ one improves under comparable conditions.
 | Independent adoption | At most five handwritten rules and 60 active setup minutes per project. Zero duplicate native relationships or maintenance edits for routine changes. |
 
 ## How to report a step
+
+Use three runs for three different questions. The independent build
+checks the bytes. A direct run with warm tools supplies the timing
+baseline. The incremental run shows what Isomer avoided. The
+[qualification test](../packages/isomer/src/Build.integration.ts)
+creates its own compiler state. A `--fresh` command can still use warm
+toolchain caches.
+
+```mermaid
+flowchart TD
+  accTitle: Separate the correctness check from the timing comparison
+  accDescr: Compare bytes before drawing conclusions from timings.
+  inputs["Same source and toolchain"] --> clean["Independent build"]
+  inputs --> inc["Incremental build"]
+  inputs --> direct["Direct build with warm tools"]
+  clean --> same{"All seven outputs match?"}
+  inc --> same
+  same -->|No| stop["Report the mismatch"]
+  same -->|Yes| timing["Compare paired wall and CPU times"]
+  direct --> timing
+  inc -->|Time and work| timing
+```
+
+For the self-build, run these commands from the repository root after
+[setup](../README.md#development-setup). The last two commands show one
+pair. Measure whole processes separately from the
+[internal timers](../packages/isomer/internals.md#read-the-build-metrics).
+
+```sh
+mise run isomer:qualify
+time bun packages/isomer/src/Bin.ts build --check --fresh --metrics
+time bun packages/isomer/src/Bin.ts build --check --metrics
+```
+
+For example, if a direct run takes 800 ms and its partner takes 680 ms,
+the paired wall ratio is 680 / 800 = 0.85×. That run saved 120 ms.
+One pair cannot establish the [0.80× target](#comparison-targets).
 
 1. Record the step, source digest, host, tools, request, expected work
    and independent reference. Separate cold setup, warm runs and process restarts.
@@ -387,8 +456,32 @@ storage overhead. Keep the standalone Cargo validation until there is
 sufficient evidence for transitive inputs between distinct requests.
 Since this measurement, [managed readers](../packages/isomer/internals.md#evaluation-boundary)
 hold a shared lock until worker exit and reject incomplete generations.
-Measure the added validation cost before reusing these timings.
 Cross-host scheduling remains open.
+
+**Standalone recheck with generated imports and the embedded worker.**
+Both hosts independently rebuilt matching executables. The SHA-256 was
+`046a0c48c9e9c04792b5f20dfa2d307eb5e5717acc50a7b5dedaec0466136ba1`.
+Both rejected a stale schema and a stale host import, then reproduced all
+five generated files byte for byte from an empty seed. Each host passed
+44 client and integration tests, 41 Blood tests across the engine,
+bootstrap and generator, and eight model checks including 2,000 samples.
+
+We warmed both paths, then alternated the order of 15 pairs per host
+using the [build measurement procedure](../packages/isomer/internals.md#read-the-build-metrics).
+The control was `build --fresh --check --metrics`. Both arms ran Cargo.
+Times are medians in seconds. Brackets show ranks 4 and 12 of the paired
+ratios. Only the incremental arm skipped both Blood builds and emissions.
+Neither arm rewrote the bindings or activated a new generation.
+
+| Host | Warm / fresh wall | Wall ratio | Warm / fresh CPU | CPU ratio |
+| --- | --- | --- | --- | --- |
+| Argus | 1.11 / 1.25 | 0.888× [0.856, 0.936] | 1.20 / 1.29 | 0.930× [0.909, 0.945] |
+| Rocinante | 1.26 / 1.40 | 0.894× [0.879, 0.900] | 1.38 / 1.49 | 0.927× [0.920, 0.939] |
+
+The median warm Cargo phase alone took 665 ms and 796 ms respectively.
+Both ratios still exceed the 0.80× target on both hosts. This comparison
+includes multiple changes since the previous run and cannot attribute
+the difference to any one of them.
 
 ### Planning checkpoint
 
@@ -444,6 +537,26 @@ path. It leaves [end-to-end qualification](isomer-design.md#one-executable-per-h
 including Blood, Turso, asynchronous execution and Linux, open. The
 throwing functions were test instrumentation, never a security boundary.
 
+**Standalone text goal.** The [Blood executable](../packages/isomer/src/main.blood)
+now runs an [asynchronous declaration](../packages/isomer/src/Declare.ts)
+in a fresh [QuickJS context](../packages/isomer/src/host.rs). The
+[integration test](../packages/isomer/src/Standalone.integration.ts) copies
+only that executable, clears the search path, compares the plan with the
+development client, and reopens the file and trace on a second invocation.
+It checks empty input, Unicode, embedded zero bytes, corruption, invalid
+UTF-8, the frame limit and cancellation before admission. This covers a
+trusted literal on ARM64 macOS.
+
+**Journal and transforms.** The same test now submits a directory,
+removes the source and resumes from the [snapshot](../packages/isomer/src/snapshot.blood).
+It checks a cancelled ticket against a later admission, verifies each leaf
+on reuse and preserves a conflicting destination for reconciliation. The
+[restricted worker](../packages/isomer/src/transform.blood) changes
+`hello` to `Aello`. The public goal reuses the result. A module with an
+import, a looping module, invalid bytes and oversized input all fail.
+This covers caller-driven recovery on two ARM64 Macs. Automatic scheduling,
+power loss and Linux enforcement remain open.
+
 **Storage.** The [single-owner experiment](../packages/isomer/src/artifact_tests.blood)
 rejected missing, corrupt and symlinked objects, cancelled attempts,
 duplicate completion and stale writers. A disposable driver used the
@@ -473,5 +586,5 @@ enforcement on either architecture remains untested.
 stores. The harness refused eight modules with imports before instantiation,
 disabled floating point, allowed no memories or tables and trapped an
 infinite loop at a fuel budget of 10,000. These checks cover a candidate
-for closed computations only. No runtime dependency or publication rights
-were added.
+for closed computations only. The later [worker](../packages/isomer/src/worker.rs)
+adds one bounded memory for byte transfers. Publication remains with Blood.
