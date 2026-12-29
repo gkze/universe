@@ -74,6 +74,18 @@ html[data-theme-id] [data-chat-column]:has(> [data-chat-header]) [data-workspace
 html[data-theme-id] [data-chat-column]:has(> [data-chat-header]) [data-workspace-area="conversation"] .messages-timeline-scroll.topbar-scroll-fade {
   padding-top: var(--workspace-topbar-height) !important;
   mask-image: none !important;
+
+  /* LegendList measures the whole viewport but skips the top padding.
+    Count it in the measured footer without moving the footer content. */
+  & > .legend-list-content-container > div:has(> div > div > .messages-timeline-row-frame[aria-hidden="true"]) {
+    margin-top: calc(-1 * var(--workspace-topbar-height));
+    padding-top: var(--workspace-topbar-height);
+  }
+}
+
+/* Only the new-thread composer fills the conversation area. */
+html[data-theme-id] [data-chat-column]:has([data-chat-composer-overlay].inset-0 [data-chat-composer-stack]) > [data-chat-header] {
+  background: var(--background) !important;
 }
 
 /* Scroll the language and actions away with the code, clear of the fading header. */

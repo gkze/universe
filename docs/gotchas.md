@@ -412,6 +412,13 @@ still be unavailable to a plugin or a later hook.
 
 ## Coding agents and CLIs
 
+- **[T3 Code](https://github.com/pingdotgg/t3code) can stop scrolling one
+  header height short and hide a new message behind the composer.** Its
+  virtual list ignores the top padding used for the header fade. The
+  [shared theme](../apps/user-gkze/files/t3-code/shared.css.tera) counts that
+  space in the measured footer. If the overlap returns after an update,
+  check that the footer selector still matches and that jumping to the end
+  leaves the last row above the composer.
 - **Antigravity hardcodes `~/.gemini`** (CLI config, conversations, MCP
   servers); no env var or setting moves it, so it's allowlisted. So is
   `~/.antigravity`, which the app's cask lists among its data paths.
