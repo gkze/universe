@@ -26,6 +26,12 @@
     transition: background-color 300ms ease-out, color 300ms ease-out, border-color 300ms ease-out;
   }
 
+  /* Move the highlight continuously and keep its text stationary. */
+  .live-activity-focus,
+  .live-activity-focus-counter {
+    animation-timing-function: linear;
+  }
+
   /* The inline card is mounted on demand. */
   [data-panel-animations="true"] [data-thread-details-panel="inline"] {
     animation: ctp-details-in 300ms ease-out;
