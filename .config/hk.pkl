@@ -696,6 +696,24 @@ steps {
     check =
       "bun --no-install test --timeout 120000 ./packages/blood-effect/src/Generate.integration.ts"
   }
+  ["isomer-integration"] {
+    glob =
+      List(
+        "packages/{blood-effect,isomer,oxlint-effect}/**",
+        ".oxlintrc.json",
+        "package.lock",
+        "Cargo.toml",
+        "Cargo.lock",
+        "mise.toml",
+        "tsconfig.json",
+        "bun.lock",
+        "workspace.blood",
+        "mise.lock",
+      )
+    profiles = List("slow")
+    depends = List("blood-check", "oxlint-effect-codegen")
+    check = "mise run isomer:integration"
+  }
   // Blood's verdict cache cannot see a change to the Antfly executable.
   ["blood-test"] {
     glob =

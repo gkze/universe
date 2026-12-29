@@ -35,7 +35,8 @@ the whole batch. Use distinct destinations in existing directories.
 The generator resolves parent directory links before checking for duplicate
 outputs. On macOS it also rejects filenames that differ only in case or
 Unicode normalization. It compares the exact bytes at all destinations
-before replacing each changed file atomically. The emitter
+before replacing each changed file atomically. [Isomer](../isomer)
+can supply a [cached emitter](../isomer/src/Projection.ts). The emitter
 receives all requests in destination order. [Generation](src/Generate.ts)
 requires one result per request before any write. Its
 [observation](src/abi.rs) retains the declaration fields consumed by the
@@ -61,7 +62,7 @@ declaration once and use unique names. Recursive references use delayed
 schemas. The emitter binds nested calls before they exceed the lint
 limit and derives references to eager dependencies from their schema
 types. The [consumer test](src/Generate.integration.ts) compiles a
-recursive tree with an eager leaf.
+recursive tree with an eager leaf. See [Isomer](../isomer) for a consumer.
 
 The schema describes canonical encoded values. Strings, booleans, named
 references and up to 64 nested vector layers are supported. JSON indices

@@ -36,6 +36,10 @@
       "entry": ["src/**/*.{test,integration}.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"]
     },
+    "packages/isomer": {
+      "entry": ["src/**/*.{test,integration}.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"]
+    },
     "packages/macos-desktop": {
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]

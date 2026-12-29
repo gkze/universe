@@ -1,0 +1,72 @@
+namespace isomer.bootstrap
+
+test "targeted cleanup never follows a profile or nested alias into active products" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let tracked = "$root/tracked"
+        assert !cleanable(tracked)?
+        std.sys.Fs.make_dir_all(tracked)?
+        std.sys.Fs.make_dir_all("$root/a")?
+        std.sys.write_text("$root/a/blood-effect", "active")?
+        std.sys.Fs.symlink("../a", "$tracked/isomer")?
+        assert (try cleanable(tracked)) is .Err(_)
+        std.sys.Fs.remove("$tracked/isomer")?
+        std.sys.Fs.make_dir_all("$tracked/isomer/build")?
+        assert cleanable(tracked)?
+        std.sys.Fs.symlink("../../../a", "$tracked/isomer/build/blood-effect")?
+        assert (try cleanable(tracked)) is .Err(_)
+        assert std.sys.Fs.read_text("$root/a/blood-effect")? == "active"
+    }
+}
+
+test "only the qualified top-level test batch escapes the production inventory" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/nested")?
+        for name in ["tests", "unit_spec", "unit_tests", "prod", "nested/unit_tests", "OTHER_TESTS"] {
+            std.sys.write_text("$root/$name.blood", "source")?
+        }
+        let all = Sources { files: [] }
+        assert inventory(root, ".blood", false, mut all)?
+        assert all.files.len() == 6 && all.excluded == 0
+        let batch = Sources { files: [] }
+        assert inventory(root, ".blood", true, mut batch)?
+        batch.files.sort()
+        assert batch.excluded == 3
+        assert batch.files == ["$root/OTHER_TESTS.blood", "$root/nested/unit_tests.blood", "$root/prod.blood"]
+        std.sys.Fs.symlink("prod.blood", "$root/link_tests.blood")?
+        assert !inventory(root, ".blood", true, mut batch)?
+    }
+}
+
+test "Cargo must identify each consumed artifact once and finish successfully" {
+    let emitter = r#"{"reason":"compiler-artifact","filenames":["out/blood-effect"],"fresh":true}"#
+    let turso = r#"{"reason":"compiler-artifact","filenames":["out/libisomer_turso.a"],"fresh":false}"#
+    let done = r#"{"reason":"build-finished","success":true}"#
+    let pair = "$turso\n$emitter"
+    let stream = "$pair\n$done"
+    let result = artifacts(stream, "out")?
+    assert result.0 && !result.1
+    let wrong: Option<(bool, bool)> = try artifacts(stream, "elsewhere")
+    assert wrong is .None
+    for invalid in [pair, "$emitter\n$done", "$turso\n$done", "$emitter\n$stream", "$stream\n$done", "bad\n$stream"] {
+        let rejected: Option<(bool, bool)> = try artifacts(invalid, "out")
+        assert rejected is .None
+    }
+}
+
+test "an inactive slot cannot point at the active generation" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        prepare_slot("$root/a")?
+        prepare_slot("$root/a")?
+        std.sys.Fs.symlink("a", "$root/b")?
+        assert (try prepare_slot("$root/b")) is .Err(std.sys.IoError { kind: .Invalid, .. })
+    }
+}

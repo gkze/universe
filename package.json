@@ -8,6 +8,7 @@
     "packages/blood-effect",
     "packages/build-volume",
     "packages/catppuccin",
+    "packages/isomer",
     "packages/macos-desktop",
     "packages/meerkat",
     "packages/openapi-blood",

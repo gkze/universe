@@ -255,6 +255,7 @@ run = [
   "mise run repository-policy:grammars",
   "universe meerkat bundle-effect",
   "mise run oxlint-effect:build",
+  "mise run isomer:build",
   "swift package --package-path packages/macos-tcc resolve",
   "swift package --package-path packages/meerkat resolve",
   "mise run hooks:install",
@@ -298,3 +299,23 @@ run = "bun packages/repository-policy/src/Bin.ts grammars"
 [tasks."oxlint-effect:build"]
 description = "Build oxlint-effect's Node-API module; napi-rs regenerates its loader and types"
 run = "bun --no-install packages/oxlint-effect/src/Bin.ts build"
+
+[tasks."isomer:build"]
+description = "Build Isomer and independently verify the generated modules"
+run = "bun --no-install packages/isomer/src/Bin.ts build --fresh --check"
+
+[tasks."isomer:bindings"]
+description = "Build native prerequisites and incrementally regenerate Isomer's Effect bindings"
+run = "bun --no-install packages/isomer/src/Bin.ts build --metrics"
+
+[tasks."isomer:qualify"]
+description = "Compare warm Isomer products against isolated Cargo and Blood builds"
+run = "bun --no-install test --timeout 900000 ./packages/isomer/src/Build.integration.ts"
+
+[tasks."isomer:integration"]
+description = "Exercise native Isomer owner election, coalescing and recovery"
+depends = ["isomer:build"]
+run = [
+  "bun --no-install packages/isomer/src/Bin.ts schema --check",
+  "bun --no-install test --timeout 30000 ./packages/isomer/src/Bindings.integration.ts ./packages/isomer/src/Coordinator.integration.ts ./packages/isomer/src/Goals.integration.ts ./packages/isomer/src/Native.integration.ts",
+]

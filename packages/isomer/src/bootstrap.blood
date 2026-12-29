@@ -1,0 +1,549 @@
+// Runs before any Isomer artifact exists. Do not link this driver against
+// the library it is responsible for building.
+namespace isomer.bootstrap
+
+const BUILD: str = "packages/isomer/.build"
+
+// The audited manifests select packages/*/src, one local archive and
+// the system framework. A new source root or FFI search path needs review
+// before it can authorize omission. Other layouts still build directly.
+const LAYOUT: str = "a307100a0afa8981f000239d464ef5b7220593c619415f7a415a3b734a242f14"
+// Executable qualified against the default test batch on macOS arm64.
+const TEST_BATCH_COMPILER: str = "40abda3d5caecf111f5f0d1917ef623d84f7a951be7afb3427709fbb148144b1"
+const STAGE: str = "$BUILD/candidate"
+const RECEIPT: str = "$STAGE/receipt"
+const COMPLETION: str = "$BUILD/cargo-completed"
+
+struct Plan {
+    compiler: str,
+    environment: Vec<str>,
+    store: str,
+    eligible: bool,
+    excluded: u64,
+}
+
+@derive(Copy, std.Json)
+struct Metrics {
+    cargo_ns: u64,
+    cargo_shared: bool,
+    emitter_fresh: bool,
+    turso_fresh: bool,
+    discovery_ns: u64,
+    excluded_tests: u64,
+    blood_reused: bool,
+}
+
+fn query(program: str, args: Vec<str>) -> str
+    needs { std.sys.Process }
+    fails { std.sys.IoError }
+{
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let result = std.sys.Process.run_status(cmd)?
+    if !(result.status is .Code { code: 0 }) || result.timed_out || result.stdout.trim().len() == 0 {
+        fail std.sys.IoError { kind: .Invalid, path: program.clone() }
+    }
+    result.stdout.trim()
+}
+
+fn digest_files(files: Vec<str>, context: str) -> str
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let digest = std.crypto.Sha256.new()
+    digest.update(context)
+    for file in files {
+        let bytes = std.sys.Fs.read(file)?
+        let mode = std.sys.Fs.lstat(file)?.mode
+        digest.update("${file.len()}:$file$mode:${bytes.len()}:")
+        digest.update(bytes[..])
+    }
+    std.enc.hex_32(digest.finish())
+}
+
+fn layout(manifests: Vec<str>) -> str
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let digest = std.crypto.Sha256.new()
+    for file in manifests {
+        digest.update("$file\x00")
+        let bytes = std.sys.Fs.read(file)?
+        digest.update(bytes[..])
+        digest.update("\x00")
+    }
+    std.enc.hex_32(digest.finish())
+}
+
+// Use the workspace as a conservative upper bound. A package map alone
+// misses compiler inputs that affect the linked bytes. Never follow links
+// during discovery or silently drop unrepresentable directory entries.
+struct Sources {
+    files: Vec<str>,
+    excluded: u64 = 0,
+}
+
+fn inventory(root: str, suffix: str, default_tests: bool, mut sources: Sources) -> bool
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    if std.sys.Fs.lstat(root)?.kind != .Dir { return false }
+    let listing = std.sys.Fs.list_lossless(root)?
+    if listing.invalid.len() != 0 { return false }
+    for entry in listing.entries {
+        let file = "$root/${entry.name}"
+        if entry.kind == .Dir {
+            // Only top-level batch membership has been qualified.
+            if !inventory(file, suffix, false, mut sources)? { return false }
+        } else if entry.kind != .File {
+            return false
+        } else if suffix != "" && std.text.lower(file).ends_with(suffix) {
+            if default_tests && (entry.name == "tests.blood" || entry.name.ends_with("_tests.blood") || entry.name.ends_with("_spec.blood")) {
+                sources.excluded += 1
+            } else {
+                sources.files.push(file)
+            }
+        }
+    }
+    true
+}
+
+fn plan() -> Plan
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env }
+    fails { std.sys.IoError }
+{
+    let compiler = std.sys.which("blood", .BinaryOnly) ?? fail std.sys.IoError { kind: .Invalid, path: "blood" }
+    let developer = query("/usr/bin/xcode-select", ["-p"])?
+    let sdk = query("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-build-version"])?
+    let environment: Vec<str> = ["PATH=/usr/bin:/bin", "DEVELOPER_DIR=$developer"]
+    for name in ["HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "MACOSX_DEPLOYMENT_TARGET", "SOURCE_DATE_EPOCH"] {
+        if std.sys.Env.var(name) is .Some(value) { environment.push("$name=$value") }
+    }
+    let manifests: Vec<str> = ["workspace.blood"]
+    if std.sys.Fs.exists("package.lock")? { manifests.push("package.lock") }
+    let binary = std.enc.hex_32(std.crypto.sha256(std.sys.Fs.read(compiler)?))
+    let tool = std.sys.Fs.lstat(compiler)?
+    let sources = Sources { files: ["$BUILD/isomer/libisomer_turso.a"] }
+    let roots: Vec<str> = []
+    let eligible = tool.kind == .File
+    for member in std.sys.Fs.list("packages")? {
+        if member.kind != .Dir { continue }
+        let package = "packages/${member.name}"
+        let manifest = "$package/package.blood"
+        if !std.sys.Fs.exists(manifest)? { continue }
+        manifests.push(manifest)
+        roots.push("$package/src")
+    }
+    manifests.sort()
+    let profile = layout(manifests)?
+    eligible = eligible && profile == LAYOUT
+    if eligible {
+        for root in roots {
+            if !inventory(root, ".blood", binary == TEST_BATCH_COMPILER, mut sources)? { eligible = false }
+        }
+    }
+    // Ask the filesystem about the actual paths. String comparisons miss
+    // aliases such as uppercase extensions on case-insensitive volumes.
+    for extension in ["dylib", "tbd", "so"] {
+        if std.sys.Fs.exists("$BUILD/isomer/libisomer_turso.$extension")? { eligible = false }
+    }
+    for item in std.sys.Fs.list("$BUILD/isomer")? {
+        if item.name.starts_with("lib") && item.name != "libisomer_turso.a" && !item.name.ends_with(".d") { eligible = false }
+    }
+    sources.files.sort()
+    // Keep unqualified compiler state out of the qualified partition even
+    // when the only difference is an unexpected library in the search path.
+    let context: Vec<str> = [profile, compiler.clone(), binary, std.json.encode(tool.mode), std.json.encode(eligible), sdk, std.sys.Fs.resolve(".")?, std.json.encode(environment)]
+    let key = digest_files(sources.files, std.json.encode(context))?
+    Plan { compiler, environment, store: "$BUILD/compiler/$key", eligible, excluded: sources.excluded }
+}
+
+fn run(cmd: std.sys.Command) -> str
+    needs { std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status is .Code { code: 0 } && !result.timed_out { return result.stdout }
+    std.sys.Stdio.eprintln(result.stdout)
+    std.sys.Stdio.eprintln(result.stderr)
+    fail std.sys.IoError { kind: .Invalid, path: cmd.program.clone() }
+}
+
+struct Crate {
+    name: str,
+    directory: str,
+    product: str,
+    dependencies: str,
+}
+
+const EMITTER: Crate = Crate { name: "blood-effect", directory: "packages/blood-effect", product: "blood-effect", dependencies: "blood-effect.d" }
+const TURSO: Crate = Crate { name: "isomer-turso", directory: "packages/isomer", product: "libisomer_turso.a", dependencies: "libisomer_turso.d" }
+
+// Treat Cargo's dep-info as a positive witness. Accept exactly one
+// unescaped rule covering the entire local Rust source set. Extra inputs,
+// custom builds and unknown syntax require a clean root on every request.
+fn rust_inputs(unit: Crate) -> (str, str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let package = unit.directory
+    if std.sys.Fs.exists("$package/build.rs")? { return ("", "") }
+    let sources = Sources { files: [] }
+    if !inventory("$package/src", ".rs", false, mut sources)? { return ("", "") }
+    sources.files.sort()
+    let root = std.sys.Fs.resolve(".")?
+    let paths = ["$root/$file" for file in sources.files]
+    for file in paths {
+        if file.contains(" ") || file.contains("\\") || file.contains("\n") || file.contains("\r") { return ("", "") }
+    }
+    let rule = "$root/$BUILD/isomer/${unit.product}: ${std.text.join(paths, " ")}\n"
+    sources.files.append_move(["Cargo.toml", "Cargo.lock", "$package/Cargo.toml"])
+    (digest_files(sources.files, rule)?, rule)
+}
+
+fn stamp(unit: Crate) -> str { "$BUILD/${unit.name}.receipt" }
+
+fn rust_receipt(unit: Crate, inputs: (str, str)) -> str
+    needs { std.sys.Fs }
+{
+    if inputs.0 == "" { return "" }
+    let rule = std.sys.Fs.read_text("$BUILD/isomer/${unit.dependencies}") ?? return ""
+    if rule != inputs.1 { return "" }
+    let file = "$BUILD/isomer/${unit.product}"
+    let info = std.sys.Fs.lstat(file) ?? return ""
+    if info.kind != .File { return "" }
+    digest_files([file], inputs.0) ?? ""
+}
+
+fn proven(unit: Crate, inputs: (str, str)) -> bool
+    needs { std.sys.Fs }
+{
+    let prior = std.sys.Fs.read_text(stamp(unit)) ?? return false
+    prior != "" && prior == rust_receipt(unit, inputs)
+}
+
+// Accept Cargo's own freshness decisions for the exact outputs we consume.
+// A successful invocation for a different target cannot certify old files.
+fn artifacts(output: str, directory: str) -> (bool, bool)
+    fails { std.json.Bad, std.sys.IoError }
+{
+    let emitter: Option<bool> = .None
+    let turso: Option<bool> = .None
+    let finished = false
+    for line in output.lines() {
+        let record = std.json.Cursor.new(std.bytes.of_str(line))
+        let reason = record.field("reason")?.as_str()?
+        if finished { fail std.sys.IoError { kind: .Invalid, path: directory.clone() } }
+        if reason == "build-finished" {
+            if !record.field("success")?.as_bool()? { fail std.sys.IoError { kind: .Invalid, path: directory.clone() } }
+            finished = true
+        }
+        if reason != "compiler-artifact" { continue }
+        let names = record.field("filenames")?
+        while names.next_elem()? is .Some(item) {
+            let file = item.as_str()?
+            if file == "$directory/${EMITTER.product}" {
+                if emitter is .Some(_) { fail std.sys.IoError { kind: .Invalid, path: file.clone() } }
+                emitter = .Some(record.field("fresh")?.as_bool()?)
+            }
+            if file == "$directory/${TURSO.product}" {
+                if turso is .Some(_) { fail std.sys.IoError { kind: .Invalid, path: file.clone() } }
+                turso = .Some(record.field("fresh")?.as_bool()?)
+            }
+        }
+    }
+    if finished && emitter is .Some(e) && turso is .Some(t) { return (e, t) }
+    fail std.sys.IoError { kind: .Invalid, path: directory.clone() }
+}
+
+// Cargo can descend through a profile alias while cleaning individual
+// packages. Check every existing component before allowing cleanup.
+fn directory(path: str) -> bool
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let entry = try { std.sys.Fs.lstat(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => { return false }
+        _ => ?
+    }
+    if entry.kind != .Dir { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+    true
+}
+
+fn cleanable(tracked: str) -> bool
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let profile = "$tracked/isomer"
+    if !directory(tracked)? || !directory(profile)? { return false }
+    let walk = Sources { files: [] }
+    if !inventory(profile, "", false, mut walk)? { fail std.sys.IoError { kind: .Invalid, path: profile } }
+    true
+}
+
+// This record only carries a successful Cargo result across overlapping
+// requests. Its presence alone can never authorize skipping Cargo.
+@derive(std.Json)
+struct Completion {
+    ticket: str,
+    emitter: bool,
+    turso: bool,
+    proof: str = "",
+}
+
+fn evidence(done: Completion, args: Vec<str>, env: Vec<str>) -> str
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let context: Vec<str> = [done.ticket.clone(), std.json.encode(done.emitter), std.json.encode(done.turso), std.json.encode(args), std.json.encode(env)]
+    digest_files([stamp(EMITTER), stamp(TURSO)], std.json.encode(context))?
+}
+
+fn completed(args: Vec<str>, env: Vec<str>) -> Option<Completion>
+    needs { std.sys.Fs }
+{
+    let text = std.sys.Fs.read_text(COMPLETION) ?? return .None
+    let done = std.json.decode<Completion>(text) ?? return .None
+    let proof = evidence(done, args, env) ?? return .None
+    if proof != done.proof { return .None }
+    .Some(done)
+}
+
+fn cargo(ticket: str, overlapping: bool) -> (bool, bool, bool)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let cmd = std.sys.command("cargo")
+    let root = std.sys.Fs.resolve(BUILD)?
+    let tracked = "$root/tracked"
+    for path in ["$root/isomer", tracked.clone(), "$tracked/isomer", "$tracked/isomer/build"] {
+        let _ = directory(path)?
+    }
+    let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if v.0 != "CARGO_BUILD_BUILD_DIR"]
+    env.push("CARGO_BUILD_BUILD_DIR=$tracked")
+    env.sort()
+    cmd.env = .Some(env.clone())
+    let units = [EMITTER, TURSO]
+    let inputs = [rust_inputs(unit)? for unit in units]
+    let dirty = [!proven(units[i], inputs[i]) for i in 0..units.len()]
+    let base: Vec<str> = ["--locked", "--profile", "isomer"]
+    let clean = std.sys.command("cargo")
+    clean.env = cmd.env.clone()
+    clean.args = ["clean", "--target-dir", tracked.clone()]
+    clean.args.append_move(base.clone())
+    cmd.args = ["build", "--target-dir", BUILD, "--message-format=json-render-diagnostics"]
+    cmd.args.append_move(base.clone())
+    for i in 0..units.len() {
+        let unit = units[i]
+        cmd.args.append_move(["-p", unit.name.clone()])
+        if !dirty[i] { continue }
+        // Invalidate before changing compiler state. A failed build or
+        // interrupted revert cannot authorize a later fresh artifact.
+        let path = stamp(unit)
+        if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        clean.args.append_move(["-p", unit.name.clone()])
+    }
+    let invalid = dirty[0] || dirty[1]
+    if overlapping && !invalid && completed(cmd.args, env) is .Some(done) {
+        return (done.emitter, done.turso, true)
+    }
+    if std.sys.Fs.exists(COMPLETION)? { std.sys.Fs.remove(COMPLETION)? }
+    if invalid && cleanable(tracked)? {
+        let _ = run(clean)?
+    }
+    let output = run(cmd)?
+    let result = try { artifacts(output, "$root/isomer")? } catch {
+        std.json.Bad { .. } => fail std.sys.IoError { kind: .Invalid, path: "Cargo artifact stream" }
+        _ => ?
+    }
+    let fresh = [result.0, result.1]
+    for i in 0..units.len() {
+        let unit = units[i]
+        if dirty[i] && fresh[i] { fail std.sys.IoError { kind: .Invalid, path: unit.name.clone() } }
+        if fresh[i] { continue }
+        let proof = rust_receipt(unit, inputs[i])
+        if proof != "" { std.sys.Fs.write_atomic(stamp(unit), proof)? }
+    }
+    if std.sys.Fs.exists(stamp(EMITTER))? && std.sys.Fs.exists(stamp(TURSO))? {
+        let done = Completion { ticket: ticket.clone(), emitter: result.0, turso: result.1 }
+        done.proof = evidence(done, cmd.args, env)?
+        // A surviving child cannot establish overlap with a later caller.
+        // Only the live Effect owner may publish this private proposal.
+        std.sys.Fs.write_atomic("$ticket.cargo", std.json.encode(done))?
+    }
+    (result.0, result.1, false)
+}
+
+fn receipt(p: Plan) -> str
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let outputs: Vec<str> = ["$STAGE/isomer.h", "$STAGE/isomer.dylib", "$STAGE/engine"]
+    for file in outputs {
+        if std.sys.Fs.lstat(file)?.kind != .File { fail std.sys.IoError { kind: .Invalid, path: file.clone() } }
+    }
+    digest_files(outputs, p.store)?
+}
+
+fn reusable(p: Plan) -> bool
+    needs { std.sys.Fs }
+{
+    let prior = std.sys.Fs.read_text(RECEIPT) ?? return false
+    let expected = receipt(p) ?? return false
+    prior == expected
+}
+
+// The caller holds the workspace's exclusive build lock. A failing or
+// interrupted compiler cannot leave its predecessor's receipt in force.
+fn compile(p: Plan, fresh: bool) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    let cmd = std.sys.command(p.compiler)
+    cmd.env = .Some(p.environment.clone())
+    if p.eligible && !fresh && reusable(p) {
+        cmd.args = ["--frozen", "pkg", "fetch", "--offline"]
+        let _ = run(cmd)?
+        return true
+    }
+    if std.sys.Fs.exists(RECEIPT)? { std.sys.Fs.remove(RECEIPT)? }
+    let commands: Vec<Vec<str>> = [
+        ["isomer", "--emit", "cdylib", "--emit-header", "$STAGE/isomer.h", "-o", "$STAGE/isomer.dylib"],
+        ["isomer.main", "-o", "$STAGE/engine"],
+    ]
+    for args in commands {
+        cmd.args = ["--db", p.store.clone(), "build"]
+        cmd.args.append_move(args.clone())
+        let _ = run(cmd)?
+    }
+    if p.eligible { std.sys.Fs.write_atomic(RECEIPT, receipt(p)?)? }
+    false
+}
+
+fn prepare_store(p: Plan, interrupted: bool)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let root = "$BUILD/compiler"
+    std.sys.Fs.make_dir_all(root)?
+    if std.sys.Fs.lstat(root)?.kind != .Dir { fail std.sys.IoError { kind: .Invalid, path: root } }
+    if std.sys.Fs.exists(p.store)? && std.sys.Fs.lstat(p.store)?.kind != .Dir {
+        fail std.sys.IoError { kind: .Invalid, path: p.store.clone() }
+    }
+    for entry in std.sys.Fs.list(root)? {
+        let path = "$root/${entry.name}"
+        if entry.kind != .Dir || (!interrupted && p.eligible && path == p.store) || entry.name.len() != 64 { continue }
+        let decoded: [u8; 32] = [0; 32]
+        if (try std.enc.hex_decode(entry.name, mut decoded)) is .Ok(_) && std.enc.hex_32(decoded) == entry.name {
+            std.sys.Fs.remove_tree(path)?
+        }
+    }
+}
+
+fn source(name: str) -> str {
+    if name == "blood-effect" { "$BUILD/isomer/$name" } else { "$STAGE/$name" }
+}
+
+fn same_product(file: str, active: str) -> bool
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let prior = std.sys.Fs.lstat(active) ?? return false
+    let next = std.sys.Fs.lstat(file)?
+    if prior.kind != .File || prior.mode != next.mode || prior.len != next.len { return false }
+    let bytes = std.sys.Fs.read(file)?
+    let old = std.sys.Fs.read(active) ?? return false
+    bytes[..] == old[..]
+}
+
+// A surviving writer can outlive the interval of stable inputs. None of
+// its receipts or compiler history may be used until the live owner commits.
+fn begin_attempt(link: str) -> bool
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let pending = "$BUILD/unconfirmed"
+    let interrupted = std.sys.Fs.exists(pending)?
+    std.sys.Fs.write_atomic(pending, link)?
+    if interrupted {
+        for path in [COMPLETION, stamp(EMITTER), stamp(TURSO), RECEIPT] {
+            if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        }
+    }
+    interrupted
+}
+
+// A stale pointer in place of an inactive slot must never redirect
+// writes into the active generation. The parent owns this private root.
+fn prepare_slot(dest: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    if !directory(dest)? { std.sys.Fs.make_dir_all(dest)? }
+}
+
+// The compiler always sees the same output paths. Its files can change
+// during a failed build. Only copy a changed set, into the inactive slot.
+fn propose(slot: str, link: str, mode: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock }
+    fails { std.sys.IoError }
+{
+    // The Effect parent can die before the native writer. Serialize the
+    // writer itself and fence a delayed child after a newer owner has begun.
+    let writer = std.sys.Fs.open("$BUILD/writer", .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move writer)
+    std.sys.Fs.lock(writer, .Exclusive)?
+    let ticket = "$BUILD/request"
+    if (std.sys.Fs.read_text(ticket) ?? "") != link { fail std.sys.IoError { kind: .Invalid, path: ticket } }
+    std.sys.Fs.make_dir_all(STAGE)?
+    if std.sys.Fs.lstat(STAGE)?.kind != .Dir { fail std.sys.IoError { kind: .Invalid, path: STAGE } }
+    let start = std.sys.Clock.now()
+    let interrupted = begin_attempt(link)?
+    let roots = cargo(link, mode == "overlap" && !interrupted)?
+    let planned = std.sys.Clock.now()
+    let p = plan()?
+    let discovered = std.sys.Clock.now()
+    // An incomplete inventory cannot even justify sharing a compiler DB.
+    // Collect before a new attempt so failed edits cannot accumulate stores.
+    prepare_store(p, interrupted)?
+    let reused = compile(p, mode == "fresh")?
+    std.sys.Stdio.write_out(std.json.encode(Metrics {
+        cargo_ns: planned - start,
+        cargo_shared: roots.2,
+        emitter_fresh: roots.0,
+        turso_fresh: roots.1,
+        discovery_ns: discovered - planned,
+        excluded_tests: p.excluded,
+        blood_reused: reused,
+    }))?
+    let products = ["isomer.h", "isomer.dylib", "engine", "blood-effect"]
+    let changed = for name in products {
+        if !same_product(source(name), "$BUILD/current/$name")? { break true }
+    } else { false }
+    if !changed { return }
+    let dest = "$BUILD/$slot"
+    prepare_slot(dest)?
+    for name in products {
+        // Copy into the parent's fresh request directory. Rename replaces
+        // any stale destination entry without opening it for writing.
+        let temp = "$link.$name"
+        let _ = std.sys.Fs.copy_file(source(name), temp)?
+        std.sys.Fs.rename(temp, "$dest/$name")?
+    }
+    std.sys.Fs.symlink(slot, link)?
+}
+
+pub fn main() -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock }
+{
+    let args = std.os.args()
+    if args.len() != 3 || (args[0] != "a" && args[0] != "b") { return 2 }
+    if args[2] != "fresh" && args[2] != "reuse" && args[2] != "overlap" { return 2 }
+    try { propose(args[0], args[1], args[2])? } catch {
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("Cannot prepare Isomer product at $path")
+            return 1
+        }
+    }
+    0
+}

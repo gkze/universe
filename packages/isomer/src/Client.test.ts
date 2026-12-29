@@ -1,0 +1,70 @@
+import * as Testing from "effected/bun/testing";
+import { decodeReply, encodeRequest } from "#Protocol";
+import { Effect } from "effect";
+import { evaluate } from "#Client";
+import { expect } from "bun:test";
+
+Testing.effect("preserves native request and reply variants", () =>
+  Effect.gen(function* () {
+    const request = {
+      goal: 1,
+      rules: [{ Present: { slot: 0 } }, { Negate: { child: 0 } }],
+      inputs: [{ input: "Missing", tracked: true }],
+    } as const;
+    expect(yield* encodeRequest(request)).toBe(JSON.stringify(request));
+    const reply = {
+      evaluation: {
+        answer: true,
+        records: [
+          { goal: 0, answer: false, evidence: { Read: { slot: 0, ...request.inputs[0] } } },
+          { goal: 1, answer: true, evidence: { Negate: { child: 0 } } },
+        ],
+        tracked: true,
+      },
+      reused: 0,
+    } as const;
+    expect(yield* decodeReply(JSON.stringify({ Success: reply }))).toEqual({ Success: reply });
+    for (const error of ["Storage", { Cycle: { goal: 1 } }, { Failed: { slot: 0 } }] as const) {
+      const failed = { Failure: { error } } as const;
+      expect(yield* decodeReply(JSON.stringify({ Failure: { error } }))).toEqual(failed);
+    }
+  }),
+);
+
+Testing.effect("rejects malformed messages and indices outside the safe integer range", () =>
+  Effect.gen(function* () {
+    for (const goal of [-1, Number.MAX_SAFE_INTEGER + 1, Number.NaN]) {
+      const failure = yield* Effect.flip(encodeRequest({ goal, rules: [], inputs: [] }));
+      expect(failure._tag).toBe("SchemaError");
+    }
+    for (const text of [
+      "invalid",
+      '{"Failure":{"error":"Unexpected"}}',
+      '{"Failure":{"error":{"Cycle":{"goal":0,"slot":1}}}}',
+      '{"Failure":{"error":{"Cycle":{"goal":0},"UnknownGoal":{"goal":1}}}}',
+      '{"Success":{"evaluation":{"answer":false,"records":[],"tracked":false}}}',
+      '{"Failure":{"error":"Storage"},"Success":{}}',
+    ]) {
+      expect((yield* Effect.flip(decodeReply(text)))._tag).toBe("SchemaError");
+    }
+  }),
+);
+
+Testing.effect("an unknown goal cannot fall through to bootstrap", () =>
+  Effect.gen(function* () {
+    // @ts-expect-error Exercise an untyped caller with a misspelled discriminator.
+    const invalid = evaluate({ target: "plna" });
+    expect(yield* Effect.flip(invalid)).toMatchObject({ _tag: "InvalidGoal" });
+  }),
+);
+
+Testing.effect("a malformed build cannot implicitly select regeneration", () =>
+  Effect.gen(function* () {
+    // @ts-expect-error JavaScript callers can omit the write policy.
+    const missing = evaluate({ target: "build", fresh: true });
+    // @ts-expect-error JavaScript callers can pass a false-like string.
+    const invalid = evaluate({ target: "bindings", check: false, fresh: "false" });
+    expect(yield* Effect.flip(missing)).toMatchObject({ _tag: "InvalidGoal" });
+    expect(yield* Effect.flip(invalid)).toMatchObject({ _tag: "InvalidGoal" });
+  }),
+);

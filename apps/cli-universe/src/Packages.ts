@@ -7,6 +7,7 @@ import { command as antfly } from "@universe/antfly/Cli";
 import { command as bloodEffect } from "@universe/blood-effect/Cli";
 import { command as buildVolume } from "@universe/build-volume/Cli";
 import { command as catppuccin } from "@universe/catppuccin/Cli";
+import { command as isomer } from "@universe/isomer/Cli";
 import { command as macosDesktop } from "@universe/macos-desktop/Cli";
 import { command as meerkat } from "@universe/meerkat/Cli";
 import { command as openapiBlood } from "@universe/openapi-blood/Cli";
@@ -24,6 +25,7 @@ export const commands = [
   bloodEffect,
   buildVolume,
   catppuccin,
+  isomer,
   macosDesktop,
   meerkat,
   openapiBlood,

@@ -1,0 +1,31 @@
+{
+  "name": "@universe/isomer",
+  "private": true,
+  "description": "Typed Effect client for the native Isomer evaluator",
+  "bin": {
+    "universe-isomer": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./Bindings": null,
+    "./Build": null,
+    "./Declaration": null,
+    "./Evaluate": null,
+    "./Frame": null,
+    "./Generation": null,
+    "./Native": null,
+    "./Projection": null,
+    "./Rules": null,
+    "./*.test": null,
+    "./*.integration": null,
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@universe/blood-effect": "workspace:*",
+    "effect": "4.2.1",
+    "effected": "catalog:"
+  }
+}

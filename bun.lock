@@ -28,6 +28,7 @@
         "@universe/blood-effect": "workspace:*",
         "@universe/build-volume": "workspace:*",
         "@universe/catppuccin": "workspace:*",
+        "@universe/isomer": "workspace:*",
         "@universe/macos-desktop": "workspace:*",
         "@universe/meerkat": "workspace:*",
         "@universe/openapi-blood": "workspace:*",
@@ -89,6 +90,17 @@
         "universe-catppuccin": "./src/Bin.ts",
       },
       "dependencies": {
+        "effect": "4.2.1",
+        "effected": "catalog:",
+      },
+    },
+    "packages/isomer": {
+      "name": "@universe/isomer",
+      "bin": {
+        "universe-isomer": "./src/Bin.ts",
+      },
+      "dependencies": {
+        "@universe/blood-effect": "workspace:*",
         "effect": "4.2.1",
         "effected": "catalog:",
       },
@@ -321,6 +333,7 @@
 
     "@universe/cli": ["@universe/cli@workspace:apps/cli-universe"],
 
+    "@universe/isomer": ["@universe/isomer@workspace:packages/isomer"],
 
     "@universe/macos-desktop": ["@universe/macos-desktop@workspace:packages/macos-desktop"],
 
