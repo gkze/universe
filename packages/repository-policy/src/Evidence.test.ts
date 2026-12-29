@@ -111,7 +111,20 @@ Testing.effect("failed baselines and timeouts cannot kill a mutant", () =>
 Testing.effect("coverage CLI keeps unobserved files visible and rejects mixed snapshots", () =>
   Effect.gen(function* () {
     const cwd = yield* Testing.temporaryDirectory;
-    const options = { cwd, extendEnv: true, stdin: "ignore" } as const;
+    // A linked worktree's hooks export GIT_DIR. Keep the fixture's git init
+    // and the coverage command inside the same temporary repository.
+    const options = {
+      cwd,
+      extendEnv: true,
+      stdin: "ignore",
+      env: {
+        GIT_DIR: `${cwd}/.git`,
+        GIT_WORK_TREE: cwd,
+        GIT_INDEX_FILE: `${cwd}/.git/index`,
+        GIT_COMMON_DIR: `${cwd}/.git`,
+        GIT_OBJECT_DIRECTORY: `${cwd}/.git/objects`,
+      },
+    } as const;
     yield* Run.text(ChildProcess.make("git", ["init", "-q"], options));
     const absent = "packages/sample/src/Other.ts";
     yield* Testing.writeFile(`${cwd}/${file}`, "export {}");
