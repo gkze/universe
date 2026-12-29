@@ -1,0 +1,7 @@
+Package {
+    name: "bloodeffect"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    deps: []
+}

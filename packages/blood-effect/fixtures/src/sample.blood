@@ -1,0 +1,45 @@
+namespace sample
+
+@export("answer")
+pub fn answer() -> u32 { 42 }
+
+@export("byte")
+pub fn byte(value: u8) -> u8 { value }
+
+@export("wide")
+pub fn wide(value: u64) -> u64 { value }
+
+@export("narrow")
+pub fn narrow(value: f32) -> f32 { value }
+
+@export("transfer")
+pub fn transfer(source: [u16], mut target: [u16]) -> u64 {
+    for i in 0..source.len() {
+        target[i] = source[i]
+    }
+    source.len()
+}
+
+@export("divide")
+pub fn divide(divisor: u32) -> u32 { 42 / divisor }
+
+@export("signed_byte")
+pub fn signed_byte(value: i8) -> i8 { value }
+
+@export("signed_short")
+pub fn signed_short(value: i16) -> i16 { value }
+
+@export("unsigned_short")
+pub fn unsigned_short(value: u16) -> u16 { value }
+
+@export("signed_word")
+pub fn signed_word(value: i32) -> i32 { value }
+
+@export("unsigned_word")
+pub fn unsigned_word(value: u32) -> u32 { value }
+
+@export("signed_wide")
+pub fn signed_wide(value: i64) -> i64 { value }
+
+@export("precise")
+pub fn precise(value: f64) -> f64 { value }

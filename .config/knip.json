@@ -33,8 +33,8 @@
     // A package's "bin" (src/Bin.ts, what mise runs) and "exports" are
     // entries already; only its tests are listed.
     "packages/blood-effect": {
-      "entry": ["src/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+      "entry": ["src/**/*.{test,integration}.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"]
     },
     "packages/macos-desktop": {
       "entry": ["src/**/*.test.ts"],

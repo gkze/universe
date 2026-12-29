@@ -13,7 +13,7 @@ export const command = Command.make(
       Flag.withDescription("Check the generated source without writing it"),
     ),
   },
-  generate,
+  ({ check, ...module }) => generate({ check, modules: [module] }),
 ).pipe(
   Command.withDescription(
     "Generate a typed Effect service from a Blood C header and shared library",

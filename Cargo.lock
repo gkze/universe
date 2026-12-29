@@ -219,6 +219,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "blood-effect"
+version = "0.1.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_codegen",
+ "oxc_span",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

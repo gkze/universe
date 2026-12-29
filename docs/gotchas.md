@@ -728,11 +728,6 @@ away from the configured link source.
 - **Oxfmt, like Prettier, keeps some line breaks from its input,** so
   formatting another formatter's output isn't byte-identical to formatting
   fresh code. Regenerate generated files rather than reformatting them.
-- **The tsrs beta requires extra arguments for object properties.** Its
-  factory types require a type annotation on an object literal property
-  and an initializer on a property signature. [Blood's binding generator](../packages/blood-effect)
-  pins the corrected compiler API in its [manifest](../packages/blood-effect/package.json).
-  The checker and linter use the paired [mise pins](../mise.toml).
 - **Oxlint selects a different type-aware backend or cannot start it.**
   Load the [project environment](../mise.toml) for the editor and hooks.
   Check `mise x -- printenv OXLINT_TSGOLINT_PATH` against

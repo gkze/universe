@@ -1,0 +1,72 @@
+namespace bloodeffect
+
+priv fn references(ty: FieldType, expected: Declaration) -> bool {
+    match ty {
+        .Named { path, name } => path == expected.path && name == expected.name
+        _ => false
+    }
+}
+
+@derive(std.Json, Schema)
+enum Choice {
+    Absent,
+    Label { text: str, active: bool },
+}
+
+@derive(std.Json, Schema)
+struct Sample {
+    choices: Vec<Choice>,
+    count: u64,
+}
+
+test "derive externally tagged alternatives and nested records with unsigned integers" {
+    let choice = Choice.declaration()
+    assert choice.name == "Choice" && choice.fields.is_empty()
+    assert choice.variants.len() == 2
+    assert choice.variants[0].name == "Absent" && choice.variants[0].fields.is_empty()
+    let label = choice.variants[1]
+    assert label.name == "Label" && label.fields.len() == 2
+    assert label.fields[0].name == "text" && label.fields[0].ty is .Str
+    assert label.fields[1].name == "active" && label.fields[1].ty is .Bool
+    let sample = declaration<Sample>()
+    assert sample.name == "Sample" && sample.variants.is_empty()
+    assert sample.fields.len() == 2
+    assert references(sample.fields[0].ty, choice) && sample.fields[0].depth == 1
+    assert sample.fields[1].ty is .U64 && sample.fields[1].depth == 0
+    let value = Sample { choices: [.Absent, .Label { text: "ok", active: true }], count: 9007199254740991 }
+    assert std.json.encode(value) == r#"{"choices":["Absent",{"Label":{"text":"ok","active":true}}],"count":9007199254740991}"#
+}
+
+@derive(Copy, std.Json, Schema)
+enum Rule { Set { value: bool }, Clear }
+
+@derive(Copy, std.Json, Schema)
+enum Error { Failed }
+
+@derive(std.Json, Schema)
+struct Record {
+    rule: Rule,
+    errors: Vec<Error>,
+    tracked: bool = true,
+}
+
+test "nominal references retain their names and boolean defaults are emitted" {
+    let fields = declaration<Record>().fields
+    assert references(fields[0].ty, declaration<Rule>()) && fields[0].depth == 0
+    assert references(fields[1].ty, declaration<Error>()) && fields[1].depth == 1
+    assert fields[2].ty is .Bool && fields[2].depth == 0
+    assert declaration<Error>().variants[0].name == "Failed"
+    let record = Record { rule: .Clear, errors: [.Failed] }
+    assert std.json.encode(record) == r#"{"rule":"Clear","errors":["Failed"],"tracked":true}"#
+}
+
+@derive(std.Json, Schema)
+struct Tree { children: Vec<Vec<Tree>> }
+
+test "recursive references retain vector depth" {
+    let declarations: Vec<Declaration> = [declaration<Tree>()]
+    let encoded = std.json.encode(declarations)
+    let decoded = std.json.decode<Vec<Declaration>>(encoded)?
+    let child = decoded[0].fields[0]
+    assert child.name == "children" && references(child.ty, decoded[0]) && child.depth == 2
+}

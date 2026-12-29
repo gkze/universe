@@ -1,7 +1,11 @@
 import * as Testing from "effected/bun/testing";
 import { Effect, FileSystem } from "effect";
-import { describe, expect } from "bun:test";
+import { describe, expect, setDefaultTimeout } from "bun:test";
 import { generate } from "#Generate";
+
+// The first invocation can compile the locked Rust emitter from a cold cache.
+const coldEmitterTimeoutMs = 120_000;
+setDefaultTimeout(coldEmitterTimeoutMs);
 
 const runtime = `#include <stdint.h>
 #include <stddef.h>
@@ -15,60 +19,21 @@ const fixture = Effect.fn(function* (exports: string) {
   const output = `${directory}/Sample.ts`;
   const library = `${directory}/sample.dylib`;
   yield* Testing.writeFile(header, runtime + exports);
-  return { header, library, output, check: false };
+  return { header, library, output };
 });
 
 describe("Blood service generation", () => {
-  Testing.effect(
-    "derives named inputs, slice lengths, return types and the layer from a header",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const options = yield* fixture(`extern void reset(void);
-extern uint64_t sample(const double *values_ptr, size_t values_len, int64_t offset);`);
-        yield* generate(options);
-        const code = yield* fs.readFileString(options.output);
-        expect(code).toContain('new URL("sample.dylib", import.meta.url)');
-        expect(code).toContain('sample: { args: ["ptr", "u64", "i64"], returns: "u64" }');
-        expect(code).toContain("readonly values: Float64Array");
-        expect(code).toContain("readonly offset: bigint");
-        expect(code).toContain("symbols.sample(...slice(args.values), args.offset)");
-        expect(code).toContain("symbols.reset()");
-        expect(code).toContain("export const SampleLive = Layer.effect(Sample, make)");
-        expect(code).not.toContain("bind_blood_thread_enter");
-        yield* generate({ ...options, check: true });
-        yield* fs.writeFileString(options.header, `${runtime}extern int32_t sample(void);`);
-        const error = yield* Effect.flip(generate({ ...options, check: true }));
-        expect(error.message).toContain("Stale Blood service");
-        expect(yield* fs.readFileString(options.output)).toBe(code);
-      }),
-  );
-
-  Testing.effect("prints scalar and zero-argument methods without importing slice support", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const options = yield* fixture(`extern uint32_t count(void);
-extern double scale(int32_t value, double factor);`);
-      const library = options.library.replace("sample.dylib", "sample #1%.dylib");
-      yield* generate({ ...options, library });
-      const code = yield* fs.readFileString(options.output);
-      expect(code).toContain('new URL("sample%20%231%25.dylib", import.meta.url)');
-      expect(code).toContain('import { library } from "@universe/blood-effect/Runtime"');
-      expect(code).toContain("symbols.count()");
-      expect(code).toContain("readonly value: number");
-      expect(code).toContain("readonly factor: number");
-      expect(code).toContain("symbols.scale(args.value, args.factor)");
-      expect(code).not.toContain("tsrs/");
-    }),
-  );
-
   Testing.effect("rejects a service name shadowing a runtime global or generated type", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const options = yield* fixture("extern void fill(uint8_t *bytes_ptr, size_t bytes_len);");
-      for (const name of ["URL", "ReturnType", "Uint8Array"]) {
+      const options = yield* fixture(
+        "extern void fill(uint8_t *bytes_ptr, size_t bytes_len);\nextern uint32_t answer(void);",
+      );
+      for (const name of ["URL", "ReturnType", "Uint8Array", "Uint32Array"]) {
         const output = options.output.replace("Sample.ts", `${name}.ts`);
-        const failure = yield* Effect.flip(generate({ ...options, output }));
+        const failure = yield* Effect.flip(
+          generate({ modules: [{ ...options, output }], check: false }),
+        );
         expect(failure._tag).toBe("InvalidExport");
         expect(yield* fs.exists(output)).toBe(false);
       }
@@ -90,7 +55,7 @@ extern double scale(int32_t value, double factor);`);
         (declaration) =>
           Effect.gen(function* () {
             yield* fs.writeFileString(options.header, runtime + declaration);
-            const error = yield* Effect.flip(generate(options));
+            const error = yield* Effect.flip(generate({ modules: [options], check: false }));
             expect(error._tag).toBe("InvalidExport");
           }),
       );
@@ -98,3 +63,48 @@ extern double scale(int32_t value, double factor);`);
     }),
   );
 });
+
+Testing.effect("a repository lint violation blocks the whole batch before publication", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const service = yield* fixture("extern uint32_t answer(void);");
+    const previous = "export const previous = true;\n";
+    yield* fs.writeFileString(service.output, previous);
+    const output = service.output.replace("Sample.ts", "bad_filename.ts");
+    const declarations = JSON.stringify([
+      {
+        name: "Sample",
+        path: "fixtures.Sample",
+        fields: [{ name: "ok", ty: "Bool", depth: 0 }],
+        variants: [],
+      },
+    ]);
+    const modules = [service, { output, declarations }] as const;
+    for (const check of [false, true]) {
+      const error = yield* Effect.flip(generate({ modules, check }));
+      expect(error.message).toContain("unicorn(filename-case)");
+      expect(yield* fs.readFileString(service.output)).toBe(previous);
+      expect(yield* fs.exists(output)).toBe(false);
+    }
+  }),
+);
+
+Testing.effect("rejects two names for one physical output before emitting", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* Testing.temporaryDirectory;
+    yield* fs.symlink(directory, `${directory}/alias`);
+    const output = `${directory}/Answer.ts`;
+    const failure = yield* Effect.flip(
+      generate({
+        check: false,
+        modules: [
+          { declarations: "[]", output },
+          { declarations: "[]", output: `${directory}/alias/Answer.ts` },
+        ],
+      }),
+    );
+    expect(failure).toMatchObject({ message: "Duplicate Blood output" });
+    expect(yield* fs.exists(output)).toBe(false);
+  }),
+);

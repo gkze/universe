@@ -1,0 +1,78 @@
+import { Sample, SampleLive, Schemas } from "#Sample";
+import { Effect, Layer, Schema } from "effect";
+import { expect, test } from "bun:test";
+
+const open = Effect.gen(function* () {
+  return yield* Sample;
+}).pipe(Effect.provide(Layer.fresh(SampleLive)));
+
+test("validates the ABI, reports traps and releases individual scopes", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const api = yield* Sample;
+      expect("blood_thread_enter" in api).toBe(false);
+      expect("blood_thread_leave" in api).toBe(false);
+      expect("blood_last_trap_code" in api).toBe(false);
+      for (const [call, min, max] of [
+        [api.byte, 0, 255],
+        [api.signed_byte, -128, 127],
+        [api.signed_short, -32768, 32767],
+        [api.unsigned_short, 0, 65535],
+        [api.signed_word, -(2 ** 31), 2 ** 31 - 1],
+        [api.unsigned_word, 0, 2 ** 32 - 1],
+      ] as const) {
+        for (const value of [min, max]) {
+          expect(yield* call({ value })).toBe(value);
+        }
+        for (const value of [min - 1, max + 1, 0.5, Number.NaN]) {
+          expect((yield* Effect.flip(call({ value }))).cause).toBe("Invalid native arguments");
+        }
+      }
+      for (const [call, min, max] of [
+        [api.wide, 0n, (1n << 64n) - 1n],
+        [api.signed_wide, -(1n << 63n), (1n << 63n) - 1n],
+      ] as const) {
+        for (const value of [min, max]) {
+          expect(yield* call({ value })).toBe(value);
+        }
+        for (const value of [min - 1n, max + 1n]) {
+          expect((yield* Effect.flip(call({ value }))).cause).toBe("Invalid native arguments");
+        }
+      }
+      expect(yield* api.precise({ value: 0.1 })).toBe(0.1);
+      expect(yield* api.narrow({ value: 0.5 })).toBe(0.5);
+      expect((yield* Effect.flip(api.narrow({ value: 0.1 }))).cause).toBe("Invalid native arguments");
+
+      const words = new Uint16Array([257, 65535, 0, 0]);
+      const source = words.subarray(0, 2);
+      const target = words.subarray(2);
+      expect(yield* api.transfer({ source, target })).toBe(2n);
+      expect(target).toEqual(source);
+      const empty = new Uint16Array();
+      expect(yield* api.transfer({ source: empty, target: empty })).toBe(0n);
+      const alias = api.transfer({ source, target: words.subarray(1, 3) });
+      expect((yield* Effect.flip(alias)).cause).toBe("Invalid native arguments");
+      expect(words).toEqual(new Uint16Array([257, 65535, 257, 65535]));
+
+      const trap = yield* Effect.flip(api.divide({ divisor: 0 }));
+      expect(trap._tag).toBe("BloodError");
+      expect(trap.operation).toBe("divide");
+      expect(trap.trap).toBeDefined();
+      expect(trap.trap).not.toBe(0);
+      expect(yield* api.divide({ divisor: 2 })).toBe(21);
+      const closed = yield* open;
+      expect((yield* Effect.flip(closed.answer())).cause).toBe("Scope closed");
+      expect(yield* api.answer()).toBe(42);
+    }).pipe(Effect.provide(SampleLive)),
+  ));
+
+test("exports the native contracts independently of library acquisition", () => {
+  const value: typeof Schemas.byte.input.Type = { value: 255 };
+  expect(Schema.is(Schemas.byte.input)(value)).toBe(true);
+  expect(Schema.is(Schemas.byte.input)({ value: 256 })).toBe(false);
+  expect(Schema.is(Schemas.wide.result)(1n)).toBe(true);
+  expect(Schema.is(Schemas.wide.result)(1)).toBe(false);
+  const source = new Uint16Array(2);
+  expect(Schema.is(Schemas.transfer.input)({ source, target: source })).toBe(false);
+  expect(Schema.is(Schemas.transfer.input)({ source, target: new Uint8Array(2) })).toBe(false);
+});

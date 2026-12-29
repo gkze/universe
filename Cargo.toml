@@ -5,6 +5,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "packages/blood-effect",
   "packages/openpgp-card",
   "packages/oxlint-effect",
   "packages/sequoia-secure-enclave",

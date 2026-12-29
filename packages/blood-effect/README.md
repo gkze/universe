@@ -2,7 +2,12 @@
 
 Use [Blood](https://blood-lang.org) `@export` declarations to define the native
 interface once. [The generator](src/Generate.ts) turns the compiler's C header
-into a typed [Effect](https://effect.website) service and a scoped live layer.
+into a typed [Effect](https://effect.website) service, a scoped live layer and
+a `Schemas` object. Each exported method has an input and a result schema.
+For example, `Schemas.transfer.input` validates the slice kinds and rejects
+overlapping writable arguments. The service uses these same schemas before
+calling the library and after checking for a native trap. A no-argument or
+void position uses `Schema.Void`.
 
 ## Build and check
 
@@ -19,12 +24,50 @@ The PascalCase filename supplies the service name. Choose a name that leaves
 the generated module's imports, globals and slice types unshadowed.
 The generator uses [Clang](https://clang.llvm.org/) from the [Swift](https://www.swift.org/)
 toolchain pinned in [mise.toml](../../mise.toml) to read the declarations.
-[The emitter](src/Emit.ts) builds a [TypeScript](https://www.typescriptlang.org/)
-syntax tree with the [tsrs compiler API](https://github.com/oxc-project/tsrs/blob/main/docs/NODE_API.md).
-It prints the declarations and closes the compiler session.
-[Oxfmt](https://oxc.rs/docs/guide/usage/formatter) formats the result.
+[The service emitter](src/service.rs) builds a [TypeScript](https://www.typescriptlang.org/)
+syntax tree with [Oxc](https://oxc.rs). Its [shared builder](src/ast.rs)
+owns the syntax nodes for one module.
+[The in-memory check](src/TypeScript.ts) runs [Oxfmt](https://oxc.rs/docs/guide/usage/formatter)
+and then [oxlint-effect](../oxlint-effect) on the formatted source at its
+destination filename. Both use library APIs. The native linter reads the
+[repository rules](../../.oxlintrc.json). A diagnostic blocks publication of
+the whole batch. Use distinct destinations in existing directories.
+The generator resolves parent directory links before checking for duplicate
+outputs. On macOS it also rejects filenames that differ only in case or
+Unicode normalization. It compares the exact bytes at all destinations
+before replacing each changed file atomically. The emitter
+receives all requests in destination order. [Generation](src/Generate.ts)
+requires one result per request before any write. Its
+[observation](src/abi.rs) retains the declaration fields consumed by the
+decoder and drops process-local addresses from the parsed header.
+Both direct and cached emission go through the same checks. The
+[hk checks](../../.config/hk.pkl) also exercise JavaScript plugins and
+type-aware rules outside the native linter. Run `mise run oxlint-effect:build`
+if the native addon is missing.
 The generated module locates the library relative to itself at runtime.
 Keep the generated module with its consumer and rebuild the library locally.
+
+## Generate JSON schemas from Blood declarations
+
+This independent path needs no C header. For default JSON records and
+externally tagged variants, derive
+`std.Json` and `bloodeffect.Schema`. The [deriver](src/declaration.blood)
+returns typed records describing the names, variants, fields and vector
+nesting. Supply the JSON array as `declarations` alongside the destination
+`output` in the `modules` passed to `generate` in
+[Generate.ts](src/Generate.ts). The [schema emitter](src/declarations.rs)
+validates the entire set before printing it. Include every referenced
+declaration once and use unique names. Recursive references use delayed
+schemas. The emitter binds nested calls before they exceed the lint
+limit and derives references to eager dependencies from their schema
+types. The [consumer test](src/Generate.integration.ts) compiles a
+recursive tree with an eager leaf.
+
+The schema describes canonical encoded values. Strings, booleans, named
+references and up to 64 nested vector layers are supported. JSON indices
+use the safe nonnegative integer subset of `u64`. Defaulted booleans must
+appear in canonical output. Keep unparsed requests in Blood when duplicate
+keys or numeric token spelling affect validity.
 
 ## Calling the service
 
@@ -36,11 +79,15 @@ each call. A successful load stays resident for the life of the worker.
 If loading fails, a later acquisition can try again. Calls on a service from
 a closed scope fail even if another scope still holds the library.
 
-The [supported ABI](src/Exports.ts) covers fixed-width integers, floats,
+The [supported ABI](src/abi.rs) covers fixed-width integers, floats,
 numeric slices, and void results on 64-bit hosts. Pass a typed array for each
 slice. Every execution reads each argument once and uses the typed array's
 native element kind and count to check and pass the same view to Blood. Give each
-writable slice exclusive access until the call returns. Unsupported signatures
+writable slice exclusive access until the call returns. The runtime checks
+overlap within the call and rejects shared array buffers. Keep externally
+aliased memory stable until the call returns.
+Integer arguments must fit their native range. Pass an exactly representable
+value for `f32` (use `Math.fround` to choose rounding explicitly). Unsupported signatures
 such as unpaired pointers and callbacks fail generation.
 
 Generated modules use [Bun FFI](https://bun.sh/docs/runtime/ffi), which is

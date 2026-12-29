@@ -1,0 +1,149 @@
+/// Describe the default externally tagged std.Json encoding at compile time.
+namespace bloodeffect
+
+@derive(std.Json)
+pub enum FieldType {
+    Str,
+    Bool,
+    U64,
+    Named { path: str, name: str },
+}
+
+@derive(std.Json)
+pub struct Field {
+    pub name: str
+    pub ty: FieldType
+    /// Number of enclosing Vec types.
+    pub depth: u32
+}
+
+@derive(std.Json)
+pub struct Variant {
+    pub name: str
+    pub fields: Vec<Field>
+}
+
+@derive(std.Json)
+pub struct Declaration {
+    /// Nominal identity stays qualified even when an export uses a short name.
+    pub path: str
+    pub name: str
+    pub fields: Vec<Field>
+    pub variants: Vec<Variant>
+}
+
+@deriver(bloodeffect.derive_schema, uses: [bloodeffect.Declaration, bloodeffect.Variant, bloodeffect.Field, bloodeffect.FieldType])
+pub trait Schema {
+    fn declaration() -> Declaration
+}
+
+pub fn declaration<T: Schema>() -> Declaration { T.declaration() }
+
+priv fn refuse(field: str) -> std.meta.Refused {
+    std.meta.Refused { field: field.clone(), reason: "expected a plain JSON record, named variant, unit string, str, bool, u64, Vec or derived reference" }
+}
+
+priv fn identifier(name: str, binding: bool)
+    fails { std.meta.Refused }
+{
+    let bytes: [u8] = name
+    if bytes.len() == 0 || name == "__proto__" { fail refuse(name) }
+    if binding && (!std.text.is_ascii_upper(bytes[0]) || name == "Schema" || name == "Number") { fail refuse(name) }
+    for byte in bytes {
+        if !std.text.is_ascii_alnum(byte) && byte != '_' { fail refuse(name) }
+    }
+}
+
+priv fn named(s: std.meta.Schema, mut b: std.meta.Builder, kind: std.meta.Def, def: std.meta.Def) -> std.meta.Expr
+    fails { std.meta.Refused }
+{
+    let info = std.meta.def_info(s, def)
+    identifier(info.name, true)?
+    let path = std.meta.str_lit(mut b, info.path)
+    let name = std.meta.str_lit(mut b, info.name)
+    std.meta.push_expr(mut b, .EnumInit {
+        ty: kind,
+        type_args: [],
+        variant: "Named",
+        fields: [std.meta.FieldInit { name: "path", value: path }, std.meta.FieldInit { name: "name", value: name }],
+    })
+}
+
+priv fn field_type(s: std.meta.Schema, mut b: std.meta.Builder, field: str, ty: std.meta.Ty) -> (std.meta.Expr, u32)
+    fails { std.meta.Refused }
+{
+    if std.meta.instance_item(s, ty, "std.Vec") is .Some(item) {
+        let (base, depth) = field_type(s, mut b, field, item)?
+        return (base, depth + 1)
+    }
+    let kind = std.meta.declared_use(s, "bloodeffect.FieldType")?
+    let base = match std.meta.ty_node(s, ty) {
+        .Str => std.meta.enum_unit(mut b, kind, "Str")
+        .Bool | .Scalar { kind: .Bool } => std.meta.enum_unit(mut b, kind, "Bool")
+        .Scalar { kind: .U64 } => std.meta.enum_unit(mut b, kind, "U64")
+        .Named { def, args } => {
+            if !args.is_empty() || !std.meta.has_impl(s, ty) { fail refuse(field) }
+            named(s, mut b, kind, def)?
+        }
+        .SelfType => named(s, mut b, kind, s.target)?
+        _ => fail refuse(field)
+    }
+    (base, 0)
+}
+
+priv fn record(s: std.meta.Schema, mut b: std.meta.Builder, fields: Vec<std.meta.Field>) -> Vec<std.meta.Expr>
+    fails { std.meta.Refused }
+{
+    let member = std.meta.declared_use(s, "bloodeffect.Field")?
+    let members: Vec<std.meta.Expr> = []
+    for field in fields {
+        identifier(field.name, false)?
+        if !field.attrs.is_empty() || field.refined is .Some(_) { fail refuse(field.name) }
+        // JSON always emits the field, including a defaulted boolean.
+        // Do not silently turn computed defaults into a wire contract.
+        match field.default {
+            .Required | .Literal { value: .Bool { .. } } => {}
+            _ => fail refuse(field.name)
+        }
+        let (ty, nesting) = field_type(s, mut b, field.name, field.ty)?
+        let name = std.meta.str_lit(mut b, field.name)
+        let depth = std.meta.uint_lit(mut b, nesting.to_u64())
+        members.push(quote { $member { name: $name, ty: $ty, depth: $depth } })
+    }
+    members
+}
+
+priv fn plan(s: std.meta.Schema) -> std.meta.DerivePlan
+    fails { std.meta.Refused }
+{
+    let info = std.meta.def_info(s, s.target)
+    identifier(info.name, true)?
+    if !info.type_args.is_empty() || !std.meta.def_attrs(s, s.target).is_empty() { fail refuse(info.name) }
+    let declaration = std.meta.declared_use(s, "bloodeffect.Declaration")?
+    let variant = std.meta.declared_use(s, "bloodeffect.Variant")?
+    let b = std.meta.builder(s)
+    let name = std.meta.str_lit(mut b, info.name)
+    let path = std.meta.str_lit(mut b, info.path)
+    let variants: Vec<std.meta.Expr> = []
+    let fields: Vec<std.meta.Expr> = match info.shape {
+        .Enum { variants: values, linear: false } => {
+            if values.is_empty() { fail refuse(info.name) }
+            for value in values {
+                identifier(value.name, false)?
+                if value.positional || !value.attrs.is_empty() { fail refuse(value.name) }
+                let tag = std.meta.str_lit(mut b, value.name)
+                let payload = record(s, mut b, value.fields)?
+                variants.push(quote { $variant { name: $tag, fields: [..$payload] } })
+            }
+            []
+        }
+        .Struct { fields: members, linear: false } => record(s, mut b, members)?
+        _ => fail refuse(info.name)
+    }
+    let body: std.meta.Expr = quote { $declaration { path: $path, name: $name, fields: [..$fields], variants: [..$variants] } }
+    std.meta.emit_one(b, "declaration", std.meta.OverflowMode.Default, body)
+}
+
+pub fn derive_schema(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}

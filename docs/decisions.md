@@ -305,12 +305,31 @@ the generated queries. Append `-- --write` to refresh them.
 
 ### Generate Effect services from Blood (2026-12-23)
 
+**Partly superseded (2026-12-28).** Both service and schema generation now
+use [Oxc](https://oxc.rs) in Rust. The [Blood deriver](../packages/blood-effect/src/declaration.blood)
+returns typed declarations for canonical JSON. The [schema emitter](../packages/blood-effect/src/declarations.rs)
+validates references and constructs syntax nodes. This replaces source assembly
+in Blood and the separate TypeScript printer session.
+For existing compiler headers, [ABI generation](../packages/blood-effect/src/abi.rs)
+uses Clang declarations and the exact C names exposed by Bun. A per-function
+Blood deriver can inspect annotated functions but requires registration and
+does not describe the compiler-supplied runtime exports in the header.
+The native typed array constructor determines both the scalar element type
+and the exact conversion check. [The integration test](../packages/blood-effect/src/Generate.integration.ts)
+checks these mappings against a compiled library.
+
+[Generated TypeScript](../packages/blood-effect/src/TypeScript.ts) passes
+through [Oxfmt](https://oxc.rs/docs/guide/usage/formatter) and
+[oxlint-effect](../packages/oxlint-effect) in memory before any output is
+replaced. Using the destination filename preserves filename-sensitive checks.
+The [hooks](../.config/hk.pkl) also run JavaScript plugins and type-aware
+rules that the native linter cannot execute.
+
 Keep each native signature in its Blood `@export` declaration. The compiler
 already emits the C header for the exact library it builds.
 [The generator](../packages/blood-effect) reads that header with
-[Clang](https://clang.llvm.org/). [The emitter](../packages/blood-effect/src/Emit.ts)
-uses the [tsrs compiler API](https://github.com/oxc-project/tsrs/blob/main/docs/NODE_API.md)
-to build and print the syntax tree for the entire Effect service, including
+[Clang](https://clang.llvm.org/). [The emitter](../packages/blood-effect/src/service.rs)
+builds and prints the syntax tree for the entire Effect service, including
 [Bun FFI](https://bun.sh/docs/runtime/ffi) calls and slice lengths. This
 keeps one signature table and lets the compiler handle escaping and
 expression grouping. The

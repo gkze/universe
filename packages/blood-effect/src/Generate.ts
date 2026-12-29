@@ -2,11 +2,14 @@
  * Source generation runs only at build time. The emitted module opens its
  * shared library lazily when the consumer provides the generated layer.
  */
-import { Effect, FileSystem, Path, Stream } from "effect";
-import { InvalidExport, exportsOf } from "#Exports";
+import { Data, Effect, FileSystem, Path, Stream } from "effect";
 import { AtomicFile } from "effected/files/AtomicFile";
 import { ChildProcess } from "effect/process";
 import { Run } from "effected/commands/Run";
+
+export class InvalidExport extends Data.TaggedError("InvalidExport")<{
+  readonly message: string;
+}> {}
 
 // The pinned Swift toolchain ships Clang. Freestanding mode only requires
 // its built-in headers for the integer types and size_t in the Blood ABI.
@@ -26,46 +29,51 @@ const inspect = Effect.fn("bloodEffect.inspect")(function* (header: string) {
     "-ast-dump=json",
     header,
   ];
-  const ast = yield* Run.text(ChildProcess.make(clang, args, { stdin: "ignore" }), { trim: false });
-  return yield* exportsOf(ast);
+  return yield* Run.text(ChildProcess.make(clang, args, { stdin: "ignore" }), { trim: false });
 });
 
 const utf8 = new TextEncoder();
-const format = (text: string) => {
-  const stdin = Stream.make(utf8.encode(text));
-  return Run.text(
-    ChildProcess.make("oxfmt", ["--stdin-filepath=Bindings.ts"], {
+
+type Module = { readonly output: string } & (
+  | { readonly header: string; readonly library: string }
+  | { readonly declarations: string }
+);
+
+export type Emission = {
+  readonly command: readonly ["service", string, string] | readonly ["schema"];
+  readonly input: string;
+};
+
+export const runEmitter = Effect.fn("bloodEffect.runEmitter")(function* (
+  command: Emission["command"] | readonly ["observe"],
+  input: string,
+  program?: string,
+) {
+  const [kind] = command;
+  const args =
+    program === undefined
+      ? ["run", "--quiet", "--locked", "-p", "blood-effect", "--", ...command]
+      : command;
+  const stdin = Stream.make(utf8.encode(input));
+  return yield* Run.text(
+    ChildProcess.make(program ?? "cargo", args, {
+      cwd: import.meta.dir,
+      extendEnv: true,
       stdin,
     }),
     { trim: false },
+  ).pipe(
+    Effect.mapError(
+      (cause) => new InvalidExport({ message: `Cannot emit Blood ${kind}. ${String(cause)}` }),
+    ),
   );
-};
+});
 
-type Options = {
-  readonly header: string;
-  readonly library: string;
-  readonly output: string;
-  readonly check: boolean;
-};
-// Loading a CLI command must not start the compiler or load its AST modules.
-const emitter = Effect.tryPromise({
-  // oxlint-disable-next-line typescript/promise-function-async -- Effect consumes the dynamic import directly.
-  try: () => import("#Emit"),
-  catch: (cause) => new InvalidExport({ message: `Cannot load tsrs. ${String(cause)}` }),
-});
-const serviceName = Effect.fn("bloodEffect.serviceName")(function* (output: string) {
+const service = Effect.fn("bloodEffect.service")(function* (
+  options: Extract<Module, { header: string }>,
+) {
   const path = yield* Path.Path;
-  const service = path.basename(output, ".ts");
-  if (!output.endsWith(".ts") || !/^[A-Z][A-Za-z0-9]*$/u.test(service)) {
-    return yield* new InvalidExport({
-      message: "Choose a unique PascalCase TypeScript filename for the service",
-    });
-  }
-  return service;
-});
-const render = Effect.fn("bloodEffect.render")(function* (options: Options) {
-  const path = yield* Path.Path;
-  const service = yield* serviceName(options.output);
+  const name = path.basename(options.output, ".ts");
   const library = path.relative(
     path.dirname(path.resolve(options.output)),
     path.resolve(options.library),
@@ -75,20 +83,121 @@ const render = Effect.fn("bloodEffect.render")(function* (options: Options) {
     .split(path.sep)
     .map((part) => encodeURIComponent(part))
     .join("/");
-  const { emit } = yield* emitter;
-  return yield* emit(declarations, service, url).pipe(Effect.flatMap(format));
+  return { command: ["service", name, url], input: declarations } as const;
 });
 
-export const generate = Effect.fn("bloodEffect.generate")(function* (options: Options) {
-  const fs = yield* FileSystem.FileSystem;
-  const code = yield* render(options);
-  if (options.check) {
-    if ((yield* fs.readFileString(options.output)) !== code) {
-      yield* new InvalidExport({
-        message: `Stale Blood service ${options.output}. Regenerate the bindings.`,
-      });
-    }
-  } else {
-    yield* AtomicFile.write(options.output, code);
+// Loading the command catalog must work before setup builds the native addon.
+const checker = Effect.tryPromise({
+  // oxlint-disable-next-line typescript/promise-function-async -- Effect owns the module load.
+  try: () => import("#TypeScript"),
+  catch: (cause) =>
+    new InvalidExport({ message: `Cannot load TypeScript checks. ${String(cause)}` }),
+}).pipe(Effect.flatMap(({ makeChecker }) => makeChecker));
+
+type Emit = (
+  requests: readonly Emission[],
+) => Effect.Effect<
+  readonly { readonly source: string; readonly reused: boolean }[],
+  InvalidExport,
+  Effect.Services<ReturnType<typeof runEmitter>>
+>;
+
+export const direct =
+  (program?: string): Emit =>
+  (requests) =>
+    Effect.forEach(requests, ({ command, input }) =>
+      runEmitter(command, input, program).pipe(Effect.map((source) => ({ source, reused: false }))),
+    );
+
+const describe = Effect.fn("bloodEffect.describe")(function* (target: Module) {
+  const path = yield* Path.Path;
+  const output = path.resolve(target.output);
+  if (path.extname(output) !== ".ts") {
+    return yield* new InvalidExport({ message: "Expected a .ts destination" });
   }
+  // Atomic replacement addresses a directory entry. Compare the physical
+  // parents and conservatively reject case aliases on Darwin.
+  const directory = yield* (yield* FileSystem.FileSystem).realPath(path.dirname(output));
+  const name = path.basename(output);
+  const destination = path.join(
+    directory,
+    process.platform === "darwin" ? name.normalize("NFD").toLowerCase() : name,
+  );
+  const request: Emission =
+    "declarations" in target
+      ? { command: ["schema"], input: target.declarations }
+      : yield* service(target);
+  return { output, request, destination };
+});
+
+const prepare = Effect.fn("bloodEffect.prepare")(function* (
+  modules: readonly Module[],
+  emit: Emit,
+) {
+  const validate = yield* checker;
+  const targets = yield* Effect.forEach(modules, describe);
+  if (new Set(targets.map((item) => item.destination)).size !== targets.length) {
+    return yield* new InvalidExport({ message: "Duplicate Blood output" });
+  }
+  const results = yield* emit(targets.map((item) => item.request));
+  if (results.length !== targets.length) {
+    return yield* new InvalidExport({ message: "Unexpected Blood emission count" });
+  }
+  return yield* Effect.forEach(targets, ({ output, request }, index) =>
+    Effect.gen(function* () {
+      const result = results[index];
+      if (result === undefined) {
+        return yield* new InvalidExport({ message: "Missing Blood emission" });
+      }
+      const code = yield* validate(output, result.source);
+      return { output, code, kind: request.command[0], reused: result.reused };
+    }),
+  );
+});
+
+type Options = {
+  readonly modules: readonly [Module, ...Module[]];
+  readonly check: boolean;
+  readonly emit?: Emit;
+};
+
+const preflight = Effect.fn("bloodEffect.preflight")(function* (
+  { output, code, kind }: Effect.Success<ReturnType<typeof prepare>>[number],
+  check: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const matches = yield* fs.readFile(output).pipe(
+    Effect.map((bytes) => Buffer.compare(bytes, utf8.encode(code)) === 0),
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(false),
+    ),
+  );
+  if (matches) {
+    return false;
+  }
+  if (check) {
+    return yield* new InvalidExport({
+      message: `Stale Blood ${kind} ${output}. Regenerate the bindings.`,
+    });
+  }
+  return true;
+});
+
+export const generate = Effect.fn("bloodEffect.generate")(function* ({
+  modules,
+  check,
+  emit = direct(),
+}: Options) {
+  const prepared = yield* prepare(modules, emit);
+  const writes = yield* Effect.forEach(prepared, (item) => preflight(item, check));
+  return yield* Effect.forEach(prepared, (item, index) =>
+    Effect.gen(function* () {
+      const written = writes[index] === true;
+      if (written) {
+        yield* AtomicFile.write(item.output, item.code);
+      }
+      return { kind: item.kind, reused: item.reused, written };
+    }),
+  );
 });

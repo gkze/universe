@@ -39,7 +39,6 @@
     "rex-sdk": "github:gkze/rex-sdk#a942cac6c8a2d6a78927fbbf01c24033773725fd"
   },
   "catalog": {
-    "tsrs": "7.1.0",
     "effected": "github:gkze/effected#44c1912778b1c60ead884c49edb27f8e407d9cd2"
   },
   "patchedDependencies": {

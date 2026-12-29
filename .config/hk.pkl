@@ -669,8 +669,31 @@ steps {
   }
   ["blood-lint"] {
     glob = "packages/*/src/**/*.blood"
+    exclude = List("packages/blood-effect/fixtures/**")
     depends = "blood-check"
     check = "blood lint {{files}}"
+  }
+  // The generator fixture is an independent package outside workspace.blood.
+  ["blood-effect-fixture-lint"] {
+    dir = "packages/blood-effect/fixtures"
+    glob = "**/*.blood"
+    depends = "bloodfmt"
+    check = "blood lint sample"
+  }
+  ["blood-effect-integration"] {
+    glob =
+      List(
+        "packages/{blood-effect,oxlint-effect}/**",
+        ".oxlintrc.json",
+        "Cargo.lock",
+        "bun.lock",
+        "mise.lock",
+        "tsconfig.json",
+      )
+    depends = "oxlint-effect-codegen"
+    profiles = List("slow")
+    check =
+      "bun --no-install test --timeout 120000 ./packages/blood-effect/src/Generate.integration.ts"
   }
   // Blood's verdict cache cannot see a change to the Antfly executable.
   ["blood-test"] {

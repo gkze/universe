@@ -1,0 +1,8 @@
+Package {
+    name: "sample"
+    version: "0.1.0"
+    src: "src"
+    ffi: Ffi {
+        symbols: ["answer", "byte", "wide", "narrow", "transfer", "divide", "signed_byte", "signed_short", "unsigned_short", "signed_word", "unsigned_word", "signed_wide", "precise"]
+    }
+}

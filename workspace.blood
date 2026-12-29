@@ -1,7 +1,7 @@
 // The repository's Blood packages, one workspace: one lockfile (package.lock)
 // and one build store (.blood/). Zed starts `blood lsp` here, at the root.
 Workspace {
-    members: ["packages/antfly", "packages/autobrain", "packages/blood-source", "packages/chunk", "packages/http-serialization", "packages/json-pointer", "packages/json-schema", "packages/mcp", "packages/openapi", "packages/openapi-blood", "packages/schema-types"]
+    members: ["packages/antfly", "packages/autobrain", "packages/blood-effect", "packages/blood-source", "packages/chunk", "packages/http-serialization", "packages/json-pointer", "packages/json-schema", "packages/mcp", "packages/openapi", "packages/openapi-blood", "packages/schema-types"]
     // What indirect dependencies may use; Blood accepts grants only here.
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

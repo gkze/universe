@@ -10,11 +10,15 @@
     "#*": "./src/*.ts"
   },
   "exports": {
+    "./TypeScript": null,
+    "./*.test": null,
+    "./*.integration": null,
     "./*": "./src/*.ts"
   },
   "dependencies": {
+    "@universe/oxlint-effect": "workspace:*",
     "effect": "4.2.1",
     "effected": "catalog:",
-    "tsrs": "catalog:"
+    "oxfmt": "0.80.0"
   }
 }
