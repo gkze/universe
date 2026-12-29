@@ -1,5 +1,7 @@
-/** Materialize the exact local Blood sources in a fresh, private workspace.
- * Native resolution projects package.lock onto that workspace offline. */
+/**
+ * Materialize the exact local Blood sources in a fresh, private workspace.
+ * Native resolution projects package.lock onto that workspace offline.
+ */
 import { Effect, FileSystem, Schema } from "effect";
 import { InvalidGraph, digest, filePath, sorted, tool } from "#Native";
 import { closure, stageDependencies } from "#Closure";

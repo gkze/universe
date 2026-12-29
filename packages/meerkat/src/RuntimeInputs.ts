@@ -1,6 +1,8 @@
-/** Meerkat-specific inputs crossing Cargo, generated declarations and
+/**
+ * Meerkat-specific inputs crossing Cargo, generated declarations and
  * SwiftPM. Keep UniFFI outputs separate so a changed Swift binding triggers
- * the interface check without making it a Rust compiler input. */
+ * the interface check without making it a Rust compiler input.
+ */
 import { Data, Effect, FileSystem, Schema } from "effect";
 import { matchesV8, v8 } from "#V8";
 

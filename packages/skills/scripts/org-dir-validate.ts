@@ -1,4 +1,6 @@
-/** Shadow filesystem validation for `org-dir` plan rows. */
+/**
+ * Shadow filesystem validation for `org-dir` plan rows.
+ */
 import { allowsSuffix, hasExplicitMode, parseOctal } from "#org-dir-tsv";
 import { err, isErr, ok } from "#org-dir-result";
 import { isArchivePath, isInsideResolved } from "#org-dir-rules";

@@ -1,4 +1,6 @@
-/** Shared CLI and fixture helpers for `org-dir` tests. */
+/**
+ * Shared CLI and fixture helpers for `org-dir` tests.
+ */
 import { isErr, runProcess } from "#org-dir-result";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { PLAN_COLUMNS } from "#org-dir-tsv";

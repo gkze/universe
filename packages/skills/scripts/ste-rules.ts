@@ -1,4 +1,6 @@
-/** Pure ASD-STE100 text views, word counting, and line/sentence splitting. */
+/**
+ * Pure ASD-STE100 text views, word counting, and line/sentence splitting.
+ */
 import type { NumberedLine, Span } from "#ste-patterns";
 import {
   inlineCode,

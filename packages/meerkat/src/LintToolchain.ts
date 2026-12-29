@@ -1,4 +1,6 @@
-/** Prepare the exact lint binaries and policies shipped with the app. */
+/**
+ * Prepare the exact lint binaries and policies shipped with the app.
+ */
 import { Data, Effect, FileSystem, Path } from "effect";
 import type { CargoProduct } from "#Cargo";
 import { ChildProcess } from "effect/process";

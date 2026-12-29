@@ -1,5 +1,7 @@
-/** SwiftPM links the release archive even for debug tests. Validate its
- * actual linker flags and deployment target before compiling Cargo products. */
+/**
+ * SwiftPM links the release archive even for debug tests. Validate its
+ * actual linker flags and deployment target before compiling Cargo products.
+ */
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { RuntimeInputError, runtimeInputs } from "#RuntimeInputs";
 import { binary, cargoBuild, runtimeLibrary, workspace } from "#Cargo";

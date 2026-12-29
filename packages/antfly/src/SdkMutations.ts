@@ -1,4 +1,6 @@
-/** Compare changed contracts with independent native reference modes. */
+/**
+ * Compare changed contracts with independent native reference modes.
+ */
 import { Effect, FileSystem } from "effect";
 import { assemble, runtimePackages } from "#SdkBuild";
 import { contentsId, inspect } from "#SdkModes";

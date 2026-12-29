@@ -1,4 +1,6 @@
-/** Executed from the staged and installed package, never in the build process. */
+/**
+ * Executed from the staged and installed package, never in the build process.
+ */
 import { Console, Effect } from "effect";
 import { Oxlint, lintText } from "#index";
 

@@ -1,4 +1,5 @@
-/** Source generation runs only at build time. The emitted module opens its
+/**
+ * Source generation runs only at build time. The emitted module opens its
  * shared library lazily when the consumer provides the generated layer.
  */
 import { Effect, FileSystem, Path, Stream } from "effect";

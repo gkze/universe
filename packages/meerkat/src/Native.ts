@@ -1,4 +1,6 @@
-/** The scoped lint toolchain must live through assembly or the Swift suite. */
+/**
+ * The scoped lint toolchain must live through assembly or the Swift suite.
+ */
 import { assembleBundle, bundleOptions, packageRoot, testSuite } from "#Build";
 import type { BuildOptions } from "#Build";
 import { Effect } from "effect";

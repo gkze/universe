@@ -1,4 +1,6 @@
-/** Post-apply log verification for `org-dir`. */
+/**
+ * Post-apply log verification for `org-dir`.
+ */
 import type { IoError, Result } from "#org-dir-result";
 import { MODE_MODULO, isInsideResolved } from "#org-dir-rules";
 import {

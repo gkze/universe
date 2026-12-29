@@ -1,5 +1,7 @@
-/** Inputs to napi-rs and the package wrapper have different lifetimes.
- * A wrapper edit must never touch Cargo's compilation graph. */
+/**
+ * Inputs to napi-rs and the package wrapper have different lifetimes.
+ * A wrapper edit must never touch Cargo's compilation graph.
+ */
 import { Effect, FileSystem } from "effect";
 import { digest } from "#NativeBuild";
 import { resolve } from "#Pins";

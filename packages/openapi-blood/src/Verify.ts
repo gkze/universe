@@ -1,5 +1,7 @@
-/** Compile the original workspace directly in a fresh Blood database.
- * The reference reads the complete checkout independently. */
+/**
+ * Compile the original workspace directly in a fresh Blood database.
+ * The reference reads the complete checkout independently.
+ */
 import { Effect, FileSystem, Schema } from "effect";
 import { InvalidGraph, digest, tool } from "#Native";
 import { accept, manifests } from "#Inputs";

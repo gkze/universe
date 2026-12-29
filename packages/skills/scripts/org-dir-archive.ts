@@ -1,4 +1,6 @@
-/** Archive inspection, safety checks, and extraction port for `org-dir`. */
+/**
+ * Archive inspection, safety checks, and extraction port for `org-dir`.
+ */
 import type { CommandArgv, IoError, Result } from "#org-dir-result";
 import { err, execOutput, ioError, isErr, ok, okVoid } from "#org-dir-result";
 import { mkdtemp, rename, rm } from "node:fs/promises";

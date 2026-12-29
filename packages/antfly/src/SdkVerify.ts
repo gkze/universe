@@ -1,5 +1,7 @@
-/** The live contract exercises the generator independently. The isolated
- * downstream package consumes the exact checkout produced by the target. */
+/**
+ * The live contract exercises the generator independently. The isolated
+ * downstream package consumes the exact checkout produced by the target.
+ */
 import { Effect, FileSystem } from "effect";
 import { prepareSdk, publishSdk } from "#Sdk";
 import { requireSdk, runSdk, sdkName } from "#SdkInputs";

@@ -1,4 +1,6 @@
-/** Shared lifetime and error handling for compiler-generated Blood services. */
+/**
+ * Shared lifetime and error handling for compiler-generated Blood services.
+ */
 import { Data, Effect } from "effect";
 import type { Scope } from "effect";
 

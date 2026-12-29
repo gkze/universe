@@ -1,4 +1,6 @@
-/** Duplicate and version-cluster scanners for `org-dir`. */
+/**
+ * Duplicate and version-cluster scanners for `org-dir`.
+ */
 import { HASH_PREVIEW_LENGTH, humanSize, normalizeStem } from "#org-dir-rules";
 import { fileSize, nodeHasher, walkTree } from "#org-dir-guard";
 import { groupBy, isOk, writeLines } from "#org-dir-result";

@@ -1,4 +1,6 @@
-/** Decode Clang's view of the public declarations in a Blood C header. */
+/**
+ * Decode Clang's view of the public declarations in a Blood C header.
+ */
 import { Data, Effect, Schema } from "effect";
 
 export class InvalidExport extends Data.TaggedError("InvalidExport")<{

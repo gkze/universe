@@ -1,5 +1,7 @@
-/** The existing live contract owns the pin. Freeze those bytes before
- * invoking either the generator or the independent contract suite. */
+/**
+ * The existing live contract owns the pin. Freeze those bytes before
+ * invoking either the generator or the independent contract suite.
+ */
 import { Data, Effect, FileSystem, Schema } from "effect";
 import { digest, environment } from "@universe/openapi-blood/Native";
 import { ChildProcess } from "effect/process";

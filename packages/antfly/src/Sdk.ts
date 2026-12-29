@@ -1,5 +1,7 @@
-/** Build a standalone Antfly client. Only the pinned contract can reach the
- * publish step. Mutation controls exercise assembly in private workspaces. */
+/**
+ * Build a standalone Antfly client. Only the pinned contract can reach the
+ * publish step. Mutation controls exercise assembly in private workspaces.
+ */
 import { Effect, FileSystem, Path } from "effect";
 import { contentsId, inspect, mountModes } from "#SdkModes";
 import { pinnedSpec, requireSdk } from "#SdkInputs";

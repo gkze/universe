@@ -1,5 +1,7 @@
-/** Setup, drift verification and clean qualification use one recipe.
- * Compilation stays on the host. Publication is an explicit separate effect. */
+/**
+ * Setup, drift verification and clean qualification use one recipe.
+ * Compilation stays on the host. Publication is an explicit separate effect.
+ */
 import { Effect, FileSystem } from "effect";
 import { cacheDirectory, capture, generated, project } from "#Inputs";
 import { claim, signature } from "#NativeBuild";

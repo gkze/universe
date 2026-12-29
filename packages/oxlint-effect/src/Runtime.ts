@@ -1,5 +1,7 @@
-/** Exercise the package root in another Bun process. No import of #index
- * can load the checkout's old addon in the build process. */
+/**
+ * Exercise the package root in another Bun process. No import of #index
+ * can load the checkout's old addon in the build process.
+ */
 import { Effect, FileSystem } from "effect";
 import { digest, signature } from "#NativeBuild";
 import { fingerprints, generated, wrappers } from "#Inputs";

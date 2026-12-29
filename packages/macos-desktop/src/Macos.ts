@@ -1,4 +1,6 @@
-/** Shared macOS helpers for `packages/macos-desktop`. */
+/**
+ * Shared macOS helpers for `packages/macos-desktop`.
+ */
 import { Console, Effect } from "effect";
 import { Run } from "effected/commands/Run";
 

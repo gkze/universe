@@ -1,4 +1,6 @@
-/** Plan execution and applied-log writer for `org-dir`. */
+/**
+ * Plan execution and applied-log writer for `org-dir`.
+ */
 import type { IoError, Result } from "#org-dir-result";
 import {
   PLAN_COLUMNS,

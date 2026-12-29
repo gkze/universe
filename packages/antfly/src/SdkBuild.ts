@@ -1,5 +1,7 @@
-/** Publish the projected lock and its offline package mounts. Compilation
- * always runs in a disposable copy, so scratch never enters the SDK. */
+/**
+ * Publish the projected lock and its offline package mounts. Compilation
+ * always runs in a disposable copy, so scratch never enters the SDK.
+ */
 import { Effect, FileSystem, Schema } from "effect";
 import { closure, stageDependencies } from "@universe/openapi-blood/Closure";
 import { contentsId, inspect, mountModes } from "#SdkModes";

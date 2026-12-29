@@ -35,6 +35,7 @@
       }
     ],
     "universe/cli-flag-short-and-long": "error",
+    "universe/module-comment-style": "error",
     "universe/no-import-extension": "error",
 
     // Configured to the repo's conventions.
@@ -120,7 +121,7 @@
     {
       // RuleTester and the standalone Executor fixtures use node:test.
       "files": [
-        "packages/oxlint-plugin-universe/src/**/*.test.ts",
+        "packages/oxlint-plugin-universe/src/RuleTester.ts",
         "apps/user-*/executor-app/*.test.ts"
       ],
       "rules": {

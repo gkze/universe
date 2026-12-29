@@ -1,4 +1,6 @@
-/** Read-only header and inventory reporting for `org-dir`. */
+/**
+ * Read-only header and inventory reporting for `org-dir`.
+ */
 import {
   COUNT_COL_WIDTH,
   EXT_COL_WIDTH,

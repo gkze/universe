@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-/** Deterministic plumbing CLI for the `org-dir` Agent Skill. */
+/**
+ * Deterministic plumbing CLI for the `org-dir` Agent Skill.
+ */
 import { DEFAULT_DEPTH, RECORDS_DEFAULT } from "#org-dir-rules";
 import { err, isErr, isMainModule, ok, okVoid, toErrorMessage, writeLines } from "#org-dir-result";
 import { printHeader, runInventory } from "#org-dir-scan";

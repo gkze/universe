@@ -1,14 +1,5 @@
-// Run by Node's test runner (`node --test`): RuleTester refuses other runtimes.
-import { describe, it } from "node:test";
-import { RuleTester } from "oxlint/plugins-dev";
+import { RuleTester } from "#RuleTester";
 import rule from "#rules/cli-flag-short-and-long";
-
-RuleTester.describe = (text, method) => {
-  void describe(text, method);
-};
-RuleTester.it = (text, method) => {
-  void it(text, method);
-};
 
 new RuleTester({ languageOptions: { parserOptions: { lang: "ts" } } }).run(
   "cli-flag-short-and-long",

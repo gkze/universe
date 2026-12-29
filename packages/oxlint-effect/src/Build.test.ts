@@ -1,5 +1,7 @@
-/** Mutations use the real recipe and filesystem. Replace only
- * compiler processes so the fast suite never launches a release build. */
+/**
+ * Mutations use the real recipe and filesystem. Replace only
+ * compiler processes so the fast suite never launches a release build.
+ */
 import * as Testing from "effected/bun/testing";
 import { Effect, FileSystem } from "effect";
 import { describe, expect } from "bun:test";

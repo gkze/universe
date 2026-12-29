@@ -1,5 +1,7 @@
-/** Blood owns package syntax, version resolution and locked tree verification.
- * Only the compiler's reachable package records enter the isolated build. */
+/**
+ * Blood owns package syntax, version resolution and locked tree verification.
+ * Only the compiler's reachable package records enter the isolated build.
+ */
 import { Effect, FileSystem, Schema } from "effect";
 import { InvalidGraph, filePath, tool } from "#Native";
 

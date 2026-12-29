@@ -1,4 +1,6 @@
-/** Project locked grammar sources into the formats the editors read. */
+/**
+ * Project locked grammar sources into the formats the editors read.
+ */
 import { Data, Effect, FileSystem, Path, Schema } from "effect";
 import { ChildProcess } from "effect/process";
 import { Run } from "effected/commands/Run";

@@ -1,5 +1,7 @@
-/** Ask Cargo for the outputs of this locked workspace. An old sibling in
- * target/release is never a substitute for the requested build artifact. */
+/**
+ * Ask Cargo for the outputs of this locked workspace. An old sibling in
+ * target/release is never a substitute for the requested build artifact.
+ */
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { RuntimeInputError, runtime } from "#RuntimeInputs";
 import { ChildProcess } from "effect/process";

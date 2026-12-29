@@ -1,6 +1,8 @@
-/** Explicit, expensive qualification. The fixture contains real workspace
+/**
+ * Explicit, expensive qualification. The fixture contains real workspace
  * manifests and Rust sources, but no generated bindings or native outputs.
- * All mutations stay in this private copy. */
+ * All mutations stay in this private copy.
+ */
 import * as Testing from "effected/bun/testing";
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { project, wrappers } from "#Inputs";

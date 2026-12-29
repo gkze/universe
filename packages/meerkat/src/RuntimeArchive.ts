@@ -1,5 +1,7 @@
-/** Cargo's V8 build script accepts a compressed local archive. Download only
- * on a cache miss and expose a path only after checking the pinned bytes. */
+/**
+ * Cargo's V8 build script accepts a compressed local archive. Download only
+ * on a cache miss and expose a path only after checking the pinned bytes.
+ */
 import { Config, Effect, FileSystem, Option, Path, Stream } from "effect";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { RuntimeInputError, verifyV8 } from "#RuntimeInputs";

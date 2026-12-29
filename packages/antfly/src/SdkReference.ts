@@ -1,4 +1,6 @@
-/** Compare standalone generator modes with workspace output. */
+/**
+ * Compare standalone generator modes with workspace output.
+ */
 import { Effect, FileSystem } from "effect";
 import { requireSdk, runSdk, sdkName } from "#SdkInputs";
 import { digest } from "@universe/openapi-blood/Native";

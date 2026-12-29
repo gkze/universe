@@ -1,4 +1,6 @@
-/** Build TypeScript syntax trees for every declaration in a Blood service. */
+/**
+ * Build TypeScript syntax trees for every declaration in a Blood service.
+ */
 import { Array, Effect } from "effect";
 import type { Expression, ParameterDeclaration, Statement, TypeNode } from "tsrs/ast";
 import { InvalidExport, isRuntime } from "#Exports";

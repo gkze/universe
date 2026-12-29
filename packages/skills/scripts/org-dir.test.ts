@@ -1,4 +1,6 @@
-/** Unit and CLI integration tests for `org-dir`. */
+/**
+ * Unit and CLI integration tests for `org-dir`.
+ */
 import { PLAN_HEADER, cli, withTempDir, writeFixtureFile, writePlan } from "#org-dir-test-helpers";
 import { chmod, mkdir, readFile, rm, symlink } from "node:fs/promises";
 import { describe, test } from "node:test";

@@ -74,7 +74,7 @@
     },
     "packages/oxlint-plugin-universe": {
       "entry": ["src/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!", "!src/RuleTester.ts!"]
     },
     "packages/repository-policy": {
       // Grammar metadata supplies the editor pin.

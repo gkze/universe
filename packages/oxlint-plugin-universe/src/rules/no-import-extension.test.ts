@@ -1,17 +1,5 @@
-// Run by Node's test runner (`node --test`): RuleTester refuses other runtimes.
-import { describe, it } from "node:test";
-import { RuleTester } from "oxlint/plugins-dev";
+import { RuleTester } from "#RuleTester";
 import rule from "#rules/no-import-extension";
-
-// The describe and it of node:test return promises its runner tracks;
-// RuleTester expects plain callbacks, so hand it wrappers that leave them to
-// the runner.
-RuleTester.describe = (text, method) => {
-  void describe(text, method);
-};
-RuleTester.it = (text, method) => {
-  void it(text, method);
-};
 
 new RuleTester({ languageOptions: { parserOptions: { lang: "ts" } } }).run(
   "no-import-extension",

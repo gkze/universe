@@ -1,6 +1,8 @@
-/** Ship the wrapper and its runtime closure together. Keep the napi-rs
+/**
+ * Ship the wrapper and its runtime closure together. Keep the napi-rs
  * loader external so createRequire resolves its sibling platform binary.
- * The probe exercises the same package entrypoint a consumer imports. */
+ * The probe exercises the same package entrypoint a consumer imports.
+ */
 import { Effect, FileSystem } from "effect";
 import { BuildError } from "#Cargo";
 import type { Source } from "#Inputs";

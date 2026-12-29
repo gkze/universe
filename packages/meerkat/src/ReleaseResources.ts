@@ -1,4 +1,6 @@
-/** Only SwiftPM's product graph may select resources for the app. */
+/**
+ * Only SwiftPM's product graph may select resources for the app.
+ */
 import { Console, Data, Effect, FileSystem, Path, Schema } from "effect";
 import { ChildProcess } from "effect/process";
 import { Run } from "effected/commands/Run";

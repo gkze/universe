@@ -1,4 +1,6 @@
-/** Archive extraction and traversal-safety tests for `org-dir`. */
+/**
+ * Archive extraction and traversal-safety tests for `org-dir`.
+ */
 import type { ArchiveTool, CommandRunner } from "#org-dir-archive";
 import {
   archiveEntryLines,

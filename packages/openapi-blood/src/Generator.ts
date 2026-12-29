@@ -1,4 +1,6 @@
-/** Rebuild in a fresh workspace. Only a complete, verified executable leaves it. */
+/**
+ * Rebuild in a fresh workspace. Only a complete, verified executable leaves it.
+ */
 import { Effect, FileSystem, Path } from "effect";
 import { InvalidGraph, digest } from "#Native";
 import { prepare } from "#Inputs";

@@ -1,4 +1,6 @@
-/** Scan Git's proposed updates, including intermediate commits and merges. */
+/**
+ * Scan Git's proposed updates, including intermediate commits and merges.
+ */
 import * as Script from "effected/bun/runtime";
 import { Config, ConfigProvider, Data, Effect, Schema, Stream } from "effect";
 import { ChildProcess } from "effect/process";

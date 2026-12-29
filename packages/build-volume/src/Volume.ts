@@ -1,4 +1,6 @@
-/** Reconcile one APFS volume, retaining its UUID across every transition. */
+/**
+ * Reconcile one APFS volume, retaining its UUID across every transition.
+ */
 import { Console, Effect, Match } from "effect";
 import { DriftError, ProbeError } from "#Schema";
 import type { PlanStep, VolumeIdentity, VolumeSpec, VolumeState } from "#Schema";

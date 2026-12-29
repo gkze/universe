@@ -1,6 +1,8 @@
-/** Probe and invoke the same toolchain with a closed environment. Cargo
+/**
+ * Probe and invoke the same toolchain with a closed environment. Cargo
  * owns the pinned registry and Git inputs. Only qualification starts with
- * an empty target directory. */
+ * an empty target directory.
+ */
 import { Config, Effect, Option, Schema } from "effect";
 import { BuildError } from "#Cargo";
 import { ChildProcess } from "effect/process";

@@ -1,4 +1,6 @@
-/** Generate from exactly the bytes approved by the contract test. */
+/**
+ * Generate from exactly the bytes approved by the contract test.
+ */
 import { Effect, FileSystem } from "effect";
 import { runSdk, sdkName } from "#SdkInputs";
 import type { Inputs } from "#SdkInputs";

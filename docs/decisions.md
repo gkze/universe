@@ -196,6 +196,14 @@ choices remain independent.
   (0.28 s to 0.32 s over the repo). Not taken: `no-restricted-imports` (has
   no autofix) and `import/extensions` (no "leave the rest alone" mode, and it
   didn't report `#` imports).
+- [Module headers](../packages/oxlint-plugin-universe/README.md#module-documentation)
+  (2026-12-28) are optional. The
+  [`universe/module-comment-style` rule](../packages/oxlint-plugin-universe/src/rules/module-comment-style.ts)
+  formats them as multiline [JSDoc](https://jsdoc.app/) while preserving
+  short declaration comments. Oxfmt's
+  [multiline setting](https://oxc.rs/docs/guide/usage/formatter/config-file-reference#jsdoc-commentlinestrategy)
+  would expand both. A blank line or file tag distinguishes a module header
+  from documentation on the first declaration in a file without imports.
 - All TypeScript is Effect (2026-11-22). The first mise scripts (hostname,
   starship-flavor, zsh-completions) were plain Bun: `async` functions,
   hand-rolled argv checks and type guards, thrown errors. They are now
