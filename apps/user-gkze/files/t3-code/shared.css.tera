@@ -76,6 +76,12 @@ html[data-theme-id] [data-chat-column]:has(> [data-chat-header]) [data-workspace
   mask-image: none !important;
 }
 
+/* Scroll the language and actions away with the code, clear of the fading header. */
+.messages-timeline-scroll .chat-markdown-codeblock > .sticky {
+  position: static !important;
+  z-index: auto !important;
+}
+
 /* Keep the shared toolbar centerline and align both rows with the tab's top inset. */
 [data-preview-panel-mode="inline"][data-preview-panel-maximized="false"] :is([data-right-panel-tabbar], [data-right-panel-surface-content] [data-surface-subheader]) {
   padding-left: calc((var(--workspace-topbar-height) - 1.5rem) / 2) !important;
