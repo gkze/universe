@@ -17,16 +17,18 @@ pre-dotfiles = "mise bootstrap packages apply --manager zeron --yes"
 
 [dotfiles]
 # Zeron's CLI ships inside the app (no cask to link it): "Zeron Engine" is the
-# binary the app's own ~/.zeron/cli-shim runs, and the path survives Zeron's
+# binary the app's own cli-shim runs, and the path survives Zeron's
 # self-updates. Linking it here puts ~/.local/bin, earlier on PATH, ahead of
-# that app-managed shim.
+# that app-managed shim. Zeron's data directory moves to XDG_DATA_HOME via
+# ZERON_DATA_DIR (see files/environment.d/20-zeron.conf).
 "~/.local/bin/zeron" = { source = "~/Applications/Zeron.app/Contents/MacOS/Zeron Engine" }
 # Catppuccin Latte (light) and Frappé (dark) theme pair. Zeron's built-in
 # "catppuccin" theme pairs Latte with Mocha, so this ships a custom family
 # (created via Zeron's palette importer) and selects its light/dark variants;
 # Zeron switches between them automatically with macOS appearance.
-"~/.zeron/theme-library.json" = { source = "files/zeron/theme-library.json" }
-"~/.zeron/theme-choice.json" = { source = "files/zeron/theme-choice.json" }
+"~/.local/share/zeron/theme-library.json" = { source = "files/zeron/theme-library.json" }
+"~/.local/share/zeron/theme-choice.json" = { source = "files/zeron/theme-choice.json" }
+"~/.config/environment.d/20-zeron.conf" = { source = "files/environment.d/20-zeron.conf" }
 
 # Allow the bundled CLI symlink in ~/.local/bin (checked by packages/xdg).
 [vars]

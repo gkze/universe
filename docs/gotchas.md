@@ -558,10 +558,12 @@ away from the configured link source.
   catches a truncated or corrupted archive, not a hostile release. The code
   signature, Team ID (`5XY3M483YQ`) and notarization are the trust anchor.
 - **Zeron's CLI ships inside the app.** `Contents/MacOS/Zeron Engine` is the
-  binary the app's own `~/.zeron/cli-shim/zeron` runs; the shim names the
-  absolute `/Applications/Zeron.app/...` path, so a hand-moved copy leaves it
-  dangling. [`packages/zeron`](../packages/zeron) links the same binary at
-  `~/.local/bin/zeron`, earlier on `PATH`.
+  binary the app's own `$ZERON_DATA_DIR/cli-shim/zeron` runs; the shim names
+  the absolute `/Applications/Zeron.app/...` path, so a hand-moved copy leaves
+  it dangling. [`packages/zeron`](../packages/zeron) links the same binary at
+  `~/.local/bin/zeron`, earlier on `PATH`. `ZERON_DATA_DIR` (set to
+  `$XDG_DATA_HOME/zeron` by `files/environment.d/20-zeron.conf`) moves the
+  app's data directory, themes and shim under XDG.
 - **The macOS app is arm64 only.** The manifest lists no x86_64 app asset, so
   the plugin refuses other architectures.
 
