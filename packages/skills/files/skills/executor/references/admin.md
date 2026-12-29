@@ -108,7 +108,7 @@ Servers are configured across client configs rather than one central registry:
 
 ```sh
 rg -n -A3 'mcp_servers\.executor' "${CODEX_HOME:-$HOME/.codex}/config.toml"
-rg -n 'executor-' "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json" ~/.claude.json
+rg -n 'executor-' "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/opencode.json" "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
 ```
 
 Expect a mix of cloud endpoints (`https://mcp.executor.sh/mcp`, distinct per org

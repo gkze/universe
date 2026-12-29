@@ -430,6 +430,27 @@ still be unavailable to a plugin or a later hook.
   [`packages/coding-agents`](../packages/coding-agents) sets `GROK_HOME` (under
   `$XDG_DATA_HOME`) and `GROK_DISABLE_AUTOUPDATER=1`. x.ai publishes no
   checksums or signatures for it, so the sha256 in `mise.lock` is the only pin.
+- **Claude Code (`claude`) defaults to `~/.claude` and `~/.claude.json`.**
+  [`packages/coding-agents`](../packages/coding-agents) sets
+  `CLAUDE_CONFIG_DIR` to `$XDG_CONFIG_HOME/claude`; Claude then stores its
+  settings, sessions, plugins and `.claude.json` inside that directory.
+  [`packages/catppuccin`](../packages/catppuccin) reads the same variable when
+  it updates the theme.
+- **OpenAI Codex CLI (`codex`) defaults to `~/.codex`.** `CODEX_HOME` moves
+  its config, auth, sessions and caches under `$XDG_DATA_HOME/codex`;
+  [`packages/catppuccin`](../packages/catppuccin) reads it when updating the
+  Codex TUI theme. Codex's `config.toml` stores absolute paths (`notify`,
+  bundled marketplaces, `node_repl` and hook state), so rewriting them is part
+  of changing `CODEX_HOME`. Plugin MCP servers sanitize their environment; the
+  `build-ios-apps` plugin's `xcodebuildmcp` needs
+  `[mcp_servers.xcodebuildmcp.env] npm_config_cache` set in `config.toml` (or
+  its `.mcp.json`) so npx keeps its cache under XDG instead of recreating
+  `~/.npm`.
+- **T3 Code snapshots only a small set of shell variables** (`PATH`,
+  `PNPM_HOME`, and a few toolchain settings). After changing
+  `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `npm_config_cache`, quit and relaunch
+  T3 Code from the updated environment; an old instance can otherwise recreate
+  `~/.claude`, `~/.claude.json` or `~/.codex` while probing providers.
 - **Pi (`pi`) defaults to `~/.pi/agent` and checks pi.dev for updates.**
   [`packages/coding-agents`](../packages/coding-agents) sets
   `PI_CODING_AGENT_DIR` (under `$XDG_CONFIG_HOME`), `PI_SKIP_VERSION_CHECK=1`

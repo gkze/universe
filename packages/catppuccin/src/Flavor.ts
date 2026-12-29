@@ -2,8 +2,9 @@
  * Point every tool at the Catppuccin flavor for the macOS appearance: link
  * <dir>/current to the latte directory (light) or the frappe one (dark), and
  * surgically update the theme key in runtime-mutated coding-agent configs
- * (~/.codex/config.toml, ~/.claude/settings.json, and ~/.claude.json) when
- * present.
+ * (`$CODEX_HOME/config.toml`, `$CLAUDE_CONFIG_DIR/settings.json` and
+ * `$CLAUDE_CONFIG_DIR/.claude.json`, falling back to the legacy `~/.codex` /
+ * `~/.claude` / `~/.claude.json` locations) when present.
  */
 import { Argument, Command } from "effect/cli";
 import {
@@ -41,7 +42,6 @@ const flavors = {
 } as const;
 
 type Appearance = keyof typeof flavors;
-type Flavor = (typeof flavors)[Appearance];
 
 const jsonIndent = 2;
 const tuiHeader = /^\s*\[tui\]\s*(?:#.*)?$/u;
@@ -182,8 +182,8 @@ export const setCodexTuiTheme = (
   });
 
 /**
- * Surgically set `"theme"` in a JSON object file (such as
- * `~/.claude/settings.json` or `~/.claude.json`), preserving every other key.
+ * Surgically set `"theme"` in a JSON object file (such as Claude Code's
+ * `settings.json` or `.claude.json`), preserving every other key.
  * Returns `Option.none()` if the input isn't a valid JSON object so malformed
  * state is never overwritten.
  *
@@ -234,34 +234,35 @@ const updateFileIfPresent = Effect.fn("updateFileIfPresent")(function* (
   });
 });
 
-type AgentConfigTarget = {
-  readonly segments: readonly string[];
-  readonly update: (content: string, flavor: Flavor) => Option.Option<string>;
+type AgentConfigDirs = {
+  readonly codexHome?: string | undefined;
+  readonly claudeConfigDir?: string | undefined;
 };
 
-const agentConfigTargets = (codexSchema: Schema.Codec<unknown>): readonly AgentConfigTarget[] => [
-  {
-    segments: [".codex", "config.toml"],
-    update: (toml, flavor) => setCodexTuiTheme(toml, flavor.codexTheme, codexSchema),
-  },
-  ...([[".claude", "settings.json"], [".claude.json"]] as const).map((segments) => ({
-    segments,
-    update: (json: string, flavor: Flavor) => setClaudeTheme(json, flavor.claudeTheme),
-  })),
-];
+const agentDir = (key: string) =>
+  Config.String(key).pipe(
+    Config.withDefault(""),
+    Config.map((value) => (value.trim() === "" ? undefined : value)),
+  );
 
 /** Update theme keys in Codex and Claude Code config files when present. */
 export const syncAgentConfigs = Effect.fn("syncAgentConfigs")(function* (
   home: string,
   appearance: Appearance,
+  { codexHome, claudeConfigDir }: AgentConfigDirs = {},
 ) {
   const path = yield* Path.Path;
-  const flavor = flavors[appearance];
-  const codexSchema = yield* loadCodexConfigSchema;
+  const { codexTheme, claudeTheme } = flavors[appearance];
+  const schema = yield* loadCodexConfigSchema;
+  const codex = path.join(codexHome ?? path.join(home, ".codex"), "config.toml");
+  yield* updateFileIfPresent(codex, (toml) => setCodexTuiTheme(toml, codexTheme, schema));
+  const claude = [
+    path.join(claudeConfigDir ?? path.join(home, ".claude"), "settings.json"),
+    path.join(claudeConfigDir ?? home, ".claude.json"),
+  ];
   yield* Effect.forEach(
-    agentConfigTargets(codexSchema),
-    ({ segments, update }) =>
-      updateFileIfPresent(path.join(home, ...segments), (content) => update(content, flavor)),
+    claude,
+    (file) => updateFileIfPresent(file, (json) => setClaudeTheme(json, claudeTheme)),
     { discard: true },
   );
 });
@@ -289,6 +290,9 @@ export const command = Command.make(
     Effect.gen(function* () {
       yield* pointAt(dir, appearance);
       const home = yield* Config.String("HOME");
-      yield* syncAgentConfigs(home, appearance);
+      yield* syncAgentConfigs(home, appearance, {
+        codexHome: yield* agentDir("CODEX_HOME"),
+        claudeConfigDir: yield* agentDir("CLAUDE_CONFIG_DIR"),
+      });
     }),
 ).pipe(Command.withDescription("Point every tool at the Catppuccin flavor for an appearance"));

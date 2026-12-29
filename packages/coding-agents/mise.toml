@@ -119,8 +119,8 @@ agy = "latest"
 ] }
 
 [dotfiles]
-"~/.claude/themes/catppuccin-latte.json" = { source = "files/claude/themes/catppuccin-latte.json" }
-"~/.claude/themes/catppuccin-frappe.json" = { source = "files/claude/themes/catppuccin-frappe.json" }
+"~/.config/claude/themes/catppuccin-latte.json" = { source = "files/claude/themes/catppuccin-latte.json" }
+"~/.config/claude/themes/catppuccin-frappe.json" = { source = "files/claude/themes/catppuccin-frappe.json" }
 "~/.config/pi/agent/themes/catppuccin-latte.json" = { source = "~/.local/share/catppuccin/pi/catppuccin-latte.json" }
 "~/.config/pi/agent/themes/catppuccin-frappe.json" = { source = "~/.local/share/catppuccin/pi/catppuccin-frappe.json" }
 "~/.config/pi/agent/settings.json/theme" = { source = "files/pi/settings.json", merge = true }
@@ -306,17 +306,17 @@ sha256 = "4c236937f3f841682c163ebf2aa461a4fde434a160974f4bb1f4eae3572e7952"
 artifact = "Multica.app"
 os = "macos"
 
-# State these agents hardcode in $HOME (Aside's ~/.aside; Claude Code;
-# CodeGraff's ~/.codegraff, ~/.graff, ~/.harness and
-# ~/.simple-harness-install-id; Codync's ~/.codync; Grok Build's ~/.cursor;
-# T3 Code's ~/.t3; Droid's ~/.factory; Antigravity's
-# ~/.gemini and ~/.antigravity; Devin's ~/.devin and ~/.codeium, the latter
-# built from os.homedir(), and VSCODE_PORTABLE would reach every VS Code fork
-# through launchd; Omnigent's ~/.omnigent, which OMNIGENT_DATA_DIR and
-# OMNIGENT_CONFIG_HOME move only part of); allowed there (see packages/xdg).
+# State these agents hardcode in $HOME (Aside's ~/.aside; CodeGraff's
+# ~/.codegraff, ~/.graff, ~/.harness and ~/.simple-harness-install-id;
+# Codync's ~/.codync; Grok Build's ~/.cursor; T3 Code's ~/.t3; Droid's
+# ~/.factory; Antigravity's ~/.gemini and ~/.antigravity; Devin's ~/.devin and
+# ~/.codeium, the latter built from os.homedir(), and VSCODE_PORTABLE would
+# reach every VS Code fork through launchd; Omnigent's ~/.omnigent, which
+# OMNIGENT_DATA_DIR and OMNIGENT_CONFIG_HOME move only part of); allowed there
+# (see packages/xdg). Claude Code and Codex are redirected by environment.d.
 [vars]
 catppuccin_pi = "{{ env.HOME }}/.local/share/catppuccin/pi"
-home_allow_coding_agents = ".aside .antigravity .claude .claude.json .claude.json.backup .codegraff .codeium .codync .cursor .devin .diri-odin .dsh .factory .gemini .graff .harness .multica .omnigent .simple-harness-install-id .t3"
+home_allow_coding_agents = ".aside .antigravity .codegraff .codeium .codync .cursor .devin .diri-odin .dsh .factory .gemini .graff .harness .multica .omnigent .simple-harness-install-id .t3"
 # Aside.app links its own CLI (in ~/.aside/cli) into ~/.local/bin; allowed
 # there (see packages/xdg).
 bin_allow_coding_agents = "aside"

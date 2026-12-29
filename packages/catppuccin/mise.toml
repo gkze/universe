@@ -8,14 +8,15 @@
 [tools]
 # OpenAI Codex's official config.schema.json (pinned by commit SHA and
 # checksum), loaded by src/Flavor.ts to validate
-# ~/.codex/config.toml.
+# `$CODEX_HOME/config.toml` (or the legacy ~/.codex/config.toml).
 "http:codex-config-schema" = { version = "645597510c0bb1b8190dcc04c8b1913ee3a3544d", url = "https://raw.githubusercontent.com/openai/codex/{{ version }}/codex-rs/core/config.schema.json", checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3" }
 
 # Meerkat rule (packages/meerkat): subscribes to `appearance.theme` (backed by
 # NSApplication.shared.effectiveAppearance, so Auto appearance works) and runs
 # `src/Bin.ts flavor` at login and on every light/dark switch to point
 # `~/.config/catppuccin/current` at the matching flavor and update
-# `~/.codex/config.toml`, `~/.claude/settings.json`, and `~/.claude.json` when
+# `$CODEX_HOME/config.toml`, `$CLAUDE_CONFIG_DIR/settings.json`, and
+# `$CLAUDE_CONFIG_DIR/.claude.json` (or their legacy ~/ locations) when
 # present.
 [dotfiles]
 "~/.config/meerkat/rules/catppuccin-flavor.ts" = { source = "files/meerkat/rules/catppuccin-flavor.ts" }

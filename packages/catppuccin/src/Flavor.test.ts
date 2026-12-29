@@ -235,6 +235,36 @@ describe("syncAgentConfigs", () => {
     }),
   );
 
+  Testing.effect("uses CODEX_HOME and CLAUDE_CONFIG_DIR when provided", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* Testing.temporaryDirectory;
+      const roots = yield* Testing.temporaryDirectory;
+      const codexHome = path.join(roots, "codex");
+      const claudeConfigDir = path.join(roots, "claude");
+      yield* fs.makeDirectory(codexHome);
+      yield* fs.makeDirectory(claudeConfigDir);
+      const codexFile = path.join(codexHome, "config.toml");
+      const claudeSettingsFile = path.join(claudeConfigDir, "settings.json");
+      const claudeFile = path.join(claudeConfigDir, ".claude.json");
+      yield* Testing.writeFile(codexFile, "[tui]\n");
+      yield* Testing.writeFile(claudeSettingsFile, "{}\n");
+      yield* Testing.writeFile(claudeFile, "{}\n");
+
+      yield* syncAgentConfigs(home, "dark", { codexHome, claudeConfigDir });
+
+      expect(yield* fs.readFileString(codexFile)).toContain('theme = "catppuccin-frappe"');
+      expect(parseJsonObject(yield* fs.readFileString(claudeSettingsFile))).toEqual(
+        Option.some({ theme: "custom:catppuccin-frappe" }),
+      );
+      expect(parseJsonObject(yield* fs.readFileString(claudeFile))).toEqual(
+        Option.some({ theme: "custom:catppuccin-frappe" }),
+      );
+      expect((yield* fs.readDirectory(home)).toSorted()).toEqual([]);
+    }),
+  );
+
   Testing.effect("preserves malformed Codex and Claude config files on disk", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

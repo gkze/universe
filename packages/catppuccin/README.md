@@ -14,8 +14,9 @@ the macOS appearance.
   login and on every light/dark transition (including Auto appearance), runs
   [`src/Flavor.ts`](src/Flavor.ts) (`universe catppuccin flavor`), which
   relinks `current` in one atomic step and updates the theme key in
-  `~/.codex/config.toml`, `~/.claude/settings.json`, and `~/.claude.json` when
-  present as regular files.
+  `$CODEX_HOME/config.toml`, `$CLAUDE_CONFIG_DIR/settings.json`, and
+  `$CLAUDE_CONFIG_DIR/.claude.json` (falling back to the legacy `~/.codex` and
+  `~/.claude` locations) when present as regular files.
   It skips symlinks to preserve their targets and permissions.
   Before replacing either file, [Effected](https://github.com/spencerbeggs/effected)
   checks its contents again. It reports and skips conflicting edits. A writer

@@ -49,10 +49,11 @@ These rules govern every mode and are never relaxed by a generic "clean it up":
   `sudo -n` probes or per-item `sudo` commands.
 - **Protected keep-list (irreconstructible by default).** Never propose
   deleting or moving these unless the user explicitly names them:
-  - Agent session, transcript, and memory stores (`~/.claude`, `~/.codex`,
-    `~/.cursor`, `~/.factory`, `~/.fx`, `~/.gemini`, `~/.pi`,
-    `~/.local/share/opencode`, `~/.local/share/fx`, `~/.local/share/muse`,
-    `~/.local/share/nanocode`, and similar).
+  - Agent session, transcript, and memory stores (`$CLAUDE_CONFIG_DIR` or
+    `~/.claude`, `$CODEX_HOME` or `~/.codex`, `~/.config/claude`,
+    `~/.local/share/codex`, `~/.cursor`, `~/.factory`, `~/.fx`, `~/.gemini`,
+    `~/.pi`, `~/.local/share/opencode`, `~/.local/share/fx`,
+    `~/.local/share/muse`, `~/.local/share/nanocode`, and similar).
   - Keys, credentials, and trust stores (`~/.ssh`, `~/.gnupg*`, hardware-key
     configs, Keychain/keyring items, encrypted vault configs).
   - Browser profiles, handwritten configs (`~/.config`, dotfiles repos),
