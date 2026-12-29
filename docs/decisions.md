@@ -13,6 +13,13 @@ heading so existing links still work.
   - [Blood across the repository (2026-12-23)](#blood-across-the-repository-2026-12-23)
   - [No scripts directories (2026-12-17)](#no-scripts-directories-2026-12-17)
 - [Builds and verification](#builds-and-verification)
+  - [Specify evaluation before storage (2026-12-28)](#specify-evaluation-before-storage-2026-12-28)
+  - [Separate declaration, scheduling and reuse (2026-12-28)](#separate-declaration-scheduling-and-reuse-2026-12-28)
+  - [Keep sandbox selection inside the worker (2026-12-28)](#keep-sandbox-selection-inside-the-worker-2026-12-28)
+  - [Store artifact bytes separately from execution state (2026-12-28)](#store-artifact-bytes-separately-from-execution-state-2026-12-28)
+  - [Ship one executable per host (2026-12-28)](#ship-one-executable-per-host-2026-12-28)
+  - [Bootstrap from an empty seed (2026-12-28)](#bootstrap-from-an-empty-seed-2026-12-28)
+  - [Verify native reuse before omitting compiler calls (2026-12-28)](#verify-native-reuse-before-omitting-compiler-calls-2026-12-28)
   - [Run owner tests directly (2026-12-22)](#run-owner-tests-directly-2026-12-22)
   - [Share the Blood grammar (2026-12-24)](#share-the-blood-grammar-2026-12-24)
   - [Generate Effect services from Blood (2026-12-23)](#generate-effect-services-from-blood-2026-12-23)
@@ -283,6 +290,138 @@ marks the executable part.
 Package manifests define build inputs. The [hooks](../.config/hk.pkl)
 select checks for changed files and run the full suites before a push.
 
+### Specify evaluation before storage (2026-12-28)
+
+[Isomer](../packages/isomer) uses fresh evaluation as the reference for
+reuse. A branch change can preserve the answer while replacing a dependency.
+The [executable contract](../packages/isomer/src/evaluation.qnt) therefore
+checks both the result and the observations retained for the next demand.
+Keeping storage out of the model lets different implementations share
+the same correctness test.
+
+The [Effect client](../packages/isomer/src/Client.ts) calls the
+[generated native service](../packages/isomer/src/Native.ts) in a
+[Bun worker](../packages/isomer/src/Evaluate.ts). A worker keeps synchronous
+foreign calls off the caller's event loop. The pinned Blood compiler rejects
+vectors in exported records. The [entry point](../packages/isomer/src/entry.blood)
+therefore borrows bounded byte slices carrying the same JSON representation
+as the [coordinator](../packages/isomer/src/coordinator.blood). The coordinator
+owns shared work independently of any one caller. Only Blood starts it.
+The [integration tests](../packages/isomer/src/Native.integration.ts) isolate
+fresh evaluation from the compiler and coordinator executable.
+
+[Binding generation](../packages/isomer/src/Bindings.ts) uses the direct
+[generator](../packages/blood-effect) as its bootstrap and independent
+cache control. An unchecked generated signature could call a changed
+ABI before detecting drift. Only load the generated service after a
+validated generation has witnessed the same library, header and module bytes. The
+[projection evaluator](../packages/isomer/src/projection.blood) reuses
+deterministic emissions within a trusted build. It keeps execution of the
+packaged emitter outside the shared socket protocol. The two projections
+share a private store lock. This bounds concurrency to one emission at
+a time and lets another process reuse committed work after a restart.
+[Measure actual cost](../packages/isomer/README.md#measure-binding-reuse)
+before extending this policy to other workloads.
+
+### Separate declaration, scheduling and reuse (2026-12-28)
+
+Keep one evaluation interface. [Typed declarations](../packages/isomer/src/Goals.ts)
+describe values. The [native planner](../packages/isomer/src/plan.blood)
+checks the graph. Scheduling may follow newly discovered dependencies,
+while reuse independently requires validated evidence. A fixed graph
+would force generated imports into an overly broad input set. Arbitrary
+callbacks would let unobserved reads determine cacheable results.
+
+Treat worker and target compatibility separately. An isolation request
+confers no execution or publication rights. Keep the existing local
+bootstrap authority while qualifying each platform. The [design study](isomer-design.md)
+records the prior art, alternatives and counterexamples for each decision.
+
+### Keep sandbox selection inside the worker (2026-12-28)
+
+Use a [Blood service](../packages/isomer/src/sandbox.blood) for probing,
+running and cancelling an isolated attempt. Putting backend flags in
+[goals](../packages/isomer/src/Goals.ts) would couple every caller to the
+worker implementation. Bind the chosen profile to the attempt and check
+its controls against independent qualification. The evaluator retains
+publication authority. The [draft contract](isomer-design.md#replacing-a-sandbox-backend)
+requires [worker qualification](isomer.md#storage-and-worker-experiments)
+before enabling any backend.
+
+### Store artifact bytes separately from execution state (2026-12-28)
+
+Use [content-addressed files and a local Turso journal](isomer-design.md#durable-artifacts-and-execution).
+The [current database interface](../packages/isomer/src/store.blood) is
+bounded to text records smaller than the native archive. Keep large binary
+objects outside it and commit their references, evidence and attempt state
+together. A filesystem-only catalog would also have to implement that
+transaction. Keep existing caches intact during [qualification](../packages/isomer/src/artifact_tests.blood).
+Recovery must distinguish replayable work from effects that need live
+reconciliation.
+
+### Ship one executable per host (2026-12-28)
+
+Embed the JavaScript runtime and bundled [Effect](https://effect.website)
+program in the [Isomer](../packages/isomer) Blood executable alongside
+[Turso](https://turso.tech/). Keep mutable state in
+a private local directory. This lets the first installation work offline
+and leaves one owner responsible for [publication and recovery](isomer-design.md#storage-and-execution-contract).
+Keep runtime selection behind the [request boundary](isomer-design.md#one-executable-per-host)
+until the real bundle passes on each host. Remote object storage and
+result discovery remain independent extensions.
+
+### Bootstrap from an empty seed (2026-12-28)
+
+Keep [the bootstrap entry point](../packages/isomer/src/bootstrap.blood)
+independent of the library it builds. Every full request asks
+[Cargo](https://doc.rust-lang.org/cargo/) to
+validate its inputs. The [build owner](../packages/isomer/src/Build.ts)
+sets `SOURCE_DATE_EPOCH=0` because [Turso](https://turso.tech/) otherwise
+embeds a checkout revision or the current time in its archive. Blood also
+produced different binaries when compiler state survived source edits.
+Partition compiler state by input content and check against [a clean build](../packages/isomer/src/Build.integration.ts).
+Keep the previous products active until the new bindings pass verification.
+[Stored snapshots](../packages/isomer/src/protocol.blood) include the
+engine digest in their keys. An owner can outlive a rebuild, so [the client](../packages/isomer/src/entry.blood)
+also checks the engine identity on every shared reply.
+
+### Verify native reuse before omitting compiler calls (2026-12-28)
+
+Use a [local receipt](../packages/isomer/internals.md#when-blood-runs) for
+the two Blood builds together. The module map omits linker inputs. A
+successful workspace check alone cannot establish the identity of a
+linked product. A declaration added outside the mapped dependencies changed
+both native images in independent builds. Keep workspace production sources
+in the digest. Exclude only the [verified default test batch](../packages/isomer/internals.md#when-blood-runs).
+Require a known layout, immutable tool installations and
+exact product evidence. Retain one compiler partition to bound growth
+across edits. A revert can therefore require compilation.
+
+Keep Cargo in the loop. It accepted a syntax error with the source timestamp
+restored. Validate the two local roots independently against Cargo's
+dependency files and require a rebuild when the content evidence is missing.
+Use a private intermediate directory to keep targeted invalidation local.
+An environment dependency declared in Rust can silently disappear when its
+declaration is removed. The [driver](../packages/isomer/src/bootstrap.blood)
+therefore owns the additional checks.
+
+Share Cargo validation only when a [waiting owner](../packages/isomer/src/Build.ts)
+observes a new completion during its own request. Stable inputs across
+overlapping requests let both clients rely on the same toolchain verdict.
+Only the live owner can publish it. Otherwise a surviving writer could
+grant a hit after the caller died and configuration changed. Local receipts
+alone cannot justify skipping transitive dependency resolution on the next
+standalone request.
+
+The native writer must own its lock through completion. Killing the parent
+can leave a compiler running. Serialize writers independently and reject
+a delayed request before it can overwrite a newly active slot. Treat all
+native receipts and Blood compiler state as provisional until the owner
+acknowledges native success. A surviving writer can see edits after its
+caller dies and associate the new output with the old input key. Keep the
+[clean rebuild](../packages/isomer/src/Build.integration.ts) independent
+of this decision and measure actual avoided invocations and cost separately.
+
 ### Run owner tests directly (2026-12-22)
 
 [hk](https://hk.jdx.dev) selects files. [Repository policy](../packages/repository-policy)
@@ -309,7 +448,8 @@ the generated queries. Append `-- --write` to refresh them.
 use [Oxc](https://oxc.rs) in Rust. The [Blood deriver](../packages/blood-effect/src/declaration.blood)
 returns typed declarations for canonical JSON. The [schema emitter](../packages/blood-effect/src/declarations.rs)
 validates references and constructs syntax nodes. This replaces source assembly
-in Blood and the separate TypeScript printer session.
+in Blood and the separate TypeScript printer session. The
+[Isomer client](../packages/isomer/src/Protocol.ts) decodes the native tags directly.
 For existing compiler headers, [ABI generation](../packages/blood-effect/src/abi.rs)
 uses Clang declarations and the exact C names exposed by Bun. A per-function
 Blood deriver can inspect annotated functions but requires registration and

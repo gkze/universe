@@ -360,6 +360,12 @@ checks finite cases, requires witnesses for important paths, rejects
 deliberately unsafe outcomes, and checks the initial state and every step in
 2,000 reproducible 20-step simulations.
 
+- [Isomer evaluation](../packages/isomer/src/evaluation.qnt) compares reuse
+  against fresh evaluation across conditional reads, changes of input and
+  interruption before publication. It also checks platform compatibility
+  and missing [execution evidence](isomer-design.md#qualification-before-accepting-a-worker).
+  The [contract](../packages/isomer)
+  describes the finite model and its assumptions.
 - [Blob persistence](../packages/sequoia-secure-enclave/src/save_blob.qnt)
   checks every reachable state and verifies closure under all modeled steps,
   including crashes. It assumes one writer, an existing parent directory and

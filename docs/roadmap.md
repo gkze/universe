@@ -18,6 +18,10 @@ the [user](../apps/user-gkze/README.md#account-maintenance).
 
 ## In progress
 
+- **Make [Isomer](../packages/isomer) build Universe.** Follow the
+  [target ladder and measurements](isomer.md) from generating its own
+  bindings through reproducible applications and device convergence.
+
 - **Install macOS apps without [Homebrew](https://brew.sh).** Publish
   [mise-sparkle](../packages/mise-sparkle) as a signed packslip release
   (`packslip:gkze/universe/packages/mise-sparkle`). Verify signed
