@@ -101,9 +101,20 @@ app = "Town.app"
 "~/.config/catppuccin/frappe/pgclirc" = { source = "files/pgcli/frappe" }
 # Device-specific MDM and known-keep TCC identities for packages/macos-tcc.
 "~/.config/tcctool/config.json" = { source = "files/tcctool/config.json" }
+# Environment for device-local apps installed outside the package set.
+"~/.config/environment.d/70-device-apps.conf" = { source = "files/environment.d/70-device-apps.conf" }
 
 [vars]
-# Rippling MDM keeps ~/.rippling; allowed in $HOME (see packages/xdg).
-home_allow_device = ".rippling"
+# Device-local apps and state that hardcode $HOME and have no relocation
+# setting; allowed there (see packages/xdg). Rippling is MDM's ~/.rippling;
+# Amp still writes MCP OAuth client registrations to ~/.amp/oauth despite
+# AMP_HOME; Capy keeps its worktree in ~/.capy; Devin shares ~/.devin-shared
+# between its fork processes; Grok Bot keeps ~/.grokbot; Linear Coding Worker
+# keeps ~/.linear; OpenAgents keeps ~/.openagents; OpenCodex Desktop's
+# ~/.opencodex-desktop CLI wrapper cache is separate from OPENCODEX_HOME;
+# Orbit Pi keeps ~/.orbit-pi; Paper keeps its CLI in ~/.paper/bin;
+# super.engineering keeps ~/.super.engineering; SwiftPM hardcodes ~/.swiftpm;
+# typ0 hardcodes ~/.typ0; Waku keeps ~/.waku.
+home_allow_device = ".amp .rippling .capy .devin-shared .grokbot .linear .openagents .opencodex-desktop .orbit-pi .paper .super.engineering .swiftpm .typ0 .waku"
 # This Mac's name, applied by packages/macos-desktop's pre-packages hook.
 hostname = "zeus"

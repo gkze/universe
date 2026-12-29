@@ -91,16 +91,24 @@ applies all of this.
 Recheck the current bootstrap warnings before acting on this list. Preserve
 user data and leave agent sessions alone when clearing caches.
 
-- **Home directory.** Check whether `.grok`, `.fx` and `.pi` still hold data
-  from before the launch environment changed. Migrate any remaining data
-  before removing obsolete copies. Investigate `CODEX_HOME` for `.codex`
-  and `NPM_CONFIG_CACHE` for `.npm`.
-- **Startup files.** Inspect `.zshrc` for an installer-added PATH entry,
-  `.zcompdump` for generated data and `.idlerc` for local settings.
-  Remove only confirmed leftovers.
-- **App state.** Check whether `.grokbot`, `.capy`, `.t3` and `.devin-shared`
-  support relocation. Document any unavoidable exceptions in the owning
-  package, following the [XDG rules](../../AGENTS.md#machine-conventions).
+- **Home directory.** Claude Code (`CLAUDE_CONFIG_DIR`), Codex (`CODEX_HOME`),
+  Zeron (`ZERON_DATA_DIR`), Synara (`SYNARA_HOME`), Superego
+  (`SUPEREGO_HOME`), Paradev (`PARADEV_HOME_DIR`), OpenCodex
+  (`OPENCODEX_HOME`), Argent (`ARGENT_HOME_DIR`), Tangram
+  (`TANGRAM_DIRECTORY`), omp (`OMP_AGENT_DIR`), PostgreSQL
+  (`PGSERVICEFILE`, `PGPASSFILE`) and AWS config are under XDG; see the
+  package/device environment files. If `.grok`, `.amp`, `.npm` or another
+  legacy directory reappears, trace the writer before adding it to
+  `home_allow_device` or `home_allow_coding_agents`.
+- **Startup files.** The top-level `.bashrc`, `.zlogin` and `.zshrc` are
+  OpenCodex Desktop's installer-added PATH blocks; the shell config lives
+  under `$ZDOTDIR` (`~/.config/zsh`). Remove leftovers and check whether the
+  app re-adds them without `ZDOTDIR` in launchd.
+- **App state.** `.capy`, `.devin-shared`, `.grokbot`, `.linear`,
+  `.openagents`, `.opencodex-desktop`, `.orbit-pi`, `.paper`,
+  `.super.engineering`, `.swiftpm`, `.typ0` and `.waku` hardcode state in
+  `$HOME`; they are allowed in `mise-config/config.toml`'s `home_allow_device`
+  with reasons. Recheck them for new env-var support before changing that list.
 - **Local commands.** Check who installed `ardia`, `t3`, `up`, `browse` and
   `agy_acp_server.par` in `~/.local/bin`. Declare managed commands, document
   required exceptions and remove obsolete links.
