@@ -6,6 +6,11 @@ include = ["../../../completions.toml"]
 [commands.baseten]
 run = ["baseten", "completion", "zsh"]
 
+# procs prints its completion to stdout with --gen-completion-out (its
+# --gen-completion flag writes a file beside the config instead).
+[commands.procs]
+run = ["procs", "--gen-completion-out", "zsh"]
+
 # qq is a jq-compatible selector over ~20 config formats; its cobra CLI prints
 # a #compdef script, so it needs no `sourced` treatment.
 [commands.qq]
@@ -25,4 +30,18 @@ run = ["litecli"]
 env = { _LITECLI_COMPLETE = "zsh_source" }
 
 [bindings]
-_gnu_generic = ["oxfmt", "oxlint", "viddy"]
+_gnu_generic = [
+  "agent-browser",
+  "bloodjs",
+  "browser-use",
+  "browser-use-tui",
+  "browseruse",
+  "nub",
+  "nubr",
+  "nubx",
+  "oxfmt",
+  "oxlint",
+  "pydantic-ai-pax",
+  "typ0",
+  "viddy",
+]

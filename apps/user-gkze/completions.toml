@@ -1,0 +1,7 @@
+# Zsh completions for this user's tools; see packages/shell/completions.toml.
+
+[commands.carry]
+run = ["carry", "--completions", "zsh"]
+
+[bindings]
+_gnu_generic = ["magpie", "ocx"]

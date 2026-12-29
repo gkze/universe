@@ -47,8 +47,10 @@ _gnu_generic = [
   "claude",
   "droid",
   "graff",
+  "herdr-core",
   "muse",
   "nanocode",
+  "nanocode-exec",
   "pi",
   "tembo",
 ]

@@ -3,6 +3,12 @@
 # packages/shell/completions.toml. pkl uses _gnu_generic because its
 # bash-compatibility script runs compinit itself.
 
+# Antfly ships its zsh completion in the release archive, the same script
+# `antfly completion zsh` prints.
+[commands.antfly]
+tool = "github:antflydb/antfly"
+file = "completions/antfly.zsh"
+
 [commands.hk]
 run = ["hk", "completion", "zsh"]
 
@@ -34,7 +40,12 @@ run = ["swiftlint", "--generate-completion-script", "zsh"]
 [bindings]
 _gnu_generic = [
   "agnix",
+  "antfly-grep",
+  "blood",
+  "blood-dev",
+  "bloodfmt",
   "cargo-deny",
+  "cargo-kani",
   "editorconfig-checker",
   "emmylua_check",
   "harper-cli",
@@ -43,15 +54,19 @@ _gnu_generic = [
   "kani",
   "knip",
   "knip-bun",
+  "luajit",
   "mmdc",
   "osv-scanner",
   "pkl",
   "quint",
   "selene",
+  "shellcheck",
   "shfmt",
   "stylua",
   "tsrs",
+  "tsrs-lint",
   "typos",
   "v8r",
   "yamlfmt",
+  "yamllint",
 ]

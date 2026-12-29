@@ -11,3 +11,6 @@ run = ["git-lfs", "completion", "zsh"]
 
 [commands.jj]
 run = ["jj", "util", "completion", "zsh"]
+
+[bindings]
+_gnu_generic = ["git-twig"]
