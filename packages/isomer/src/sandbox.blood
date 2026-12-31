@@ -171,6 +171,7 @@ pub extern service SeatbeltHost {
     fn apply(sbpl: [u8]) -> i32 = "isomer_seatbelt_apply";
     fn exec_framed(payload: [u8]) -> i32 = "isomer_seatbelt_exec";
     fn exec_linux_ns(payload: [u8]) -> i32 = "isomer_linux_ns_exec";
+    fn run_sealed(payload: [u8], mut output: [u8], @ptr mut out_len: [u64]) -> i32 = "isomer_seatbelt_run";
 }
 
 // Launch is serialized with durable revocation by the single journal owner.

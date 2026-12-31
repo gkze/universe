@@ -1152,6 +1152,23 @@ pub fn run_with_pgroup_timeout(
     fingerprint: String,
     enforced: BTreeSet<Control>,
 ) -> Result<RunOutcome, SandboxError> {
+    run_with_pgroup_timeout_stdin(cmd, None, timeout_ms, fingerprint, enforced)
+}
+
+/// Spawn a child in its own process group with optional piped stdin, a wall-clock
+/// timeout, and guaranteed process-group teardown (`SIGKILL` to `-pgid`) on timeout.
+///
+/// # Errors
+/// Returns `SandboxError::TimedOut` if `timeout_ms` expires, or `SandboxError::Io`
+/// if spawning or reading output fails.
+#[cfg(unix)]
+pub fn run_with_pgroup_timeout_stdin(
+    cmd: &mut Command,
+    stdin_bytes: Option<Vec<u8>>,
+    timeout_ms: u64,
+    fingerprint: String,
+    enforced: BTreeSet<Control>,
+) -> Result<RunOutcome, SandboxError> {
     fn set_own_pgroup() -> io::Result<()> {
         // SAFETY: setpgid(0, 0) is async-signal-safe per POSIX.
         if unsafe { setpgid(0, 0) } != 0 {
@@ -1160,6 +1177,9 @@ pub fn run_with_pgroup_timeout(
         Ok(())
     }
 
+    if stdin_bytes.is_some() {
+        let _ = cmd.stdin(Stdio::piped());
+    }
     let _ = cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     // SAFETY: set_own_pgroup invokes only POSIX async-signal-safe setpgid(0, 0).
     let _ = unsafe { cmd.pre_exec(set_own_pgroup) };
@@ -1169,6 +1189,14 @@ pub fn run_with_pgroup_timeout(
     let pid = i32::try_from(child.id())
         .map_err(|err| SandboxError::Io(format!("pid out of range: {err}")))?;
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+
+    let stdin_writer = stdin_bytes.and_then(|bytes| {
+        child.stdin.take().map(|mut pipe| {
+            std::thread::spawn(move || {
+                let _ = io::Write::write_all(&mut pipe, &bytes);
+            })
+        })
+    });
 
     // Drain stdout and stderr concurrently so a child writing more than a pipe
     // buffer never deadlocks waiting for the parent to reap it.
@@ -1213,6 +1241,9 @@ pub fn run_with_pgroup_timeout(
     // SAFETY: pid > 0 so -pid targets only the child's process group.
     let _ = unsafe { kill(-pid, 9) };
 
+    if let Some(handle) = stdin_writer {
+        let _ = handle.join();
+    }
     let stdout = stdout_reader
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
@@ -1229,6 +1260,245 @@ pub fn run_with_pgroup_timeout(
         fingerprint,
         enforced,
     })
+}
+
+fn json_escape_into(out: &mut String, text: &str) {
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+}
+
+#[cfg(target_os = "macos")]
+fn run_sealed_seatbelt_framed(bytes: &[u8]) -> Result<String, SandboxError> {
+    const MAX_FRAME_ITEMS: usize = 4096;
+
+    fn next_field<'a>(
+        parts: &mut std::slice::Split<'a, u8, fn(&u8) -> bool>,
+    ) -> Result<&'a str, SandboxError> {
+        let slice = parts.next().ok_or_else(|| {
+            SandboxError::InvalidPolicy("truncated seatbelt-run frame".to_owned())
+        })?;
+        std::str::from_utf8(slice)
+            .map_err(|err| SandboxError::InvalidPolicy(format!("non-UTF-8 frame field: {err}")))
+    }
+
+    fn read_paths(
+        parts: &mut std::slice::Split<'_, u8, fn(&u8) -> bool>,
+    ) -> Result<Vec<PathBuf>, SandboxError> {
+        let count: usize = next_field(parts)?
+            .parse()
+            .map_err(|_| SandboxError::InvalidPolicy("invalid path count".to_owned()))?;
+        if count > MAX_FRAME_ITEMS {
+            return Err(SandboxError::InvalidPolicy(
+                "path count exceeds limit".to_owned(),
+            ));
+        }
+        let mut out = Vec::with_capacity(count);
+        for _ in 0..count {
+            out.push(PathBuf::from(next_field(parts)?));
+        }
+        Ok(out)
+    }
+
+    let is_nul: fn(&u8) -> bool = |byte| *byte == 0;
+    let mut parts = bytes.split(is_nul);
+    let helper_path = next_field(&mut parts)?;
+    let program = next_field(&mut parts)?;
+    let cwd = next_field(&mut parts)?;
+    let timeout_ms: u64 = next_field(&mut parts)?
+        .parse()
+        .map_err(|_| SandboxError::InvalidPolicy("invalid timeout_ms".to_owned()))?;
+    let net_mode = next_field(&mut parts)?;
+    let read_only = read_paths(&mut parts)?;
+    let executable = read_paths(&mut parts)?;
+    let read_write = read_paths(&mut parts)?;
+    let arg_count: usize = next_field(&mut parts)?
+        .parse()
+        .map_err(|_| SandboxError::InvalidPolicy("invalid argc".to_owned()))?;
+    if arg_count > MAX_FRAME_ITEMS {
+        return Err(SandboxError::InvalidPolicy("argc exceeds limit".to_owned()));
+    }
+    let mut argv = Vec::with_capacity(arg_count);
+    for _ in 0..arg_count {
+        argv.push(next_field(&mut parts)?.to_owned());
+    }
+    let env_count: usize = next_field(&mut parts)?
+        .parse()
+        .map_err(|_| SandboxError::InvalidPolicy("invalid envc".to_owned()))?;
+    if env_count > MAX_FRAME_ITEMS {
+        return Err(SandboxError::InvalidPolicy("envc exceeds limit".to_owned()));
+    }
+    let mut env_pairs = Vec::with_capacity(env_count);
+    for _ in 0..env_count {
+        let entry = next_field(&mut parts)?;
+        let Some((key, value)) = entry.split_once('=') else {
+            return Err(SandboxError::InvalidPolicy(
+                "malformed env entry".to_owned(),
+            ));
+        };
+        env_pairs.push((key.to_owned(), value.to_owned()));
+    }
+    if parts.next().is_some() {
+        return Err(SandboxError::InvalidPolicy(
+            "unexpected trailing fields in seatbelt-run frame".to_owned(),
+        ));
+    }
+    if helper_path.is_empty() || !Path::new(helper_path).is_absolute() {
+        return Err(SandboxError::InvalidPolicy(
+            "helper_path must be absolute".to_owned(),
+        ));
+    }
+    let network = match net_mode {
+        "deny" => NetworkPolicy::Deny,
+        "isolated-loopback" => NetworkPolicy::IsolatedLoopback,
+        "host-loopback" => NetworkPolicy::HostLoopback,
+        "allow" => NetworkPolicy::Allow,
+        _ => {
+            return Err(SandboxError::InvalidPolicy(
+                "invalid network mode".to_owned(),
+            ));
+        }
+    };
+    let policy = SandboxPolicy {
+        filesystem: FilesystemPolicy {
+            read_only,
+            executable,
+            read_write,
+            virtual_work_root: None,
+        },
+        environment: EnvironmentPolicy {
+            clear: true,
+            vars: env_pairs,
+            close_extra_fds: true,
+        },
+        network,
+        ipc: IpcPolicy::OsMinimum,
+        limits: ResourceLimits {
+            timeout_ms,
+            memory_bytes: None,
+            max_procs: None,
+        },
+        required_controls: Vec::new(),
+    };
+    let canonical = canonicalize_policy(&policy)?;
+    let enforced = probe(ProfileKind::MacOSSeatbelt, &canonical)?;
+    let sbpl = render_sbpl(&canonical)?;
+    let fingerprint = profile_fingerprint(ProfileKind::MacOSSeatbelt, &canonical);
+
+    let mut child_frame = Vec::with_capacity(sbpl.len() + 512);
+    child_frame.extend_from_slice(sbpl.as_bytes());
+    child_frame.push(0);
+    child_frame.extend_from_slice(program.as_bytes());
+    child_frame.push(0);
+    child_frame.extend_from_slice(cwd.as_bytes());
+    child_frame.push(0);
+    child_frame.extend_from_slice(b"1");
+    child_frame.push(0);
+    child_frame.extend_from_slice(argv.len().to_string().as_bytes());
+    for arg in &argv {
+        child_frame.push(0);
+        child_frame.extend_from_slice(arg.as_bytes());
+    }
+    child_frame.push(0);
+    child_frame.extend_from_slice(canonical.environment.vars.len().to_string().as_bytes());
+    for (k, v) in &canonical.environment.vars {
+        child_frame.push(0);
+        child_frame.extend_from_slice(k.as_bytes());
+        child_frame.push(b'=');
+        child_frame.extend_from_slice(v.as_bytes());
+    }
+
+    let mut cmd = Command::new(helper_path);
+    let _ = cmd.arg("seatbelt-exec").env_clear();
+    let outcome = run_with_pgroup_timeout_stdin(
+        &mut cmd,
+        Some(child_frame),
+        timeout_ms,
+        fingerprint,
+        enforced,
+    )?;
+
+    let stderr_excerpt = String::from_utf8_lossy(&outcome.stderr[..outcome.stderr.len().min(4096)]);
+    let mut json = String::with_capacity(512 + stderr_excerpt.len());
+    let _ = write!(
+        json,
+        "{{\"exit_code\":{},\"fingerprint\":",
+        outcome.exit_code
+    );
+    json_escape_into(&mut json, &outcome.fingerprint);
+    json.push_str(",\"enforced\":[");
+    for (i, control) in outcome.enforced.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json_escape_into(&mut json, control.as_str());
+    }
+    json.push_str("],\"stderr\":");
+    json_escape_into(&mut json, &stderr_excerpt);
+    json.push('}');
+    Ok(json)
+}
+
+#[cfg(not(target_os = "macos"))]
+const fn run_sealed_seatbelt_framed(_bytes: &[u8]) -> Result<String, SandboxError> {
+    Err(SandboxError::UnsupportedPlatform(
+        ProfileKind::MacOSSeatbelt,
+    ))
+}
+
+/// Compile a `SandboxPolicy`, spawn `helper_path seatbelt-exec` in its own
+/// process group with a wall-clock timeout, and write a JSON outcome into `out_ptr`.
+///
+/// Return codes: `0` = ran, `1` = invalid policy, `2` = missing control,
+/// `3` = unsupported platform, `4` = timed out, `5` = I/O or buffer error.
+///
+/// # Safety
+/// `payload` must be readable for `len` bytes; `out_ptr` must be writable for
+/// `out_cap` bytes; `out_len` must be a valid aligned pointer to `usize`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn isomer_seatbelt_run(
+    payload: *const u8,
+    len: usize,
+    out_ptr: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> c_int {
+    if payload.is_null() || out_ptr.is_null() || out_len.is_null() || len == 0 || len > 2_097_152 {
+        return 1;
+    }
+    // SAFETY: caller guarantees `payload` is valid for `len` bytes.
+    let bytes = unsafe { std::slice::from_raw_parts(payload, len) };
+    match run_sealed_seatbelt_framed(bytes) {
+        Ok(json) => {
+            let src = json.as_bytes();
+            if src.len() > out_cap {
+                return 5;
+            }
+            // SAFETY: caller guarantees `out_ptr` is valid for `out_cap` bytes and `out_len` is valid.
+            unsafe {
+                std::ptr::copy_nonoverlapping(src.as_ptr(), out_ptr, src.len());
+                *out_len = src.len();
+            }
+            0
+        }
+        Err(SandboxError::InvalidPolicy(_)) => 1,
+        Err(SandboxError::MissingControl(_)) => 2,
+        Err(SandboxError::UnsupportedPlatform(_)) => 3,
+        Err(SandboxError::TimedOut) => 4,
+        Err(SandboxError::SeatbeltInitFailed(_) | SandboxError::Io(_)) => 5,
+    }
 }
 
 /// Apply an SBPL profile from Blood via C ABI (`0` = success, `-1` = failure).

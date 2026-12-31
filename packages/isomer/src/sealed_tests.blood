@@ -1,0 +1,307 @@
+// Exercise the Blood-owned Sealed execution primitive: admission, unmet
+// RequiredTool refusal, cache hit, early cutoff, fail-closed missing outputs,
+// executable + contained symlink capture, escaping symlink rejection, scratch
+// cleanup, and pkg/verify property tests on sealed_node_key.
+namespace isomer
+
+priv fn sealed_test_env(spec: SealedRunSpec, name: str) -> str
+    fails { Error }
+{
+    for item in spec.env {
+        if item.key == name { return item.value.clone() }
+    }
+    fail Error.Storage
+}
+
+priv fn sealed_test_platforms() -> Platforms {
+    Platforms { execution: .MacOSARM64, target: .MacOSARM64 }
+}
+
+test "Sealed refuses unmet RequiredTool with Error.Unavailable before staging" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        owner_ensure_store(root)?
+        let req = SealedRequest {
+            operation: "required-tool-test",
+            semantics_version: 1,
+            tool: .Required { name: "bun" },
+            arguments: ["--version"],
+            env: [],
+            inputs: [],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [SealedOutputSpec { path: "out.txt", kind: .File }],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let runs: u64 = 0
+        let res = try execute_sealed(root, req, |_| {
+            runs += 1
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: [], stderr: "" }
+        })
+        assert res is .Err(.Unavailable)
+        assert runs == 0
+    }
+}
+
+test "Sealed executes once, hits owner.blood cache on repeat, and cleans up scratch" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        owner_ensure_store(root)?
+        let tool_obj = stage_object(root, "#!/bin/sh\n")?
+        let src_obj = stage_object(root, "hello sealed")?
+        let req = SealedRequest {
+            operation: "copy-and-mark",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "bin/run" },
+            arguments: ["--emit"],
+            env: [EnvVar { key: "MODE", value: "release" }],
+            inputs: [
+                SealedInput { path: "bin/run", kind: .File, digest: tool_obj.digest.clone(), length: tool_obj.length, executable: true, target: "" },
+                SealedInput { path: "src.txt", kind: .File, digest: src_obj.digest.clone(), length: src_obj.length, executable: false, target: "" },
+            ],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [
+                SealedOutputSpec { path: "bundle", kind: .Directory },
+                SealedOutputSpec { path: "tool.bin", kind: .Executable },
+            ],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let runs: u64 = 0
+        let first = execute_sealed(root, req, |spec| {
+            runs += 1
+            let in_dir = sealed_test_env(spec, "ISOMER_IN")?
+            let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
+            let data = std.sys.Fs.read_text("$in_dir/src.txt") ?? fail Error.Storage
+            std.sys.Fs.create_dir_mode("$out_dir/bundle", 0o700) ?? fail Error.Storage
+            std.sys.write_text("$out_dir/bundle/msg.txt", data) ?? fail Error.Storage
+            std.sys.Fs.symlink("msg.txt", "$out_dir/bundle/latest") ?? fail Error.Storage
+            std.sys.write_text("$out_dir/tool.bin", "#!/bin/sh\necho ok\n") ?? fail Error.Storage
+            set_executable("$out_dir/tool.bin")?
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock-seatbelt", enforced: ["NoNetwork"], stderr: "" }
+        })?
+        assert runs == 1
+        assert !first.reused
+        assert first.exit_code == 0
+        // No sealed-* scratch directory remains after completion.
+        let entries = std.sys.Fs.list(root)?
+        assert !entries.any(|e| e.name.starts_with("sealed-"))
+
+        // Second execution with identical request hits owner.blood without running sandbox.
+        let second = execute_sealed(root, req, |_| {
+            runs += 1
+            SealedRunOutcome { exit_code: 0, fingerprint: "should-not-run", enforced: [], stderr: "" }
+        })?
+        assert runs == 1
+        assert second.reused
+        assert second.key_digest == first.key_digest
+        assert second.value_hash == first.value_hash
+        assert second.manifest == first.manifest
+    }
+}
+
+test "Sealed fails closed on missing declared output or escaping symlink and cleans up scratch" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        owner_ensure_store(root)?
+        let tool_obj = stage_object(root, "#!/bin/sh\n")?
+        let req_missing = SealedRequest {
+            operation: "missing-out",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "run" },
+            arguments: [],
+            env: [],
+            inputs: [
+                SealedInput { path: "run", kind: .File, digest: tool_obj.digest.clone(), length: tool_obj.length, executable: true, target: "" },
+            ],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [SealedOutputSpec { path: "expected.txt", kind: .File }],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let missing_res = try execute_sealed(root, req_missing, |_| {
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: [], stderr: "" }
+        })
+        assert missing_res is .Err(.Storage)
+        assert !(std.sys.Fs.list(root)?.any(|e| e.name.starts_with("sealed-")))
+
+        // Escaping symlink inside a declared Directory output must fail closed and publish nothing.
+        let req_escape = SealedRequest {
+            operation: "escape-out",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "run" },
+            arguments: [],
+            env: [],
+            inputs: [
+                SealedInput { path: "run", kind: .File, digest: tool_obj.digest.clone(), length: tool_obj.length, executable: true, target: "" },
+            ],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [SealedOutputSpec { path: "dir", kind: .Directory }],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let esc_res = try execute_sealed(root, req_escape, |spec| {
+            let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
+            std.sys.Fs.create_dir_mode("$out_dir/dir", 0o700) ?? fail Error.Storage
+            std.sys.Fs.symlink("../../etc/passwd", "$out_dir/dir/leak") ?? fail Error.Storage
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: [], stderr: "" }
+        })
+        assert esc_res is .Err(.Storage)
+        assert !(std.sys.Fs.list(root)?.any(|e| e.name.starts_with("sealed-")))
+    }
+}
+
+priv fn sealed_cutoff_step1(root: str, tool_obj: ObjectRef, src: ObjectRef, mut counter: [u64]) -> SealedResult
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
+    fails { Error }
+{
+    let req = SealedRequest {
+        operation: "extract-value",
+        semantics_version: 1,
+        tool: .Staged { relative_path: "run" },
+        arguments: [],
+        env: [],
+        inputs: [
+            SealedInput { path: "in.txt", kind: .File, digest: src.digest.clone(), length: src.length, executable: false, target: "" },
+            SealedInput { path: "run", kind: .File, digest: tool_obj.digest.clone(), length: tool_obj.length, executable: true, target: "" },
+        ],
+        read_only_grants: [],
+        executable_grants: [],
+        declared_outputs: [SealedOutputSpec { path: "val.txt", kind: .File }],
+        timeout_ms: 5000,
+        platforms: sealed_test_platforms(),
+        extra_trace: [],
+    }
+    execute_sealed(root, req, |spec| {
+        counter[0] += 1
+        let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
+        std.sys.write_text("$out_dir/val.txt", "42") ?? fail Error.Storage
+        SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: [], stderr: "" }
+    })?
+}
+
+priv fn sealed_cutoff_step2(root: str, tool_obj: ObjectRef, val_digest: str, val_len: u64, mut counter: [u64]) -> SealedResult
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
+    fails { Error }
+{
+    let req = SealedRequest {
+        operation: "consume-value",
+        semantics_version: 1,
+        tool: .Staged { relative_path: "run" },
+        arguments: [],
+        env: [],
+        inputs: [
+            SealedInput { path: "run", kind: .File, digest: tool_obj.digest.clone(), length: tool_obj.length, executable: true, target: "" },
+            SealedInput { path: "val.txt", kind: .File, digest: val_digest.clone(), length: val_len, executable: false, target: "" },
+        ],
+        read_only_grants: [],
+        executable_grants: [],
+        declared_outputs: [SealedOutputSpec { path: "final.txt", kind: .File }],
+        timeout_ms: 5000,
+        platforms: sealed_test_platforms(),
+        extra_trace: [],
+    }
+    execute_sealed(root, req, |spec| {
+        counter[0] += 1
+        let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
+        std.sys.write_text("$out_dir/final.txt", "done:42") ?? fail Error.Storage
+        SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: [], stderr: "" }
+    })?
+}
+
+test "Sealed supports early cutoff across composed steps" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        owner_ensure_store(root)?
+        let tool_obj = stage_object(root, "#!/bin/sh\n")?
+        let src_v1 = stage_object(root, "comment-v1\nVALUE=42\n")?
+        let src_v2 = stage_object(root, "comment-v2\nVALUE=42\n")?
+
+        let step1_runs: [u64; 1] = [0u64]
+        let step2_runs: [u64; 1] = [0u64]
+
+        let s1_a = sealed_cutoff_step1(root, tool_obj, src_v1, mut step1_runs[..])?
+        let .Directory { entries: e_a, .. } = s1_a.value else { assert false; return }
+        let s2_a = sealed_cutoff_step2(root, tool_obj, e_a[0].digest, e_a[0].length, mut step2_runs[..])?
+        assert step1_runs[0] == 1 && step2_runs[0] == 1 && !s2_a.reused
+
+        // Changing upstream input re-runs step 1, which produces identical output bytes -> step 2 cuts off early!
+        let s1_b = sealed_cutoff_step1(root, tool_obj, src_v2, mut step1_runs[..])?
+        let .Directory { entries: e_b, .. } = s1_b.value else { assert false; return }
+        let s2_b = sealed_cutoff_step2(root, tool_obj, e_b[0].digest, e_b[0].length, mut step2_runs[..])?
+        assert step1_runs[0] == 2
+        assert step2_runs[0] == 1
+        assert s2_b.reused
+        assert s2_b.value_hash == s2_a.value_hash
+    }
+}
+
+test "verify.property: sealed_node_key is deterministic, env-order-independent, and argument-sensitive" {
+    let options = verify.TrialOptions { seed: 2026, trials: 100, name: "sealed-node-key" }
+    verify.property(options, |mut tape| {
+        let a = tape.ascii(16)
+        let b = tape.ascii(16)
+        let base = SealedRequest {
+            operation: "prop-op",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "run" },
+            arguments: [a.clone()],
+            env: [EnvVar { key: "A", value: a.clone() }, EnvVar { key: "B", value: b.clone() }],
+            inputs: [],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [SealedOutputSpec { path: "out.txt", kind: .File }],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let reordered = SealedRequest {
+            operation: "prop-op",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "run" },
+            arguments: [a.clone()],
+            env: [EnvVar { key: "B", value: b.clone() }, EnvVar { key: "A", value: a.clone() }],
+            inputs: [],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [SealedOutputSpec { path: "out.txt", kind: .File }],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let changed = SealedRequest {
+            operation: "prop-op",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "run" },
+            arguments: ["$a-mutated"],
+            env: [EnvVar { key: "A", value: a.clone() }, EnvVar { key: "B", value: b.clone() }],
+            inputs: [],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [SealedOutputSpec { path: "out.txt", kind: .File }],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let d_base = node_key_digest(sealed_node_key(base))
+        let d_reordered = node_key_digest(sealed_node_key(reordered))
+        let d_changed = node_key_digest(sealed_node_key(changed))
+        d_base == d_reordered && d_base != d_changed && canonical_hex_32(d_base)
+    })
+}
