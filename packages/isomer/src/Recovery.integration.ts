@@ -1,7 +1,7 @@
 /**
- * Exercise ticket recovery through the standalone engine. Keep a cancelled
- * Wasm job's stop marker after database loss and restore an exact live backup
- * to check the separate offline rekey requirement.
+ * Exercise ticket recovery through the standalone engine. Refuse silent store
+ * re-initialization over surviving objects after database loss, and restore an
+ * exact live backup to check the separate offline rekey requirement.
  */
 import * as Testing from "effected/bun/testing";
 import { applied, mac, transformer, workspace } from "#StandaloneFixture";

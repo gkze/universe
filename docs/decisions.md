@@ -641,11 +641,12 @@ membership stay with
 [Cargo](https://doc.rust-lang.org/cargo/), `napi`,
 [Blood](https://blood-lang.org), [Bun](https://bun.sh) and Meerkat's bundler.
 Step 2 also persists the canonical `SharedCache` (`evaluation`,
-`evaluation_manifest_entry`, `evaluation_trace` — used by `sealed.blood`
-and tested across restart in `owner_tests.blood`) and rule snapshots
-(`rule_snapshot`, `rule_definition`, `rule_record` — used by
-`owner_evaluate_rules`) in `store/owner.db`'s normalized BCNF tables
-(`OWNER_FORMAT = 1`, alongside `request`);
+`evaluation_manifest_entry`, `evaluation_trace` — used by
+[sealed.blood](../packages/isomer/src/sealed.blood) and tested across
+restart in [owner_tests.blood](../packages/isomer/src/owner_tests.blood))
+and rule snapshots (`rule_snapshot`, `rule_definition`, `rule_record` —
+used by `owner_evaluate_rules`) in `store/owner.db`'s normalized BCNF
+tables (`OWNER_FORMAT = 1`, alongside `request`);
 production store cutover (`coordinator.blood` -> `owner.blood`) and
 delegated native execution are approved and active, while live `$HOME`
 switchover and live `hk` replacement remain held for approval.

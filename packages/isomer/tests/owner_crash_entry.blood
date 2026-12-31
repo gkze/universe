@@ -54,20 +54,9 @@ priv fn split_ticket(reply: str) -> (str, str)
 }
 
 priv fn run_crash_session(args: Vec<str>) -> u8
-    needs { std.sys.Fs, std.os.Libc, std.sys.Unix, std.sys.Poll, std.sys.Net, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Stdio, MVCC, std.mem.Arena }
+    needs { std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock, std.sys.Stdio, MVCC, std.mem.Arena }
     fails { Error, OwnerFailure, std.sys.IoError }
 {
-    if args.len() == 3 && args[0] == "owner-request" {
-        let reply = owner_client(args[1], args[2])?
-        std.sys.Stdio.write_out("$reply\n")?
-        return 0
-    }
-    if args.len() == 2 && (args[0] == "serve" || args[0] == "serve-idle") {
-        let command = std.sys.Env.arg0_bytes() ?? return 1
-        let path = command.to_str() ?? return 1
-        let generation = executable_id(path) ?? return 1
-        return serve_coordinator(args[1], args[0] == "serve-idle", generation) ?? 1
-    }
     if args.len() == 3 && args[0] == "create" {
         let root = std.sys.Fs.resolve(args[1])?
         let target = parse_crash_phase(args[2]) ?? return 2
@@ -78,12 +67,16 @@ priv fn run_crash_session(args: Vec<str>) -> u8
         owner_close(mut owner)
         return 0
     }
-    if args.len() == 4 && args[0] == "redeliver" {
-        let root = std.sys.Fs.resolve(args[1])?
-        let base = std.sys.Fs.resolve(args[2])?
-        let target = parse_crash_phase(args[3]) ?? return 2
+    if args.len() == 5 && args[0] == "redeliver" {
+        let prod_bin = std.sys.Fs.resolve(args[1])?
+        let root = std.sys.Fs.resolve(args[2])?
+        let base = std.sys.Fs.resolve(args[3])?
+        let target = parse_crash_phase(args[4]) ?? return 2
         let owner = owner_state(root)
         owner_open(mut owner)?
+        // Stamp the job with the real production binary's executable_id so the
+        // production binary itself recovers and validates the build after SIGKILL.
+        owner.producer = executable_id(prod_bin)?
         let prop = crash_redelivery_proposal()
         let sub = owner_handle(mut owner, std.json.encode(OwnerRequest.Submit { request_id: "sub", base: base.clone(), proposal: prop.clone() }))
         let (id, nonce) = split_ticket(sub)?

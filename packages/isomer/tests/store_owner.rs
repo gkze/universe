@@ -1465,10 +1465,9 @@ fn production_owner_rejects_future_format_and_backup_restore() -> Result {
         "committed"
     );
 
-    // Snapshot store/ at state='committed' BEFORE Deliver, then advance through
-    // acknowledged Deliver before killing and rolling store/ backward.
-    let backup = root.join("store-backup");
-    copy_store_files(&root.join("store"), &backup)?;
+    // Advance through Renew BEFORE snapshotting store/ so the backup contains
+    // the renewed request history, then advance through acknowledged Deliver
+    // before killing and rolling store/ backward.
     let ren = owner_request(
         &binary,
         &root,
@@ -1477,6 +1476,8 @@ fn production_owner_rejects_future_format_and_backup_restore() -> Result {
         ),
     )?;
     let (_, dnonce) = ren.split_once('/').ok_or("expected renewed id/nonce")?;
+    let backup = root.join("store-backup");
+    copy_store_files(&root.join("store"), &backup)?;
     assert_eq!(
         owner_request(
             &binary,
@@ -1559,21 +1560,50 @@ fn spawn_and_sigkill_at_hit(binary: &Path, args: &[&str]) -> Result<Option<(Stri
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::inherit())
         .spawn()?;
     let stdout = child
         .stdout
         .take()
         .ok_or("crash child stdout unavailable")?;
-    let mut reader = BufReader::new(stdout);
+    let (tx, rx) = std::sync::mpsc::channel::<io::Result<String>>();
+    let _reader = thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let mut line = String::new();
+            match reader.read_line(&mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    if tx.send(Ok(line)).is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    let _ = tx.send(Err(err));
+                    break;
+                }
+            }
+        }
+    });
+    let deadline = Instant::now() + WAIT;
     let mut ticket = None;
     loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line)?;
-        if n == 0 {
-            let status = child.wait()?;
-            return Err(format!("crash child exited before HIT: {status}").into());
-        }
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .unwrap_or_default();
+        let line = match rx.recv_timeout(remaining) {
+            Ok(Ok(line)) => line,
+            Ok(Err(err)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err.into());
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let status = child.wait()?;
+                return Err(format!("crash child timed out or exited before HIT: {status}").into());
+            }
+        };
         let trimmed = line.trim_end();
         if let Some(rest) = trimmed.strip_prefix("TICKET=") {
             let (id, nonce) = rest.split_once('/').ok_or("malformed TICKET line")?;
@@ -1615,10 +1645,12 @@ fn verify_redelivery_sigkill(prod: &Path, crash: &Path, phase: &str) -> Result {
     let root = fs::canonicalize(temp.path())?;
     let base_dir = tempfile::tempdir()?;
     let base = fs::canonicalize(base_dir.path())?;
+    let prod_str = prod.to_str().ok_or("non-utf8 prod path")?;
     let root_str = root.to_str().ok_or("non-utf8 root")?;
     let base_str = base.to_str().ok_or("non-utf8 base")?;
-    let (id, dnonce) = spawn_and_sigkill_at_hit(crash, &["redeliver", root_str, base_str, phase])?
-        .ok_or("redeliver child did not emit TICKET")?;
+    let (id, dnonce) =
+        spawn_and_sigkill_at_hit(crash, &["redeliver", prod_str, root_str, base_str, phase])?
+            .ok_or("redeliver child did not emit TICKET")?;
     let proposal = r#"{"platforms":{"execution":"MacOSARM64","target":"MacOSARM64"},"instructions":[{"Text":{"content":"barrier-a"}},{"Text":{"content":"barrier-b"}},{"Tree":{"names":["a.txt","b.txt"]}},{"Materialize":{"destination":"dist"}}],"expected":"Receipt"}"#;
 
     if phase == "Invalidate" {
@@ -1700,7 +1732,7 @@ fn production_owner_real_sigkill_crash_barriers() -> Result {
             .map_err(|e| format!("creation SIGKILL at {phase}: {e}"))?;
     }
     for phase in ["Invalidate", "FileWritten", "Staged", "Rename", "Complete"] {
-        verify_redelivery_sigkill(&crash, &crash, phase)
+        verify_redelivery_sigkill(&prod, &crash, phase)
             .map_err(|e| format!("redelivery SIGKILL at {phase}: {e}"))?;
     }
     Ok(())
