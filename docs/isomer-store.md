@@ -225,9 +225,10 @@ cover one schema, two writers and a fixed payload. The [bounded model](../packag
 assumes an encoded size limit. It cannot verify the encoder or bound
 the time spent inside the database.
 
-The [controller](../packages/isomer/tests/store_owner.rs) starts the new
-owner explicitly. The probe distinguishes definite write conflicts,
-contention, storage failures, refused requests and uncertain commits.
+The [controller](../packages/isomer/tests/store_owner.rs) starts the
+production owner explicitly. The Rust unit suite and production owner
+tests distinguish definite write conflicts, contention, storage failures,
+refused requests and uncertain commits.
 For integration, promote the tested transitions behind a versioned
 protocol and repeat the crash cases through automatic startup. Exercise
 concurrent jobs, general trace relations, retry after cancellation and

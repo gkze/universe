@@ -1127,7 +1127,7 @@ fn isolate_workspace(root: &Path) -> Result {
 }
 
 // Build the exact production engine entry against the local archive in an
-// isolated workspace. Only the disposable probe replaces main.blood.
+// isolated workspace.
 fn production_binary(root: &Path) -> Result<PathBuf> {
     isolate_workspace(root)?;
     let binary = root.join("owner");
@@ -1396,6 +1396,33 @@ fn production_owner_recovers_build_lifecycle_across_sigkill() -> Result {
     Ok(())
 }
 
+fn copy_store_files(src: &Path, dst: &Path) -> Result {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            let _ = fs::copy(entry.path(), dst.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+fn verify_future_format_refused(binary: &Path, root: &Path) -> Result {
+    let db = database(&root.join("store").join("owner.db"))?;
+    let conn = connect(&db)?;
+    conn.execute("BEGIN CONCURRENT")?;
+    conn.execute("UPDATE format SET version = x'63' WHERE id = x'01'")?;
+    conn.execute("COMMIT")?;
+    drop(conn);
+    drop(db);
+    assert_eq!(
+        owner_request(binary, root, r#"{"Status":{}}"#)?,
+        "storage",
+        "production owner must refuse future OWNER_FORMAT version with storage"
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires built libisomer_turso.a and blood on PATH"]
 fn production_owner_rejects_future_format_and_backup_restore() -> Result {
@@ -1424,16 +1451,38 @@ fn production_owner_rejects_future_format_and_backup_restore() -> Result {
         ),
     )?;
     let (id, nonce) = ticket.split_once('/').ok_or("expected id/nonce ticket")?;
+    assert_eq!(
+        owner_request(
+            &binary,
+            &root,
+            &format!(r#"{{"Finish":{{"request_id":"br-fin","id":"{id}","nonce":"{nonce}"}}}}"#),
+        )?,
+        "committed"
+    );
 
-    // Snapshot store/ before Finish, then kill and restore backup to simulate backup rollback.
+    // Snapshot store/ at state='committed' BEFORE Deliver, then advance through
+    // acknowledged Deliver before killing and rolling store/ backward.
     let backup = root.join("store-backup");
-    fs::create_dir_all(&backup)?;
-    for entry in fs::read_dir(root.join("store"))? {
-        let entry = entry?;
-        if entry.file_type()?.is_file() {
-            let _ = fs::copy(entry.path(), backup.join(entry.file_name()))?;
-        }
-    }
+    copy_store_files(&root.join("store"), &backup)?;
+    let ren = owner_request(
+        &binary,
+        &root,
+        &format!(
+            r#"{{"Renew":{{"request_id":"br-ren","id":"{id}","base":"{base_str}","proposal":{proposal}}}}}"#
+        ),
+    )?;
+    let (_, dnonce) = ren.split_once('/').ok_or("expected renewed id/nonce")?;
+    assert_eq!(
+        owner_request(
+            &binary,
+            &root,
+            &format!(r#"{{"Deliver":{{"request_id":"br-del","id":"{id}","nonce":"{dnonce}"}}}}"#),
+        )?,
+        "delivered"
+    );
+    let result_file = root.join(format!("result-{id}/dist/out.txt"));
+    let mtime_before = fs::metadata(&result_file)?.modified()?;
+
     owner.kill()?;
     assert_eq!(owner.wait()?.signal(), Some(9));
     let _ = fs::remove_file(root.join(COORDINATOR_SOCKET));
@@ -1441,8 +1490,9 @@ fn production_owner_rejects_future_format_and_backup_restore() -> Result {
     fs::rename(&backup, root.join("store"))?;
     fs::set_permissions(root.join("store"), fs::Permissions::from_mode(0o700))?;
 
-    // Start a fresh owner over the restored backup; the old ticket from the previous
-    // epoch must be rejected as stale, then stop owner2 before mutating format.version.
+    // Start a fresh owner over the rolled-back pre-Deliver backup while result-$id
+    // still exists on disk: the old ticket is stale; Resume and fresh Deliver both
+    // return indeterminate; the surviving result file remains untouched.
     let mut owner2 = Command::new(&binary)
         .args(["serve-idle"])
         .arg(&root)
@@ -1451,29 +1501,41 @@ fn production_owner_rejects_future_format_and_backup_restore() -> Result {
         .stderr(Stdio::null())
         .spawn()?;
     wait_for_owner_socket(&root)?;
-    let stale = owner_request(
+    assert_eq!(
+        owner_request(
+            &binary,
+            &root,
+            &format!(
+                r#"{{"Deliver":{{"request_id":"br-del-old","id":"{id}","nonce":"{dnonce}"}}}}"#
+            ),
+        )?,
+        "stale"
+    );
+    assert_eq!(
+        owner_request(&binary, &root, &format!(r#"{{"Resume":{{"id":"{id}"}}}}"#))?,
+        "indeterminate"
+    );
+    let ren2 = owner_request(
         &binary,
         &root,
-        &format!(r#"{{"Finish":{{"request_id":"br-fin","id":"{id}","nonce":"{nonce}"}}}}"#),
+        &format!(
+            r#"{{"Renew":{{"request_id":"br-ren2","id":"{id}","base":"{base_str}","proposal":{proposal}}}}}"#
+        ),
     )?;
-    assert_eq!(stale, "stale");
+    let (_, dnonce2) = ren2.split_once('/').ok_or("expected renewed id/nonce")?;
+    assert_eq!(
+        owner_request(
+            &binary,
+            &root,
+            &format!(r#"{{"Deliver":{{"request_id":"br-del2","id":"{id}","nonce":"{dnonce2}"}}}}"#),
+        )?,
+        "indeterminate"
+    );
+    assert_eq!(fs::read_to_string(&result_file)?, "restore-payload");
+    assert_eq!(fs::metadata(&result_file)?.modified()?, mtime_before);
     owner2.kill()?;
     assert_eq!(owner2.wait()?.signal(), Some(9));
     let _ = fs::remove_file(root.join(COORDINATOR_SOCKET));
 
-    // Mutate format.version to future version 99 and verify production owner refuses to open.
-    let db = database(&root.join("store").join("owner.db"))?;
-    let conn = connect(&db)?;
-    conn.execute("BEGIN CONCURRENT")?;
-    conn.execute("UPDATE format SET version = x'63' WHERE id = x'01'")?;
-    conn.execute("COMMIT")?;
-    drop(conn);
-    drop(db);
-
-    assert_eq!(
-        owner_request(&binary, &root, r#"{"Status":{}}"#)?,
-        "storage",
-        "production owner must refuse future OWNER_FORMAT version with storage"
-    );
-    Ok(())
+    verify_future_format_refused(&binary, &root)
 }

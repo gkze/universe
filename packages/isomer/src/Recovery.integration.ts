@@ -45,13 +45,15 @@ const checkRecovery = Effect.fn(function* ({
   return current;
 });
 
-Testing.effect("a lost database cannot reuse a cancellation or its Wasm stop file", () =>
+Testing.effect("a lost database refuses silent re-init over surviving sha256 objects", () =>
   Effect.gen(function* () {
     const trial = yield* admitted;
-    const { fs, root, cancel } = trial;
+    const { fs, root, cancel, submit, proposal } = trial;
     yield* cancel;
     yield* fs.remove(`${root}/store`, { recursive: true });
-    yield* checkRecovery(trial);
+    const failed = yield* Effect.flip(submit(proposal));
+    expect("stdout" in failed ? failed.stdout : "").toContain('"Storage"');
+    expect(yield* fs.exists(`${root}/store`)).toBe(false);
   }),
 );
 

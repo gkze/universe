@@ -1854,9 +1854,9 @@ confirmed it. Retrying delivery preserved the output's modification time.
 All three runs per host passed. On the same sources, warm builds matched
 independent rebuilds and all 16 standalone tests passed on each Mac.
 
-**Interrupted redelivery.** The crash probe (now ported directly to
-[owner.blood](../packages/isomer/src/owner.blood) in
-[owner_tests.blood](../packages/isomer/src/owner_tests.blood))
+**Interrupted redelivery.** An earlier crash probe (now ported as
+in-process abort barriers on [owner.blood](../packages/isomer/src/owner.blood)
+in [owner_tests.blood](../packages/isomer/src/owner_tests.blood))
 stopped a real writer after clearing the old receipt, after the first
 durable file, after comparing the complete staged tree and immediately
 after rename. The controller killed the writer at each stop. On both
@@ -2216,9 +2216,9 @@ containers ran `rustc 1.101.0`.
   the canonical `SharedCache` and rule snapshots in normalized BCNF tables
   (`OWNER_FORMAT = 1`: `request`, `evaluation`,
   `evaluation_manifest_entry`, `evaluation_trace`, `rule_snapshot`,
-  `rule_definition`, `rule_record`) behind `SharedEval`, loading and
-  validating canonical entries by key before publishing dirty entries
-  atomically. Immutable rule requests coalesce as `.Identical`; owner
+  `rule_definition`, `rule_record`), used by [sealed.blood](../packages/isomer/src/sealed.blood)
+  and verified across restart in [owner_tests.blood](../packages/isomer/src/owner_tests.blood).
+  Immutable rule requests coalesce as `.Identical`; owner
   mutations always use `.Individual`. The request table binds request IDs
   to payload digests, fences destination claims and cancellation against
   completion, and starts automatically via `serve-idle`.
@@ -2242,7 +2242,8 @@ containers ran `rustc 1.101.0`.
     `production_owner_recovers_build_lifecycle_across_sigkill`, and
     `production_owner_rejects_future_format_and_backup_restore`. The
     earlier disposable probe (`mvcc_build_tests.blood` /
-    `owner_probe.blood`) is retired.
+    `owner_probe.blood`) is retired; live I/O-failure injection through
+    `@owner` frames remains open (see [isomer-store.md](isomer-store.md)).
 - **Milestone 3 · General reuse.** [value.blood](../packages/isomer/src/value.blood)
   defines the canonical `NodeKey` / `Value` / `Trace` / `SharedCache`
   boundary, exercised by [value_tests.blood](../packages/isomer/src/value_tests.blood)

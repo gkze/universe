@@ -643,7 +643,8 @@ membership stay with
 Step 2 also persists the canonical `SharedCache` and rule snapshots in
 `store/owner.db`'s normalized BCNF tables (`OWNER_FORMAT = 1`:
 `request`, `evaluation`, `evaluation_manifest_entry`, `evaluation_trace`,
-`rule_snapshot`, `rule_definition`, `rule_record` via `SharedEval`);
+`rule_snapshot`, `rule_definition`, `rule_record`, used by `sealed.blood`
+and tested across restart in `owner_tests.blood`);
 production store cutover (`coordinator.blood` -> `owner.blood`) and
 delegated native execution are approved and active, while live `$HOME`
 switchover and live `hk` replacement remain held for approval.

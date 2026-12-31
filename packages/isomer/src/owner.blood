@@ -38,6 +38,20 @@ enum OwnerFailure { Conflict, Busy, Indeterminate }
 @derive(Copy, Eq)
 enum OwnerBuildState { Missing, Pending, Cancelled, Committed, Delivered }
 
+@derive(Copy, Eq)
+enum OwnerStop {
+    None,
+    SeedPreCommit,
+    SeedSynced,
+    Published,
+    RootSynced,
+    Invalidate,
+    Partial,
+    Stage,
+    Rename,
+    Complete,
+}
+
 struct OwnerGrant { id: str, nonce: str, epoch: str }
 
 struct OwnerState {
@@ -101,7 +115,7 @@ fn owner_client(root: str, json: str) -> str
 {
     if !valid_line(json) { fail Error.InvalidRequest }
     if !(coordinator_root(root) ?? false) { fail Error.InvalidRequest }
-    if !(std.sys.Fs.exists("$root/$OWNER_DIR") ?? false) && root_has_incompatible_state(root)? { fail Error.Storage }
+    if root_has_legacy_database(root)? { fail Error.Storage }
     let frame = "$OWNER_PREFIX$json"
     if !valid_line(frame) { fail Error.Limit }
     let raw = std.os.self_path() ?? fail Error.Unavailable
@@ -135,7 +149,7 @@ priv fn owner_close(mut owner: OwnerState)
     }
 }
 
-priv fn owner_seed(path: str)
+priv fn owner_seed_at(path: str, stop: OwnerStop)
     needs { MVCC, std.mem.Arena }
     fails { Error }
 {
@@ -167,6 +181,7 @@ priv fn owner_seed(path: str)
         let key: [u8; 1] = [1u8]
         let version: [u8; 1] = [OWNER_FORMAT]
         if MVCC.write(conn, c"INSERT INTO format VALUES(?1,?2)", key[..], version[..]) != MVCC_OK { fail Error.Storage }
+        if stop == .SeedPreCommit { fail Error.Cancelled }
         if MVCC.execute(conn, c"COMMIT") != MVCC_OK { fail Error.Storage }
         ()
     } catch {
@@ -180,16 +195,29 @@ priv fn owner_seed(path: str)
     if disconnected != MVCC_OK { fail Error.Storage }
 }
 
-// Clean up an interrupted staging directory under the exclusive owner lock.
-// Verify directory ownership, permissions, and file types before unlinking.
+priv fn is_legacy_database_name(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    lower == "isomer.db" || lower.starts_with("isomer.db-")
+}
+
+priv fn root_has_legacy_database(root: str) -> bool
+    needs { std.sys.Fs }
+    fails { Error }
+{
+    let entries = std.sys.Fs.list(root) ?? fail Error.Storage
+    for entry in entries {
+        if is_legacy_database_name(entry.name) { return true }
+    }
+    false
+}
+
 priv fn root_has_incompatible_state(root: str) -> bool
     needs { std.sys.Fs }
     fails { Error }
 {
     let entries = std.sys.Fs.list(root) ?? fail Error.Storage
     for entry in entries {
-        let lower = std.text.ascii_lower_str(entry.name)
-        if lower == "isomer.db" || lower.starts_with("isomer.db-") { return true }
+        if is_legacy_database_name(entry.name) { return true }
         if entry.name.starts_with("result-") || entry.name.starts_with("stage-") || entry.name.starts_with("sha256-") {
             return true
         }
@@ -204,10 +232,10 @@ priv fn owner_open_store(mut owner: OwnerState)
     needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
     fails { Error }
 {
-    owner_open_store_at(mut owner, "")?
+    owner_open_store_at(mut owner, .None)?
 }
 
-priv fn owner_open_store_at(mut owner: OwnerState, stop_at: str)
+priv fn owner_open_store_at(mut owner: OwnerState, stop: OwnerStop)
     needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
     fails { Error }
 {
@@ -223,15 +251,14 @@ priv fn owner_open_store_at(mut owner: OwnerState, stop_at: str)
         if staging_present || root_has_incompatible_state(root)? { fail Error.Storage }
         std.sys.Fs.create_dir_mode(staging, 0o700) ?? fail Error.Storage
         if !(coordinator_root(staging) ?? false) { fail Error.Storage }
-        owner_seed("$staging/$OWNER_FILE")?
-        if stop_at == "I" { fail Error.Cancelled }
+        owner_seed_at("$staging/$OWNER_FILE", stop)?
         std.os.sync_dir(staging) ?? fail Error.Storage
-        if stop_at == "C" { fail Error.Cancelled }
+        if stop == .SeedSynced { fail Error.Cancelled }
         if std.sys.Fs.exists(store) ?? true { fail Error.Storage }
         std.sys.Fs.rename(staging, store) ?? fail Error.Storage
-        if stop_at == "N" { fail Error.Cancelled }
+        if stop == .Published { fail Error.Cancelled }
         std.os.sync_dir(root) ?? fail Error.Storage
-        if stop_at == "Y" { fail Error.Cancelled }
+        if stop == .RootSynced { fail Error.Cancelled }
     } else {
         if !(coordinator_root(store) ?? false) { fail Error.Storage }
         if !(private_database_files(store, OWNER_FILE) ?? false) { fail Error.Storage }
@@ -860,10 +887,10 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
     needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { Error, OwnerFailure }
 {
-    owner_deliver_at(mut owner, delivery, "")?
+    owner_deliver_at(mut owner, delivery, .None)?
 }
 
-priv fn owner_deliver_at(mut owner: OwnerState, delivery: OwnerDelivery, stop_at: str) -> str
+priv fn owner_deliver_at(mut owner: OwnerState, delivery: OwnerDelivery, stop: OwnerStop) -> str
     needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { Error, OwnerFailure }
 {
@@ -968,24 +995,24 @@ priv fn owner_deliver_at(mut owner: OwnerState, delivery: OwnerDelivery, stop_at
     }
     let commit = owner_commit(mut owner, start)
     if commit != MVCC_OK { owner_map_status(commit, true)? }
-    if stop_at == "Invalidate" { fail Error.Cancelled }
+    if stop == .Invalidate { fail Error.Cancelled }
     let tree = Node.Directory { manifest: wrapper }
-    if (try publish_tree(owner.root.clone(), id.clone(), tree.clone(), |step| {
-        match step {
-            .FileWritten => stop_at != "Partial",
-            .Staged => stop_at != "Stage",
-            .Renamed => true,
+    if stop == .Partial || stop == .Stage {
+        let pub_res = try publish_tree_keep_stage(owner.root, id, tree, stop == .Partial, stop == .Stage)
+        match pub_res {
+            .Ok(true) => { fail Error.Cancelled }
+            .Ok(false) => {}
+            .Err(_) => { return owner_record_outcome(mut owner, request_id, digest, "indeterminate")? }
         }
-    })) is .Err(_) {
-        if stop_at == "Partial" || stop_at == "Stage" { fail Error.Cancelled }
+    } else if (try publish_tree(owner.root.clone(), id.clone(), tree.clone(), |_| true)) is .Err(_) {
         return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
     }
+    if stop == .Rename { fail Error.Cancelled }
     if (try confirm_tree(owner.root, id, tree)) is .Err(_) {
         return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
     }
-    if stop_at == "Rename" { fail Error.Cancelled }
     let done = owner_complete_delivery(mut owner, id, destination, claim, request_id, digest)?
-    if stop_at == "Complete" { fail Error.Cancelled }
+    if stop == .Complete { fail Error.Cancelled }
     if done { "delivered" } else { "indeterminate" }
 }
 

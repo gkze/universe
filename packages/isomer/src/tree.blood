@@ -387,6 +387,38 @@ fn publish_tree(root: str, id: str, wrapper: Node, proceed: |Publication| -> boo
     }
 }
 
+// Stage and rename a delivery tree without clearing `stage-$id` on failure;
+// used by crash-barrier tests to leave real partial/complete staging on disk.
+priv fn publish_tree_keep_stage(root: str, id: str, wrapper: Node, stop_at_file: bool, stop_at_staged: bool) -> bool
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let path = "$root/result-$id"
+    let leaf = "stage-$id"
+    let temp = "$root/$leaf"
+    clear_stage(root, leaf)?
+    verify_tree_symlinks(root, wrapper)?
+    let budget = tree_budget()
+    let hit_stop: [bool; 1] = [false]
+    let wrote = try visit_tree(root, wrapper, temp, .Write, 0, mut budget, |step| {
+        if stop_at_file && step is .FileWritten {
+            hit_stop[0] = true
+            false
+        } else {
+            true
+        }
+    })
+    if hit_stop[0] { return true }
+    let _ = wrote?
+    walk_tree(root, wrapper, temp, .Compare)?
+    if stop_at_staged { return true }
+    let prior = try std.sys.Fs.lstat(path)
+    let .Err(error) = prior else { fail Error.Storage }
+    if error.kind != .NotFound { fail Error.Storage }
+    std.sys.Fs.rename(temp, path) ?? fail Error.Storage
+    false
+}
+
 // Callers with separate delivery receipts treat failures here as uncertain.
 fn confirm_tree(root: str, id: str, wrapper: Node)
     needs { std.sys.Fs, std.os.Libc }

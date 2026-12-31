@@ -1231,12 +1231,6 @@ pub fn run_with_pgroup_timeout(
     run_with_pgroup_timeout_stdin(cmd, None, timeout_ms, fingerprint, enforced)
 }
 
-/// Spawn a child in its own process group with optional piped stdin, a wall-clock
-/// timeout, and guaranteed process-group teardown (`SIGKILL` to `-pgid`) on timeout.
-///
-/// # Errors
-/// Returns `SandboxError::TimedOut` if `timeout_ms` expires, or `SandboxError::Io`
-/// if spawning or reading output fails.
 #[cfg(unix)]
 const MAX_CAPTURE_BYTES: usize = 1_048_576;
 
