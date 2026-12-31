@@ -6,7 +6,7 @@
 
 use std::{
     env, fs,
-    io::{self, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     os::unix::{
         fs::{FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -1423,6 +1423,18 @@ fn verify_future_format_refused(binary: &Path, root: &Path) -> Result {
     Ok(())
 }
 
+fn spawn_idle_owner(binary: &Path, root: &Path) -> Result<Child> {
+    let child = Command::new(binary)
+        .args(["serve-idle"])
+        .arg(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    wait_for_owner_socket(root)?;
+    Ok(child)
+}
+
 #[test]
 #[ignore = "requires built libisomer_turso.a and blood on PATH"]
 fn production_owner_rejects_future_format_and_backup_restore() -> Result {
@@ -1435,14 +1447,7 @@ fn production_owner_rejects_future_format_and_backup_restore() -> Result {
     let base_str = base.to_str().ok_or("non-utf8 base path")?;
     let proposal = r#"{"platforms":{"execution":"MacOSARM64","target":"MacOSARM64"},"instructions":[{"Text":{"content":"restore-payload"}},{"Tree":{"names":["out.txt"]}},{"Materialize":{"destination":"dist"}}],"expected":"Receipt"}"#;
 
-    let mut owner = Command::new(&binary)
-        .args(["serve-idle"])
-        .arg(&root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    wait_for_owner_socket(&root)?;
+    let mut owner = spawn_idle_owner(&binary, &root)?;
     let ticket = owner_request(
         &binary,
         &root,
@@ -1493,14 +1498,7 @@ fn production_owner_rejects_future_format_and_backup_restore() -> Result {
     // Start a fresh owner over the rolled-back pre-Deliver backup while result-$id
     // still exists on disk: the old ticket is stale; Resume and fresh Deliver both
     // return indeterminate; the surviving result file remains untouched.
-    let mut owner2 = Command::new(&binary)
-        .args(["serve-idle"])
-        .arg(&root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    wait_for_owner_socket(&root)?;
+    let mut owner2 = spawn_idle_owner(&binary, &root)?;
     assert_eq!(
         owner_request(
             &binary,
@@ -1538,4 +1536,172 @@ fn production_owner_rejects_future_format_and_backup_restore() -> Result {
     let _ = fs::remove_file(root.join(COORDINATOR_SOCKET));
 
     verify_future_format_refused(&binary, &root)
+}
+
+fn crash_binary(root: &Path) -> Result<PathBuf> {
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+    isolate_workspace(root)?;
+    let _ = fs::copy(
+        package.join("tests/owner_crash_entry.blood"),
+        root.join("isomer/src/main.blood"),
+    )?;
+    let binary = root.join("owner-crash");
+    let status = blood(root, "compiler")
+        .args(["build", "isomer.main", "-o"])
+        .arg(&binary)
+        .status()?;
+    assert!(status.success(), "crash entry build failed: {status}");
+    Ok(binary)
+}
+
+fn spawn_and_sigkill_at_hit(binary: &Path, args: &[&str]) -> Result<Option<(String, String)>> {
+    let mut child = Command::new(binary)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("crash child stdout unavailable")?;
+    let mut reader = BufReader::new(stdout);
+    let mut ticket = None;
+    loop {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            let status = child.wait()?;
+            return Err(format!("crash child exited before HIT: {status}").into());
+        }
+        let trimmed = line.trim_end();
+        if let Some(rest) = trimmed.strip_prefix("TICKET=") {
+            let (id, nonce) = rest.split_once('/').ok_or("malformed TICKET line")?;
+            ticket = Some((id.to_owned(), nonce.to_owned()));
+        } else if trimmed == "HIT" {
+            child.kill()?;
+            let status = child.wait()?;
+            assert_eq!(status.signal(), Some(9), "expected SIGKILL, got {status}");
+            return Ok(ticket);
+        }
+    }
+}
+
+fn verify_creation_sigkill(prod: &Path, crash: &Path, phase: &str) -> Result {
+    let temp = private_root()?;
+    let root = fs::canonicalize(temp.path())?;
+    let root_str = root.to_str().ok_or("non-utf8 root")?;
+    let _ = spawn_and_sigkill_at_hit(crash, &["create", root_str, phase])?;
+    if matches!(phase, "SeedPreCommit" | "SeedSynced") {
+        assert!(root.join("owner-staging/owner.db").try_exists()?);
+        assert!(!root.join("store").try_exists()?);
+        assert_eq!(
+            owner_request(prod, &root, r#"{"Status":{}}"#)?,
+            "storage",
+            "production owner must refuse init over interrupted owner-staging ({phase})"
+        );
+        assert!(root.join("owner-staging/owner.db").try_exists()?);
+    } else {
+        assert!(root.join("store/owner.db").try_exists()?);
+        assert!(!root.join("owner-staging").try_exists()?);
+        let status = owner_request(prod, &root, r#"{"Status":{}}"#)?;
+        assert_eq!(json_field(&status, "gate_state")?, "open", "{status}");
+    }
+    Ok(())
+}
+
+fn verify_redelivery_sigkill(prod: &Path, crash: &Path, phase: &str) -> Result {
+    let temp = private_root()?;
+    let root = fs::canonicalize(temp.path())?;
+    let base_dir = tempfile::tempdir()?;
+    let base = fs::canonicalize(base_dir.path())?;
+    let root_str = root.to_str().ok_or("non-utf8 root")?;
+    let base_str = base.to_str().ok_or("non-utf8 base")?;
+    let (id, dnonce) = spawn_and_sigkill_at_hit(crash, &["redeliver", root_str, base_str, phase])?
+        .ok_or("redeliver child did not emit TICKET")?;
+    let proposal = r#"{"platforms":{"execution":"MacOSARM64","target":"MacOSARM64"},"instructions":[{"Text":{"content":"barrier-a"}},{"Text":{"content":"barrier-b"}},{"Tree":{"names":["a.txt","b.txt"]}},{"Materialize":{"destination":"dist"}}],"expected":"Receipt"}"#;
+
+    if phase == "Invalidate" {
+        fs::rename(root.join("held"), root.join(format!("result-{id}")))?;
+    } else if phase == "FileWritten" {
+        assert_eq!(
+            fs::read_to_string(root.join(format!("stage-{id}/dist/a.txt")))?,
+            "barrier-a"
+        );
+        assert!(!root.join(format!("stage-{id}/dist/b.txt")).try_exists()?);
+    } else if phase == "Staged" {
+        assert_eq!(
+            fs::read_to_string(root.join(format!("stage-{id}/dist/a.txt")))?,
+            "barrier-a"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(format!("stage-{id}/dist/b.txt")))?,
+            "barrier-b"
+        );
+    } else if phase == "Rename" {
+        assert!(!root.join(format!("stage-{id}")).try_exists()?);
+        assert_eq!(
+            fs::read_to_string(root.join(format!("result-{id}/dist/a.txt")))?,
+            "barrier-a"
+        );
+    }
+
+    let replay = owner_request(
+        prod,
+        &root,
+        &format!(r#"{{"Deliver":{{"request_id":"del-crash","id":"{id}","nonce":"{dnonce}"}}}}"#),
+    )?;
+    if phase == "Complete" {
+        assert_eq!(replay, "delivered");
+        assert_eq!(
+            owner_request(prod, &root, &format!(r#"{{"Resume":{{"id":"{id}"}}}}"#))?,
+            "delivered"
+        );
+    } else {
+        assert_eq!(replay, "indeterminate");
+        assert!(!root.join(format!("stage-{id}")).try_exists()?);
+        let renewed = owner_request(
+            prod,
+            &root,
+            &format!(
+                r#"{{"Renew":{{"request_id":"ren2","id":"{id}","base":"{base_str}","proposal":{proposal}}}}}"#
+            ),
+        )?;
+        let (_, rnonce) = renewed.split_once('/').ok_or("expected renewed id/nonce")?;
+        let retry = owner_request(
+            prod,
+            &root,
+            &format!(
+                r#"{{"Deliver":{{"request_id":"del-retry","id":"{id}","nonce":"{rnonce}"}}}}"#
+            ),
+        )?;
+        if matches!(phase, "FileWritten" | "Staged") {
+            assert_eq!(retry, "delivered");
+            assert_eq!(
+                fs::read_to_string(root.join(format!("result-{id}/dist/b.txt")))?,
+                "barrier-b"
+            );
+        } else {
+            assert_eq!(retry, "indeterminate");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires built libisomer_turso.a and blood on PATH"]
+fn production_owner_real_sigkill_crash_barriers() -> Result {
+    let prod_ws = tempfile::tempdir()?;
+    let prod = production_binary(prod_ws.path())?;
+    let crash_ws = tempfile::tempdir()?;
+    let crash = crash_binary(crash_ws.path())?;
+    for phase in ["SeedPreCommit", "SeedSynced", "Published", "RootSynced"] {
+        verify_creation_sigkill(&prod, &crash, phase)
+            .map_err(|e| format!("creation SIGKILL at {phase}: {e}"))?;
+    }
+    for phase in ["Invalidate", "FileWritten", "Staged", "Rename", "Complete"] {
+        verify_redelivery_sigkill(&crash, &crash, phase)
+            .map_err(|e| format!("redelivery SIGKILL at {phase}: {e}"))?;
+    }
+    Ok(())
 }

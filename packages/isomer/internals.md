@@ -781,9 +781,12 @@ with a stale ticket and `Resume`, and legacy `isomer.db` refusal.
 latching, destination claim conflict/release, persistent `SharedCache`
 reuse across restart with cross-evaluator sharing and early cutoff,
 idempotent invalid transition records, stale `owner-staging` recovery,
-creation barriers (`I`/`C`/`N`/`Y`), future-format refusal, delivery
-crash barriers (`Invalidate`/`Partial`/`Stage`/`Rename`/`Complete`), and
-relational rule-snapshot persistence across restarts.
+future-format refusal, and relational rule-snapshot persistence across
+restarts. Real `SIGKILL` creation and interrupted-redelivery barriers run
+through production [owner.blood](src/owner.blood) and
+[tree.blood](src/tree.blood) (`publish_tree`) via
+[owner_crash_entry.blood](tests/owner_crash_entry.blood) in
+[store_owner.rs](tests/store_owner.rs).
 
 Production store cutover (`coordinator.blood`, `projection.blood`,
 `artifact.blood`, and `work.blood` unified on `owner.blood` /
@@ -1126,14 +1129,18 @@ for the fixture.
 
 After the native self-build, run the production owner `SIGKILL` tests in
 [store_owner.rs](tests/store_owner.rs) (`production_owner_survives_owner_loss`,
-`production_owner_recovers_build_lifecycle_across_sigkill`, and
-`production_owner_rejects_future_format_and_backup_restore`, all wired
-into `mise run isomer:integration`). Creation barriers (`I`/`C`/`N`/`Y`),
-future-format refusal, and delivery crash barriers
-(`Invalidate`/`Partial`/`Stage`/`Rename`/`Complete`) run directly against
-[owner.blood](src/owner.blood) in [owner_tests.blood](src/owner_tests.blood),
-while the Rust unit suite in [store_owner.rs](tests/store_owner.rs)
-exercises two-writer `BEGIN CONCURRENT` MVCC crash schedules directly.
+`production_owner_recovers_build_lifecycle_across_sigkill`,
+`production_owner_rejects_future_format_and_backup_restore`, and
+`production_owner_real_sigkill_crash_barriers`, all wired into
+`mise run isomer:integration`). Creation barriers (`SeedPreCommit`,
+`SeedSynced`, `Published`, `RootSynced`) and interrupted redelivery
+barriers (`Invalidate`, `FileWritten`, `Staged`, `Rename`, `Complete`)
+deliver real `SIGKILL` inside production [owner.blood](src/owner.blood)
+and [tree.blood](src/tree.blood) (`publish_tree`) via the test-only
+[owner_crash_entry.blood](tests/owner_crash_entry.blood), then recover
+with the real production binary; the Rust unit suite in
+[store_owner.rs](tests/store_owner.rs) exercises two-writer
+`BEGIN CONCURRENT` MVCC crash schedules directly.
 
 The compiler history check enumerates 96 combinations of retained
 directories, requested revision, inventory completeness and interruption.

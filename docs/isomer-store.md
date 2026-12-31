@@ -183,11 +183,15 @@ compare every acknowledged result with its verified trace and objects.
 **Disposable qualification.** The [generated binding](../packages/isomer/src/mvcc.blood)
 passed the [disposable database tests](isomer.md#storage-and-worker-experiments)
 and [cancellation races](../packages/isomer/src/mvcc_job_tests.blood).
-Creation barriers (`I`/`C`/`N`/`Y`), future-format refusal, backup-restore
-epoch fencing, and interrupted delivery barriers (`Invalidate`/`Partial`/`Stage`/`Rename`/`Complete`)
-now run directly against the [production owner](../packages/isomer/src/owner.blood)
-in [owner_tests.blood](../packages/isomer/src/owner_tests.blood) and
-[store_owner.rs](../packages/isomer/tests/store_owner.rs). Each owner
+Creation barriers (`SeedPreCommit`, `SeedSynced`, `Published`, `RootSynced`),
+future-format refusal, backup-restore rollback, and interrupted redelivery
+barriers (`Invalidate`, `FileWritten`, `Staged`, `Rename`, `Complete`)
+deliver real `SIGKILL` inside the
+[production owner](../packages/isomer/src/owner.blood) and
+[tree.blood](../packages/isomer/src/tree.blood) (`publish_tree`) via the
+test-only [crash entry](../packages/isomer/tests/owner_crash_entry.blood)
+in [store_owner.rs](../packages/isomer/tests/store_owner.rs), then recover
+with the real production binary. Each owner
 rejects a previous process's epoch, and a pinned reader exercises
 [checkpoint contention and recovery](../packages/isomer/src/checkpoint.blood).
 

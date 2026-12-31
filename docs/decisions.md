@@ -502,7 +502,7 @@ lowest-common-denominator wrapper:
   `isomer linux-ns-exec`) with `pivot_root`, recursive `MS_RDONLY` bind
   mounts, `PR_SET_NO_NEW_PRIVS` + capability drop, and `close_range`. The
   sandbox layer is qualified on Linux 7.2.12 aarch64 for 7 controls
-  (`NoNetwork`, `ImmutableInputs`, `PrivateWritable`, `ClosedDescriptors`,
+  (`NoNetwork`, `ImmutableInputs`, `PrivateWrites`, `ClosedDescriptors`,
   `CleanEnvironment`, `NoAmbientIPC`, `Descendants`); Blood-owned `Sealed`
   execution (`sealed.blood`) currently runs only through macOS Seatbelt
   until Linux Blood binaries and end-to-end `Sealed` wiring land.
@@ -640,11 +640,12 @@ membership stay with
 [SwiftPM](https://www.swift.org/documentation/package-manager/),
 [Cargo](https://doc.rust-lang.org/cargo/), `napi`,
 [Blood](https://blood-lang.org), [Bun](https://bun.sh) and Meerkat's bundler.
-Step 2 also persists the canonical `SharedCache` and rule snapshots in
-`store/owner.db`'s normalized BCNF tables (`OWNER_FORMAT = 1`:
-`request`, `evaluation`, `evaluation_manifest_entry`, `evaluation_trace`,
-`rule_snapshot`, `rule_definition`, `rule_record`, used by `sealed.blood`
-and tested across restart in `owner_tests.blood`);
+Step 2 also persists the canonical `SharedCache` (`evaluation`,
+`evaluation_manifest_entry`, `evaluation_trace` — used by `sealed.blood`
+and tested across restart in `owner_tests.blood`) and rule snapshots
+(`rule_snapshot`, `rule_definition`, `rule_record` — used by
+`owner_evaluate_rules`) in `store/owner.db`'s normalized BCNF tables
+(`OWNER_FORMAT = 1`, alongside `request`);
 production store cutover (`coordinator.blood` -> `owner.blood`) and
 delegated native execution are approved and active, while live `$HOME`
 switchover and live `hk` replacement remain held for approval.

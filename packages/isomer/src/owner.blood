@@ -39,17 +39,24 @@ enum OwnerFailure { Conflict, Busy, Indeterminate }
 enum OwnerBuildState { Missing, Pending, Cancelled, Committed, Delivered }
 
 @derive(Copy, Eq)
-enum OwnerStop {
-    None,
+enum OwnerPhase {
     SeedPreCommit,
     SeedSynced,
     Published,
     RootSynced,
     Invalidate,
-    Partial,
-    Stage,
+    FileWritten,
+    Staged,
     Rename,
     Complete,
+}
+
+service OwnerHook {
+    fn on(phase: OwnerPhase)
+}
+
+layer NoopOwnerHook: OwnerHook {
+    fn on(_phase: OwnerPhase) {}
 }
 
 struct OwnerGrant { id: str, nonce: str, epoch: str }
@@ -149,8 +156,8 @@ priv fn owner_close(mut owner: OwnerState)
     }
 }
 
-priv fn owner_seed_at(path: str, stop: OwnerStop)
-    needs { MVCC, std.mem.Arena }
+priv fn owner_seed_hooked(path: str)
+    needs { MVCC, std.mem.Arena, OwnerHook }
     fails { Error }
 {
     let name = std.ffi.CStr.from_bytes(path) ?? fail Error.Storage
@@ -181,7 +188,7 @@ priv fn owner_seed_at(path: str, stop: OwnerStop)
         let key: [u8; 1] = [1u8]
         let version: [u8; 1] = [OWNER_FORMAT]
         if MVCC.write(conn, c"INSERT INTO format VALUES(?1,?2)", key[..], version[..]) != MVCC_OK { fail Error.Storage }
-        if stop == .SeedPreCommit { fail Error.Cancelled }
+        OwnerHook.on(.SeedPreCommit)
         if MVCC.execute(conn, c"COMMIT") != MVCC_OK { fail Error.Storage }
         ()
     } catch {
@@ -232,11 +239,11 @@ priv fn owner_open_store(mut owner: OwnerState)
     needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
     fails { Error }
 {
-    owner_open_store_at(mut owner, .None)?
+    provide { NoopOwnerHook } { owner_open_store_hooked(mut owner)? }
 }
 
-priv fn owner_open_store_at(mut owner: OwnerState, stop: OwnerStop)
-    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
+priv fn owner_open_store_hooked(mut owner: OwnerState)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, OwnerHook }
     fails { Error }
 {
     let root = owner.root.clone()
@@ -251,14 +258,14 @@ priv fn owner_open_store_at(mut owner: OwnerState, stop: OwnerStop)
         if staging_present || root_has_incompatible_state(root)? { fail Error.Storage }
         std.sys.Fs.create_dir_mode(staging, 0o700) ?? fail Error.Storage
         if !(coordinator_root(staging) ?? false) { fail Error.Storage }
-        owner_seed_at("$staging/$OWNER_FILE", stop)?
+        owner_seed_hooked("$staging/$OWNER_FILE")?
         std.os.sync_dir(staging) ?? fail Error.Storage
-        if stop == .SeedSynced { fail Error.Cancelled }
+        OwnerHook.on(.SeedSynced)
         if std.sys.Fs.exists(store) ?? true { fail Error.Storage }
         std.sys.Fs.rename(staging, store) ?? fail Error.Storage
-        if stop == .Published { fail Error.Cancelled }
+        OwnerHook.on(.Published)
         std.os.sync_dir(root) ?? fail Error.Storage
-        if stop == .RootSynced { fail Error.Cancelled }
+        OwnerHook.on(.RootSynced)
     } else {
         if !(coordinator_root(store) ?? false) { fail Error.Storage }
         if !(private_database_files(store, OWNER_FILE) ?? false) { fail Error.Storage }
@@ -887,11 +894,11 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
     needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { Error, OwnerFailure }
 {
-    owner_deliver_at(mut owner, delivery, .None)?
+    provide { NoopOwnerHook } { owner_deliver_hooked(mut owner, delivery)? }
 }
 
-priv fn owner_deliver_at(mut owner: OwnerState, delivery: OwnerDelivery, stop: OwnerStop) -> str
-    needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
+priv fn owner_deliver_hooked(mut owner: OwnerState, delivery: OwnerDelivery) -> str
+    needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock, OwnerHook }
     fails { Error, OwnerFailure }
 {
     let id = delivery.id
@@ -995,24 +1002,24 @@ priv fn owner_deliver_at(mut owner: OwnerState, delivery: OwnerDelivery, stop: O
     }
     let commit = owner_commit(mut owner, start)
     if commit != MVCC_OK { owner_map_status(commit, true)? }
-    if stop == .Invalidate { fail Error.Cancelled }
+    OwnerHook.on(.Invalidate)
     let tree = Node.Directory { manifest: wrapper }
-    if stop == .Partial || stop == .Stage {
-        let pub_res = try publish_tree_keep_stage(owner.root, id, tree, stop == .Partial, stop == .Stage)
-        match pub_res {
-            .Ok(true) => { fail Error.Cancelled }
-            .Ok(false) => {}
-            .Err(_) => { return owner_record_outcome(mut owner, request_id, digest, "indeterminate")? }
+    if (try publish_tree(owner.root.clone(), id.clone(), tree.clone(), |step| {
+        match step {
+            .FileWritten => OwnerHook.on(.FileWritten),
+            .Staged => OwnerHook.on(.Staged),
+            .Renamed => {}
         }
-    } else if (try publish_tree(owner.root.clone(), id.clone(), tree.clone(), |_| true)) is .Err(_) {
+        true
+    })) is .Err(_) {
         return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
     }
-    if stop == .Rename { fail Error.Cancelled }
+    OwnerHook.on(.Rename)
     if (try confirm_tree(owner.root, id, tree)) is .Err(_) {
         return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
     }
     let done = owner_complete_delivery(mut owner, id, destination, claim, request_id, digest)?
-    if stop == .Complete { fail Error.Cancelled }
+    OwnerHook.on(.Complete)
     if done { "delivered" } else { "indeterminate" }
 }
 

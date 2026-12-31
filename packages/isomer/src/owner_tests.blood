@@ -469,37 +469,8 @@ test "missing store refuses initialization over surviving sha256 objects" {
     }
 }
 
-test "production owner creation barriers SeedPreCommit/SeedSynced/Published/RootSynced and future format rejection" {
+test "production owner refuses future OWNER_FORMAT version before any mutation" {
     provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
-        // Pre-rename barriers SeedPreCommit (pre-COMMIT) and SeedSynced leave
-        // owner-staging intact and refuse re-init.
-        for point in [OwnerStop.SeedPreCommit, OwnerStop.SeedSynced] {
-            let dir = std.test.TempDir.new()?
-            defer std.test.TempDir.close_quiet(move dir)
-            let root = std.sys.Fs.resolve(dir.path())?
-            let first = owner_state(root)
-            assert (try owner_open_store_at(mut first, point)) is .Err(.Cancelled)
-            assert std.sys.Fs.exists("$root/$OWNER_STAGING/$OWNER_FILE")?
-            assert !(std.sys.Fs.exists("$root/$OWNER_DIR")?)
-            let second = owner_state(root)
-            assert (try owner_open(mut second)) is .Err(.Storage)
-            assert std.sys.Fs.exists("$root/$OWNER_STAGING/$OWNER_FILE")?
-        }
-        // Post-rename barriers Published and RootSynced publish store/owner.db and recover cleanly.
-        for point in [OwnerStop.Published, OwnerStop.RootSynced] {
-            let dir = std.test.TempDir.new()?
-            defer std.test.TempDir.close_quiet(move dir)
-            let root = std.sys.Fs.resolve(dir.path())?
-            let first = owner_state(root)
-            assert (try owner_open_store_at(mut first, point)) is .Err(.Cancelled)
-            assert std.sys.Fs.exists("$root/$OWNER_DIR/$OWNER_FILE")?
-            assert !(std.sys.Fs.exists("$root/$OWNER_STAGING")?)
-            let second = owner_state(root)
-            defer owner_close(mut second)
-            owner_open(mut second)?
-            assert second.ready
-        }
-        // Future OWNER_FORMAT version is refused before any mutation.
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let root = std.sys.Fs.resolve(dir.path())?
@@ -514,93 +485,5 @@ test "production owner creation barriers SeedPreCommit/SeedSynced/Published/Root
         let reopen = owner_state(root)
         assert (try owner_open(mut reopen)) is .Err(.Storage)
         assert !reopen.ready && reopen.database == 0
-    }
-}
-
-test "production owner interrupted redelivery barriers Invalidate/Partial/Stage/Rename/Complete" {
-    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
-        for stop in [OwnerStop.Invalidate, OwnerStop.Partial, OwnerStop.Stage, OwnerStop.Rename, OwnerStop.Complete] {
-            let root_dir = std.test.TempDir.new()?
-            defer std.test.TempDir.close_quiet(move root_dir)
-            let root = std.sys.Fs.resolve(root_dir.path())?
-            let base_dir = std.test.TempDir.new()?
-            defer std.test.TempDir.close_quiet(move base_dir)
-            let base = std.sys.Fs.resolve(base_dir.path())?
-            let first = owner_state(root)
-            owner_open(mut first)?
-            // Two-file proposal so Partial stops after file 1 and before file 2.
-            let prop = Proposal {
-                platforms: Platforms { execution: .MacOSARM64, target: .MacOSARM64 },
-                instructions: [
-                    Instruction.Text { content: "barrier-a" },
-                    Instruction.Text { content: "barrier-b" },
-                    Instruction.Tree { names: ["a.txt", "b.txt"] },
-                    Instruction.Materialize { destination: "dist" },
-                ],
-                expected: .Receipt,
-            }
-            // Start from a real DELIVERED build with a durable receipt and result tree.
-            let (id, nonce) = owner_test_ticket(owner_handle(mut first, owner_test_frame(OwnerRequest.Submit { request_id: "sub", base: base.clone(), proposal: prop.clone() })))?
-            assert owner_handle(mut first, owner_test_frame(OwnerRequest.Finish { request_id: "fin", id: id.clone(), nonce: nonce.clone() })) == "committed"
-            let (_, init_dnonce) = owner_test_ticket(owner_handle(mut first, owner_test_frame(OwnerRequest.Renew { request_id: "ren0", id: id.clone(), base: base.clone(), proposal: prop.clone() })))?
-            assert owner_handle(mut first, owner_test_frame(OwnerRequest.Deliver { request_id: "del0", id: id.clone(), nonce: init_dnonce })) == "delivered"
-            assert std.sys.Fs.read_text("$root/result-$id/dist/a.txt")? == "barrier-a"
-            // Move the delivered tree aside to trigger redelivery from state='delivered'.
-            std.sys.Fs.rename("$root/result-$id", "$root/held")?
-            let (_, dnonce) = owner_test_ticket(owner_handle(mut first, owner_test_frame(OwnerRequest.Renew { request_id: "ren1", id: id.clone(), base: base.clone(), proposal: prop.clone() })))?
-            let action = OwnerAction.Deliver { id: id.clone(), nonce: dnonce.clone() }
-            let digest = owner_action_digest(action)
-            let delivery = OwnerDelivery { request_id: "del-crash", digest, id: id.clone(), nonce: dnonce.clone() }
-            let stopped = try {
-                let _ = owner_deliver_at(mut first, delivery, stop)?
-                false
-            } catch {
-                Error.Cancelled => true
-                OwnerFailure.Conflict | OwnerFailure.Busy | OwnerFailure.Indeterminate => fail Error.Storage
-                error => fail error
-            }
-            assert stopped
-            // On Invalidate, verify the old receipt was cleared (state='committed') before
-            // restoring the original identical tree; startup must NOT manufacture 'delivered'.
-            if stop == .Invalidate {
-                assert owner_build_state(first.connection, id)? == .Committed
-                std.sys.Fs.rename("$root/held", "$root/result-$id")?
-            }
-            // On Partial/Stage, verify real staging residue exists on disk (not hand-fabricated).
-            if stop == .Partial {
-                assert std.sys.Fs.read_text("$root/stage-$id/dist/a.txt")? == "barrier-a"
-                assert !(std.sys.Fs.exists("$root/stage-$id/dist/b.txt")?)
-            }
-            if stop == .Stage {
-                assert std.sys.Fs.read_text("$root/stage-$id/dist/a.txt")? == "barrier-a"
-                assert std.sys.Fs.read_text("$root/stage-$id/dist/b.txt")? == "barrier-b"
-            }
-            if stop == .Rename {
-                assert !(std.sys.Fs.exists("$root/stage-$id")?)
-                assert std.sys.Fs.read_text("$root/result-$id/dist/a.txt")? == "barrier-a"
-            }
-            owner_close(mut first)
-
-            let second = owner_state(root)
-            defer owner_close(mut second)
-            owner_open(mut second)?
-            let replay = owner_handle(mut second, owner_test_frame(OwnerRequest.Deliver { request_id: "del-crash", id: id.clone(), nonce: dnonce.clone() }))
-            if stop == .Complete {
-                assert replay == "delivered"
-                assert owner_handle(mut second, owner_test_frame(OwnerRequest.Resume { id: id.clone() })) == "delivered"
-            } else {
-                assert replay == "indeterminate"
-                assert !(std.sys.Fs.exists("$root/stage-$id")?)
-                let (_, rnonce) = owner_test_ticket(owner_handle(mut second, owner_test_frame(OwnerRequest.Renew { request_id: "ren2", id: id.clone(), base: base.clone(), proposal: prop.clone() })))?
-                let retry = owner_handle(mut second, owner_test_frame(OwnerRequest.Deliver { request_id: "del-retry", id: id.clone(), nonce: rnonce }))
-                if stop == .Partial || stop == .Stage {
-                    assert retry == "delivered"
-                    assert std.sys.Fs.read_text("$root/result-$id/dist/b.txt")? == "barrier-b"
-                } else {
-                    // Invalidate (restored tree) and Rename (published tree) both stay indeterminate.
-                    assert retry == "indeterminate"
-                }
-            }
-        }
     }
 }

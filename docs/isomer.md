@@ -1854,9 +1854,11 @@ confirmed it. Retrying delivery preserved the output's modification time.
 All three runs per host passed. On the same sources, warm builds matched
 independent rebuilds and all 16 standalone tests passed on each Mac.
 
-**Interrupted redelivery.** An earlier crash probe (now ported as
-in-process abort barriers on [owner.blood](../packages/isomer/src/owner.blood)
-in [owner_tests.blood](../packages/isomer/src/owner_tests.blood))
+**Interrupted redelivery.** An earlier crash probe (now ported as real
+`SIGKILL` crash barriers through [owner.blood](../packages/isomer/src/owner.blood)
+and [tree.blood](../packages/isomer/src/tree.blood) via the test-only
+[crash entry](../packages/isomer/tests/owner_crash_entry.blood) in
+[store_owner.rs](../packages/isomer/tests/store_owner.rs))
 stopped a real writer after clearing the old receipt, after the first
 durable file, after comparing the complete staged tree and immediately
 after rename. The controller killed the writer at each stop. On both
@@ -1948,13 +1950,18 @@ tests a drain, without establishing a production bound.
 **Recovery through Blood.** After `mise run isomer:build`, run
 the [production owner `SIGKILL` tests](../packages/isomer/tests/store_owner.rs)
 (`production_owner_survives_owner_loss`,
-`production_owner_recovers_build_lifecycle_across_sigkill`, and
-`production_owner_rejects_future_format_and_backup_restore`, all wired
-into `mise run isomer:integration`). Creation barriers (`I`/`C`/`N`/`Y`),
-future-format refusal, and delivery crash barriers
-(`Invalidate`/`Partial`/`Stage`/`Rename`/`Complete`) run directly against
-[owner.blood](../packages/isomer/src/owner.blood) in
-[owner_tests.blood](../packages/isomer/src/owner_tests.blood).
+`production_owner_recovers_build_lifecycle_across_sigkill`,
+`production_owner_rejects_future_format_and_backup_restore`, and
+`production_owner_real_sigkill_crash_barriers`, all wired into
+`mise run isomer:integration`). Creation barriers (`SeedPreCommit`,
+`SeedSynced`, `Published`, `RootSynced`) and interrupted redelivery
+barriers (`Invalidate`, `FileWritten`, `Staged`, `Rename`, `Complete`)
+deliver real `SIGKILL` inside production
+[owner.blood](../packages/isomer/src/owner.blood) and
+[tree.blood](../packages/isomer/src/tree.blood) (`publish_tree`) via the
+test-only [crash entry](../packages/isomer/tests/owner_crash_entry.blood)
+(never compiled into the production engine), then recover with the real
+production binary.
 
 Two starters elected one owner. Two clients either competed for one
 destination or raced cancellation against completion using the
@@ -2213,11 +2220,12 @@ containers ran `rustc 1.101.0`.
   reserves before `BEGIN` and releases after `COMMIT` or `ROLLBACK` with
   log-delta enforcement aligned with
   [evaluation.qnt](../packages/isomer/src/evaluation.qnt). It also persists
-  the canonical `SharedCache` and rule snapshots in normalized BCNF tables
-  (`OWNER_FORMAT = 1`: `request`, `evaluation`,
-  `evaluation_manifest_entry`, `evaluation_trace`, `rule_snapshot`,
-  `rule_definition`, `rule_record`), used by [sealed.blood](../packages/isomer/src/sealed.blood)
-  and verified across restart in [owner_tests.blood](../packages/isomer/src/owner_tests.blood).
+  the canonical `SharedCache` (`evaluation`, `evaluation_manifest_entry`,
+  `evaluation_trace` — used by [sealed.blood](../packages/isomer/src/sealed.blood)
+  and verified across restart in [owner_tests.blood](../packages/isomer/src/owner_tests.blood))
+  and rule snapshots (`rule_snapshot`, `rule_definition`, `rule_record` —
+  used by `owner_evaluate_rules`) in normalized BCNF tables
+  (`OWNER_FORMAT = 1`, alongside `request`).
   Immutable rule requests coalesce as `.Identical`; owner
   mutations always use `.Individual`. The request table binds request IDs
   to payload digests, fences destination claims and cancellation against
@@ -2233,14 +2241,14 @@ containers ran `rustc 1.101.0`.
     [owner_tests.blood](../packages/isomer/src/owner_tests.blood) covers
     busy-drain gate latching, destination claim conflict/release,
     persistent `SharedCache` restart reuse with early cutoff, idempotent
-    invalid transitions, creation barriers (`I`/`C`/`N`/`Y`),
-    future-format refusal, delivery crash barriers
-    (`Invalidate`/`Partial`/`Stage`/`Rename`/`Complete`), and relational
+    invalid transitions, future-format refusal, and relational
     rule-snapshot persistence; and
     [store_owner.rs](../packages/isomer/tests/store_owner.rs) drives
     `production_owner_survives_owner_loss`,
-    `production_owner_recovers_build_lifecycle_across_sigkill`, and
-    `production_owner_rejects_future_format_and_backup_restore`. The
+    `production_owner_recovers_build_lifecycle_across_sigkill`,
+    `production_owner_rejects_future_format_and_backup_restore`, and
+    `production_owner_real_sigkill_crash_barriers` (real `SIGKILL`
+    through production `owner.blood` and `publish_tree`). The
     earlier disposable probe (`mvcc_build_tests.blood` /
     `owner_probe.blood`) is retired; live I/O-failure injection through
     `@owner` frames remains open (see [isomer-store.md](isomer-store.md)).

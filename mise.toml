@@ -375,6 +375,7 @@ description = "Exercise native Isomer owner election, coalescing and recovery"
 depends = ["isomer:build"]
 run = [
   "cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact production_owner_rejects_future_format_and_backup_restore",
+  "cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact production_owner_real_sigkill_crash_barriers",
   "cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact production_owner_survives_owner_loss",
   "cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact production_owner_recovers_build_lifecycle_across_sigkill",
   "bun --no-install packages/isomer/src/Bin.ts bindings --project packages/isomer --check",
