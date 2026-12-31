@@ -64,15 +64,14 @@ test "untracked evidence contaminates precisely the demanded path" {
     assert (try evaluate(3, env)) is .Err(.Denied { slot: 0 })
 }
 
-test "repeat a completed demand but reject cycles only on the active path" {
+test "reuse a completed demand once per request and reject cycles on the active path" {
     let env = Environment {
         rules: [.Flag { slot: 0 }, .Select { condition: 0, yes: 0, no: 2 }, .Negate { child: 1 }],
         inputs: [Observation { input: .Flag { value: true } }],
     }
     let result = evaluate(1, env)?
-    assert result.records.len() == 3
-    assert result.records[0] == result.records[1]
-    assert result.records[2].evidence == Evidence.Select { condition: 0, selected: 1 }
+    assert result.records.len() == 2
+    assert result.records[1].evidence == Evidence.Select { condition: 0, selected: 0 }
     env.inputs[0].input = .Flag { value: false }
     assert (try evaluate(1, env)) is .Err(.Cycle { goal: 1 })
     env.rules[1] = .Negate { child: 1 }

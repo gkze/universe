@@ -71,19 +71,39 @@ test "reuse stops at equal outputs and replaces stale branch evidence" {
     assert (try incremental(4, env, old)) is .Err(.Cycle { goal: 4 })
 }
 
-test "a shared condition is demanded twice without becoming a cycle" {
+test "a shared condition is evaluated once per request without becoming a cycle" {
     let env = Environment {
         rules: [.Flag { slot: 0 }, .Select { condition: 0, yes: 0, no: 1 }],
         inputs: [Observation { input: .Flag { value: true } }],
     }
     let fresh = evaluate(1, env)?
-    assert fresh.records.len() == 3
-    let saved = Snapshot { rules: env.rules.clone(), records: fresh.records }
+    assert fresh.records.len() == 2
+    let saved = Snapshot { rules: env.rules.clone(), records: fresh.records.clone() }
     let warm = incremental(1, env, saved)?
-    assert warm.evaluation == evaluate(1, env)? && warm.reused == 3
+    assert warm.evaluation == evaluate(1, env)? && warm.reused == 2
+    // Legacy per-occurrence snapshots containing duplicate goal records fail closed.
+    let legacy_records: Vec<Record> = [fresh.records[0].clone(), fresh.records[0].clone(), fresh.records[1].clone()]
+    let legacy = Snapshot { rules: env.rules.clone(), records: legacy_records }
+    assert (try incremental(1, env, legacy)) is .Err(.Storage)
     env.inputs[0].input = .Flag { value: false }
     assert (try incremental(1, env, saved)) is .Err(.Cycle { goal: 1 })
     assert (try evaluate(1, env)) is .Err(.Cycle { goal: 1 })
+}
+
+test "a 20-level shared diamond ladder evaluates each goal once without exponential blowup" {
+    let rules: Vec<Rule> = [.Flag { slot: 0 }]
+    for i in 0..20 {
+        rules.push(.Select { condition: i, yes: i, no: i })
+    }
+    let env = Environment {
+        rules,
+        inputs: [Observation { input: .Flag { value: true } }],
+    }
+    let fresh = evaluate(20, env)?
+    assert fresh.answer && fresh.records.len() == 21
+    let saved = Snapshot { rules: env.rules.clone(), records: fresh.records.clone() }
+    let warm = incremental(20, env, saved)?
+    assert warm.evaluation == fresh && warm.reused == 21
 }
 
 priv fn success(text: str) -> Run

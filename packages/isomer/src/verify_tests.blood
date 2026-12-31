@@ -26,27 +26,38 @@ priv fn draw_input(mut tape: std.Tape) -> Input {
 }
 
 priv fn draw_env(mut tape: std.Tape) -> Environment {
-    let slot_count = std.draw.pick_tag(mut tape, 4, 0) + 1
+    let slot_count = std.draw.pick_tag(mut tape, 5, 0) + 1
     let inputs: Vec<Observation> = []
     for _ in 0..slot_count {
-        inputs.push(Observation { input: draw_input(mut tape), tracked: true })
+        // Mix tracked and untracked observations so both reuse and no-reuse paths are exercised.
+        let tracked = std.draw.pick_tag(mut tape, 5, 0) != 0
+        inputs.push(Observation { input: draw_input(mut tape), tracked })
     }
-    // Build an acyclic rule DAG where each node references only earlier nodes.
-    let rule_count = std.draw.pick_tag(mut tape, 6, 0) + 1
+    // Draw up to 16 rules, biasing toward shared DAGs (diamond Select nodes) and
+    // occasionally introducing back-edges to exercise cycle detection.
+    let rule_count = std.draw.pick_tag(mut tape, 16, 0) + 1
+    let allow_cycle = std.draw.pick_tag(mut tape, 6, 0) == 0
     let rules: Vec<Rule> = []
     for i in 0..rule_count {
-        let rule = if i == 0 {
+        let bound = if allow_cycle { rule_count } else if i == 0 { 1 } else { i }
+        let rule = if i == 0 && !allow_cycle {
             let slot = std.draw.pick_tag(mut tape, slot_count, 0)
             if std.draw.pick_tag(mut tape, 2, 0) == 0 { Rule.Flag { slot } } else { Rule.Present { slot } }
         } else {
-            match std.draw.pick_tag(mut tape, 4, 0) {
+            match std.draw.pick_tag(mut tape, 5, 0) {
                 0 => Rule.Flag { slot: std.draw.pick_tag(mut tape, slot_count, 0) },
                 1 => Rule.Present { slot: std.draw.pick_tag(mut tape, slot_count, 0) },
-                2 => Rule.Negate { child: std.draw.pick_tag(mut tape, i, 0) },
+                2 => Rule.Negate { child: std.draw.pick_tag(mut tape, bound, 0) },
+                3 => {
+                    // Shared-heavy diamond: condition and branch reuse the same earlier node.
+                    let shared = std.draw.pick_tag(mut tape, bound, 0)
+                    let alt = std.draw.pick_tag(mut tape, bound, 0)
+                    Rule.Select { condition: shared, yes: shared, no: alt }
+                }
                 _ => Rule.Select {
-                    condition: std.draw.pick_tag(mut tape, i, 0),
-                    yes: std.draw.pick_tag(mut tape, i, 0),
-                    no: std.draw.pick_tag(mut tape, i, 0),
+                    condition: std.draw.pick_tag(mut tape, bound, 0),
+                    yes: std.draw.pick_tag(mut tape, bound, 0),
+                    no: std.draw.pick_tag(mut tape, bound, 0),
                 },
             }
         }
@@ -55,36 +66,44 @@ priv fn draw_env(mut tape: std.Tape) -> Environment {
     Environment { rules, inputs }
 }
 
+priv fn records_have_unique_goals(records: Vec<Record>, rule_count: u64) -> bool {
+    let seen = std.Vec.filled<bool>(rule_count, false)
+    for rec in records {
+        if rec.goal >= rule_count || seen[rec.goal] { return false }
+        seen[rec.goal] = true
+    }
+    true
+}
+
 priv fn draw_incremental_case(mut tape: std.Tape) -> IncrementalCase {
-    let prior_env = draw_env(mut tape)
-    let goal = prior_env.rules.len() - 1
-    let prior_res = try evaluate(goal, prior_env)
-    let old = match prior_res {
-        .Ok(ev) => {
-            let records = ev.records.clone()
-            // Optionally perturb one cached answer to ensure stale/inconsistent
-            // snapshots can never corrupt incremental evaluation.
-            if !records.is_empty() && std.draw.pick_tag(mut tape, 3, 0) == 0 {
+    let env = draw_env(mut tape)
+    let goal = env.rules.len() - 1
+    let snap = Snapshot { rules: [], records: [] }
+    // Run 1..3 sequential edits, threading each valid snapshot into the next step.
+    let steps = std.draw.pick_tag(mut tape, 3, 0) + 1
+    for _ in 0..steps {
+        let step_res = try incremental(goal, env, snap)
+        if step_res is .Ok(run) {
+            let records = run.evaluation.records.clone()
+            // Optionally perturb one cached answer to verify corrupt snapshots never poison reuse.
+            if !records.is_empty() && std.draw.pick_tag(mut tape, 4, 0) == 0 {
                 let idx = std.draw.pick_tag(mut tape, records.len(), 0)
                 records[idx].answer = !records[idx].answer
             }
-            Snapshot { rules: prior_env.rules.clone(), records }
+            snap = Snapshot { rules: env.rules.clone(), records }
         }
-        .Err(_) => Snapshot { rules: [], records: [] },
-    }
-    // Either mutate inputs on the same rule graph or draw a fresh rule graph.
-    let env = if std.draw.pick_tag(mut tape, 2, 0) == 0 {
-        let mutated = prior_env.clone()
-        if !mutated.inputs.is_empty() {
-            let idx = std.draw.pick_tag(mut tape, mutated.inputs.len(), 0)
-            mutated.inputs[idx] = Observation { input: draw_input(mut tape), tracked: true }
+        if std.draw.pick_tag(mut tape, 3, 0) != 0 {
+            if !env.inputs.is_empty() {
+                let idx = std.draw.pick_tag(mut tape, env.inputs.len(), 0)
+                let tracked = std.draw.pick_tag(mut tape, 5, 0) != 0
+                env.inputs[idx] = Observation { input: draw_input(mut tape), tracked }
+            }
+        } else {
+            env = draw_env(mut tape)
+            goal = env.rules.len() - 1
         }
-        mutated
-    } else {
-        draw_env(mut tape)
     }
-    let next_goal = env.rules.len() - 1
-    IncrementalCase { goal: next_goal, env, old }
+    IncrementalCase { goal, env, old: snap }
 }
 
 @derive(Eq)
@@ -121,6 +140,22 @@ priv fn eval_incremental(c: IncrementalCase) -> EvalResult {
 test "verify.compare: incremental rule evaluation always matches fresh evaluation" {
     let options = verify.TrialOptions { seed: 42, trials: 200, name: "incremental-vs-fresh" }
     verify.compare(options, |mut tape| draw_incremental_case(mut tape), |c| eval_incremental(c), |c| eval_fresh(c))
+}
+
+test "verify.property: every shared-DAG evaluation visits each goal at most once" {
+    let options = verify.TrialOptions { seed: 1337, trials: 200, name: "unique-goal-per-request" }
+    verify.property(options, |mut tape| {
+        let c = draw_incremental_case(mut tape)
+        let fresh_ok = match eval_fresh(c) {
+            .Ok { evaluation } => records_have_unique_goals(evaluation.records, c.env.rules.len()),
+            .Err(_) => true,
+        }
+        let inc_ok = match eval_incremental(c) {
+            .Ok { evaluation } => records_have_unique_goals(evaluation.records, c.env.rules.len()),
+            .Err(_) => true,
+        }
+        fresh_ok && inc_ok
+    })
 }
 
 test "verify.breaks: differential check catches a broken incremental evaluator" {

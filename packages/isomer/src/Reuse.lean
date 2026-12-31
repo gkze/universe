@@ -2,8 +2,10 @@
 Independent specification of the successful, tracked tree fragment of
 evaluate.blood and reuse.blood (`Isomer` namespace) and the cross-evaluator
 shared-reuse contract (`SharedReuse` namespace). One immutable revision
-supplies every read. The coordinator test compares both Blood paths with
-the executable below.
+supplies every read. Scope limit: `Isomer.Rule` models acyclic rules as
+inductive trees rather than shared DAGs; per-request DAG deduplication
+(evaluating each shared goal at most once per request) and cycle/untracked
+handling are verified in Blood (`reuse_tests.blood`, `verify_tests.blood`).
 -/
 
 import Lean.Data.Json

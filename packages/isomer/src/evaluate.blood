@@ -46,7 +46,8 @@ pub enum Error {
     Limit,
 }
 
-/// Children precede their parent. Edges index occurrences, not unique goals.
+/// Children precede their parent. Each demanded goal appears at most once per
+/// evaluation, so edges index the unique record of each child goal.
 @derive(Eq, Show, std.Json, bloodeffect.Schema)
 pub enum Evidence {
     Read { slot: u64, input: Input, tracked: bool },
@@ -124,55 +125,76 @@ priv enum Frame {
     Finish { parent: u64, condition: u64 },
 }
 
-/// An explicit stack keeps deep demands off the native call stack. Only
-/// unfinished goals are active, so a repeated child is evaluated afresh.
+/// An explicit stack keeps deep demands off the native call stack. Completed
+/// goals are memoized in `done` so each goal is evaluated at most once per
+/// request while active goals still catch cycles.
 pub fn evaluate(goal: u64, env: Environment) -> Evaluation
     fails { Error }
 {
-    let active: Vec<bool> = []
-    for _ in env.rules { active.push(false) }
+    let active = std.Vec.filled<bool>(env.rules.len(), false)
+    let done = std.Vec.filled<Option<u64>>(env.rules.len(), .None)
     let stack: Vec<Frame> = []
     let records: Vec<Record> = []
     let budget = TraceBudget {}
     let current = goal
     loop {
         if current >= env.rules.len() { fail Error.UnknownGoal { goal: current } }
-        if active[current] { fail Error.Cycle { goal: current } }
-        active[current] = true
-        let record = match env.rules[current] {
-            .Flag { slot } => read(env, slot, false, current)?,
-            .Present { slot } => read(env, slot, true, current)?,
-            .Negate { child } => {
-                stack.push(.Negate { parent: current })
-                current = child
-                continue
+        let completed_idx: u64 = 0
+        let completed_ans = false
+        if done[current] is .Some(existing) {
+            completed_idx = existing
+            completed_ans = records[existing].answer
+        } else {
+            if active[current] { fail Error.Cycle { goal: current } }
+            active[current] = true
+            let record = match env.rules[current] {
+                .Flag { slot } => read(env, slot, false, current)?,
+                .Present { slot } => read(env, slot, true, current)?,
+                .Negate { child } => {
+                    stack.push(.Negate { parent: current })
+                    current = child
+                    continue
+                }
+                .Select { condition, yes, no } => {
+                    stack.push(.Choose { parent: current, yes, no })
+                    current = condition
+                    continue
+                }
             }
-            .Select { condition, yes, no } => {
-                stack.push(.Choose { parent: current, yes, no })
-                current = condition
-                continue
-            }
-        }
-        loop {
             let index = records.len()
             account(mut budget, index, record.evidence)?
-            let answer = record.answer
+            completed_idx = index
+            completed_ans = record.answer
             active[record.goal] = false
+            done[record.goal] = .Some(index)
             records.push(record)
-            let frame = stack.pop() ?? return Evaluation { answer, records, tracked: budget.tracked }
-            match frame {
-                .Negate { parent } => {
-                    record = Record { goal: parent, answer: !answer, evidence: .Negate { child: index } }
-                }
+        }
+        loop {
+            let frame = stack.pop() ?? return Evaluation { answer: completed_ans, records, tracked: budget.tracked }
+            let next_record = match frame {
+                .Negate { parent } => Record {
+                    goal: parent,
+                    answer: !completed_ans,
+                    evidence: .Negate { child: completed_idx },
+                },
                 .Choose { parent, yes, no } => {
-                    stack.push(.Finish { parent, condition: index })
-                    current = if answer { yes } else { no }
+                    stack.push(.Finish { parent, condition: completed_idx })
+                    current = if completed_ans { yes } else { no }
                     break
                 }
-                .Finish { parent, condition } => {
-                    record = Record { goal: parent, answer, evidence: .Select { condition, selected: index } }
-                }
+                .Finish { parent, condition } => Record {
+                    goal: parent,
+                    answer: completed_ans,
+                    evidence: .Select { condition, selected: completed_idx },
+                },
             }
+            let index = records.len()
+            account(mut budget, index, next_record.evidence)?
+            completed_idx = index
+            completed_ans = next_record.answer
+            active[next_record.goal] = false
+            done[next_record.goal] = .Some(index)
+            records.push(next_record)
         }
     }
 }
