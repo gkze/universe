@@ -10,12 +10,11 @@ node = "latest"  # runtime for npm: CLIs whose launcher is JS (codex.js)
 "npm:@earendil-works/pi-coding-agent" = "latest"
 # Pine (pine.pmnd.re, a reactive agent daemon built on Pi; needs Node 24+). Its
 # home is redirected from ~/.pine by PINE_HOME in
-# files/environment.d/20-coding-agents.conf. Pine.app (below) finds this `pine`
-# on PATH and leaves it alone rather than linking its own into ~/.local/bin.
+# files/environment.d/20-coding-agents.conf.
 # allow_low_downloads approves the package past aube's new-package guard (first
 # published 2026-11-13); verified: npm provenance names pmndre/pine's
 # .github/workflows/release.yml on GitHub-hosted runners, and its only
-# maintainer is drcmda (Paul Henschel, Pine.app's Team ID below). Drop it once
+# maintainer is drcmda (Paul Henschel). Drop it once
 # the package is past that age.
 "npm:@pmndre/pine" = { version = "latest", allow_low_downloads = true }
 # Vercel Labs' fx coding-agent harness (Zig; GitHub release tarballs, checksums
@@ -91,7 +90,7 @@ copilot = "latest"
 # a rolling release its installer assembles from several parts into
 # ~/.nanocode/bin, which nothing here can pin. Re-pin by hand. Home redirected
 # by NANOCODE_HOME in files/environment.d/20-coding-agents.conf.
-"cargo:nanocodexyz/nanocode" = { version = "rev:bc6630d74aa69514b82c136e6ea55902444621da", crate = "nanocode-cli" }
+"cargo:nanocodexyz/nanocode" = { version = "rev:e006ec75fe97e256b64159d86f282010eb136d76", crate = "nanocode-cli" }
 # Google Antigravity CLI (aqua: GitHub release, checksums in the lock); its
 # self-updater is off in files/environment.d/20-coding-agents.conf; it writes
 # ~/.gemini (hardcoded, allowed by home_allow_coding_agents below)
@@ -104,6 +103,14 @@ agy = "latest"
 # (databricks, modal, e2b, ...) install through `with` when needed. State is
 # ~/.omnigent (hardcoded, allowed by home_allow_coding_agents below).
 "pypi:omnigent" = { version = "latest", python = "3.13" }
+# Omnigent uses tmux >= 3.3 for native Claude Code and Codex sessions.
+tmux = "latest"
+# Standalone CLIs for Omnigent's native harnesses.
+kiro-cli = "latest"
+goose-agent = "latest"
+qwen-code = "latest"
+"npm:@moonshot-ai/kimi-code" = "latest"
+"pypi:hermes-agent" = { version = "latest", python = "3.13" }
 # CodeGraff CLI (`graff`, codegraff.com; Zig, GitHub release tarballs,
 # checksums in the lock). Its state (~/.codegraff, ~/.graff, ~/.harness,
 # ~/.simple-harness-install-id) is hardcoded in $HOME (allowed by
@@ -119,6 +126,8 @@ agy = "latest"
 ] }
 
 [dotfiles]
+# Devin Desktop bundles the same CLI Omnigent uses.
+"~/.local/bin/devin" = { source = "~/Applications/Devin.app/Contents/Resources/app/extensions/windsurf/devin/bin/devin" }
 "~/.config/claude/themes/catppuccin-latte.json" = { source = "files/claude/themes/catppuccin-latte.json" }
 "~/.config/claude/themes/catppuccin-frappe.json" = { source = "files/claude/themes/catppuccin-frappe.json" }
 "~/.config/pi/agent/themes/catppuccin-latte.json" = { source = "~/.local/share/catppuccin/pi/catppuccin-latte.json" }
@@ -221,22 +230,6 @@ sha256 = "4cc5b1c709202c1e74b097413b214b0efabf5f8c77cc0a6f7936bed1bfb6b007"
 artifact = "T3 Code (Nightly).app"
 os = "macos"
 
-# Pine.app, the desktop client of the Pine daemon (npm:@pmndre/pine above). The
-# vendor's cask (pmndre-pine) lives in its source repo, tapped by URL
-# (github.com/pmndre/pine), which mise's brew-cask names can't express (they
-# resolve <owner>/<tap> to github.com/<owner>/homebrew-<tap>, which doesn't
-# exist). Hash-pinned to a GitHub release like the cask itself; sha256 is the
-# release asset's digest. Installs to $MISE_BREW_CASK_OPT_APPDIR
-# (~/Applications); updates itself via electron-updater, so re-pin by hand.
-# It attaches to a running daemon of PINE_HOME or starts its own bundled one.
-# Notarized. Team ID 4PA764VSFN (Paul Henschel), bundle ID dev.pine.desktop.
-[bootstrap.packages."macos-app:pine"]
-version = "0.73.0"
-url = "https://github.com/pmndre/pine/releases/download/v{{version}}/Pine-{{version}}-arm64.dmg"
-sha256 = "1a1805efd08a68fc11a2e286351c8f2217f42867d86cbd8e766a4907a95b8de3"
-artifact = "Pine.app"
-os = "macos"
-
 # Omnigent desktop (Databricks), the GUI of the omnigent CLI (pypi:omnigent
 # above). No cask, and its GitHub releases carry no assets, so hash-pinned to
 # the DMG its electron-updater feed names
@@ -316,7 +309,8 @@ os = "macos"
 # (see packages/xdg). Claude Code and Codex are redirected by environment.d.
 [vars]
 catppuccin_pi = "{{ env.HOME }}/.local/share/catppuccin/pi"
-home_allow_coding_agents = ".aside .antigravity .codegraff .codeium .codync .cursor .devin .diri-odin .dsh .factory .gemini .graff .harness .multica .omnigent .simple-harness-install-id .t3"
+# Omnigent and Kimi share the default Kimi login directory.
+home_allow_coding_agents = ".aside .antigravity .codegraff .codeium .codync .cursor .devin .diri-odin .dsh .factory .gemini .graff .harness .kimi-code .multica .omnigent .simple-harness-install-id .t3"
 # Aside.app links its own CLI (in ~/.aside/cli) into ~/.local/bin; allowed
 # there (see packages/xdg).
 bin_allow_coding_agents = "aside"

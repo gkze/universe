@@ -31,11 +31,9 @@ Coding-agent command-line tools and desktop apps.
   the CLI), Grok Bot, Grok Build, Amp, Factory,
   Aside (which installs its own `aside` CLI), Devin,
   bb and Codync (from its vendor's tap; links its `codync-host` CLI) through casks;
-  Capy, [T3 Code Nightly](https://github.com/pingdotgg/t3code),
-  [Pine](https://github.com/pmndre/pine) (whose
-  cask lives in a tap mise can't name), Omnigent, Tembo, and
-  [CodeGraff](https://github.com/justrach/nanoharness) hash-pinned as
-  `macos-app:` entries. Each entry records its Team ID and how it updates.
+  Capy, [T3 Code Nightly](https://github.com/pingdotgg/t3code), Omnigent,
+  Tembo, and [CodeGraff](https://github.com/justrach/nanoharness) hash-pinned
+  as `macos-app:` entries. Each entry records its Team ID and how it updates.
 - **Environment** ([`files/environment.d/20-coding-agents.conf`](files/environment.d/20-coding-agents.conf)):
   [XDG](https://specifications.freedesktop.org/basedir-spec/latest/) locations where a tool supports them, and self-updaters off for
   mise-installed CLIs.

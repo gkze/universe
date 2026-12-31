@@ -5,14 +5,40 @@
 
 [misc]
 # Steps that would upgrade a tool mise owns from outside mise, or aren't used:
+# - antigravity_cli: `agy update` replaces mise's locked Antigravity CLI; its
+#   self-updater is already off in packages/coding-agents.
 # - claude_code: `claude update` replaces the locked
 #   npm:@anthropic-ai/claude-code
 #   (packages/coding-agents) and can reinstall it through `npm -g`.
+# - cursor_agent: `cursor-agent update` installs a second copy under
+#   ~/.local/share/cursor-agent (docs/gotchas.md).
+# - gcloud: `gcloud components update` rewrites mise's locked gcloud SDK.
 # - github_cli_skills: `gh skill update --all` warns on every skill not
 #   installed via `gh skill install` (missing GitHub CLI frontmatter metadata);
 #   skills here are managed via packages/skills and app installers instead.
+# - hermes_agent: `hermes update` pulls its git checkout and reinstalls;
+#   mise owns pypi:hermes-agent.
 # - node: `npm update --location=global` upgrades whatever sits in the global
 #   prefix of mise's node, which mise doesn't lock; npm 12 also blocks Claude
 #   Code's postinstall there, leaving a stub `claude` ahead of mise's on PATH
 #   (docs/gotchas.md).
-disable = ["claude_code", "github_cli_skills", "node"]
+# - pip3: `pip install --upgrade --user pip` writes into
+#   ~/.local/lib/python3.15, shadowing mise python's bundled pip.
+# - rustup: `rustup update` moves mise-owned rust toolchains past mise.lock
+#   and the minimum release age.
+# - skills: `npx skills update --global` rewrites ~/.agents/skills, which
+#   packages/skills manages via mise dotfiles.
+# - uv: `uv self update` replaces mise's locked uv binary.
+disable = [
+  "antigravity_cli",
+  "claude_code",
+  "cursor_agent",
+  "gcloud",
+  "github_cli_skills",
+  "hermes_agent",
+  "node",
+  "pip3",
+  "rustup",
+  "skills",
+  "uv"
+]

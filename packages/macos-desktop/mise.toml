@@ -22,12 +22,6 @@ mas = "latest"  # must be installed before mas: entries can apply
 "sparkle:nimbus" = { version = "latest", os = [
   "macos",
 ], appcast = "https://github.com/Dearonski/Nimbus/releases/latest/download/appcast.xml", certificate = "55e7eda4aad191b52eb676b84e796685d3496d37745d7952546240743da8f2de", bundle_id = "io.github.dearonski.Nimbus", app = "Nimbus.app", ed_key = "TXVqUZjQVgz1P8CwOvIJOoDZp8zt2NZdEadRiJWedXg=" }
-# iA Writer (https://ia.net/writer), native Markdown editor, from its Sparkle
-# appcast (homebrew/cask has none). Team ID 27N4MQEA55 (Information Architects
-# AG); bundle ID pro.writer.mac; ed_key is its SUPublicEDKey.
-"sparkle:ia-writer" = { version = "latest", os = [
-  "macos",
-], appcast = "https://files.ia.net/writer/release/updates.xml", team_id = "27N4MQEA55", bundle_id = "pro.writer.mac", app = "iA Writer.app", ed_key = "N6OClbgj2GkgjUMWcsUU9ytOXoVHLPS506bxKZFY0w8=" }
 
 [bootstrap.settings.macos.finder]
 show_pathbar = true
