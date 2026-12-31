@@ -1801,7 +1801,8 @@ cargo test --locked -p isomer-turso --test store_owner
 
 **Source-backed recovery, 2026-12-29.** On both ARM64 Macs the
 [controller](../packages/isomer/tests/store_owner.rs) exercised an
-[MVCC owner](../packages/isomer/src/mvcc_build_tests.blood) with a real source
+earlier disposable MVCC owner (now retired and consolidated into
+[owner.blood](../packages/isomer/src/owner.blood)) with a real source
 file, a literal, a directory and a materialization. A separate client
 recaptured the proposal after restart and renewed its ticket only for
 the pinned snapshot. An edited source prevented cancellation. An unused
@@ -1823,15 +1824,15 @@ With a reader pinning the log, the controller crossed the checkpoint
 threshold. After the reader released its snapshot, the next inspection
 drained the log to zero and the destination verified after restart.
 The original two-client fixture sometimes stalled after accepting a peer.
-The [test entry point](../packages/isomer/tests/owner_probe.blood) now
-uses the coordinator's nonblocking read with a five-second deadline.
+The coordinator transport now
+uses a nonblocking read with a five-second deadline.
 Three consecutive controller runs passed on each Mac. The original
 cause remains unconfirmed. The source-backed owner still serializes jobs.
 The [rollout gates](isomer-store.md) still apply.
 
 **Renewal outcomes.** A damaged snapshot and a cancelled job each made
 the original reconnecting client exit without reporting the owner's
-answer. The [revised client](../packages/isomer/src/mvcc_build_tests.blood)
+answer. The revised client
 returns the refusal before parsing a ticket. The controller also replaces
 the logical log with its exact contents before submission. Recapturing
 identical inputs returns `indeterminate` while the job is missing. Only
@@ -1846,14 +1847,16 @@ the engine, library and header byte for byte on each host.
 killed the source-backed owner after commit and before its reply to
 `Finish`, `Cancel` and `Deliver`. The interrupted client reported
 `indeterminate`. On both Macs the old owner rejected a fresh retry of
-`Finish` as `invalid`. The [revised owner](../packages/isomer/src/mvcc_build_tests.blood)
+`Finish` as `invalid`. The revised owner
 verified the stored trace and tree and returned `committed` without
 changing the journal bytes or creating a destination. Retrying cancellation
 confirmed it. Retrying delivery preserved the output's modification time.
 All three runs per host passed. On the same sources, warm builds matched
 independent rebuilds and all 16 standalone tests passed on each Mac.
 
-**Interrupted redelivery.** The [probe](../packages/isomer/tests/owner_probe.blood)
+**Interrupted redelivery.** The crash probe (now ported directly to
+[owner.blood](../packages/isomer/src/owner.blood) in
+[owner_tests.blood](../packages/isomer/src/owner_tests.blood))
 stopped a real writer after clearing the old receipt, after the first
 durable file, after comparing the complete staged tree and immediately
 after rename. The controller killed the writer at each stop. On both
@@ -1867,7 +1870,7 @@ and checked the original product, trace and cleared receipt. Deleting
 the job from that copy failed the check on both hosts.
 These process kills leave power loss and interrupted system calls open.
 
-**Delivery failures.** The [owner](../packages/isomer/src/mvcc_build_tests.blood)
+**Delivery failures.** The [production owner](../packages/isomer/src/owner.blood)
 checks the wrapper object separately from the committed product. A broken
 wrapper failed with `storage` both with and without a destination. A file
 obstructing the staging directory also failed before rename and remained
@@ -1942,27 +1945,16 @@ checked both locks, an empty log and a present WAL, killed the owner, then
 replayed both requests through the same service on a fresh open. This
 tests a drain, without establishing a production bound.
 
-**Recovery through Blood, 2026-12-29.** After `mise run isomer:build`, run
-the [owner controller](../packages/isomer/tests/store_owner.rs) explicitly.
-Its [separate entry point](../packages/isomer/tests/owner_probe.blood)
-reuses the coordinator lock, peer check, frame reader and generated service.
-The controller copies the source and archive into a temporary workspace.
-It lints and tests the original package, then lints and builds the substitute
-entry with separate compiler state. Only this fixture pauses at crash
-barriers. The production executable has no crash commands.
-
-```console
-cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact blood_owner_probe_survives_owner_loss
-```
-
-Both ARM64 Macs passed four interruptions during creation. Killing the
-owner during the schema transaction or after closing the staged database
-left no published store. Recovery and a second creation attempt refused
-the root and preserved the staged files byte for byte. Killing the owner
-on either side of the parent sync after rename left a complete store.
-The replacement recovered it and committed a new value. A future format
-version prevented startup and survived the attempted recovery unchanged.
-The fixture assumes cooperating clients and a private, stable root.
+**Recovery through Blood.** After `mise run isomer:build`, run
+the [production owner `SIGKILL` tests](../packages/isomer/tests/store_owner.rs)
+(`production_owner_survives_owner_loss`,
+`production_owner_recovers_build_lifecycle_across_sigkill`, and
+`production_owner_rejects_future_format_and_backup_restore`, all wired
+into `mise run isomer:integration`). Creation barriers (`I`/`C`/`N`/`Y`),
+future-format refusal, and delivery crash barriers
+(`Invalidate`/`Partial`/`Stage`/`Rename`/`Complete`) run directly against
+[owner.blood](../packages/isomer/src/owner.blood) in
+[owner_tests.blood](../packages/isomer/src/owner_tests.blood).
 
 Two starters elected one owner. Two clients either competed for one
 destination or raced cancellation against completion using the
@@ -2230,28 +2222,27 @@ containers ran `rustc 1.101.0`.
   mutations always use `.Individual`. The request table binds request IDs
   to payload digests, fences destination claims and cancellation against
   completion, and starts automatically via `serve-idle`.
-  - **Disposable probe owner**
-    ([mvcc_build_tests.blood](../packages/isomer/src/mvcc_build_tests.blood) /
-    [owner_probe.blood](../packages/isomer/tests/owner_probe.blood)):
-    ran `blood_owner_probe_survives_owner_loss` on Argus and Rocinante
-    and the busy-drain unit test.
   - **Production owner**
     ([owner.blood](../packages/isomer/src/owner.blood) +
     [coordinator.blood](../packages/isomer/src/coordinator.blood)):
     [Owner.integration.ts](../packages/isomer/src/Owner.integration.ts)
-    passed on Zeus (automatic startup, racing starters, destination
+    covers automatic startup, racing starters, destination
     conflict/release, cancellation/completion fencing, replay/mismatch,
-    idle SIGKILL restart with a stale ticket and `Resume`, legacy
-    `isomer.db` refusal, and persistent cross-evaluator reuse with early
-    cutoff across SIGKILL restart);
-    [owner_tests.blood](../packages/isomer/src/owner_tests.blood) adds 4
-    native tests for busy-drain gate latching, destination claim
-    conflict/release, persistent `SharedCache` restart reuse and
-    idempotent invalid transitions; Argus/Rocinante owner-status smoke
-    checks complete the earlier evidence.
-    Open before production cutover: crash-point injection and I/O failure
-    through `@owner` frames, and consolidating the duplicate state machine
-    in `mvcc_build_tests.blood` into `owner.blood`.
+    idle `SIGKILL` restart with a stale ticket and `Resume`, and legacy
+    `isomer.db` refusal;
+    [owner_tests.blood](../packages/isomer/src/owner_tests.blood) covers
+    busy-drain gate latching, destination claim conflict/release,
+    persistent `SharedCache` restart reuse with early cutoff, idempotent
+    invalid transitions, creation barriers (`I`/`C`/`N`/`Y`),
+    future-format refusal, delivery crash barriers
+    (`Invalidate`/`Partial`/`Stage`/`Rename`/`Complete`), and relational
+    rule-snapshot persistence; and
+    [store_owner.rs](../packages/isomer/tests/store_owner.rs) drives
+    `production_owner_survives_owner_loss`,
+    `production_owner_recovers_build_lifecycle_across_sigkill`, and
+    `production_owner_rejects_future_format_and_backup_restore`. The
+    earlier disposable probe (`mvcc_build_tests.blood` /
+    `owner_probe.blood`) is retired.
 - **Milestone 3 · General reuse.** [value.blood](../packages/isomer/src/value.blood)
   defines the canonical `NodeKey` / `Value` / `Trace` / `SharedCache`
   boundary, exercised by [value_tests.blood](../packages/isomer/src/value_tests.blood)
@@ -2282,31 +2273,21 @@ containers ran `rustc 1.101.0`.
   staying authoritative
   ([decision](decisions.md#cargo-decides-native-package-freshness-2026-12-29)),
   and (b) the standalone binding-only 0.80× warm target remains open.
-- **Milestone 5 · Platform qualification.** [Platform.ts](../packages/isomer/src/Platform.ts)
-  has 10 tests and is wired into
+- **Platform qualification.** [Platform.ts](../packages/isomer/src/Platform.ts)
+  is wired into
   [Generation.ts](../packages/isomer/src/Generation.ts) (Darwin
   `O_SHLOCK`/`O_EXLOCK`; the Linux `flock(2)` FFI path is statically
   checked and unexecuted on Linux),
   [Bindings.ts](../packages/isomer/src/Bindings.ts) and
-  [Build.ts](../packages/isomer/src/Build.ts). Argus and Rocinante
-  `ladder_v1` logs (local `packages/isomer/.build/isomer-ladder/`) cover
-  3-target cargo-deny (bans, licenses and sources ok; advisories skipped
-  offline on remote hosts), Rust lib (24/24) + `store_owner` (8/8), Blood
-  lint + 73/73 native tests, `blood_owner_probe_survives_owner_loss`, and
-  `production_owner_survives_owner_loss` (wired into `isomer:integration`);
-  earlier archived logs cover cargo-deny (aarch64-apple-darwin graph only),
-  Quint (24/24), Clippy, Blood 69/69 and compiled-engine shared-reuse +
-  owner-status. Lean (`Reuse.lean`) and the Bun/Effect
-  integration suites (Owner, Reuse, Scorecard, Platform,
-  Build/Cargo/Swift, Warm, 109 existing tests, and 28
-  Manifest/Project/SwiftDiscovery/Meerkat tests) ran on Zeus (ARM64
-  macOS).
-- **Target Ladder Steps 2–13.** The current native Blood batch lists 73
-  tests (`blood test isomer bloodeffect`: 70 isomer and 3 blood-effect),
-  including the 4 production-owner tests in
-  [owner_tests.blood](../packages/isomer/src/owner_tests.blood). Step 2
+  [Build.ts](../packages/isomer/src/Build.ts). Verification covers
+  3-target `cargo-deny`, Rust library and `store_owner` suites, Blood
+  lint and native test suites (including `owner_tests.blood`,
+  `sealed_tests.blood`, and `verify_tests.blood`), Quint, Lean
+  (`Reuse.lean`, proving the finite tree fragment and `SharedReuse`
+  core), and the Bun/Effect integration suites (`isomer:integration`).
+- **Target Ladder Steps 2–13.** Step 2
   persists `SharedCache` in `store/owner.db`'s normalized BCNF tables
-  (`OWNER_FORMAT = 1`, `SharedEval`) with a persistent `CheckpointGate`.
+  (`OWNER_FORMAT = 1`) with a persistent `CheckpointGate`.
   Steps 3–9 add or expand the repository
   [Isomer.ts](../packages/isomer/Isomer.ts) manifests for
   [oxlint-effect](../packages/oxlint-effect/Isomer.ts),
@@ -2360,11 +2341,11 @@ containers ran `rustc 1.101.0`.
   Blood 0.0.20's `linux-x64` release asset; no `linux-arm64` release asset
   exists yet. A Linux Wasm isolation backend remains open.
 
-| Platform     | Evidence                                                                                                                                              | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| ARM64 macOS  | Zeus (Lean and Bun/Effect integration suites); Argus and Rocinante `ladder_v1` logs in local `packages/isomer/.build/isomer-ladder/`; `rustc 1.100.1` | Argus/Rocinante `ladder_v1` logs cover 3-target cargo-deny (bans, licenses and sources ok; advisories skipped offline on remote hosts), Rust lib 24/24 + `store_owner` 8/8, Blood lint + 73/73 native tests (`blood test isomer bloodeffect`, including `owner_tests.blood`), `production_owner_survives_owner_loss` wired into `isomer:integration`, and earlier evidence covers Quint 24/24, Clippy and compiled-engine shared-reuse + owner-status; Zeus covers Lean (`Reuse.lean`) and Bun/Effect integration suites |
-| ARM64 Linux  | Native aarch64 GNU/Linux via [OrbStack](https://orbstack.dev) Docker on Argus; `rustc 1.101.0`                                                        | `libisomer_turso.a` 101M, 23/23 non-Apple Rust library tests and 8/8 runnable store owner tests passed (peak 4,169,720, drain 79.5 ms, reopen 15.6 ms); ARM64 Blood qualification (Blood 0.0.20 publishes a `linux-x64` release asset; no `linux-arm64` asset yet), Linux Wasm sandbox and Bun/Effect E2E remain open                                                                                                                                                                                                    |
-| x86-64 Linux | Rosetta-translated x86_64 GNU/Linux probe via OrbStack Docker on Argus; `rustc 1.101.0`                                                               | Translated probe only: `libisomer_turso.a` 100M, 23/23 Rust library tests and 8/8 runnable store owner tests passed (drain 134.1 ms, reopen 42.3 ms); native hardware qualification remains open                                                                                                                                                                                                                                                                                                                         |
+| Platform     | Evidence                                                                                      | Status                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------ | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ARM64 macOS  | Rocinante / Argus / Zeus verification (`hk`, `isomer:integration`, Rust, Blood, Lean, Quint)  | Production store cutover (`OWNER_FORMAT = 1`), Blood-owned `Sealed` execution on macOS Seatbelt (`Sealed.integration.ts`, `SealedTargets.integration.ts`), production `SIGKILL` owner tests, Lean (`Reuse.lean` finite tree fragment + `SharedReuse`), Quint, and Bun/Effect integration suites                                                                                                                |
+| ARM64 Linux  | Native aarch64 GNU/Linux via [OrbStack](https://orbstack.dev) on Argus (Linux 7.2.12 aarch64) | `LinuxNamespaces` sandbox layer qualified for 7 controls (`pivot_root`, recursive `MS_RDONLY` bind mounts, `PR_SET_NO_NEW_PRIVS` + capability drop, `close_range`, `CLONE_NEWPID`, `CLONE_NEWNET`, `CLONE_NEWIPC`); Rust library and `store_owner` suites pass. Blood-owned `Sealed` execution on Linux, ARM64 Blood compiler (`linux-arm64` release asset), Linux Wasm sandbox and Bun/Effect E2E remain open |
+| x86-64 Linux | Rosetta-translated x86_64 GNU/Linux probe via OrbStack Docker on Argus                        | Translated probe only (`libisomer_turso.a` + Rust tests); native hardware qualification remains open                                                                                                                                                                                                                                                                                                           |
 
 Open gaps remain ARM64 Linux Blood qualification (Blood 0.0.20 publishes a
 `linux-x64` release asset, with no `linux-arm64` release asset yet),
@@ -2373,16 +2354,18 @@ tests, native x86-64 Linux hardware qualification, the Linux `flock(2)`
 FFI path unexecuted on Linux, wiring `Goals.invoke` declarations onto
 `sealed.blood`, and the standalone binding-only warm 0.80× target. Cargo
 shadow prediction stays retired (an open plan deviation requiring user
-awareness), and power-loss durability remains unqualified. Production
-store cutover is active (`coordinator.blood`, `projection.blood`,
-`artifact.blood`, and `work.blood` are unified on `owner.blood` /
-`store/owner.db`, `OWNER_FORMAT = 1`, with executables, contained
-symlinks, startup reconciliation, and `SIGKILL` recovery); Blood-owned
-`Sealed` execution (`sealed.blood`, `isomer sealed-exec`) is live on
-macOS Seatbelt with hostile isolation, early cut-off, and real fixture,
-Bun-package, and `mise`-territory config targets
-(`Sealed.integration.ts`, `SealedTargets.integration.ts`); and
-`LinuxNamespaces` (`pivot_root`, `MS_RDONLY` bind mounts, `CLONE_NEWPID`,
-`CLONE_NEWNET`, `CLONE_NEWIPC`) is qualified on Linux 7.2.12 aarch64 for
-its 7 enforced controls. User approval gates that remain held back are
-live `$HOME` switchover and (4) live `hk` replacement.
+awareness), and power-loss durability remains unqualified. Current
+M1–M4 implementation status: **M1** production store cutover is active
+(`coordinator.blood`, `projection.blood`, `artifact.blood`, and
+`work.blood` unified on `owner.blood` / `store/owner.db`,
+`OWNER_FORMAT = 1`, with executables, contained symlinks, startup
+reconciliation, and `SIGKILL` recovery); **M2** Blood-owned `Sealed`
+execution (`sealed.blood`, `isomer sealed-exec`) runs only through macOS
+Seatbelt today with hostile isolation and early cut-off
+(`Sealed.integration.ts`); **M3** exercises hermetic fixture, Bun-package,
+and `mise`-territory config targets under Seatbelt
+(`SealedTargets.integration.ts`); and **M4** qualifies the
+`LinuxNamespaces` sandbox layer in [sandbox.rs](../packages/isomer/src/sandbox.rs)
+on Linux 7.2.12 aarch64 for its 7 enforced controls. User approval gates
+that remain held back are live `$HOME` switchover and live `hk`
+replacement.

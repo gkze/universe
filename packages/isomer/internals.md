@@ -753,7 +753,7 @@ relational MVCC store per private root at `store/owner.db`. The
 with the `@owner` prefix (including its trailing space) to the owner
 while rule requests keep their JSON framing
 and cohort sharing. The owner request protocol is `Submit`, `Renew`,
-`Finish`, `Cancel`, `Deliver`, `Resume`, `Status` and `SharedEval`; each
+`Finish`, `Cancel`, `Deliver`, `Resume` and `Status`; each
 request ID is an idempotency key bound to its payload digest, and a
 mismatched payload on replay is rejected. The owner holds a live owner
 epoch and one persistent `CheckpointGate`, reserving space before `BEGIN`
@@ -772,29 +772,18 @@ parameters (`isomer_mvcc_exec_params` / `isomer_mvcc_query` in
 the coordinator with an idle timeout, which the packaged engine starts on
 demand when a client finds no owner; `owner-request ROOT JSON` sends one
 `@owner` frame through that coordinator startup and election path; and
-`shared-reuse SCENARIO` runs the fixture scenarios below.
+`sealed-exec ROOT` runs a Blood-owned `Sealed` action on macOS Seatbelt.
 [Owner.integration.ts](src/Owner.integration.ts) covers automatic
 startup, racing starters, destination conflict/release,
 cancellation/completion fencing, replay/mismatch, idle `SIGKILL` restart
-with a stale ticket and `Resume`, legacy `isomer.db` refusal, and
-persistent cross-evaluator reuse with early cutoff across `SIGKILL`
-restart.
-
-`SharedEval { evaluator, source, branch, isolated }` implements the
-persistent `SharedCache` inside the owner. It maps the canonical child and
-parent keys for the requested scope, loads and validates matching
-`PublishedEvaluation` rows from `evaluation`, `evaluation_manifest_entry`
-and `evaluation_trace`, evaluates the
-requested rule or transform with that cache and a fresh comparison,
-reports `SharedMetrics`, and publishes dirty entries in one transaction
-under the writer reservation.
-[owner_tests.blood](src/owner_tests.blood) adds 6 production-owner tests:
-busy-drain gate latching, destination claim conflict/release, persistent
-`SharedCache` reuse across restart with cross-evaluator sharing and early
-cutoff, idempotent invalid transition records, stale `owner-staging`
-recovery, and relational rule-snapshot persistence across restarts. The
-combined native batch lists 75 tests (`blood test isomer bloodeffect`: 72
-isomer and 3 blood-effect), including these 6.
+with a stale ticket and `Resume`, and legacy `isomer.db` refusal.
+[owner_tests.blood](src/owner_tests.blood) covers busy-drain gate
+latching, destination claim conflict/release, persistent `SharedCache`
+reuse across restart with cross-evaluator sharing and early cutoff,
+idempotent invalid transition records, stale `owner-staging` recovery,
+creation barriers (`I`/`C`/`N`/`Y`), future-format refusal, delivery
+crash barriers (`Invalidate`/`Partial`/`Stage`/`Rename`/`Complete`), and
+relational rule-snapshot persistence across restarts.
 
 Production store cutover (`coordinator.blood`, `projection.blood`,
 `artifact.blood`, and `work.blood` unified on `owner.blood` /
@@ -802,16 +791,19 @@ Production store cutover (`coordinator.blood`, `projection.blood`,
 execution (`sealed.blood`, `isomer sealed-exec ROOT`) runs pinned tools
 and staged input closures inside macOS Seatbelt (`isomer_seatbelt_run`)
 with fail-closed output capture, executable/contained-symlink support,
-and `owner.blood` reuse (`Sealed.integration.ts` and
-`SealedTargets.integration.ts`). `LinuxNamespaces` is qualified on Linux
-7.2.12 aarch64 (`pivot_root`, `MS_RDONLY` bind mounts, `CLONE_NEWPID`,
-`CLONE_NEWNET`, `CLONE_NEWIPC`) for its 7 enforced controls. Unmet
-`RequiredTool` stays `Unavailable` (no ambient `PATH` fallback). The
-self-build driver in [bootstrap.blood](src/bootstrap.blood) is a declared
-host-execution exception (runs `cargo` and `blood` directly via
-`Process.run_status` to bootstrap the engine before the engine exists).
-Live `$HOME` switchover and live `hk` replacement remain held for
-approval.
+and `owner.blood` reuse ([Sealed.integration.ts](src/Sealed.integration.ts)
+and [SealedTargets.integration.ts](src/SealedTargets.integration.ts)).
+`Sealed` execution currently runs only through macOS Seatbelt; on Linux,
+qualification covers the `LinuxNamespaces` sandbox layer in
+[sandbox.rs](src/sandbox.rs) (`pivot_root`, recursive `MS_RDONLY` bind
+mounts, `PR_SET_NO_NEW_PRIVS` + capability drop, `close_range`,
+`CLONE_NEWPID`, `CLONE_NEWNET`, `CLONE_NEWIPC`) on Linux 7.2.12 aarch64
+for its 7 enforced controls. Unmet `RequiredTool` stays `Unavailable`
+(no ambient `PATH` fallback). The self-build driver in
+[bootstrap.blood](src/bootstrap.blood) is a declared host-execution
+exception (runs `cargo` and `blood` directly via `Process.run_status` to
+bootstrap the engine before the engine exists). Live `$HOME` switchover
+and live `hk` replacement remain held for approval.
 
 ### Glossary of recurring terms
 
@@ -905,12 +897,14 @@ current arguments before returning its saved answer. It never follows an
 old branch to decide what to read. A hit still records the new children.
 
 The model takes one coherent revision per walk and assumes successful
-tracked reads. It excludes cycles, failures, cancellation, budgets,
-untracked inputs and persistence. It keys by rule structure, whereas
-[Blood](https://blood-lang.org) looks up a goal index and checks the
-local rule. Equal subtrees at distinct indices can therefore have
-different hit counts. This is a model theorem. Proving that
-[the implementation](src/reuse.blood) refines it remains open.
+tracked reads on the finite tree fragment (no DAG sharing). It excludes
+cycles, failures, cancellation, budgets, untracked inputs and persistence.
+It keys by rule structure, whereas [Blood](https://blood-lang.org) looks up
+a goal index, memoizes each goal once per request, and checks the local
+rule. Equal subtrees at distinct indices can therefore have different hit
+counts. This is a model theorem for the tree fragment; proving that
+[the implementation](src/reuse.blood) refines it for shared DAGs remains
+open.
 
 The [coordinator test](src/Coordinator.integration.ts) takes eight revisions
 from the specification. It compares the ordered goal numbers and answers
@@ -920,7 +914,8 @@ with the model. Switching to an equally present file preserves only the
 negation. Changing that file's bytes preserves presence for its parent.
 Removing it changes the answer. The test repeats the request, switches
 back, edits the unused file and selects it again. Hits count validated
-occurrences. They do not measure avoided traversal or compiler jobs.
+goals (each demanded goal is evaluated at most once per request). They do
+not measure avoided traversal or compiler jobs.
 
 The model checks 405 schedules with at most one revision transition
 (two files, three possible values each, two revisions, five cut points)
@@ -1129,21 +1124,16 @@ the un-ignored `BARRIERS` matrix, so the regular suite covers the
 [checkpoint regression](../../docs/isomer.md#storage-and-worker-experiments)
 for the fixture.
 
-After the native self-build, run the separate crash controller with
-`cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact blood_owner_probe_survives_owner_loss`.
-It builds a [test entry point](tests/owner_probe.blood) against that archive.
-The controller includes the [disposable build owner](src/mvcc_build_tests.blood)
-only in the test executable. The owner accepts source files,
-literal text, trees and a single materialization. Its client renews a
-single-use ticket against the original snapshot before cancelling,
-finishing or delivering. A cancelled job or invalid snapshot ends renewal
-without a second request. Losing the reply to a mutation leaves the
-outcome indeterminate. After reconnecting, an explicit retry of
-`Finish` verifies the recorded trace, manifest and objects. It can
-confirm the commit even if delivery never happened or the user removed
-the destination. Only `Deliver` can create an output.
-The controller also exercises the fixed
-two-writer schedules separately. Neither mode changes the standalone CLI.
+After the native self-build, run the production owner `SIGKILL` tests in
+[store_owner.rs](tests/store_owner.rs) (`production_owner_survives_owner_loss`,
+`production_owner_recovers_build_lifecycle_across_sigkill`, and
+`production_owner_rejects_future_format_and_backup_restore`, all wired
+into `mise run isomer:integration`). Creation barriers (`I`/`C`/`N`/`Y`),
+future-format refusal, and delivery crash barriers
+(`Invalidate`/`Partial`/`Stage`/`Rename`/`Complete`) run directly against
+[owner.blood](src/owner.blood) in [owner_tests.blood](src/owner_tests.blood),
+while the Rust unit suite in [store_owner.rs](tests/store_owner.rs)
+exercises two-writer `BEGIN CONCURRENT` MVCC crash schedules directly.
 
 The compiler history check enumerates 96 combinations of retained
 directories, requested revision, inventory completeness and interruption.

@@ -1022,9 +1022,9 @@ qualification on ARM64 macOS.
   owner reporting a complete read. An isolated listener completed 512
   blocking and 512 polled reads on each of two Macs with varied write
   and half-close delays. The underlying cause remains open.
-  Keep the [probe](../packages/isomer/tests/owner_probe.blood) on the
+  Keep the [owner transport](../packages/isomer/src/coordinator.blood) on the
   coordinator's nonblocking path with a deadline. If it recurs, capture
-  the last [controller](../packages/isomer/tests/store_owner.rs) marker
+  the last [controller](../packages/isomer/tests/store_owner.rs) state
   and compare blocking and polled reads with the same half-close timing.
 
 ## Blood and Antfly

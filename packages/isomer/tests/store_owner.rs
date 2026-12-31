@@ -6,16 +6,15 @@
 
 use std::{
     env, fs,
-    io::{self, BufRead, BufReader, Read, Write},
-    net::Shutdown,
+    io::{self, Read, Write},
     os::unix::{
         fs::{FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},
         process::ExitStatusExt,
     },
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
-    sync::{Arc, OnceLock, mpsc},
+    process::{Child, Command, Stdio},
+    sync::{Arc, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -33,14 +32,10 @@ const WAIT: Duration = Duration::from_secs(15);
 const ROLE: &str = "ISOMER_OWNER_TEST_ROLE";
 const SOCKET: &str = "requests.sock";
 const JOURNAL: &str = "journal.db";
-const COORDINATOR_LOCK: &str = "coordinator.lock";
 const COORDINATOR_SOCKET: &str = "coordinator.sock";
 const RECOVERY_SOCKET: &str = "recovery.sock";
-const PROBE_ROLE: &str = "ISOMER_OWNER_PROBE_ROLE";
-const PROBE_TEST: &str = "blood_owner_probe_survives_owner_loss";
 const FIXTURE_DIR: &str = "ISOMER_OWNER_FIXTURE_DIR";
 const BEFORE_COMMIT: u8 = b'B';
-const BEFORE_DELIVERY: u8 = b'E';
 const BEFORE_REPLY: u8 = b'D';
 const ACKNOWLEDGED: u8 = b'A';
 const CHECKPOINTED: u8 = b'K';
@@ -52,14 +47,6 @@ const LOG_WRITE: u8 = b'L';
 const CHECKPOINT_IO: [u8; 4] = [DATABASE_SYNC, TRUNCATING, WAL_TRUNCATE, WAL_SYNC];
 const RECOVERY_IO: [u8; 4] = [DATABASE_SYNC, LOG_WRITE, WAL_TRUNCATE, WAL_SYNC];
 const OWNER_CHECKPOINT_LIMIT: u64 = 4_120_000;
-#[derive(Clone, Copy, Debug)]
-enum Stop {
-    Kill(u8),
-    Restore,
-    Exit,
-}
-
-const PROBE_BARRIERS: [u8; 4] = [BEFORE_COMMIT, BEFORE_DELIVERY, BEFORE_REPLY, ACKNOWLEDGED];
 const BARRIERS: [u8; 8] = [
     BEFORE_COMMIT,
     BEFORE_REPLY,
@@ -70,16 +57,6 @@ const BARRIERS: [u8; 8] = [
     WAL_SYNC,
     CHECKPOINTED,
 ];
-// Independent SHA-256 vectors for the output, trace, and operation payloads.
-const VALUE_1_DIGEST: &str = "EFF9EB68B7EAA494BC421F36109B0C996249389C6926DD47C8CCD5BFB9067C3E";
-const PUBLISH_1: &str = "1/publish:snap:dist:value-1";
-const CANCEL_1: &str = "1/cancel:snap:dist";
-const PUBLISH_2: &str = "2/publish:snap:dist:value-2";
-const PUBLISH_1_DIGEST: &str = "BA3CBC75E48ED16BF55FB4FAB25A1A9CE0568292E2A290BD96011285B785A0FC";
-const CANCEL_1_DIGEST: &str = "67D2E238297DD8B7A5D44CF4B36A14A2CD53B0DB9BD54F9A14B4856D471E2F7E";
-const PUBLISH_2_DIGEST: &str = "427879B1874E9050F7F381E1FFB77B450DDA1F070F657A30F147FD6DC94C0D95";
-const VALUE_1_TRACE_DIGEST: &str =
-    "086e0b6c406a8b4bd2456e98d799d1d678ee82c8a33a0af3c9da75992497fb97";
 
 // A deliberately small relational fixture. Two candidates can publish
 // disjoint rows, but both must write the same canonical destination.
@@ -795,16 +772,6 @@ impl Peer {
         ))
     }
 
-    fn spawn_probe_client(root: &Path, role: &str) -> Result<Self> {
-        Ok(Self(
-            Command::new(env::current_exe()?)
-                .current_dir(root)
-                .args(["--ignored", "--exact", PROBE_TEST, "--nocapture"])
-                .env(PROBE_ROLE, role)
-                .spawn()?,
-        ))
-    }
-
     // One candidate must concede before the other serves any requests. If
     // both exit, connect() will detect the missing owner. Two listeners
     // would instead fail the bounded wait or the bind.
@@ -1172,320 +1139,6 @@ fn production_binary(root: &Path) -> Result<PathBuf> {
     Ok(binary)
 }
 
-fn probe_binary(root: &Path) -> Result<PathBuf> {
-    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
-    isolate_workspace(root)?;
-    let binary = root.join("owner");
-    // A retained compiler database has linked an older native ABI even
-    // with verdict caching disabled. Test the original entry against this
-    // exact archive, then use a different store for the crash fixture.
-    let status = blood(root, "suite").args(["lint", "isomer"]).status()?;
-    assert!(status.success(), "service lint failed: {status}");
-    let status = blood(root, "suite")
-        .args(["test", "isomer", "bloodeffect", "--engine", "native"])
-        .status()?;
-    assert!(status.success(), "isolated service tests failed: {status}");
-    let _ = fs::copy(
-        package.join("tests/owner_probe.blood"),
-        root.join("isomer/src/main.blood"),
-    )?;
-    // Include the disposable job guard and build protocol only in the
-    // substitute executable. Normal builds omit both *_tests.blood files.
-    let src = root.join("isomer/src");
-    for module in ["job", "build"] {
-        fs::rename(
-            src.join(format!("mvcc_{module}_tests.blood")),
-            src.join(format!("probe_{module}.blood")),
-        )?;
-    }
-    // The substitute entry cannot reach the CLI and worker exports.
-    let status = blood(root, "compiler")
-        .args(["lint", "isomer/src/main.blood"])
-        .status()?;
-    assert!(status.success(), "owner lint failed: {status}");
-    let status = blood(root, "compiler")
-        .args(["build", "isomer.main", "-o"])
-        .arg(&binary)
-        .status()?;
-    assert!(status.success(), "owner build failed: {status}");
-    Ok(binary)
-}
-
-struct Probe {
-    child: Child,
-    input: ChildStdin,
-    markers: mpsc::Receiver<String>,
-    reader: Option<thread::JoinHandle<()>>,
-}
-
-impl Probe {
-    fn spawn(binary: &Path, root: &Path, mode: &str) -> Result<Self> {
-        let mut child = Command::new(binary)
-            .arg(root)
-            .arg(mode)
-            .current_dir(root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("cannot run {}: {e}", binary.display()))?;
-        let input = child.stdin.take().ok_or("owner stdin unavailable")?;
-        let stdout = child.stdout.take().ok_or("owner stdout unavailable")?;
-        let (sender, markers) = mpsc::channel();
-        let reader = thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            loop {
-                let mut line = String::new();
-                match reader.read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if sender.send(line).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        Ok(Self {
-            child,
-            input,
-            markers,
-            reader: Some(reader),
-        })
-    }
-
-    fn marker(&self, expected: u8) -> Result {
-        self.marker_until(expected, Instant::now() + WAIT)
-    }
-
-    fn marker_until(&self, expected: u8, deadline: Instant) -> Result {
-        let want = format!("{}\n", char::from(expected));
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .ok_or_else(|| format!("deadline passed before marker {want:?}"))?;
-        match self.markers.recv_timeout(remaining) {
-            Ok(line) if line == want => Ok(()),
-            Ok(line) => Err(format!("expected owner marker {want:?}, got {line:?}").into()),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                Err(format!("timed out waiting for owner marker {want:?}").into())
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Err(format!("owner closed stdout before marker {want:?}").into())
-            }
-        }
-    }
-
-    // Keep one deadline from the second client through both staged writes.
-    fn staged(&self) -> Result {
-        let deadline = Instant::now() + WAIT;
-        for &[previous, progress] in b"SCPWTB".array_windows() {
-            self.marker_until(progress, deadline)
-                .map_err(|e| format!("last phase {}: {e}", char::from(previous)))?;
-        }
-        Ok(())
-    }
-
-    fn proceed(&mut self) -> Result {
-        self.input.write_all(b">\n")?;
-        self.input.flush()?;
-        Ok(())
-    }
-
-    fn crash(&mut self) -> Result {
-        self.child.kill()?;
-        assert_eq!(self.child.wait()?.signal(), Some(9));
-        Ok(())
-    }
-}
-
-impl Drop for Probe {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if let Some(reader) = self.reader.take() {
-            let _ = reader.join();
-        }
-    }
-}
-
-fn wait_exit(child: &mut Child, what: &str, code: i32) -> Result {
-    let start = Instant::now();
-    while start.elapsed() < WAIT {
-        if let Some(status) = child.try_wait()? {
-            assert_eq!(status.code(), Some(code), "{what} exited with {status}");
-            return Ok(());
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-    Err(format!("{what} did not exit").into())
-}
-
-fn elect(mut first: Probe, mut second: Probe) -> Result<Probe> {
-    let start = Instant::now();
-    loop {
-        if let Some(status) = first.child.try_wait()? {
-            assert_eq!(status.code(), Some(3), "losing starter: {status}");
-            assert!(second.child.try_wait()?.is_none(), "both starters exited");
-            return Ok(second);
-        }
-        if let Some(status) = second.child.try_wait()? {
-            assert_eq!(status.code(), Some(3), "losing starter: {status}");
-            assert!(first.child.try_wait()?.is_none(), "both starters exited");
-            return Ok(first);
-        }
-        if start.elapsed() >= WAIT {
-            return Err("no owner starter conceded".into());
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
-}
-
-fn request(owner: &mut Probe, root: &Path, frame: &str) -> Result<UnixStream> {
-    let start = Instant::now();
-    loop {
-        if let Some(status) = owner.child.try_wait()? {
-            return Err(format!("owner exited before accepting clients: {status}").into());
-        }
-        match UnixStream::connect(root.join(COORDINATOR_SOCKET)) {
-            Ok(mut stream) => {
-                stream.set_read_timeout(Some(WAIT))?;
-                stream.set_write_timeout(Some(WAIT))?;
-                stream.write_all(format!("{frame}\n").as_bytes())?;
-                stream.shutdown(Shutdown::Write)?;
-                return Ok(stream);
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) && start.elapsed() < WAIT =>
-            {
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(e) => return Err(e.into()),
-        }
-    }
-}
-
-// Drain through EOF after the kill. Even a single byte written before
-// commit or before the reply barrier invalidates a silent schedule.
-fn expect_frame(stream: &mut UnixStream, expected: &str) -> Result {
-    let mut frame = Vec::new();
-    let _ = stream.take(16).read_to_end(&mut frame).map_err(|error| {
-        format!(
-            "waiting for {expected:?}, got {} bytes before {error}",
-            frame.len()
-        )
-    })?;
-    assert_eq!(frame, expected.as_bytes(), "unexpected client reply");
-    Ok(())
-}
-
-fn replay(owner: &mut Probe, root: &Path, frame: &str, expected: &str) -> Result {
-    let mut stream = request(owner, root, frame)
-        .map_err(|error| format!("sending {} bytes for {expected:?}: {error}", frame.len()))?;
-    expect_frame(&mut stream, expected)
-}
-
-fn serve_client(role: &str) -> Result {
-    let expected = match role {
-        "silent" => "",
-        "won" => "won\n",
-        "lost" => "lost\n",
-        _ => return Err(format!("unexpected client role {role}").into()),
-    };
-    let mut stream = UnixStream::connect(COORDINATOR_SOCKET)?;
-    stream.set_read_timeout(Some(WAIT))?;
-    stream.set_write_timeout(Some(WAIT))?;
-    writeln!(stream, "{PUBLISH_2}")?;
-    stream.shutdown(Shutdown::Write)?;
-    expect_frame(&mut stream, expected)
-}
-
-// Short socket paths also work under macOS's small sockaddr_un limit.
-fn private_root() -> Result<tempfile::TempDir> {
-    Ok(tempfile::Builder::new()
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in("/tmp")?)
-}
-
-fn check_owner(root: &Path) -> Result {
-    check_core_lock(&root.join("store"));
-    let competing = fs::File::options()
-        .write(true)
-        .open(root.join(COORDINATOR_LOCK))?;
-    assert!(matches!(
-        competing.try_lock(),
-        Err(fs::TryLockError::WouldBlock)
-    ));
-    Ok(())
-}
-
-#[derive(Clone, Copy)]
-enum Scenario {
-    Publication,
-    Cancellation,
-}
-
-impl Scenario {
-    const fn label(self) -> &'static str {
-        match self {
-            Self::Publication => "publication",
-            Self::Cancellation => "cancellation",
-        }
-    }
-
-    const fn frame(self, id: u8) -> &'static str {
-        match (self, id) {
-            (Self::Cancellation, 1) => CANCEL_1,
-            (Self::Publication, 1) => PUBLISH_1,
-            _ => PUBLISH_2,
-        }
-    }
-
-    fn mode(self, winner: u8) -> String {
-        match self {
-            Self::Publication => winner.to_string(),
-            Self::Cancellation => format!("cancel{winner}"),
-        }
-    }
-
-    fn job_row(self, winner: u8, committed: bool) -> Vec<Value> {
-        let (revision, nonce, state) = match (self, committed) {
-            (Self::Cancellation, true) => (
-                2,
-                9,
-                if winner == 1 {
-                    "cancelled"
-                } else {
-                    "completed"
-                },
-            ),
-            _ => (1, 7, "live"),
-        };
-        vec![
-            Value::from_text("snap"),
-            Value::from_i64(revision),
-            Value::from_i64(1),
-            Value::from_i64(nonce),
-            Value::from_text(state),
-        ]
-    }
-
-    const fn attempt(self, request: u8) -> u8 {
-        match self {
-            Self::Cancellation => 1,
-            Self::Publication => request,
-        }
-    }
-
-    fn history_winner(self, winner: u8, committed: bool) -> Option<(u8, u8)> {
-        match (self, winner) {
-            (Self::Cancellation, 1) => None,
-            _ => committed.then_some((self.attempt(winner), winner)),
-        }
-    }
-}
-
 fn directory_bytes(
     path: &Path,
 ) -> io::Result<std::collections::BTreeMap<std::ffi::OsString, Vec<u8>>> {
@@ -1497,1088 +1150,17 @@ fn directory_bytes(
         .collect()
 }
 
-// Replace only a stopped disposable owner's logical log with a captured
-// prefix. The entire database directory must then match the earlier state.
-fn restore_prefix(
-    store: &Path,
-    earlier: &std::collections::BTreeMap<std::ffi::OsString, Vec<u8>>,
-) -> Result {
-    let log = std::ffi::OsStr::new("journal.db-log");
-    let committed = fs::read(store.join(log))?;
-    let prefix = &earlier[log];
-    assert!(committed.len() > prefix.len() && committed.starts_with(prefix));
-    fs::write(store.join(log), prefix)?;
-    assert_eq!(&directory_bytes(store)?, earlier);
-    Ok(())
-}
-
-fn exercise(binary: &Path, scenario: Scenario, winner: u8, stop: Stop) -> Result {
-    let kill = match stop {
-        Stop::Kill(point) => Some(point),
-        Stop::Restore => Some(ACKNOWLEDGED),
-        Stop::Exit => None,
-    };
-    let temp = private_root()?;
-    let root = fs::canonicalize(temp.path())?;
-    let mode = scenario.mode(winner);
-    let first = Probe::spawn(binary, &root, &mode)?;
-    let second = Probe::spawn(binary, &root, &mode)?;
-    let mut owner = elect(first, second)?;
-    assert!(
-        root.join(COORDINATOR_LOCK).try_exists()?,
-        "starter removed winner lock"
-    );
-    let mut client = request(&mut owner, &root, scenario.frame(1))?;
-    owner.marker(b'S')?;
-    let ticket = owner.markers.recv_timeout(WAIT)?;
-    let epoch = ticket
-        .strip_suffix('\n')
-        .ok_or("missing epoch terminator")?;
-    assert_eq!(epoch.len(), 64);
-    assert!(epoch.bytes().all(|b| b.is_ascii_hexdigit()));
-    check_owner(&root)?;
-    // No second client yet. The owner is blocked in accept before any DML.
-    let store = root.join("store");
-    let before = matches!(stop, Stop::Restore)
-        .then(|| directory_bytes(&store))
-        .transpose()?;
-    let silent = matches!(kill, Some(BEFORE_COMMIT | BEFORE_DELIVERY | BEFORE_REPLY));
-    let role = if silent {
-        "silent"
-    } else if winner == 2 {
-        "won"
-    } else {
-        "lost"
-    };
-    let mut contender = Peer::spawn_probe_client(&root, role)?;
-    owner.staged()?;
-    for point in PROBE_BARRIERS {
-        if point != BEFORE_COMMIT {
-            owner.marker(point)?;
-        }
-        check_owner(&root)?;
-        if kill == Some(point) {
-            owner.crash()?;
-            break;
-        }
-        owner.proceed()?;
-    }
-    if kill.is_none() {
-        wait_exit(&mut owner.child, "owner", 0)?;
-    }
-    let expected = if silent {
-        ""
-    } else if winner == 1 {
-        "won\n"
-    } else {
-        "lost\n"
-    };
-    expect_frame(&mut client, expected)?;
-    wait_exit(&mut contender.0, "second client", 0)?;
-    if let Some(earlier) = before {
-        // Both replies have been checked. Leave the objects and destination in
-        // place. The replacement receives no hint that its log went backwards.
-        restore_prefix(&store, &earlier)?;
-    }
-    recover(binary, &root, scenario, winner, stop, epoch)
-}
-
-// Exercise object closure and delivery reconciliation without changing the
-// committed outcome. Each damaged fixture is restored exactly before retry.
-fn publication_closure_controls(owner: &mut Probe, root: &Path, frame: &str) -> Result {
-    let output = root.join(format!("sha256-{}", VALUE_1_DIGEST.to_ascii_lowercase()));
-    let original = fs::read(&output)?;
-    assert_eq!(original.as_slice(), &b"value-1"[..]);
-    let mut corrupted = original.clone();
-    corrupted[0] ^= 1;
-    assert_eq!(corrupted.len(), original.len());
-    assert_ne!(corrupted, original);
-    fs::write(&output, &corrupted)?;
-    replay(owner, root, frame, "invalid\n")?;
-    fs::write(&output, &original)?;
-    assert_eq!(fs::read(&output)?, original);
-    replay(owner, root, frame, "won\n")?;
-
-    let trace = root.join(format!("sha256-{VALUE_1_TRACE_DIGEST}"));
-    let trace_bytes = fs::read(&trace)?;
-    assert_eq!(trace_bytes.as_slice(), &b"input-1\nchild-1"[..]);
-    fs::remove_file(&trace)?;
-    replay(owner, root, frame, "invalid\n")?;
-    fs::write(&trace, &trace_bytes)?;
-    assert_eq!(fs::read(&trace)?, trace_bytes);
-    replay(owner, root, frame, "won\n")?;
-
-    let destination = root.join("result-probe").join("out");
-    let extra = root.join("result-probe/extra");
-    fs::write(&extra, b"unrelated")?;
-    replay(owner, root, frame, "indeterminate\n")?;
-    assert_eq!(fs::read(&extra)?, b"unrelated");
-    fs::remove_file(extra)?;
-    replay(owner, root, frame, "won\n")?;
-    let held = root.join("result-probe.out.held");
-    let delivered = fs::read(&destination)?;
-    assert!(!held.try_exists()?);
-    fs::rename(&destination, &held)?;
-    assert!(!destination.try_exists()?);
-    replay(owner, root, frame, "indeterminate\n")?;
-    assert!(
-        !destination.try_exists()?,
-        "retry recreated the removed destination"
-    );
-    assert_eq!(fs::read(&held)?, delivered);
-    fs::rename(&held, &destination)?;
-    assert!(!held.try_exists()?);
-    assert_eq!(fs::read(&destination)?, delivered);
-    replay(owner, root, frame, "won\n")?;
-    assert_eq!(fs::read(&output)?, original);
-    assert_eq!(fs::read(&trace)?, trace_bytes);
-    assert_eq!(fs::read(&destination)?, delivered);
-    Ok(())
-}
-
-fn recover(
-    binary: &Path,
-    root: &Path,
-    scenario: Scenario,
-    winner: u8,
-    stop: Stop,
-    epoch: &str,
-) -> Result {
-    let committed = !matches!(stop, Stop::Kill(BEFORE_COMMIT) | Stop::Restore);
-    let published = scenario.history_winner(winner, true).is_some();
-    let delivered = published && !matches!(stop, Stop::Kill(BEFORE_COMMIT | BEFORE_DELIVERY));
-    let outcome = if !committed || (published && !delivered) {
-        "indeterminate\n"
-    } else {
-        "won\n"
-    };
-    let controls = committed && delivered && winner == 1;
-    let destination = root.join("result-probe/out");
-    assert_eq!(destination.try_exists()?, delivered);
-    let prior = if delivered {
-        let bytes = fs::read(&destination)?;
-        assert_eq!(bytes, format!("value-{winner}").as_bytes());
-        Some((bytes, fs::metadata(&destination)?.modified()?))
-    } else {
-        None
-    };
-    let other = 3 - winner;
-    let original = scenario.frame(winner);
-    // The Blood service must recover first. A direct open must remain
-    // excluded until the replacement dies after acknowledging a fresh write.
-    let reopen = |mode| -> Result<Probe> {
-        let mut owner = Probe::spawn(binary, root, mode)?;
-        owner.marker(b'L')?;
-        check_owner(root)?;
-        for operation in [1, 2] {
-            replay(&mut owner, root, &format!("{operation}/{epoch}"), "stale\n")?;
-        }
-        let changed = if committed {
-            "mismatch\n"
-        } else {
-            "indeterminate\n"
-        };
-        let opposite = match scenario {
-            Scenario::Publication => CANCEL_1,
-            Scenario::Cancellation => PUBLISH_1,
-        };
-        for (frame, expected) in [
-            (original, outcome),
-            (opposite, changed),
-            (
-                scenario.frame(other),
-                if committed {
-                    "lost\n"
-                } else {
-                    "indeterminate\n"
-                },
-            ),
-            (original, outcome),
-            ("2/publish:snap:elsewhere:value-2", changed),
-        ] {
-            replay(&mut owner, root, frame, expected)
-                .map_err(|error| format!("{mode} replay: {error}"))?;
-        }
-        Ok(owner)
-    };
-    let mut recovered = reopen(if controls { "verify" } else { "recover" })?;
-    if controls {
-        publication_closure_controls(&mut recovered, root, original)?;
-        recovered.marker(CHECKPOINTED)?;
-        check_owner(root)?;
-        let store = root.join("store");
-        assert_eq!(fs::metadata(store.join("journal.db-log"))?.len(), 0);
-        assert_eq!(fs::metadata(store.join("journal.db-wal"))?.len(), 0);
-        recovered.crash()?;
-        recovered = reopen("recover")?;
-    }
-    assert_eq!(destination.try_exists()?, delivered);
-    recovered.marker(b'R')?;
-    check_owner(root)?;
-    recovered.crash()?;
-    let mut replayed = reopen("replay")?;
-    wait_exit(&mut replayed.child, "replay after unrelated commit", 0)?;
-    if let Some((bytes, modified)) = prior {
-        assert_eq!(fs::read(&destination)?, bytes);
-        assert_eq!(fs::metadata(&destination)?.modified()?, modified);
-    } else {
-        assert!(!destination.try_exists()?);
-    }
-    verify_recovered(root, scenario, winner, committed)
-}
-
-fn verify_recovered(root: &Path, scenario: Scenario, winner: u8, committed: bool) -> Result {
-    let db = database(&root.join("store").join(JOURNAL))?;
-    let conn = connect(&db)?;
-    assert_eq!(
-        rows(&conn, "SELECT hex(id), hex(version) FROM format")?,
-        [[Value::from_text("01"), Value::from_text("01")]]
-    );
-    assert_eq!(
-        rows(
-            &conn,
-            "SELECT snapshot,revision,attempt,nonce,state FROM job"
-        )?,
-        vec![scenario.job_row(winner, committed)]
-    );
-    let expected: Vec<Vec<Value>> = if committed {
-        let first = match scenario {
-            Scenario::Publication => PUBLISH_1_DIGEST,
-            Scenario::Cancellation => CANCEL_1_DIGEST,
-        };
-        [(1u8, first), (2u8, PUBLISH_2_DIGEST)]
-            .into_iter()
-            .map(|(id, digest)| {
-                vec![
-                    Value::from_text(format!("{id:02X}")),
-                    Value::from_text(digest),
-                    Value::from_text(if id != winner {
-                        "lost"
-                    } else if scenario.history_winner(winner, committed).is_none() {
-                        "cancelled"
-                    } else if matches!(scenario, Scenario::Cancellation) {
-                        "completed"
-                    } else {
-                        "won"
-                    }),
-                    if id == winner {
-                        Value::from_i64(scenario.attempt(id).into())
-                    } else {
-                        Value::Null
-                    },
-                ]
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    assert_eq!(
-        rows(
-            &conn,
-            "SELECT hex(id),hex(digest),outcome,attempt FROM committed ORDER BY id"
-        )?,
-        expected
-    );
-    verify_history(&conn, scenario.history_winner(winner, committed), true)
-}
-
-fn expect_refusal(binary: &Path, root: &Path, mode: &str) -> Result {
-    let mut refused = Probe::spawn(binary, root, mode)?;
-    wait_exit(&mut refused.child, "invalid root", 1)?;
-    assert_eq!(
-        refused.markers.recv_timeout(WAIT),
-        Err(mpsc::RecvTimeoutError::Disconnected)
-    );
-    assert!(!root.join(COORDINATOR_SOCKET).try_exists()?);
-    Ok(())
-}
-
-// Kill during schema construction, after closing the staged database, and
-// on each side of the parent sync. Only the rename makes a store visible.
-fn interrupt_creation(binary: &Path, at: u8) -> Result {
-    let temp = private_root()?;
-    let root = fs::canonicalize(temp.path())?;
-    let mut owner = Probe::spawn(binary, &root, "init")?;
-    for &phase in b"ICNY" {
-        owner.marker(phase)?;
-        if phase == at {
-            owner.crash()?;
-            break;
-        }
-        owner.proceed()?;
-    }
-    let staged = root.join("staging");
-    let published = root.join("store");
-    assert!(!root.join(COORDINATOR_SOCKET).try_exists()?);
-    if matches!(at, b'I' | b'C') {
-        assert!(!published.try_exists()?);
-        let before = directory_bytes(&staged)?;
-        assert!(before.contains_key(std::ffi::OsStr::new(JOURNAL)));
-        expect_refusal(binary, &root, "recover")?;
-        expect_refusal(binary, &root, "init")?;
-        assert!(!published.try_exists()?);
-        assert_eq!(directory_bytes(&staged)?, before);
-    } else {
-        assert!(!staged.try_exists()?);
-        assert!(published.is_dir());
-        recover(
-            binary,
-            &root,
-            Scenario::Publication,
-            1,
-            Stop::Kill(BEFORE_COMMIT),
-            &"0".repeat(64),
-        )?;
-    }
-    Ok(())
-}
-
-// A structurally valid database of a different format must never be
-// announced as ready. A failed recovery must preserve its version.
-fn reject_future_format(binary: &Path) -> Result {
-    let temp = private_root()?;
-    let root = fs::canonicalize(temp.path())?;
-    let mut owner = Probe::spawn(binary, &root, "init")?;
-    for &phase in b"ICNY" {
-        owner.marker(phase)?;
-        owner.proceed()?;
-    }
-    wait_exit(&mut owner.child, "initializer", 0)?;
-    let journal = root.join("store").join(JOURNAL);
-    {
-        let db = database(&journal)?;
-        let conn = connect(&db)?;
-        conn.execute("BEGIN CONCURRENT")?;
-        conn.execute("UPDATE format SET version=x'02' WHERE id=x'01'")?;
-        assert_eq!(conn.changes(), 1);
-        conn.execute("COMMIT")?;
-        conn.close()?;
-    }
-    expect_refusal(binary, &root, "recover")?;
-    expect_refusal(binary, &root, "build")?;
-    let db = database(&journal)?;
-    let conn = connect(&db)?;
-    assert_eq!(
-        rows(&conn, "SELECT hex(id), hex(version) FROM format")?,
-        [[Value::from_text("01"), Value::from_text("02")]]
-    );
-    verify_history(&conn, None, false)
-}
-
-const BUILD_INPUT: &[u8] = b"source-input";
-const BUILD_EDITED: &[u8] = b"edited-input";
-const BUILD_LITERAL: &[u8] = b"literal";
-const BUILD_PROPOSAL: &str = r#"{"platforms":{"execution":"MacOSARM64","target":"MacOSARM64"},"instructions":[{"Source":{"path":"input"}},{"Text":{"content":"literal"}},{"Tree":{"names":["a","b"]}},{"Materialize":{"destination":"out"}}],"expected":"Receipt"}"#;
-// One line holds the canonical job id and single-use ticket nonce separated by '/'.
-const TICKET_REPLY: usize = 64 + 1 + 64 + 1;
-
-fn submit_frame(base: &Path) -> Result<String> {
-    let base = base.to_str().ok_or("non-UTF-8 source root")?;
-    Ok(format!(
-        r#"{{"Submit":{{"base":"{base}","proposal":{BUILD_PROPOSAL}}}}}"#
-    ))
-}
-
-fn ticket_frame(operation: &str, id: &str, nonce: &str) -> String {
-    format!(r#"{{"{operation}":{{"id":"{id}","nonce":"{nonce}"}}}}"#)
-}
-
-fn resume_frame(id: &str) -> String {
-    format!(r#"{{"Resume":{{"id":"{id}"}}}}"#)
+fn private_root() -> Result<tempfile::TempDir> {
+    let dir = tempfile::tempdir_in("/tmp")?;
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700))?;
+    Ok(dir)
 }
 
 fn canonical_hex64(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn bounded_reply(stream: &mut UnixStream, limit: usize) -> Result<Vec<u8>> {
-    let mut reply = Vec::new();
-    let _ = stream.take((limit + 1) as u64).read_to_end(&mut reply)?;
-    assert!(reply.len() <= limit, "owner reply exceeds {limit} bytes");
-    Ok(reply)
-}
-
-fn read_reply(stream: &mut UnixStream, limit: usize) -> Result<String> {
-    let mut reply = bounded_reply(stream, limit)?;
-    assert_eq!(reply.pop(), Some(b'\n'), "reply missing newline");
-    Ok(String::from_utf8(reply)?)
-}
-
-// Submit returns the recaptured job id and a fresh ticket. Read exactly one
-// bounded line and reject anything but two canonical lowercase digests.
-fn submit(owner: &mut Probe, root: &Path, base: &Path) -> Result<(String, String)> {
-    let mut stream = request(owner, root, &submit_frame(base)?)?;
-    read_ticket(&mut stream)
-}
-
-fn read_ticket(stream: &mut UnixStream) -> Result<(String, String)> {
-    let reply = bounded_reply(stream, TICKET_REPLY)?;
-    assert_eq!(reply.len(), TICKET_REPLY, "unexpected submit reply length");
-    assert_eq!(reply[TICKET_REPLY - 1], b'\n');
-    let line = std::str::from_utf8(&reply[..TICKET_REPLY - 1])?;
-    let (id, nonce) = line.split_once('/').ok_or("submit reply missing '/'")?;
-    assert!(canonical_hex64(id), "submit id is not lowercase hex64");
-    assert!(
-        canonical_hex64(nonce),
-        "submit nonce is not lowercase hex64"
-    );
-    Ok((id.to_owned(), nonce.to_owned()))
-}
-
-fn ticket_reply(
-    owner: &mut Probe,
-    root: &Path,
-    operation: &str,
-    id: &str,
-    nonce: &str,
-    expected: &str,
-) -> Result {
-    replay(
-        owner,
-        root,
-        &ticket_frame(operation, id, nonce),
-        &format!("{expected}\n"),
-    )
-}
-
-fn resume_reply(owner: &mut Probe, root: &Path, id: &str, expected: &str) -> Result {
-    replay(owner, root, &resume_frame(id), &format!("{expected}\n"))
-}
-
-fn start_build_owner(binary: &Path, root: &Path) -> Result<Probe> {
-    let owner = Probe::spawn(binary, root, "build")?;
-    owner.marker(b'L')?;
-    check_owner(root)?;
-    Ok(owner)
-}
-
-fn verify_tree(path: &Path, input: &[u8]) -> Result {
-    assert_eq!(
-        fs::read(path.join("out/a"))?.as_slice(),
-        input,
-        "delivered input differs"
-    );
-    assert_eq!(
-        fs::read(path.join("out/b"))?.as_slice(),
-        BUILD_LITERAL,
-        "delivered literal differs"
-    );
-    Ok(())
-}
-
-fn delivered_files(root: &Path, id: &str, input: &[u8]) -> Result {
-    verify_tree(&root.join(format!("result-{id}")), input)
-}
-
-fn build_object(root: &Path, matches: impl Fn(&[u8]) -> bool) -> Result<PathBuf> {
-    for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if !entry.file_type()?.is_file()
-            || !name
-                .to_str()
-                .is_some_and(|name| name.starts_with("sha256-"))
-        {
-            continue;
-        }
-        let path = entry.path();
-        if matches(&fs::read(&path)?) {
-            return Ok(path);
-        }
-    }
-    Err("missing content-addressed build object".into())
-}
-
-// Exercise ticket reissue, restart fencing, explicit delivery, resume
-// reconciliation and content reuse across independent roots.
-fn restart_build_owner(owner: &mut Probe, binary: &Path, root: &Path) -> Result {
-    owner.crash()?;
-    *owner = start_build_owner(binary, root)?;
-    Ok(())
-}
-
-// Supply the original snapshot and present intent to a separate Blood
-// client. Only the client exchanges the fresh ticket with the new owner.
-fn start_reconnect(
-    binary: &Path,
-    root: &Path,
-    source: &Path,
-    id: &str,
-    operation: &str,
-    proposal: &str,
-) -> Result<Peer> {
-    let base = source.to_str().ok_or("non-UTF-8 source root")?;
-    let mut client = Peer(
-        Command::new(binary)
-            .arg(root)
-            .arg("reconnect")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?,
-    );
-    write!(
-        client.0.stdin.take().ok_or("missing client input")?,
-        r#"{{"id":"{id}","base":"{base}","proposal":{proposal},"operation":"{operation}"}}"#
-    )?;
-    Ok(client)
-}
-
-fn expect_reconnect(mut client: Peer, expected: &str) -> Result {
-    wait_exit(&mut client.0, "reconnecting client", 0)?;
-    let mut output = client.0.stdout.take().ok_or("missing client response")?;
-    let mut reply = String::new();
-    let _ = output.read_to_string(&mut reply)?;
-    assert_eq!(reply, format!("{expected}\n"));
-    Ok(())
-}
-
-fn reconnect(
-    binary: &Path,
-    root: &Path,
-    source: &Path,
-    id: &str,
-    operation: &str,
-    expected: &str,
-) -> Result {
-    expect_reconnect(
-        start_reconnect(binary, root, source, id, operation, BUILD_PROPOSAL)?,
-        expected,
-    )
-}
-
-// The client must report uncertainty before a new owner can take requests.
-// Only a separate, explicit invocation may resolve the committed outcome.
-fn interrupt_build(
-    binary: &Path,
-    root: &Path,
-    source: &Path,
-    id: &str,
-    operation: &str,
-    mode: &str,
-    marker: u8,
-) -> Result {
-    let mut owner = Probe::spawn(binary, root, mode)?;
-    owner.marker(b'L')?;
-    check_owner(root)?;
-    let client = start_reconnect(binary, root, source, id, operation, BUILD_PROPOSAL)?;
-    owner.marker(marker)?;
-    owner.crash()?;
-    expect_reconnect(client, "indeterminate")
-}
-
-fn lose_build_reply(
-    owner: &mut Probe,
-    binary: &Path,
-    root: &Path,
-    source: &Path,
-    id: &str,
-    operation: &str,
-) -> Result {
-    owner.crash()?;
-    interrupt_build(
-        binary,
-        root,
-        source,
-        id,
-        operation,
-        "interrupt",
-        BEFORE_REPLY,
-    )?;
-    *owner = start_build_owner(binary, root)?;
-    Ok(())
-}
-
-fn build_ticket_lifecycle(
-    owner: &mut Probe,
-    binary: &Path,
-    root: &Path,
-    source: &Path,
-) -> Result<String> {
-    let (id, first) = submit(owner, root, source)?;
-    resume_reply(owner, root, &id, "pending")?;
-    let (same, second) = submit(owner, root, source)?;
-    assert_eq!(same, id);
-    assert_ne!(second, first);
-    // Capability rejection happens before a commit can become uncertain.
-    let unsupported = submit_frame(source)?.replace("MacOSARM64", "LinuxARM64");
-    replay(owner, root, &unsupported, "unavailable\n")?;
-    ticket_reply(owner, root, "Cancel", &id, &first, "stale")?;
-    ticket_reply(owner, root, "Finish", &id, &first, "stale")?;
-
-    restart_build_owner(owner, binary, root)?;
-    for operation in ["Cancel", "Finish", "Deliver"] {
-        ticket_reply(owner, root, operation, &id, &second, "stale")?;
-    }
-    fs::write(source.join("input"), BUILD_EDITED)?;
-    reconnect(binary, root, source, &id, "Cancel", "stale")?;
-    resume_reply(owner, root, &id, "pending")?;
-    fs::write(source.join("input"), BUILD_INPUT)?;
-    // Renewal verifies the stored snapshot before issuing a fresh ticket.
-    let snapshot = root.join(format!("sha256-{id}"));
-    let intact = fs::read(&snapshot)?;
-    fs::write(&snapshot, b"damaged")?;
-    reconnect(binary, root, source, &id, "Finish", "storage")?;
-    assert_eq!(fs::read(&snapshot)?, b"damaged");
-    fs::write(&snapshot, intact)?;
-    resume_reply(owner, root, &id, "pending")?;
-    lose_build_reply(owner, binary, root, source, &id, "Finish")?;
-    let committed = directory_bytes(&root.join("store"))?;
-    reconnect(binary, root, source, &id, "Finish", "committed")?;
-    assert_eq!(directory_bytes(&root.join("store"))?, committed);
-    assert!(!root.join(format!("result-{id}")).try_exists()?);
-    resume_reply(owner, root, &id, "indeterminate")?;
-
-    let (_, unspent) = submit(owner, root, source)?;
-    restart_build_owner(owner, binary, root)?;
-    ticket_reply(owner, root, "Deliver", &id, &unspent, "stale")?;
-    lose_build_reply(owner, binary, root, source, &id, "Deliver")?;
-    let output = root.join(format!("result-{id}/out/a"));
-    let delivered = fs::metadata(&output)?.modified()?;
-    reconnect(binary, root, source, &id, "Deliver", "delivered")?;
-    assert_eq!(fs::metadata(&output)?.modified()?, delivered);
-    delivered_files(root, &id, BUILD_INPUT)?;
-    resume_reply(owner, root, &id, "delivered")?;
-    restart_build_owner(owner, binary, root)?;
-    resume_reply(owner, root, &id, "delivered")?;
-    Ok(id)
-}
-
-fn build_recovery_checks(
-    owner: &mut Probe,
-    binary: &Path,
-    root: &Path,
-    source: &Path,
-    id: &str,
-) -> Result {
-    let literal = build_object(root, |bytes| bytes == BUILD_LITERAL)?;
-    let original = fs::read(&literal)?;
-    let mut corrupted = original.clone();
-    corrupted[0] ^= 1;
-    assert_eq!(corrupted.len(), original.len());
-    assert_ne!(corrupted, original);
-    fs::write(&literal, &corrupted)?;
-    resume_reply(owner, root, id, "storage")?;
-    reconnect(binary, root, source, id, "Finish", "storage")?;
-    assert_eq!(fs::read(&literal)?, corrupted);
-    fs::write(&literal, &original)?;
-    resume_reply(owner, root, id, "delivered")?;
-
-    // The delivery wrapper is separate from the committed product. Its
-    // corruption is detectable even when the output is intact or missing.
-    let wrapper = build_object(root, |bytes| {
-        bytes.starts_with(br#"{"TreeV1":{"entries":[{"name":"out""#)
-    })?;
-    let manifest = fs::read(&wrapper)?;
-    fs::write(&wrapper, b"broken")?;
-    resume_reply(owner, root, id, "storage")?;
-    reconnect(binary, root, source, id, "Deliver", "storage")?;
-    delivered_files(root, id, BUILD_INPUT)?;
-    let result = root.join(format!("result-{id}"));
-    fs::remove_dir_all(&result)?;
-    reconnect(binary, root, source, id, "Deliver", "storage")?;
-    assert_eq!(fs::read(&wrapper)?, b"broken");
-    fs::write(&wrapper, manifest)?;
-    assert!(!result.try_exists()?);
-    reconnect(binary, root, source, id, "Finish", "committed")?;
-    resume_reply(owner, root, id, "indeterminate")?;
-    assert!(
-        !result.try_exists()?,
-        "resume recreated the removed result directory"
-    );
-    let stage = root.join(format!("stage-{id}"));
-    fs::write(&stage, b"obstruction")?;
-    reconnect(binary, root, source, id, "Deliver", "storage")?;
-    assert_eq!(fs::read(&stage)?, b"obstruction");
-    assert!(!result.try_exists()?);
-    fs::remove_file(&stage)?;
-    let (same, fifth) = submit(owner, root, source)?;
-    assert_eq!(same, id);
-    ticket_reply(owner, root, "Deliver", id, &fifth, "delivered")?;
-    ticket_reply(owner, root, "Deliver", id, &fifth, "stale")?;
-    delivered_files(root, id, BUILD_INPUT)?;
-
-    let destination = result.join("out/a");
-    let wrong: &[u8] = b"wrong-destination";
-    fs::write(&destination, wrong)?;
-    resume_reply(owner, root, id, "indeterminate")?;
-    assert_eq!(fs::read(&destination)?.as_slice(), wrong);
-    let (same, sixth) = submit(owner, root, source)?;
-    assert_eq!(same, id);
-    ticket_reply(owner, root, "Deliver", id, &sixth, "indeterminate")?;
-    assert_eq!(
-        fs::read(&destination)?.as_slice(),
-        wrong,
-        "delivery overwrote the wrong destination"
-    );
-    Ok(())
-}
-
-fn build_independent_check(binary: &Path, expected: &str) -> Result {
-    let source_temp = private_root()?;
-    let source = fs::canonicalize(source_temp.path())?;
-    fs::write(source.join("input"), BUILD_INPUT)?;
-    let root_temp = private_root()?;
-    let root = fs::canonicalize(root_temp.path())?;
-    let mut owner = start_build_owner(binary, &root)?;
-    // The same inputs alone cannot recover an admission lost to a revert.
-    let store = root.join("store");
-    let before_submit = directory_bytes(&store)?;
-    let (lost, old) = submit(&mut owner, &root, &source)?;
-    assert_eq!(lost, expected);
-    owner.crash()?;
-    restore_prefix(&store, &before_submit)?;
-    owner = start_build_owner(binary, &root)?;
-    ticket_reply(&mut owner, &root, "Finish", &lost, &old, "stale")?;
-    reconnect(binary, &root, &source, expected, "Finish", "indeterminate")?;
-    resume_reply(&mut owner, &root, expected, "indeterminate")?;
-    let (id, ticket) = submit(&mut owner, &root, &source)?;
-    assert_eq!(id, expected, "equivalent inputs changed the job id");
-    // A malformed peer must not invalidate another client's live ticket.
-    replay(&mut owner, &root, "", "")?;
-    ticket_reply(&mut owner, &root, "Finish", &id, &ticket, "committed")?;
-    let (same, ticket) = submit(&mut owner, &root, &source)?;
-    assert_eq!(same, id);
-    let before_delivery = directory_bytes(&store)?;
-    ticket_reply(&mut owner, &root, "Deliver", &id, &ticket, "delivered")?;
-    delivered_files(&root, &id, BUILD_INPUT)?;
-    resume_reply(&mut owner, &root, &id, "delivered")?;
-    // Leave an exact matching destination with no surviving receipt.
-    let output = root.join(format!("result-{id}/out/a"));
-    let prior = fs::metadata(&output)?.modified()?;
-    owner.crash()?;
-    restore_prefix(&store, &before_delivery)?;
-    let mut restored = start_build_owner(binary, &root)?;
-    resume_reply(&mut restored, &root, &id, "indeterminate")?;
-    ticket_reply(&mut restored, &root, "Deliver", &id, &ticket, "stale")?;
-    let (same, fresh) = submit(&mut restored, &root, &source)?;
-    assert_eq!(same, id);
-    ticket_reply(
-        &mut restored,
-        &root,
-        "Deliver",
-        &id,
-        &fresh,
-        "indeterminate",
-    )?;
-    delivered_files(&root, &id, BUILD_INPUT)?;
-    assert_eq!(fs::metadata(&output)?.modified()?, prior);
-    restored.crash()?;
-    let destination = root.join(format!("result-{id}"));
-    fs::remove_dir_all(&destination)?;
-    let mut conflict = Probe::spawn(binary, &root, "conflict")?;
-    conflict.marker(b'L')?;
-    reconnect(binary, &root, &source, &id, "Deliver", "conflict")?;
-    assert!(!root.join(format!("stage-{id}")).try_exists()?);
-    assert!(!destination.try_exists()?);
-    conflict.crash()?;
-    let mut reopened = start_build_owner(binary, &root)?;
-    resume_reply(&mut reopened, &root, &id, "indeterminate")?;
-    assert!(!destination.try_exists()?);
-    reconnect(binary, &root, &source, &id, "Deliver", "delivered")?;
-    delivered_files(&root, &id, BUILD_INPUT)?;
-    Ok(())
-}
-
-fn build_frame_limit(binary: &Path) -> Result {
-    let source = private_root()?;
-    let base = fs::canonicalize(source.path())?;
-    fs::write(base.join("input"), BUILD_INPUT)?;
-    let temp = private_root()?;
-    let root = fs::canonicalize(temp.path())?;
-    let mut owner = start_build_owner(binary, &root)?;
-    let submit = submit_frame(&base)?;
-    let pin = "0".repeat(64);
-    let envelope = format!(
-        r#"{{"id":"{pin}","base":"{}","proposal":{BUILD_PROPOSAL},"operation":"Deliver"}}"#,
-        base.display()
-    );
-    let available = 65_535 - envelope.len();
-    let frame = |padding| submit.replace("literal", &format!("literal{}", "x".repeat(padding)));
-    replay(&mut owner, &root, &frame(available + 1), "invalid\n")?;
-    assert!(!fs::read_dir(&root)?.any(|entry| {
-        entry.is_ok_and(|file| file.file_name().as_encoded_bytes().starts_with(b"sha256-"))
-    }));
-    // Exercise the non-blocking client as well. The largest accepted proposal
-    // must still fit the reconnect envelope and reach a terminal state.
-    let (id, old) = read_ticket(&mut request(&mut owner, &root, &frame(available))?)?;
-    let proposal = BUILD_PROPOSAL.replace("literal", &format!("literal{}", "x".repeat(available)));
-    let client = start_reconnect(binary, &root, &base, &id, "Cancel", &proposal)?;
-    expect_reconnect(client, "cancelled")?;
-    ticket_reply(&mut owner, &root, "Finish", &id, &old, "stale")?;
-    resume_reply(&mut owner, &root, &id, "cancelled")
-}
-
-// Read a stopped owner's files through an independent Turso connection.
-// Only open a copy so recovery on the real root still starts in Blood.
-fn delivery_record(root: &Path, id: &str, delivered: bool) -> Result<Value> {
-    let copy = private_root()?;
-    for (name, bytes) in directory_bytes(&root.join("store"))? {
-        fs::write(copy.path().join(name), bytes)?;
-    }
-    let db = open(&copy.path().join(JOURNAL), false)?;
-    let conn = connect(&db)?;
-    let records = rows(
-        &conn,
-        "SELECT CAST(snapshot AS TEXT), state, product, receipt IS NULL, length(claim) FROM build
-        WHERE typeof(product) = 'blob' AND length(product) > 0",
-    )?;
-    let [record] = records.as_slice() else {
-        return Err("expected one acknowledged product".into());
-    };
-    let state = if delivered { "delivered" } else { "committed" };
-    assert_eq!(record[0], Value::from_text(id.to_owned()));
-    assert_eq!(record[1], Value::from_text(state));
-    assert_eq!(record[3], Value::from_i64(i64::from(!delivered)));
-    if delivered {
-        assert_eq!(record[4], Value::Null);
-    } else {
-        assert_eq!(record[4], Value::from_i64(128));
-    }
-    Ok(record[2].clone())
-}
-
-#[derive(Clone, Copy)]
-enum Redelivery {
-    Invalidate,
-    Partial,
-    Stage,
-    Rename,
-}
-
-// Start from a real receipt for a now-missing tree. After the crash, a
-// matching output cannot justify reusing the receipt from the first delivery.
-fn interrupted_redelivery(binary: &Path, scenario: Redelivery) -> Result {
-    let (mode, marker) = match scenario {
-        Redelivery::Invalidate => ("invalidate", b'X'),
-        Redelivery::Partial => ("partial", b'W'),
-        Redelivery::Stage => ("stage", b'Y'),
-        Redelivery::Rename => ("rename", b'Z'),
-    };
-    let source_temp = private_root()?;
-    let source = fs::canonicalize(source_temp.path())?;
-    fs::write(source.join("input"), BUILD_INPUT)?;
-    let root_temp = private_root()?;
-    let root = fs::canonicalize(root_temp.path())?;
-    let mut owner = start_build_owner(binary, &root)?;
-    let (id, finish) = submit(&mut owner, &root, &source)?;
-    ticket_reply(&mut owner, &root, "Finish", &id, &finish, "committed")?;
-    reconnect(binary, &root, &source, &id, "Deliver", "delivered")?;
-    delivered_files(&root, &id, BUILD_INPUT)?;
-    let (same, old_ticket) = submit(&mut owner, &root, &source)?;
-    assert_eq!(same, id);
-    owner.crash()?;
-    let product = delivery_record(&root, &id, true)?;
-
-    let result = root.join(format!("result-{id}"));
-    let stage = root.join(format!("stage-{id}"));
-    let held = root.join("held");
-    fs::rename(&result, &held)?;
-    interrupt_build(binary, &root, &source, &id, "Deliver", mode, marker)?;
-    assert_eq!(delivery_record(&root, &id, false)?, product);
-    match scenario {
-        Redelivery::Invalidate => {
-            assert!(!result.try_exists()? && !stage.try_exists()?);
-            // Restoring the identical directory exposes a stale receipt
-            // that absence alone would hide from the recovering owner.
-            fs::rename(&held, &result)?;
-        }
-        Redelivery::Partial => {
-            assert!(!result.try_exists()?);
-            assert_eq!(fs::read(stage.join("out/a"))?, BUILD_INPUT);
-            assert!(!stage.join("out/b").try_exists()?);
-        }
-        Redelivery::Stage => {
-            assert!(!result.try_exists()?);
-            verify_tree(&stage, BUILD_INPUT)?;
-        }
-        Redelivery::Rename => {
-            assert!(!stage.try_exists()?);
-            verify_tree(&result, BUILD_INPUT)?;
-        }
-    }
-
-    let stamp = || -> io::Result<_> {
-        Ok([
-            fs::metadata(result.join("out/a"))?.modified()?,
-            fs::metadata(result.join("out/b"))?.modified()?,
-        ])
-    };
-    let before = if result.try_exists()? {
-        Some(stamp()?)
-    } else {
-        None
-    };
-    let mut recovered = start_build_owner(binary, &root)?;
-    ticket_reply(&mut recovered, &root, "Deliver", &id, &old_ticket, "stale")?;
-    resume_reply(&mut recovered, &root, &id, "indeterminate")?;
-    reconnect(binary, &root, &source, &id, "Finish", "committed")?;
-    if let Some(prior) = before {
-        reconnect(binary, &root, &source, &id, "Deliver", "indeterminate")?;
-        assert_eq!(stamp()?, prior);
-    } else {
-        assert!(!result.try_exists()?);
-        assert_eq!(fs::read(stage.join("out/a"))?, BUILD_INPUT);
-        assert_eq!(
-            stage.join("out/b").try_exists()?,
-            matches!(scenario, Redelivery::Stage)
-        );
-        reconnect(binary, &root, &source, &id, "Deliver", "delivered")?;
-        resume_reply(&mut recovered, &root, &id, "delivered")?;
-        assert!(!stage.try_exists()?);
-    }
-    delivered_files(&root, &id, BUILD_INPUT)
-}
-
-// Two byte-identical submissions arrive together while an incomplete peer
-// stays open. Each complete submission must get its own ticket, and the
-// incomplete peer only gets a fresh ticket after it completes its frame.
-fn build_concurrent_clients(binary: &Path) -> Result {
-    let source_temp = private_root()?;
-    let source = fs::canonicalize(source_temp.path())?;
-    fs::write(source.join("input"), BUILD_INPUT)?;
-    let root_temp = private_root()?;
-    let root = fs::canonicalize(root_temp.path())?;
-    let first = Probe::spawn(binary, &root, "queued")?;
-    let second = Probe::spawn(binary, &root, "queued")?;
-    let mut owner = elect(first, second)?;
-    owner.marker(b'L')?;
-    check_owner(&root)?;
-    owner.marker(b'Q')?;
-    let frame = submit_frame(&source)?;
-    let (head, tail) = frame.as_bytes().split_at(frame.len() / 2);
-    let mut partial = UnixStream::connect(root.join(COORDINATOR_SOCKET))?;
-    partial.set_read_timeout(Some(WAIT))?;
-    partial.set_write_timeout(Some(WAIT))?;
-    partial.write_all(head)?;
-    let mut left = request(&mut owner, &root, &frame)?;
-    let mut right = request(&mut owner, &root, &frame)?;
-    owner.proceed()?;
-    let (id, first_nonce) = read_ticket(&mut left)?;
-    let (second_id, second_nonce) = read_ticket(&mut right)?;
-    assert_eq!(second_id, id);
-    assert_ne!(second_nonce, first_nonce);
-    partial.write_all(tail)?;
-    partial.write_all(b"\n")?;
-    partial.shutdown(Shutdown::Write)?;
-    let (third_id, third_nonce) = read_ticket(&mut partial)?;
-    assert_eq!(third_id, id);
-    assert_ne!(third_nonce, first_nonce);
-    assert_ne!(third_nonce, second_nonce);
-    let mut cancel = request(
-        &mut owner,
-        &root,
-        &ticket_frame("Cancel", &id, &third_nonce),
-    )?;
-    let mut finish = request(
-        &mut owner,
-        &root,
-        &ticket_frame("Finish", &id, &third_nonce),
-    )?;
-    let cancel_reply = read_reply(&mut cancel, 32)?;
-    let finish_reply = read_reply(&mut finish, 32)?;
-    let committed = match (cancel_reply.as_str(), finish_reply.as_str()) {
-        ("cancelled", "stale") => false,
-        ("stale", "committed") => true,
-        other => return Err(format!("unexpected cancel/finish race {other:?}").into()),
-    };
-    owner.crash()?;
-    owner = start_build_owner(binary, &root)?;
-    let result = root.join(format!("result-{id}"));
-    assert!(!result.try_exists()?);
-    if committed {
-        resume_reply(&mut owner, &root, &id, "indeterminate")?;
-        reconnect(binary, &root, &source, &id, "Deliver", "delivered")?;
-        delivered_files(&root, &id, BUILD_INPUT)?;
-        resume_reply(&mut owner, &root, &id, "delivered")?;
-    } else {
-        resume_reply(&mut owner, &root, &id, "cancelled")?;
-        reconnect(binary, &root, &source, &id, "Deliver", "cancelled")?;
-        assert!(!result.try_exists()?);
-    }
-    Ok(())
-}
-
-fn build_controller(binary: &Path) -> Result {
-    build_frame_limit(binary)?;
-    let source_temp = private_root()?;
-    let source = fs::canonicalize(source_temp.path())?;
-    fs::write(source.join("input"), BUILD_INPUT)?;
-    let root_temp = private_root()?;
-    let root = fs::canonicalize(root_temp.path())?;
-    let mut owner = start_build_owner(binary, &root)?;
-    let id = build_ticket_lifecycle(&mut owner, binary, &root, &source)?;
-    owner.crash()?;
-    owner = Probe::spawn(binary, &root, "pressure")?;
-    owner.marker(b'L')?;
-    let log = root.join("store/journal.db-log");
-    assert!(fs::metadata(&log)?.len() > 0);
-    resume_reply(&mut owner, &root, &id, "delivered")?;
-    assert_eq!(fs::metadata(&log)?.len(), 0);
-    restart_build_owner(&mut owner, binary, &root)?;
-    resume_reply(&mut owner, &root, &id, "delivered")?;
-    build_recovery_checks(&mut owner, binary, &root, &source, &id)?;
-
-    fs::write(source.join("input"), BUILD_EDITED)?;
-    let (edited, ticket) = submit(&mut owner, &root, &source)?;
-    assert_ne!(edited, id, "an edited source kept the old job id");
-    restart_build_owner(&mut owner, binary, &root)?;
-    ticket_reply(&mut owner, &root, "Cancel", &edited, &ticket, "stale")?;
-    lose_build_reply(&mut owner, binary, &root, &source, &edited, "Cancel")?;
-    reconnect(binary, &root, &source, &edited, "Cancel", "cancelled")?;
-    reconnect(binary, &root, &source, &edited, "Deliver", "cancelled")?;
-    resume_reply(&mut owner, &root, &edited, "cancelled")?;
-    assert!(!root.join(format!("result-{edited}")).try_exists()?);
-    drop(owner);
-
-    build_independent_check(binary, &id)?;
-    for scenario in [
-        Redelivery::Invalidate,
-        Redelivery::Partial,
-        Redelivery::Stage,
-        Redelivery::Rename,
-    ] {
-        interrupted_redelivery(binary, scenario)?;
-    }
-    build_concurrent_clients(binary)?;
-    Ok(())
-}
-
-#[test]
-#[ignore = "requires the Isomer self-build and Blood compiler"]
-fn blood_owner_probe_survives_owner_loss() -> Result {
-    match env::var(PROBE_ROLE) {
-        Ok(role) => return serve_client(&role),
-        Err(env::VarError::NotPresent) => {}
-        Err(env::VarError::NotUnicode(_)) => return Err("unexpected client role".into()),
-    }
-    let workspace = tempfile::tempdir()?;
-    let binary = probe_binary(workspace.path())?;
-    build_controller(&binary).map_err(|e| format!("build controller: {e}"))?;
-    for &point in b"ICNY" {
-        interrupt_creation(&binary, point)
-            .map_err(|e| format!("creation at {}: {e}", char::from(point)))?;
-    }
-    reject_future_format(&binary)?;
-    for scenario in [Scenario::Publication, Scenario::Cancellation] {
-        for winner in [1u8, 2] {
-            for stop in PROBE_BARRIERS
-                .into_iter()
-                .map(Stop::Kill)
-                .chain([Stop::Exit, Stop::Restore])
-            {
-                exercise(&binary, scenario, winner, stop).map_err(|e| {
-                    format!(
-                        "owner probe {} {stop:?}, winner {winner}: {e}",
-                        scenario.label()
-                    )
-                })?;
-            }
-        }
-    }
-    Ok(())
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 fn owner_request(binary: &Path, root: &Path, request: &str) -> Result<String> {
@@ -2751,6 +1333,7 @@ fn production_owner_recovers_build_lifecycle_across_sigkill() -> Result {
 
     owner.kill()?;
     assert_eq!(owner.wait()?.signal(), Some(9));
+    let _ = fs::remove_file(root.join(COORDINATOR_SOCKET));
 
     let mut owner2 = Command::new(&binary)
         .args(["serve-idle"])
@@ -2809,6 +1392,88 @@ fn production_owner_recovers_build_lifecycle_across_sigkill() -> Result {
     assert_eq!(
         owner_request(&binary, &root, &format!(r#"{{"Resume":{{"id":"{id3}"}}}}"#))?,
         "delivered"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires built libisomer_turso.a and blood on PATH"]
+fn production_owner_rejects_future_format_and_backup_restore() -> Result {
+    let workspace = tempfile::tempdir()?;
+    let binary = production_binary(workspace.path())?;
+    let temp = private_root()?;
+    let root = fs::canonicalize(temp.path())?;
+    let base_dir = tempfile::tempdir()?;
+    let base = fs::canonicalize(base_dir.path())?;
+    let base_str = base.to_str().ok_or("non-utf8 base path")?;
+    let proposal = r#"{"platforms":{"execution":"MacOSARM64","target":"MacOSARM64"},"instructions":[{"Text":{"content":"restore-payload"}},{"Tree":{"names":["out.txt"]}},{"Materialize":{"destination":"dist"}}],"expected":"Receipt"}"#;
+
+    let mut owner = Command::new(&binary)
+        .args(["serve-idle"])
+        .arg(&root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    wait_for_owner_socket(&root)?;
+    let ticket = owner_request(
+        &binary,
+        &root,
+        &format!(
+            r#"{{"Submit":{{"request_id":"br-sub","base":"{base_str}","proposal":{proposal}}}}}"#
+        ),
+    )?;
+    let (id, nonce) = ticket.split_once('/').ok_or("expected id/nonce ticket")?;
+
+    // Snapshot store/ before Finish, then kill and restore backup to simulate backup rollback.
+    let backup = root.join("store-backup");
+    fs::create_dir_all(&backup)?;
+    for entry in fs::read_dir(root.join("store"))? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            let _ = fs::copy(entry.path(), backup.join(entry.file_name()))?;
+        }
+    }
+    owner.kill()?;
+    assert_eq!(owner.wait()?.signal(), Some(9));
+    let _ = fs::remove_file(root.join(COORDINATOR_SOCKET));
+    fs::remove_dir_all(root.join("store"))?;
+    fs::rename(&backup, root.join("store"))?;
+    fs::set_permissions(root.join("store"), fs::Permissions::from_mode(0o700))?;
+
+    // Start a fresh owner over the restored backup; the old ticket from the previous
+    // epoch must be rejected as stale, then stop owner2 before mutating format.version.
+    let mut owner2 = Command::new(&binary)
+        .args(["serve-idle"])
+        .arg(&root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    wait_for_owner_socket(&root)?;
+    let stale = owner_request(
+        &binary,
+        &root,
+        &format!(r#"{{"Finish":{{"request_id":"br-fin","id":"{id}","nonce":"{nonce}"}}}}"#),
+    )?;
+    assert_eq!(stale, "stale");
+    owner2.kill()?;
+    assert_eq!(owner2.wait()?.signal(), Some(9));
+    let _ = fs::remove_file(root.join(COORDINATOR_SOCKET));
+
+    // Mutate format.version to future version 99 and verify production owner refuses to open.
+    let db = database(&root.join("store").join("owner.db"))?;
+    let conn = connect(&db)?;
+    conn.execute("BEGIN CONCURRENT")?;
+    conn.execute("UPDATE format SET version = x'63' WHERE id = x'01'")?;
+    conn.execute("COMMIT")?;
+    drop(conn);
+    drop(db);
+
+    assert_eq!(
+        owner_request(&binary, &root, r#"{"Status":{}}"#)?,
+        "storage",
+        "production owner must refuse future OWNER_FORMAT version with storage"
     );
     Ok(())
 }

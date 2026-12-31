@@ -181,25 +181,23 @@ completion, and restore against old tickets. Reopen, check invariants and
 compare every acknowledged result with its verified trace and objects.
 
 **Disposable qualification.** The [generated binding](../packages/isomer/src/mvcc.blood)
-passed the [disposable database tests](isomer.md#storage-and-worker-experiments).
-The [Blood probe](../packages/isomer/tests/owner_probe.blood) recovered
-under the coordinator lock and survived a second kill after another write.
-Both clients recovered their outcomes after a lost reply in publication
+passed the [disposable database tests](isomer.md#storage-and-worker-experiments)
 and [cancellation races](../packages/isomer/src/mvcc_job_tests.blood).
-The controller detected an early reply and an independent reader detected
-a deliberately omitted trace entry. The probe checks fixed objects and
-destinations after restart and returns an indeterminate outcome across
-rollback. Each test owner rejects a previous process's epoch. A pinned
-reader exercises [checkpoint contention and recovery](../packages/isomer/src/checkpoint.blood).
+Creation barriers (`I`/`C`/`N`/`Y`), future-format refusal, backup-restore
+epoch fencing, and interrupted delivery barriers (`Invalidate`/`Partial`/`Stage`/`Rename`/`Complete`)
+now run directly against the [production owner](../packages/isomer/src/owner.blood)
+in [owner_tests.blood](../packages/isomer/src/owner_tests.blood) and
+[store_owner.rs](../packages/isomer/tests/store_owner.rs). Each owner
+rejects a previous process's epoch, and a pinned reader exercises
+[checkpoint contention and recovery](../packages/isomer/src/checkpoint.blood).
 
-The [source-backed path](../packages/isomer/src/mvcc_build_tests.blood) uses a
-separate test format. The [coordinator](../packages/isomer/src/coordinator.blood)
-multiplexes peers but the owner serializes build requests. Only immutable
-queries may share replies. Each submission gets a separate grant, even
-when another peer sends the same bytes. One grant per snapshot remains
-live in memory. A fresh submission supersedes that
+The [production owner](../packages/isomer/src/owner.blood) serializes
+build requests under [coordinator.blood](../packages/isomer/src/coordinator.blood).
+Only immutable queries may share replies. Each submission gets a separate
+grant, even when another peer sends the same bytes. One grant per snapshot
+remains live in memory. A fresh submission supersedes that
 grant. Renewal checks the original ID and requires a surviving job.
-Cancellation ends that job in this experiment. Finish commits a manifest
+Cancellation ends that job. Finish commits a manifest
 and its snapshot reference without delivering. On a fresh ticket, a
 repeated Finish confirms the same commit only after revalidating its
 trace and complete object tree. It leaves delivery state untouched.

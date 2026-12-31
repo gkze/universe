@@ -468,3 +468,113 @@ test "missing store refuses initialization over surviving sha256 objects" {
         assert !(std.sys.Fs.exists("$root1/store")?)
     }
 }
+
+test "production owner creation barriers I/C/N/Y and future format rejection" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        // Pre-rename barriers I and C leave owner-staging intact and refuse re-init.
+        for point in ["I", "C"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let root = std.sys.Fs.resolve(dir.path())?
+            let first = owner_state(root)
+            assert (try owner_open_store_at(mut first, point)) is .Err(.Cancelled)
+            assert std.sys.Fs.exists("$root/$OWNER_STAGING/$OWNER_FILE")?
+            assert !(std.sys.Fs.exists("$root/$OWNER_DIR")?)
+            let second = owner_state(root)
+            assert (try owner_open(mut second)) is .Err(.Storage)
+            assert std.sys.Fs.exists("$root/$OWNER_STAGING/$OWNER_FILE")?
+        }
+        // Post-rename barriers N and Y publish store/owner.db and recover cleanly.
+        for point in ["N", "Y"] {
+            let dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move dir)
+            let root = std.sys.Fs.resolve(dir.path())?
+            let first = owner_state(root)
+            assert (try owner_open_store_at(mut first, point)) is .Err(.Cancelled)
+            assert std.sys.Fs.exists("$root/$OWNER_DIR/$OWNER_FILE")?
+            assert !(std.sys.Fs.exists("$root/$OWNER_STAGING")?)
+            let second = owner_state(root)
+            defer owner_close(mut second)
+            owner_open(mut second)?
+            assert second.ready
+        }
+        // Future OWNER_FORMAT version is refused before any mutation.
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let seed = owner_state(root)
+        owner_open(mut seed)?
+        let key: [u8; 1] = [1u8]
+        let future: [u8; 1] = [99u8]
+        assert MVCC.execute(seed.connection, c"BEGIN CONCURRENT") == MVCC_OK
+        assert MVCC.write(seed.connection, c"UPDATE format SET version=?2 WHERE id=?1", key[..], future[..]) == MVCC_OK
+        assert MVCC.execute(seed.connection, c"COMMIT") == MVCC_OK
+        owner_close(mut seed)
+        let reopen = owner_state(root)
+        assert (try owner_open(mut reopen)) is .Err(.Storage)
+        assert !reopen.ready && reopen.database == 0
+    }
+}
+
+test "production owner delivery crash barriers Invalidate/Partial/Stage/Rename/Complete" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        for stop in ["Invalidate", "Partial", "Stage", "Rename", "Complete"] {
+            let root_dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move root_dir)
+            let root = std.sys.Fs.resolve(root_dir.path())?
+            let base_dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move base_dir)
+            let base = std.sys.Fs.resolve(base_dir.path())?
+            let first = owner_state(root)
+            owner_open(mut first)?
+            let prop = owner_test_proposal("barrier-payload", "out.txt", "dist")
+            let (id, nonce) = owner_test_ticket(owner_handle(mut first, owner_test_frame(OwnerRequest.Submit { request_id: "sub", base: base.clone(), proposal: prop.clone() })))?
+            assert owner_handle(mut first, owner_test_frame(OwnerRequest.Finish { request_id: "fin", id: id.clone(), nonce: nonce.clone() })) == "committed"
+            let (_, dnonce) = owner_test_ticket(owner_handle(mut first, owner_test_frame(OwnerRequest.Renew { request_id: "ren1", id: id.clone(), base: base.clone(), proposal: prop.clone() })))?
+            let action = OwnerAction.Deliver { id: id.clone(), nonce: dnonce.clone() }
+            let digest = owner_action_digest(action)
+            let delivery = OwnerDelivery { request_id: "del-crash", digest, id: id.clone(), nonce: dnonce.clone() }
+            let stopped = try {
+                let _ = owner_deliver_at(mut first, delivery, stop)?
+                false
+            } catch {
+                Error.Cancelled => true
+                OwnerFailure.Conflict | OwnerFailure.Busy | OwnerFailure.Indeterminate => fail Error.Storage
+                error => fail error
+            }
+            assert stopped
+            // Simulate a restored identical result-$id tree on Invalidate to prove
+            // startup never manufactures a delivered receipt from a matching tree.
+            if stop == "Invalidate" {
+                std.sys.Fs.create_dir_mode("$root/result-$id", 0o700)?
+                std.sys.Fs.create_dir_mode("$root/result-$id/dist", 0o700)?
+                std.sys.write_text("$root/result-$id/dist/out.txt", "barrier-payload")?
+            }
+            if stop == "Partial" || stop == "Stage" {
+                std.sys.Fs.create_dir_mode("$root/stage-$id", 0o700)?
+                std.sys.write_text("$root/stage-$id/partial", "leftover")?
+            }
+            owner_close(mut first)
+
+            let second = owner_state(root)
+            defer owner_close(mut second)
+            owner_open(mut second)?
+            let replay = owner_handle(mut second, owner_test_frame(OwnerRequest.Deliver { request_id: "del-crash", id: id.clone(), nonce: dnonce.clone() }))
+            if stop == "Complete" {
+                assert replay == "delivered"
+                assert owner_handle(mut second, owner_test_frame(OwnerRequest.Resume { id: id.clone() })) == "delivered"
+            } else {
+                assert replay == "indeterminate"
+                assert !(std.sys.Fs.exists("$root/stage-$id")?)
+                let (_, rnonce) = owner_test_ticket(owner_handle(mut second, owner_test_frame(OwnerRequest.Renew { request_id: "ren2", id: id.clone(), base: base.clone(), proposal: prop.clone() })))?
+                let retry = owner_handle(mut second, owner_test_frame(OwnerRequest.Deliver { request_id: "del-retry", id: id.clone(), nonce: rnonce }))
+                if stop == "Partial" || stop == "Stage" {
+                    assert retry == "delivered"
+                } else {
+                    // Invalidate (restored tree) and Rename (published tree) both stay indeterminate.
+                    assert retry == "indeterminate"
+                }
+            }
+        }
+    }
+}

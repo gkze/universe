@@ -23,7 +23,7 @@ struct Pending {
     selected: Option<u64> = .None,
 }
 
-// An occurrence index cannot substitute for the answer at that index.
+// A record index cannot substitute for the answer at that index.
 // A selector change always replaces the branch even for equal answers.
 priv fn equivalent(old: Snapshot, previous: Record, next: Evidence, records: Vec<Record>) -> bool {
     match previous.evidence {
@@ -44,7 +44,7 @@ priv fn equivalent(old: Snapshot, previous: Record, next: Evidence, records: Vec
 }
 
 // A checksum establishes byte integrity. Check record semantics before
-// trusting an answer, including the postorder of referenced occurrences.
+// trusting an answer, including the postorder of referenced records.
 priv fn answer_of(rule: Rule, evidence: Evidence, records: Vec<Record>, end: u64) -> bool
     fails { Error }
 {

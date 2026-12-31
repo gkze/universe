@@ -1238,6 +1238,34 @@ pub fn run_with_pgroup_timeout(
 /// Returns `SandboxError::TimedOut` if `timeout_ms` expires, or `SandboxError::Io`
 /// if spawning or reading output fails.
 #[cfg(unix)]
+const MAX_CAPTURE_BYTES: usize = 1_048_576;
+
+#[cfg(unix)]
+fn read_bounded(mut reader: impl io::Read) -> Vec<u8> {
+    let mut buf = Vec::new();
+    let mut scratch = [0u8; 8192];
+    loop {
+        match reader.read(&mut scratch) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if buf.len() < MAX_CAPTURE_BYTES {
+                    let take = n.min(MAX_CAPTURE_BYTES - buf.len());
+                    buf.extend_from_slice(&scratch[..take]);
+                }
+            }
+        }
+    }
+    buf
+}
+
+/// Spawn `cmd` in its own process group, optionally feed `stdin_bytes`, enforce
+/// `timeout_ms` wall-clock timeout with process-group teardown, and capture
+/// bounded stdout/stderr.
+///
+/// # Errors
+/// Returns `SandboxError::TimedOut` if the child exceeds `timeout_ms`, or
+/// `SandboxError::Io` if spawning, waiting, or process-group setup fails.
+#[cfg(unix)]
 pub fn run_with_pgroup_timeout_stdin(
     cmd: &mut Command,
     stdin_bytes: Option<Vec<u8>>,
@@ -1277,23 +1305,6 @@ pub fn run_with_pgroup_timeout_stdin(
     // Drain stdout and stderr concurrently with bounded memory retention (1 mebibyte)
     // and send results over channels so an escaped process-group descendant
     // holding pipe FDs open after leader exit can never block past `deadline`.
-    const MAX_CAPTURE_BYTES: usize = 1_048_576;
-    fn read_bounded(mut reader: impl io::Read) -> Vec<u8> {
-        let mut buf = Vec::new();
-        let mut scratch = [0u8; 8192];
-        loop {
-            match reader.read(&mut scratch) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if buf.len() < MAX_CAPTURE_BYTES {
-                        let take = n.min(MAX_CAPTURE_BYTES - buf.len());
-                        buf.extend_from_slice(&scratch[..take]);
-                    }
-                }
-            }
-        }
-        buf
-    }
     let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
     let has_stdout = child.stdout.take().is_some_and(|out| {
         let _ = std::thread::spawn(move || {
@@ -1386,50 +1397,62 @@ fn json_escape_into(out: &mut String, text: &str) {
 }
 
 #[cfg(target_os = "macos")]
-fn run_sealed_seatbelt_framed(bytes: &[u8]) -> Result<String, SandboxError> {
-    const MAX_FRAME_ITEMS: usize = 4096;
+struct ParsedSeatbeltRunFrame<'a> {
+    helper_path: &'a str,
+    program: &'a str,
+    cwd: &'a str,
+    argv: Vec<String>,
+    policy: SandboxPolicy,
+}
 
-    fn next_field<'a>(
-        parts: &mut std::slice::Split<'a, u8, fn(&u8) -> bool>,
-    ) -> Result<&'a str, SandboxError> {
-        let slice = parts.next().ok_or_else(|| {
-            SandboxError::InvalidPolicy("truncated seatbelt-run frame".to_owned())
-        })?;
-        std::str::from_utf8(slice)
-            .map_err(|err| SandboxError::InvalidPolicy(format!("non-UTF-8 frame field: {err}")))
+#[cfg(target_os = "macos")]
+const MAX_FRAME_ITEMS: usize = 4096;
+
+#[cfg(target_os = "macos")]
+fn next_frame_field<'a>(
+    parts: &mut std::slice::Split<'a, u8, fn(&u8) -> bool>,
+) -> Result<&'a str, SandboxError> {
+    let slice = parts
+        .next()
+        .ok_or_else(|| SandboxError::InvalidPolicy("truncated seatbelt-run frame".to_owned()))?;
+    std::str::from_utf8(slice)
+        .map_err(|err| SandboxError::InvalidPolicy(format!("non-UTF-8 frame field: {err}")))
+}
+
+#[cfg(target_os = "macos")]
+fn read_frame_paths(
+    parts: &mut std::slice::Split<'_, u8, fn(&u8) -> bool>,
+) -> Result<Vec<PathBuf>, SandboxError> {
+    let count: usize = next_frame_field(parts)?
+        .parse()
+        .map_err(|_| SandboxError::InvalidPolicy("invalid path count".to_owned()))?;
+    if count > MAX_FRAME_ITEMS {
+        return Err(SandboxError::InvalidPolicy(
+            "path count exceeds limit".to_owned(),
+        ));
     }
-
-    fn read_paths(
-        parts: &mut std::slice::Split<'_, u8, fn(&u8) -> bool>,
-    ) -> Result<Vec<PathBuf>, SandboxError> {
-        let count: usize = next_field(parts)?
-            .parse()
-            .map_err(|_| SandboxError::InvalidPolicy("invalid path count".to_owned()))?;
-        if count > MAX_FRAME_ITEMS {
-            return Err(SandboxError::InvalidPolicy(
-                "path count exceeds limit".to_owned(),
-            ));
-        }
-        let mut out = Vec::with_capacity(count);
-        for _ in 0..count {
-            out.push(PathBuf::from(next_field(parts)?));
-        }
-        Ok(out)
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        out.push(PathBuf::from(next_frame_field(parts)?));
     }
+    Ok(out)
+}
 
+#[cfg(target_os = "macos")]
+fn parse_seatbelt_run_frame(bytes: &[u8]) -> Result<ParsedSeatbeltRunFrame<'_>, SandboxError> {
     let is_nul: fn(&u8) -> bool = |byte| *byte == 0;
     let mut parts = bytes.split(is_nul);
-    let helper_path = next_field(&mut parts)?;
-    let program = next_field(&mut parts)?;
-    let cwd = next_field(&mut parts)?;
-    let timeout_ms: u64 = next_field(&mut parts)?
+    let helper_path = next_frame_field(&mut parts)?;
+    let program = next_frame_field(&mut parts)?;
+    let cwd = next_frame_field(&mut parts)?;
+    let timeout_ms: u64 = next_frame_field(&mut parts)?
         .parse()
         .map_err(|_| SandboxError::InvalidPolicy("invalid timeout_ms".to_owned()))?;
-    let net_mode = next_field(&mut parts)?;
-    let read_only = read_paths(&mut parts)?;
-    let executable = read_paths(&mut parts)?;
-    let read_write = read_paths(&mut parts)?;
-    let arg_count: usize = next_field(&mut parts)?
+    let net_mode = next_frame_field(&mut parts)?;
+    let read_only = read_frame_paths(&mut parts)?;
+    let executable = read_frame_paths(&mut parts)?;
+    let read_write = read_frame_paths(&mut parts)?;
+    let arg_count: usize = next_frame_field(&mut parts)?
         .parse()
         .map_err(|_| SandboxError::InvalidPolicy("invalid argc".to_owned()))?;
     if arg_count > MAX_FRAME_ITEMS {
@@ -1437,9 +1460,9 @@ fn run_sealed_seatbelt_framed(bytes: &[u8]) -> Result<String, SandboxError> {
     }
     let mut argv = Vec::with_capacity(arg_count);
     for _ in 0..arg_count {
-        argv.push(next_field(&mut parts)?.to_owned());
+        argv.push(next_frame_field(&mut parts)?.to_owned());
     }
-    let env_count: usize = next_field(&mut parts)?
+    let env_count: usize = next_frame_field(&mut parts)?
         .parse()
         .map_err(|_| SandboxError::InvalidPolicy("invalid envc".to_owned()))?;
     if env_count > MAX_FRAME_ITEMS {
@@ -1447,7 +1470,7 @@ fn run_sealed_seatbelt_framed(bytes: &[u8]) -> Result<String, SandboxError> {
     }
     let mut env_pairs = Vec::with_capacity(env_count);
     for _ in 0..env_count {
-        let entry = next_field(&mut parts)?;
+        let entry = next_frame_field(&mut parts)?;
         let Some((key, value)) = entry.split_once('=') else {
             return Err(SandboxError::InvalidPolicy(
                 "malformed env entry".to_owned(),
@@ -1497,6 +1520,25 @@ fn run_sealed_seatbelt_framed(bytes: &[u8]) -> Result<String, SandboxError> {
         },
         required_controls: Vec::new(),
     };
+    Ok(ParsedSeatbeltRunFrame {
+        helper_path,
+        program,
+        cwd,
+        argv,
+        policy,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn run_sealed_seatbelt_framed(bytes: &[u8]) -> Result<String, SandboxError> {
+    let ParsedSeatbeltRunFrame {
+        helper_path,
+        program,
+        cwd,
+        argv,
+        policy,
+    } = parse_seatbelt_run_frame(bytes)?;
+    let timeout_ms = policy.limits.timeout_ms;
     let canonical = canonicalize_policy(&policy)?;
     let enforced = probe(ProfileKind::MacOSSeatbelt, &canonical)?;
     let sbpl = render_sbpl(&canonical)?;
@@ -1591,11 +1633,10 @@ pub unsafe extern "C" fn isomer_seatbelt_run(
             if src.len() > out_cap {
                 return 5;
             }
-            // SAFETY: caller guarantees `out_ptr` is valid for `out_cap` bytes and `out_len` is valid.
-            unsafe {
-                std::ptr::copy_nonoverlapping(src.as_ptr(), out_ptr, src.len());
-                *out_len = src.len();
-            }
+            // SAFETY: caller guarantees `out_ptr` is valid for `out_cap` bytes.
+            unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), out_ptr, src.len()) };
+            // SAFETY: caller guarantees `out_len` is a valid aligned pointer to `usize`.
+            unsafe { *out_len = src.len() };
             0
         }
         Err(SandboxError::InvalidPolicy(_)) => 1,

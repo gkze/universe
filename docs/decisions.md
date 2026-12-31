@@ -499,10 +499,14 @@ lowest-common-denominator wrapper:
 - **Linux (`linux-namespaces`, with `linux-landlock` planned):** Rootless
   user, mount, PID, UTS, network and IPC namespaces are implemented in
   [sandbox.rs](../packages/isomer/src/sandbox.rs) (`isomer_linux_ns_exec` /
-  `isomer linux-ns-exec`); until `pivot_root` rootfs isolation and live
-  Linux qualification land, `linux-namespaces` honestly offers only
-  `CleanEnvironment` and `NoNetwork` (and `linux-landlock` offers no
-  controls), so `probe` fails closed.
+  `isomer linux-ns-exec`) with `pivot_root`, recursive `MS_RDONLY` bind
+  mounts, `PR_SET_NO_NEW_PRIVS` + capability drop, and `close_range`. The
+  sandbox layer is qualified on Linux 7.2.12 aarch64 for 7 controls
+  (`NoNetwork`, `ImmutableInputs`, `PrivateWritable`, `ClosedDescriptors`,
+  `CleanEnvironment`, `NoAmbientIPC`, `Descendants`); Blood-owned `Sealed`
+  execution (`sealed.blood`) currently runs only through macOS Seatbelt
+  until Linux Blood binaries and end-to-end `Sealed` wiring land.
+  `linux-landlock` offers no controls so `probe` fails closed.
 - **Windows (`windows-staged`, `windows-appcontainer` planned):** Offer no
   controls until implemented so `probe` fails closed.
 - **Portable (`wasm-pure`):** Retain [worker.rs](../packages/isomer/src/worker.rs)

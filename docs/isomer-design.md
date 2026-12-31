@@ -386,7 +386,8 @@ execution decision. Do not infer that chain from elapsed time.
 | [Shake dependencies](https://shakebuild.com/manual) and [rustc read order](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation-in-detail.html)                                 | Validate the selector before demanding later reads. Switch branches with equal answers, deny access to the obsolete branch, then change the new branch alone. Compare the trace and answer with a fresh run.        |
 
 The [current rule implementation](../packages/isomer/src/reuse.blood)
-validates an ordered occurrence trace inside one supplied environment.
+validates a per-goal memoized trace inside one supplied environment
+(evaluating each demanded goal at most once per request).
 The [named loader](../packages/isomer/src/Manifest.ts) checks a static
 import graph. The [artifact planner](../packages/isomer/src/plan.blood)
 constructs a postorder plan. These views do not yet share a universal
@@ -681,7 +682,7 @@ Regenerate the [schema](../packages/isomer/src/Schema.ts) and
 [product handles](../packages/meerkat/src/SwiftExecutables.ts) together.
 
 1. Round-trip an executable entry through [publication](../packages/isomer/src/work.blood)
-   and [recovery](../packages/isomer/src/mvcc_build_tests.blood). Compare the
+   and [recovery](../packages/isomer/src/owner.blood). Compare the
    same bytes with opposite flags. Require one blob, distinct file and
    ancestor identities, and stable digests for unchanged manifests.
 2. Use a first-stage output directly as a second-stage tool. Run a module

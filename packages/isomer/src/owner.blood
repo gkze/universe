@@ -204,6 +204,13 @@ priv fn owner_open_store(mut owner: OwnerState)
     needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
     fails { Error }
 {
+    owner_open_store_at(mut owner, "")?
+}
+
+priv fn owner_open_store_at(mut owner: OwnerState, stop_at: str)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
     let root = owner.root.clone()
     if !(coordinator_root(root) ?? false) { fail Error.Storage }
     let producer = executable_id(std.os.self_path() ?? fail Error.Unavailable)?
@@ -217,10 +224,14 @@ priv fn owner_open_store(mut owner: OwnerState)
         std.sys.Fs.create_dir_mode(staging, 0o700) ?? fail Error.Storage
         if !(coordinator_root(staging) ?? false) { fail Error.Storage }
         owner_seed("$staging/$OWNER_FILE")?
+        if stop_at == "I" { fail Error.Cancelled }
         std.os.sync_dir(staging) ?? fail Error.Storage
+        if stop_at == "C" { fail Error.Cancelled }
         if std.sys.Fs.exists(store) ?? true { fail Error.Storage }
         std.sys.Fs.rename(staging, store) ?? fail Error.Storage
+        if stop_at == "N" { fail Error.Cancelled }
         std.os.sync_dir(root) ?? fail Error.Storage
+        if stop_at == "Y" { fail Error.Cancelled }
     } else {
         if !(coordinator_root(store) ?? false) { fail Error.Storage }
         if !(private_database_files(store, OWNER_FILE) ?? false) { fail Error.Storage }
@@ -849,6 +860,13 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
     needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { Error, OwnerFailure }
 {
+    owner_deliver_at(mut owner, delivery, "")?
+}
+
+priv fn owner_deliver_at(mut owner: OwnerState, delivery: OwnerDelivery, stop_at: str) -> str
+    needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
     let id = delivery.id
     let request_id = delivery.request_id
     let digest = delivery.digest
@@ -950,14 +968,24 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
     }
     let commit = owner_commit(mut owner, start)
     if commit != MVCC_OK { owner_map_status(commit, true)? }
+    if stop_at == "Invalidate" { fail Error.Cancelled }
     let tree = Node.Directory { manifest: wrapper }
-    if (try publish_tree(owner.root.clone(), id.clone(), tree.clone(), |_| true)) is .Err(_) {
+    if (try publish_tree(owner.root.clone(), id.clone(), tree.clone(), |step| {
+        match step {
+            .FileWritten => stop_at != "Partial",
+            .Staged => stop_at != "Stage",
+            .Renamed => true,
+        }
+    })) is .Err(_) {
+        if stop_at == "Partial" || stop_at == "Stage" { fail Error.Cancelled }
         return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
     }
     if (try confirm_tree(owner.root, id, tree)) is .Err(_) {
         return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
     }
+    if stop_at == "Rename" { fail Error.Cancelled }
     let done = owner_complete_delivery(mut owner, id, destination, claim, request_id, digest)?
+    if stop_at == "Complete" { fail Error.Cancelled }
     if done { "delivered" } else { "indeterminate" }
 }
 
@@ -1683,7 +1711,7 @@ priv fn read_opt_published(mut rows: SqlRows) -> Option<PublishedFile>
 }
 
 fn owner_projection_get(root: str, tool: str, request_json: str) -> Option<str>
-    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
     fails { Error }
 {
     let owner = owner_state(root)
@@ -1763,7 +1791,7 @@ priv fn owner_write_slot_row(conn: u64, action: str, slot: Slot) -> u32
 }
 
 fn owner_slot_get(root: str, action: str) -> Option<Slot>
-    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
     fails { StoreError }
 {
     let owner = owner_state(root)
@@ -1875,7 +1903,7 @@ priv fn owner_write_journal_row(conn: u64, id: str, journal: Journal) -> u32
 }
 
 fn owner_ensure_store(root: str)
-    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
     fails { Error }
 {
     let owner = owner_state(root)
@@ -1884,7 +1912,7 @@ fn owner_ensure_store(root: str)
 }
 
 fn owner_journal_get(root: str, id: str) -> Option<Journal>
-    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
     fails { Error }
 {
     if !canonical_hex_32(id) { fail Error.InvalidRequest }
@@ -1951,7 +1979,7 @@ priv fn owner_query_pending_journals(conn: u64) -> Vec<(str, Journal)>
 }
 
 fn owner_journal_pending(root: str) -> Vec<(str, Journal)>
-    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
     fails { Error }
 {
     let owner = owner_state(root)
