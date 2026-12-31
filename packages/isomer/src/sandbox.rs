@@ -750,8 +750,68 @@ const SYS_PIVOT_ROOT: std::ffi::c_long = 41;
 const SYS_PIVOT_ROOT: std::ffi::c_long = 155;
 #[cfg(target_os = "linux")]
 const SYS_CLOSE_RANGE: std::ffi::c_long = 436;
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+const SYS_CAPSET: std::ffi::c_long = 91;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const SYS_CAPSET: std::ffi::c_long = 126;
 #[cfg(target_os = "linux")]
 const PR_SET_PDEATHSIG: c_int = 1;
+#[cfg(target_os = "linux")]
+const PR_SET_NO_NEW_PRIVS: c_int = 38;
+#[cfg(target_os = "linux")]
+const LINUX_CAPABILITY_VERSION_3: u32 = 0x2008_0522;
+
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct CapUserHeader {
+    version: u32,
+    pid: c_int,
+}
+
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct CapUserData {
+    effective: u32,
+    permitted: u32,
+    inheritable: u32,
+}
+
+#[cfg(target_os = "linux")]
+fn drop_all_linux_capabilities() -> Result<(), SandboxError> {
+    // Set PR_SET_NO_NEW_PRIVS and clear effective/permitted/inheritable caps so
+    // the sandboxed child cannot remount read-only inputs RW with CAP_SYS_ADMIN.
+    // SAFETY: prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) is a standard Linux syscall.
+    if unsafe { prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0 {
+        return Err(SandboxError::Io(format!(
+            "prctl PR_SET_NO_NEW_PRIVS failed: {}",
+            io::Error::last_os_error()
+        )));
+    }
+    let header = CapUserHeader {
+        version: LINUX_CAPABILITY_VERSION_3,
+        pid: 0,
+    };
+    let data = [
+        CapUserData {
+            effective: 0,
+            permitted: 0,
+            inheritable: 0,
+        },
+        CapUserData {
+            effective: 0,
+            permitted: 0,
+            inheritable: 0,
+        },
+    ];
+    // SAFETY: capset with valid v3 header and 2-element zeroed CapUserData array.
+    if unsafe { syscall(SYS_CAPSET, &raw const header, data.as_ptr()) } != 0 {
+        return Err(SandboxError::Io(format!(
+            "capset drop failed: {}",
+            io::Error::last_os_error()
+        )));
+    }
+    Ok(())
+}
 
 #[cfg(target_os = "linux")]
 fn mirror_bind(src: &Path, newroot: &Path, readonly: bool) -> Result<(), SandboxError> {
@@ -1002,6 +1062,7 @@ pub fn exec_in_linux_namespaces(
 ) -> Result<(), SandboxError> {
     let canonical = canonicalize_policy(policy)?;
     apply_linux_namespaces_current_process(&canonical)?;
+    drop_all_linux_capabilities()?;
     let target_cwd = canonical
         .filesystem
         .virtual_work_root
@@ -1873,6 +1934,15 @@ fn exec_linux_ns_payload(bytes: &[u8]) -> Result<c_int, SandboxError> {
         // Re-arm PDEATHSIG inside the child (Linux clears PDEATHSIG across fork).
         // SAFETY: prctl(PR_SET_PDEATHSIG, SIGKILL) is a standard Linux syscall.
         let _ = unsafe { prctl(PR_SET_PDEATHSIG, 9, 0, 0, 0) };
+        // Drop all capabilities and lock no_new_privs BEFORE exec so the sandboxed
+        // child cannot undo read-only bind mounts via mount(MS_BIND | MS_REMOUNT).
+        if let Err(err) = drop_all_linux_capabilities() {
+            let _ = io::Write::write_all(
+                &mut io::stderr(),
+                format!("linux-ns-exec: {err}\n").as_bytes(),
+            );
+            std::process::exit(125);
+        }
         let mut cmd = Command::new(program);
         let _ = cmd.args(&argv).current_dir(cwd);
         if canonical.environment.clear {
@@ -2311,7 +2381,8 @@ mod tests {
                     "expected connect to live host listener on port {live_port} to fail in CLONE_NEWNET"
                 );
 
-                // 6. CLONE_NEWPID + fork enters a dedicated PID namespace as PID 1.
+                // 6. CLONE_NEWPID + fork enters a dedicated PID namespace as PID 1,
+                //    then drops all capabilities so hostile RW remount of read-only input fails EPERM.
                 // SAFETY: unshare(CLONE_NEWPID) inside the user namespace.
                 assert_eq!(
                     unsafe { unshare(CLONE_NEWPID) },
@@ -2323,7 +2394,29 @@ mod tests {
                 assert!(pid >= 0, "fork after CLONE_NEWPID failed");
                 if pid == 0 {
                     let my_pid = std::process::id();
-                    std::process::exit(if my_pid == 1 { 0 } else { 42 });
+                    if my_pid != 1 {
+                        std::process::exit(42);
+                    }
+                    if drop_all_linux_capabilities().is_err() {
+                        std::process::exit(43);
+                    }
+                    let c_in = CString::new(allowed_in.as_os_str().as_encoded_bytes())
+                        .expect("valid input path");
+                    // Hostile remount of read-only input back to RW must fail EPERM.
+                    // SAFETY: testing kernel refusal of mount(MS_BIND | MS_REMOUNT) without CAP_SYS_ADMIN.
+                    let rc = unsafe {
+                        mount(
+                            std::ptr::null(),
+                            c_in.as_ptr(),
+                            std::ptr::null(),
+                            MS_BIND | MS_REMOUNT,
+                            std::ptr::null(),
+                        )
+                    };
+                    if rc == 0 {
+                        std::process::exit(44);
+                    }
+                    std::process::exit(0);
                 }
                 let mut status: c_int = 0;
                 // SAFETY: waitpid on direct child pid.

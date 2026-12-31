@@ -657,8 +657,12 @@ fn execute_sealed(root: str, req: SealedRequest, run_sandbox: |SealedRunSpec| ->
     verify_sealed_outcome(outcome)?
     if outcome.exit_code != 0 { fail Error.InvalidRequest }
 
-    // 4. Fail-closed capture of every declared output & verification.
-    let (manifest, value) = capture_sealed_outputs(root, out_dir, req.declared_outputs)?
+    // 4. Move `out` to `captured` (outside Seatbelt's write grant `[out_dir, tmp_dir]`)
+    //    before capturing, preventing any surviving background descendant from
+    //    racing capture via path-based writes or symlink swaps.
+    let captured_dir = "$work_dir/captured"
+    std.sys.Fs.rename(out_dir, captured_dir) ?? fail Error.Storage
+    let (manifest, value) = capture_sealed_outputs(root, captured_dir, req.declared_outputs)?
     let value_hash = value_digest(value)
     let entry = PublishedEvaluation {
         version: RECORD_VERSION,
