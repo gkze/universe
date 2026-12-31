@@ -361,6 +361,13 @@ test "tree publication preserves executable bits and symlinks and rejects tamper
         ]
         let dot_hop = tree(.Stage { root: root.clone() }, mut dot_hop_entries)?
         assert (try walk_tree(root, dot_hop, "", .Verify)) is .Err(.Storage)
+        // Case-insensitive volume alias: `hop -> .` + `link -> HOP/../outside` must fail.
+        let case_hop_entries: Vec<Member> = [
+            Member { name: "hop", child: .Symlink { target: "." } },
+            Member { name: "link", child: .Symlink { target: "HOP/../outside" } },
+        ]
+        let case_hop = tree(.Stage { root: root.clone() }, mut case_hop_entries)?
+        assert (try walk_tree(root, case_hop, "", .Verify)) is .Err(.Storage)
         // Nested POSIX namei escape: `dir/hop -> ..` + `dir/link -> hop/../outside` must fail.
         let nested_hop_entries: Vec<Member> = [
             Member { name: "hop", child: .Symlink { target: ".." } },

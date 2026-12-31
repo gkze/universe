@@ -189,7 +189,7 @@ priv fn resolve_symlink_chain(links: Vec<(Vec<str>, str)>, start_parent: Vec<str
             let _ = cur.pop() ?? fail Error.Storage
             continue
         }
-        cur.push(part)
+        cur.push(std.text.ascii_lower_str(part))
         if links.find_index(|link| link.0 == cur) is .Some(idx) {
             hops += 1
             if hops > MAX_SYMLINK_HOPS { fail Error.Storage }
@@ -225,7 +225,7 @@ priv fn collect_symlinks(root: str, node: Node, prefix: Vec<str>, depth: u64, mu
             let entries = members(root, manifest)?
             for entry in entries {
                 let next = prefix.clone()
-                next.push(entry.name.clone())
+                next.push(std.text.ascii_lower_str(entry.name))
                 collect_symlinks(root, entry.child, next, depth + 1, mut budget, mut out)?
             }
         }
@@ -370,6 +370,7 @@ fn publish_tree(root: str, id: str, wrapper: Node, proceed: |Publication| -> boo
     let temp = "$root/$leaf"
     clear_stage(root, leaf)?
     try {
+        verify_tree_symlinks(root, wrapper)?
         let budget = tree_budget()
         visit_tree(root, wrapper, temp, .Write, 0, mut budget, proceed)?
         walk_tree(root, wrapper, temp, .Compare)?

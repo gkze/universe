@@ -376,21 +376,19 @@ priv fn owner_reconcile_startup(mut owner: OwnerState)
     }
     if removed_stage { std.os.sync_dir(owner.root) ?? fail Error.Storage }
 
-    // 2. Release destination rows held by pending or already-delivered builds
-    //    from a previous epoch (grants are per-epoch; Renew/Submit re-acquires
-    //    for pending, and Deliver acquires atomically on redelivery).
+    // 2. Release all prior-epoch destination rows (grants are strictly per-epoch;
+    //    Submit/Renew re-acquires for pending/committed builds and Deliver
+    //    acquires atomically on redelivery, preventing permanent destination
+    //    deadlocks after a crash, abandonment, or producer upgrade).
     let pending_params = sql_params()
     let pending_rows = sql_query(
         owner.connection,
-        c"SELECT COUNT(*) FROM destination WHERE holder IN (SELECT snapshot FROM build WHERE state IN ('pending','delivered'))",
+        c"SELECT COUNT(*) FROM destination",
         mut pending_params,
     )?
     if pending_rows.rows == 1 && pending_rows.cols == 1 && pending_rows.next_int()? > 0 {
         let start = try { owner_begin(mut owner)? } catch { _ => fail Error.Storage }
-        let released = MVCC.execute(
-            owner.connection,
-            c"DELETE FROM destination WHERE holder IN (SELECT snapshot FROM build WHERE state IN ('pending','delivered'))",
-        )
+        let released = MVCC.execute(owner.connection, c"DELETE FROM destination")
         if released != MVCC_OK {
             owner_rollback(mut owner, start)
             fail Error.Storage
@@ -950,9 +948,19 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
     if prior is .Ok(_) {
         // Never manufacture a delivery receipt from a matching directory on disk
         // when state is not already 'delivered' (store contract: a restored
-        // identical tree must report "indeterminate").
+        // identical tree must report "indeterminate"). Release our destination
+        // row in the same transaction so the destination is never deadlocked.
         if state != .Delivered {
-            return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
+            let tx_ind = owner_begin(mut owner)?
+            let _ = owner_write_status(owner.connection, c"DELETE FROM destination WHERE name=?1 AND holder=?2", destination, id)
+            let recorded_ind = owner_record_in_tx(owner.connection, request_id, digest, "indeterminate")
+            if recorded_ind != MVCC_OK {
+                owner_rollback(mut owner, tx_ind)
+                owner_map_status(recorded_ind, false)?
+            }
+            let commit_ind = owner_commit(mut owner, tx_ind)
+            if commit_ind != MVCC_OK { owner_map_status(commit_ind, true)? }
+            return "indeterminate"
         }
         if (try walk_tree(owner.root, Node.Directory { manifest: wrapper.clone() }, path, .Compare)) is .Err(_) {
             return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
@@ -998,7 +1006,7 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
     claim_params.text(digest)
     let claimed = sql_exec(
         owner.connection,
-        c"UPDATE build SET state='committed',receipt=NULL,claim=CAST(?2 AS BLOB),claim_request_id=?3,claim_action_digest=?4 WHERE snapshot=CAST(?1 AS BLOB) AND (state='committed' OR (state='delivered' AND receipt=CAST(substr(?2,65) AS BLOB))) AND EXISTS(SELECT 1 FROM destination d WHERE d.name=(SELECT destination FROM build WHERE snapshot=CAST(?1 AS BLOB)) AND d.holder=CAST(?1 AS BLOB))",
+        c"UPDATE build SET state='committed',receipt=NULL,claim=CAST(?2 AS BLOB),claim_request_id=?3,claim_action_digest=?4 WHERE snapshot=CAST(?1 AS BLOB) AND claim IS NULL AND (state='committed' OR (state='delivered' AND receipt=CAST(substr(?2,65) AS BLOB))) AND EXISTS(SELECT 1 FROM destination d WHERE d.name=(SELECT destination FROM build WHERE snapshot=CAST(?1 AS BLOB)) AND d.holder=CAST(?1 AS BLOB))",
         mut claim_params,
     )
     if claimed != MVCC_OK {
@@ -1006,6 +1014,9 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
         owner_map_status(claimed, false)?
     }
     if MVCC.changes(owner.connection) != 1 {
+        if state == .Delivered {
+            let _ = owner_write_status(owner.connection, c"DELETE FROM destination WHERE name=?1 AND holder=?2", destination, id)
+        }
         let recorded = owner_record_in_tx(owner.connection, request_id, digest, "conflict")
         if recorded != MVCC_OK {
             owner_rollback(mut owner, start)
