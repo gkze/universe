@@ -342,3 +342,58 @@ test "verify.property: sealed_node_key is deterministic, env-order-independent, 
         d_base == d_reordered && d_base != d_changed && canonical_hex_32(d_base)
     })
 }
+
+test "Sealed merges 3-level sibling nested outputs and survives concurrent owner_open" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        owner_ensure_store(root)?
+        let tool_obj = stage_object(root, "#!/bin/sh\n")?
+        let req = SealedRequest {
+            operation: "nested-siblings-and-race",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "run" },
+            arguments: [],
+            env: [],
+            inputs: [
+                SealedInput { path: "run", kind: .File, digest: tool_obj.digest.clone(), length: tool_obj.length, executable: true, target: "" },
+            ],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [
+                SealedOutputSpec { path: "a/b/c1.txt", kind: .File },
+                SealedOutputSpec { path: "a/b/c2.txt", kind: .File },
+                SealedOutputSpec { path: "a/d/e.txt", kind: .File },
+            ],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let result = execute_sealed(root, req, |spec| {
+            let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
+            // Start an owner while execution.lock is held by this live Sealed run:
+            // owner_reconcile_startup must NOT delete the active sealed-* workspace.
+            let concurrent_owner = owner_state(root)
+            owner_open(mut concurrent_owner)?
+            owner_close(mut concurrent_owner)
+            assert std.sys.Fs.exists(out_dir) ?? false
+            std.sys.Fs.create_dir_mode("$out_dir/a", 0o700) ?? fail Error.Storage
+            std.sys.Fs.create_dir_mode("$out_dir/a/b", 0o700) ?? fail Error.Storage
+            std.sys.Fs.create_dir_mode("$out_dir/a/d", 0o700) ?? fail Error.Storage
+            std.sys.write_text("$out_dir/a/b/c1.txt", "one") ?? fail Error.Storage
+            std.sys.write_text("$out_dir/a/b/c2.txt", "two") ?? fail Error.Storage
+            std.sys.write_text("$out_dir/a/d/e.txt", "three") ?? fail Error.Storage
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock-seatbelt", enforced: sealed_test_enforced(), stderr: "" }
+        })?
+        assert !result.reused
+        let .Directory { entries, .. } = result.value else { assert false; return }
+        assert entries.len() == 3
+        // Verify the merged TreeV1 manifest expands all 3 nested files cleanly.
+        let expanded = "$root/expanded-nested"
+        walk_tree(root, Node.Directory { manifest: result.manifest }, expanded, .Expand)?
+        assert std.sys.Fs.read_text("$expanded/a/b/c1.txt")? == "one"
+        assert std.sys.Fs.read_text("$expanded/a/b/c2.txt")? == "two"
+        assert std.sys.Fs.read_text("$expanded/a/d/e.txt")? == "three"
+    }
+}

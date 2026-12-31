@@ -286,7 +286,7 @@ priv fn root_has_incompatible_state(root: str) -> bool
 // rename. Recovery opens the existing pair read-write only under the owner lock.
 // Never initialize over surviving state or delete an interrupted staging dir.
 priv fn owner_open_store(mut owner: OwnerState)
-    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
     fails { Error }
 {
     let root = owner.root.clone()
@@ -365,13 +365,18 @@ priv fn owner_reconcile_startup(mut owner: OwnerState)
     needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { Error }
 {
-    // 1. Remove any abandoned stage-<hex64> or sealed-<hex64> directories left
-    //    by a crashed publish_tree or sealed-exec attempt.
+    // 1. Remove abandoned stage-<hex64> directories. Only sweep sealed-<hex64>
+    //    directories when execution.lock can be acquired non-blocking, so a
+    //    concurrent live sealed-exec workspace is never deleted out from under it.
     let entries = std.sys.Fs.list(owner.root) ?? fail Error.Storage
+    let exec_lock = std.sys.Fs.open("${owner.root}/execution.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move exec_lock)
+    let can_sweep_sealed = (try std.sys.Fs.lock(exec_lock, .ExclusiveNonBlocking)) is .Ok(_)
     let removed_stage = false
     for entry in entries {
-        if ((try entry.name.strip_prefix("stage-")) is .Ok(suffix) && canonical_hex_32(suffix)) ||
-            ((try entry.name.strip_prefix("sealed-")) is .Ok(suffix2) && canonical_hex_32(suffix2)) {
+        let is_stage = (try entry.name.strip_prefix("stage-")) is .Ok(suffix) && canonical_hex_32(suffix)
+        let is_sealed = can_sweep_sealed && (try entry.name.strip_prefix("sealed-")) is .Ok(suffix2) && canonical_hex_32(suffix2)
+        if is_stage || is_sealed {
             clear_stage(owner.root, entry.name)?
             removed_stage = true
         }
