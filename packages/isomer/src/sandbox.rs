@@ -749,6 +749,8 @@ const SYS_PIVOT_ROOT: std::ffi::c_long = 41;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const SYS_PIVOT_ROOT: std::ffi::c_long = 155;
 #[cfg(target_os = "linux")]
+const SYS_CLOSE_RANGE: std::ffi::c_long = 436;
+#[cfg(target_os = "linux")]
 const PR_SET_PDEATHSIG: c_int = 1;
 
 #[cfg(target_os = "linux")]
@@ -812,7 +814,9 @@ fn mirror_bind(src: &Path, newroot: &Path, readonly: bool) -> Result<(), Sandbox
 #[cfg(target_os = "linux")]
 fn pivot_into_staged_root(policy: &SandboxPolicy) -> Result<(), SandboxError> {
     let Some(work) = policy.filesystem.read_write.first() else {
-        return Ok(());
+        return Err(SandboxError::InvalidPolicy(
+            "LinuxNamespaces requires at least one read_write root for pivot_root".to_owned(),
+        ));
     };
     let newroot = work.join(".isomer-newroot");
     fs::create_dir_all(&newroot)
@@ -1715,21 +1719,28 @@ unsafe extern "C" {
 }
 
 #[cfg(target_os = "linux")]
-fn close_extra_fds_linux() {
-    if let Ok(entries) = fs::read_dir("/proc/self/fd") {
-        let mut fds = Vec::new();
-        for entry in entries.flatten() {
-            if let Ok(fd) = entry.file_name().to_string_lossy().parse::<c_int>()
-                && fd > 2
-            {
-                fds.push(fd);
-            }
-        }
-        for fd in fds {
-            // SAFETY: closing inherited descriptor above stderr before exec.
-            let _ = unsafe { close(fd) };
+fn close_extra_fds_linux() -> Result<(), SandboxError> {
+    // Prefer close_range(3, ~0U, 0) which closes all FDs above stderr without
+    // requiring /proc to be mounted (safe both before and after pivot_root).
+    // SAFETY: close_range(3, u32::MAX, 0) is a standard Linux >= 5.9 syscall.
+    if unsafe { syscall(SYS_CLOSE_RANGE, 3u32, u32::MAX, 0u32) } == 0 {
+        return Ok(());
+    }
+    let entries = fs::read_dir("/proc/self/fd")
+        .map_err(|err| SandboxError::Io(format!("read /proc/self/fd failed: {err}")))?;
+    let mut fds = Vec::new();
+    for entry in entries.flatten() {
+        if let Ok(fd) = entry.file_name().to_string_lossy().parse::<c_int>()
+            && fd > 2
+        {
+            fds.push(fd);
         }
     }
+    for fd in fds {
+        // SAFETY: closing inherited descriptor above stderr before exec.
+        let _ = unsafe { close(fd) };
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -1838,6 +1849,7 @@ fn exec_linux_ns_payload(bytes: &[u8]) -> Result<c_int, SandboxError> {
         limits: ResourceLimits::default(),
         required_controls: Vec::new(),
     };
+    close_extra_fds_linux()?;
     let canonical = canonicalize_policy(&policy)?;
     apply_linux_namespaces_current_process(&canonical)?;
     // Unshare PID namespace after CLONE_NEWUSER so rootless unshare succeeds,
@@ -1849,7 +1861,6 @@ fn exec_linux_ns_payload(bytes: &[u8]) -> Result<c_int, SandboxError> {
             io::Error::last_os_error()
         )));
     }
-    close_extra_fds_linux();
     // SAFETY: single-threaded helper forks PID 1 child into the new PID namespace.
     let pid = unsafe { fork() };
     if pid < 0 {
@@ -2245,6 +2256,11 @@ mod tests {
         policy.ipc = IpcPolicy::Deny;
         let canonical = canonicalize_policy(&policy)?;
 
+        let live_port: u16 = std::env::var("ISOMER_LINUX_NS_HOST_PORT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+
         // Rust's libtest runs each test on a worker thread even with --test-threads=1,
         // and Linux unshare(CLONE_NEWUSER) returns EINVAL in a multi-threaded process.
         // Fork once so the sandboxed child is strictly single-threaded, matching `isomer linux-ns-exec`.
@@ -2253,6 +2269,19 @@ mod tests {
         assert!(child >= 0, "fork before unshare failed");
         if child == 0 {
             let run = || -> Result<(), Box<dyn std::error::Error>> {
+                use std::os::fd::AsRawFd;
+                let extra = fs::File::open(allowed_in.join("data.txt"))?;
+                let extra_fd = extra.as_raw_fd();
+                std::mem::forget(extra);
+                close_extra_fds_linux()?;
+                // 0. Extra FD above stderr must be closed (EBADF on close).
+                // SAFETY: probing closed descriptor returns -1 with EBADF.
+                assert_eq!(
+                    unsafe { close(extra_fd) },
+                    -1,
+                    "expected extra FD to be closed"
+                );
+
                 apply_linux_namespaces_current_process(&canonical)?;
 
                 // 1. Undeclared host paths are unreachable after pivot_root + detach.
@@ -2275,11 +2304,11 @@ mod tests {
                 // 4. Writing inside private work dir succeeds.
                 fs::write(work.join("out.txt"), b"written-in-pivot-root")?;
 
-                // 5. Network connect fails inside isolated CLONE_NEWNET.
-                let net = std::net::TcpStream::connect("127.0.0.1:1");
+                // 5. Network connect to a LIVE host loopback listener fails inside CLONE_NEWNET.
+                let net = std::net::TcpStream::connect(("127.0.0.1", live_port));
                 assert!(
                     net.is_err(),
-                    "expected network connect to fail in CLONE_NEWNET"
+                    "expected connect to live host listener on port {live_port} to fail in CLONE_NEWNET"
                 );
 
                 // 6. CLONE_NEWPID + fork enters a dedicated PID namespace as PID 1.
@@ -2339,6 +2368,11 @@ mod tests {
         fs::write(allowed_in.join("data.txt"), b"allowed")?;
         fs::write(root.join("hidden.txt"), b"secret")?;
 
+        // Bind a live host loopback listener so the child proves CLONE_NEWNET
+        // blocks a genuinely listening port, not merely an unbound one.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let live_port = listener.local_addr()?.port();
+
         let exe = std::env::current_exe()?;
         let mut cmd = Command::new(exe);
         let _ = cmd
@@ -2349,13 +2383,15 @@ mod tests {
                 "--nocapture",
             ])
             .env_clear()
-            .env("ISOMER_LINUX_NS_CHILD_ROOT", &root);
+            .env("ISOMER_LINUX_NS_CHILD_ROOT", &root)
+            .env("ISOMER_LINUX_NS_HOST_PORT", live_port.to_string());
         let outcome = run_with_pgroup_timeout(
             &mut cmd,
             10_000,
             "linux-ns-test".to_owned(),
             ProfileKind::LinuxNamespaces.offered_controls(),
         )?;
+        drop(listener);
         assert_eq!(
             outcome.exit_code,
             0,

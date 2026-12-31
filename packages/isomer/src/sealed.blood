@@ -573,7 +573,11 @@ fn execute_sealed(root: str, req: SealedRequest, run_sandbox: |SealedRunSpec| ->
     let key_digest = node_key_digest(key)
     let expected_trace = build_sealed_trace(req)
 
-    // 1. Acquire coordinator.lock and check owner.blood evaluation cache.
+    // 1. Serialize Sealed execution under execution.lock (matching work.blood)
+    //    and check owner.blood evaluation cache under coordinator.lock.
+    let executor = std.sys.Fs.open("$root/execution.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move executor)
+    std.sys.Fs.lock(executor, .Exclusive) ?? fail Error.Unavailable
     let lock = std.sys.Fs.open("$root/coordinator.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
     defer std.sys.Fs.close_quiet(move lock)
     database_lock(root, lock)?

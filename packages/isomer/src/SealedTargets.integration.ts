@@ -165,7 +165,7 @@ const bunBuildRunner = [
 
 Testing.effect("Target 2: real Bun package with staged deps bundles offline in Seatbelt", () =>
   Effect.gen(function* () {
-    const { fs, root, engine, bunPath, bunDigest } = yield* setupRoot;
+    const { root, engine, bunPath, bunDigest } = yield* setupRoot;
     const inputs = [
       fileInput("build.ts", yield* stageBytes(root, bunBuildRunner)),
       fileInput("node_modules/fixture-math/index.ts", yield* stageBytes(root, bunDepSrc)),
@@ -181,13 +181,16 @@ Testing.effect("Target 2: real Bun package with staged deps bundles offline in S
     const first = yield* runSealed(engine, root, req);
     const second = yield* runSealed(engine, root, req);
     const [bundleEntry] = first.value.Directory.entries;
-    const bundleCode = yield* fs.readFileString(`${root}/sha256-${bundleEntry?.digest}`);
+    const bundlePath = `${root}/sha256-${bundleEntry?.digest}`;
+    const bundleOut = yield* Run.text(
+      ChildProcess.make(bunPath, ["run", bundlePath], { stdin: "ignore" }),
+    );
     expect({
       firstReused: first.reused,
       secondReused: second.reused,
       sameHash: first.value_hash === second.value_hash,
-      containsSum: bundleCode.includes("sum="),
-    }).toEqual({ firstReused: false, secondReused: true, sameHash: true, containsSum: true });
+      output: bundleOut.trim(),
+    }).toEqual({ firstReused: false, secondReused: true, sameHash: true, output: "sum=42" });
   }).pipe(Effect.timeout(timeout)),
 );
 

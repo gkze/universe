@@ -226,12 +226,13 @@ test "honest policy requirements fail closed on unsupported OS controls" {
 
     let native_ok = base_native_policy()
     require_controls_for(policy_required_controls(native_ok), seatbelt)?
-    assert (try require_controls_for(policy_required_controls(native_ok), linux)) is .Err(.Missing { control: .ImmutableInputs })
+    require_controls_for(policy_required_controls(native_ok), linux)?
     assert (try require_controls_for(policy_required_controls(native_ok), win_staged)) is .Err(.Missing { control: .ImmutableInputs })
 
     let virtual_root = base_native_policy()
     virtual_root.filesystem.virtual_work_root = .Some("/work")
     assert (try require_controls_for(policy_required_controls(virtual_root), seatbelt)) is .Err(.Missing { control: .PathVirtualization })
+    assert (try require_controls_for(policy_required_controls(virtual_root), linux)) is .Err(.Missing { control: .PathVirtualization })
 
     let isolated_lo = base_native_policy()
     isolated_lo.network = .IsolatedLoopback
