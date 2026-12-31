@@ -636,9 +636,9 @@ url = "https://github.com/sharkdp/bat/releases/download/v0.27.0/bat-v0.27.0-aarc
 url_api = "https://api.github.com/repos/sharkdp/bat/releases/assets/803663887"
 
 [[tools."cargo:nanocodexyz/nanocode"]]
-version = "rev:bc6630d74aa69514b82c136e6ea55902444621da"
+version = "rev:e006ec75fe97e256b64159d86f282010eb136d76"
 backend = "cargo:nanocodexyz/nanocode"
-specifiers = ["rev:bc6630d74aa69514b82c136e6ea55902444621da"]
+specifiers = ["rev:e006ec75fe97e256b64159d86f282010eb136d76"]
 
 [tools."cargo:nanocodexyz/nanocode".options]
 crate = "nanocode-cli"
@@ -2442,6 +2442,15 @@ url = "https://downloads.factory.ai/factory-cli/releases/1.40.0/linux/x64/droid"
 [tools."http:droid"."platforms.macos-arm64"]
 checksum = "sha256:f04d0180ddc2c05e6db479525216e4cfd94955d8c26c21e2e38bc90db1714722"
 url = "https://downloads.factory.ai/factory-cli/releases/1.40.0/darwin/arm64/droid"
+
+[[tools."http:herdr-core"]]
+version = "0.1.23"
+backend = "http:herdr-core"
+specifiers = ["latest"]
+
+[tools."http:herdr-core"."platforms.macos-arm64"]
+checksum = "sha256:42627cb9328d181b80aaa82f64e4f404fd7df12f9f8c723269d7208d5ea76d09"
+url = "https://releases.herdr.dev/core/0.1.23/herdr-core-macos-aarch64.tar.gz"
 
 [[tools."http:origin"]]
 version = "2026.12.10-14-21-52-3332ebe"

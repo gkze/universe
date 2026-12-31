@@ -4,12 +4,13 @@
 # packages stay generic.
 
 # Read API keys from the login Keychain without caching values on disk.
-# DeepSeek and Particle are optional so an unseeded machine can still
-# activate mise.
+# Reuse values already published to launchd by credentials-env below so
+# mise hook-env avoids three Keychain forks (~50 milliseconds) in GUI terminals.
+# Keep activation working before this Mac's login Keychain is seeded.
 [env]
-BASETEN_API_KEY = { value = "{{ exec(command='/usr/bin/security find-generic-password -s baseten-api-key -w') }}", redact = true }
-DEEPSEEK_API_KEY = { value = "{{ exec(command='/usr/bin/security find-generic-password -s deepseek-api-key -a \"$USER\" -w 2>/dev/null || true') }}", redact = true }
-PARTICLE_API_KEY = { value = "{{ exec(command='/usr/bin/security find-generic-password -s particle-api-key -a \"$USER\" -w 2>/dev/null || true') }}", redact = true }
+BASETEN_API_KEY = { value = "{% if env.BASETEN_API_KEY %}{{ env.BASETEN_API_KEY }}{% else %}{{ exec(command='/usr/bin/security find-generic-password -s baseten-api-key -w 2>/dev/null || true') }}{% endif %}", redact = true }
+DEEPSEEK_API_KEY = { value = "{% if env.DEEPSEEK_API_KEY %}{{ env.DEEPSEEK_API_KEY }}{% else %}{{ exec(command='/usr/bin/security find-generic-password -s deepseek-api-key -a \"$USER\" -w 2>/dev/null || true') }}{% endif %}", redact = true }
+PARTICLE_API_KEY = { value = "{% if env.PARTICLE_API_KEY %}{{ env.PARTICLE_API_KEY }}{% else %}{{ exec(command='/usr/bin/security find-generic-password -s particle-api-key -a \"$USER\" -w 2>/dev/null || true') }}{% endif %}", redact = true }
 
 # The password that encrypts rclone's config (packages/cli-tools), where
 # rclone keeps its Google Drive OAuth token. It lives in the login Keychain as
@@ -41,7 +42,7 @@ MEERKAT_SIGNING_IDENTITY = "Apple Development: George Kontridze (U8ZZMTKLXZ)"
 
 # Carry's OpenCode CLI. Only select the command-line archives.
 [tools."github:gkze/opencode"]
-version = "2.6.7-gkze.nightly.20261227.65"
+version = "2.7.0-gkze.nightly.202612291901.71"
 version_prefix = "fork-v"
 prerelease = true
 matching_regex = "^opencode-(darwin|linux|windows)-"
@@ -68,6 +69,7 @@ version = "latest"
 allow_low_downloads = true
 
 [dotfiles]
+"~/.local/bin/omnigent-host" = { source = "files/omnigent-host" }
 # Git: signing and per-forge identity, included last by packages/git's
 # config. ~/.config/git/profiles/*.local (user.email) are created by hand,
 # never committed.

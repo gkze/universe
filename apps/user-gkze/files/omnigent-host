@@ -1,0 +1,17 @@
+#!/bin/sh
+# Start the host against the existing local Omnigent server with mise's real CLIs.
+set -eu
+cd "$HOME"
+export PI_CODING_AGENT_DIR="${PI_CODING_AGENT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/pi/agent}"
+export HERMES_HOME="${HERMES_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/hermes}"
+export GROK_HOME="${GROK_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/grok}"
+export OMNIGENT_RUNNER_ENV_PASSTHROUGH="PI_CODING_AGENT_DIR,OPENCODE_DISABLE_AUTOUPDATE,HERMES_HOME,GROK_HOME"
+export OPENCODE_DISABLE_AUTOUPDATE=1
+# Only the build tested against Omnigent’s native API gets the override.
+case "$(mise exec -- opencode --version)" in
+'opencode v2.6.7-gkze.nightly.20261227.65')
+  export OMNIGENT_OPENCODE_SKIP_VERSION_CHECK=1
+  export OMNIGENT_RUNNER_ENV_PASSTHROUGH="$OMNIGENT_RUNNER_ENV_PASSTHROUGH,OMNIGENT_OPENCODE_SKIP_VERSION_CHECK"
+  ;;
+esac
+exec mise exec -- omnigent host --background --no-open http://127.0.0.1:6767

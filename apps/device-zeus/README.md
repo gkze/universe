@@ -1,9 +1,18 @@
 # device-zeus
 
-Zeus: a work MacBook Pro (M5 Max) on macOS 27, enrolled in Rippling
-MDM, belonging to [user-gkze](../user-gkze). `mise-config/` becomes
-`~/.config/mise`; [`mise-config/conf.d/`](mise-config/conf.d) composes that
-user app and the packages it links.
+Zeus, [Argus](../device-argus) and [Rocinante](../device-rocinante) share
+one [workstation profile](mise-config), including its lockfile and
+[package selection](mise-config/conf.d) for [user-gkze](../user-gkze).
+Zeus is the MDM-enrolled work Mac. The shared profile excludes the apps
+its administrator manages.
+
+Link each device's `mise-config` to `~/.config/mise`. Before bootstrap,
+check that the computer name, hostname and Bonjour name agree. The
+[configuration](mise-config/config.toml) uses the local Bonjour name for
+the [desktop hook](../../packages/macos-desktop). Check the
+[Build volume](../../packages/build-volume) before redirecting tools.
+Keep credentials, signing keys, Git profile overrides and application
+histories on each Mac.
 
 ## What it has
 
@@ -87,6 +96,19 @@ See [architecture.md](../../docs/architecture.md) for how bootstrap
 applies all of this.
 
 ## Maintenance
+
+For an existing installation, run `mise bootstrap --dry-run` from a fresh
+login shell in your home directory. Verify `MISE_BREW_CASK_OPT_APPDIR` points
+to `~/Applications` before installing apps. An older shell can install them
+in `/Applications` and move an existing managed copy there.
+
+Keep machine-specific exceptions in the device's untracked
+`mise-config/config.local.toml`. For a verified app that another installer
+maintains, use `"manager:package" = { skip = true }` under
+`[bootstrap.packages]`. Remove that entry before handing ownership to mise.
+Keep the shared Dock order for the apps available on that Mac. Use the
+[installed Meerkat option](../../packages/meerkat/README.md#what-it-provides) on
+machines that run a separately signed build.
 
 Recheck the current bootstrap warnings before acting on this list. Preserve
 user data and leave agent sessions alone when clearing caches.

@@ -32,7 +32,8 @@ mise merges it with the person-neutral packages there.
 - **Keychain-backed environment** ([`mise.toml`](mise.toml)) exports
   `BASETEN_API_KEY`, `DEEPSEEK_API_KEY`, and `PARTICLE_API_KEY` to activated
   shells. The `credentials-env` LaunchAgent publishes each key independently
-  at login.
+  at login. Missing keys leave the corresponding variables empty so
+  a new workstation can activate the profile before enrollment.
   All apps launched in the session can read them. [rclone](https://rclone.org)
   reads its password on demand through `RCLONE_PASSWORD_COMMAND`.
   See [the credential decision](../../docs/decisions.md#shared-keychain-agent-2026-12-14).
@@ -84,9 +85,9 @@ Before the first `mise bootstrap` (see the repository's
   `particle-api-key` and `rclone-config` in the login Keychain with
   `security add-generic-password -s <name> -a "$USER" -w`.
   Enter each value at the prompt. Baseten uses the 1Password item
-  `op://Employee/baseten-api-key/credential` and is required to render
-  the config. The [DeepSeek](https://api-docs.deepseek.com/) and
-  [Particle](https://particle.ai) keys are optional.
+  `op://Employee/baseten-api-key/credential`. Seed it and the
+  [DeepSeek](https://api-docs.deepseek.com/) and [Particle](https://particle.ai)
+  keys only on Macs that use those services.
   Use the rclone config password for the last item.
 
 - **Autobrain's password:** [`packages/autobrain`](../../packages/autobrain) needs a random

@@ -26,6 +26,15 @@
     transition: background-color 300ms ease-out, color 300ms ease-out, border-color 300ms ease-out;
   }
 
+  /* Halve the right panel slide. T3 sets the overlay and its backdrop duration inline. */
+  [data-panel-animations="true"] [data-preview-panel-mode="inline"] {
+    transition-duration: calc(var(--panel-animation-duration) / 2);
+  }
+  [data-slot="sheet-popup"][style*="transition-duration: 300ms"]:has([data-preview-panel-mode="sheet"]),
+  [data-slot="sheet-backdrop"][style*="transition-duration: 300ms"]:has(+ [data-slot="sheet-viewport"] [data-preview-panel-mode="sheet"]) {
+    transition-duration: 150ms !important;
+  }
+
   /* Move the highlight continuously and keep its text stationary. */
   .live-activity-focus,
   .live-activity-focus-counter {
@@ -82,16 +91,28 @@
   }
 }
 
-/* Enter once when mounted at the live end. Don't animate existing rows on scroll. */
 @media (prefers-reduced-motion: no-preference) {
+  /* Move the content inside each measured row. Streaming text and timer ticks
+    keep the same element, so only the initial mount gets an entrance. */
   [data-panel-animations="true"] [data-chat-column]:not(:has([data-scroll-to-end]))
-  [data-workspace-area="conversation"] .messages-timeline-scroll
-  [data-message-role="user"]:not(:has([data-user-message-attribution]))
-  [data-user-message-bubble] {
-    transition: opacity 160ms ease-out, translate 180ms cubic-bezier(.22,.68,.32,1);
-    @starting-style {
-      opacity: .58;
-      translate: 0 5px;
+  [data-workspace-area="conversation"] .messages-timeline-scroll {
+    & :is(
+      [data-message-role="user"]:not(:has([data-user-message-attribution])),
+      [data-message-role="assistant"],
+      [data-timeline-row-kind="working"],
+      [data-timeline-row-kind="thinking"],
+      [data-timeline-row-kind="work-live"]
+    ) > :first-child {
+      transition: opacity 220ms ease-out, translate 300ms cubic-bezier(.22,.68,.32,1);
+      @starting-style {
+        opacity: 0;
+        translate: 0 10px;
+      }
+    }
+
+    /* Let the message lead the status rows when they arrive together. */
+    & :is([data-timeline-row-kind="working"], [data-timeline-row-kind="thinking"]) > :first-child {
+      transition-delay: 40ms;
     }
   }
 

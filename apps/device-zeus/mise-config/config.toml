@@ -1,4 +1,4 @@
-# Zeus — device-wide global mise config.
+# Shared workstation profile for Zeus, Argus and Rocinante.
 # ~/.config/mise is a symlink to this directory. Its user (conf.d/user ->
 # apps/user-gkze) and packages are composed via the relative symlinks in
 # ./conf.d. Global-only settings live here and nowhere else.
@@ -11,7 +11,7 @@
 #   Visual Studio Code
 
 [settings]
-# Use the personal fork in place of the shared upstream CLI on Zeus.
+# Use the personal fork in place of the shared upstream CLI.
 disable_tools = ["opencode"]
 paranoid = true
 trusted_config_paths = ["~/Development/github.com/gkze"]
@@ -55,7 +55,7 @@ python.compile = false
 # `_.source`. Interactive shells still get conda:bash via `mise activate`.
 shims.exclude = ["bash"]
 
-# Tools only this device needs (work tooling); shared ones belong to a package.
+# Workstation tools. Other profiles select their own packages.
 [tools]
 "github:basetenlabs/baseten-cli" = "latest"
 # psycopg[binary] bundles libpq in a wheel; without it psycopg's pure-Python
@@ -84,6 +84,9 @@ nub = "latest"
 "github:anomalyco/blood" = "latest"
 "pypi:pydantic-ai-pax" = "latest"
 "github:bona-sh/bloodjs" = "latest"
+"github:gambit-agent/Gambit" = "latest"
+"cargo:tursodatabase/turso" = { version = "rev:36c1f3e6a3c6e17d1d8645cfc58405d15a8bab0e", crate = "turso_cli" }
+"github:tursodatabase/turso" = "v0.9.0-pre.13"
 
 # Town desktop (work): no cask; installed from its Sparkle appcast by
 # packages/mise-sparkle. arm64 only, macOS 15+. Notarized.
@@ -116,5 +119,5 @@ app = "Town.app"
 # super.engineering keeps ~/.super.engineering; SwiftPM hardcodes ~/.swiftpm;
 # typ0 hardcodes ~/.typ0; Waku keeps ~/.waku.
 home_allow_device = ".amp .rippling .capy .devin-shared .grokbot .linear .openagents .opencodex-desktop .orbit-pi .paper .super.engineering .swiftpm .typ0 .waku"
-# This Mac's name, applied by packages/macos-desktop's pre-packages hook.
-hostname = "zeus"
+# Keep each workstation's Bonjour name when applying the desktop hook.
+hostname = "{{ exec(command='/usr/sbin/scutil --get LocalHostName') }}"
