@@ -79,6 +79,9 @@ public struct SurfaceCapability: Encodable, Sendable {
         .init(
             "Register jobs", ["jobs load", "jobs unload"], [], .jobs,
             "Local only. Registration can run a new executable."),
+        .init(
+            "Inspect open file descriptors", ["process fds"], [], .overview,
+            "The card shows counts. Paths and socket endpoints stay local to the CLI."),
         .init("Quit process", ["process quit"], ["process_quit"], .overview),
         .init(
             "Manage agent", ["agent status", "agent install", "agent uninstall", "agent restart"], [],

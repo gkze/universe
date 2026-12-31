@@ -291,6 +291,8 @@ struct MeerkatCLITests {
     /// Deno's, and observes nothing.
     @Test func effectsListTheGrantsKindsNeed() throws {
         let listing = EffectListing.standard
+        #expect(listing.effects.first { $0.kind == "notify" }?.method == "(yield* Notify).send")
+        #expect(listing.effects.first { $0.kind == "exec" }?.method == "(yield* Exec).run")
         #expect(
             Set(listing.observing.map(\.grant))
                 == ["capabilities.fs.read", "capabilities.process.observe", "capabilities.observe"])
@@ -879,5 +881,17 @@ struct JobsCommandTests {
         #expect(lines.contains { $0.hasPrefix("  starts") && $0.hasSuffix("At load, kept alive on conditions") })
         #expect(lines.contains { $0.hasPrefix("  output") && $0.hasSuffix("/tmp/agent.log") })
         #expect(lines.contains("\t<key>Label</key>\\u{1B}[31m"))
+    }
+
+    @Test func processFDsParsesAndValidatesArguments() throws {
+        let cmd = try #require(
+            try Meerkat.parseAsRoot(["process", "fds", "42", "-S", "1763712000000", "-d", "-j"])
+                as? ProcessCommand.FDs)
+        #expect(cmd.pid == 42)
+        #expect(cmd.startedAt == 1_763_712_000_000)
+        #expect(cmd.details == true)
+        #expect(cmd.json == true)
+        #expect(throws: (any Error).self) { try Meerkat.parseAsRoot(["process", "fds", "0"]) }
+        #expect(throws: (any Error).self) { try Meerkat.parseAsRoot(["process", "fds", "-5"]) }
     }
 }

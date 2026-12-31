@@ -311,3 +311,90 @@ struct LogLineTests {
         #expect("".prefix(utf8Bytes: 0) == "")
     }
 }
+
+struct FileDescriptorSamplerTests {
+    @Test func systemSampleIsPlausible() throws {
+        let sample = try FileDescriptorSampler.systemSample()
+        #expect(sample.openFiles > 0)
+        #expect(sample.maxFiles >= sample.openFiles)
+        #expect(sample.maxFilesPerProcess > 0)
+        #expect(sample.utilizationPercent > 0 && sample.utilizationPercent <= 100)
+    }
+
+    /// Opening and closing descriptors changes the live count immediately
+    /// (not stuck at `fd_nfiles` high-water mark), and `--details` resolves
+    /// an open file's path.
+    @Test func openFileCountTracksLiveDescriptorsAndResolvesPaths() throws {
+        let pid = getpid()
+        var pipeFDs: [Int32] = [-1, -1]
+        #expect(pipe(&pipeFDs) == 0)
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("meerkat-fd-\(UUID().uuidString)")
+        #expect(FileManager.default.createFile(atPath: tempURL.path, contents: Data("x".utf8)))
+        var fileFD = open(tempURL.path, O_RDONLY)
+        #expect(fileFD >= 0)
+        defer {
+            if fileFD >= 0 { close(fileFD) }
+            for fd in pipeFDs where fd >= 0 { close(fd) }
+            try? FileManager.default.removeItem(at: tempURL)
+        }
+
+        let openedFileFD = fileFD
+        let openedPipe0 = pipeFDs[0]
+        let openedPipe1 = pipeFDs[1]
+
+        let listed = try #require(FileDescriptorSampler.list(of: pid, includeDetails: true))
+        let fileEntry = listed.first { $0.fd == openedFileFD }
+        #expect(fileEntry?.kind == .vnode)
+        #expect(fileEntry?.detail?.hasSuffix(tempURL.lastPathComponent) == true)
+        #expect(listed.first { $0.fd == openedPipe0 }?.kind == .pipe)
+        #expect(listed.first { $0.fd == openedPipe1 }?.kind == .pipe)
+
+        let derived = FileDescriptorBreakdown(descriptors: listed)
+        #expect(derived.total == listed.count)
+        #expect(derived.pipe >= 2)
+        #expect(derived.vnode >= 1)
+
+        close(fileFD)
+        fileFD = -1
+        close(pipeFDs[0])
+        close(pipeFDs[1])
+        pipeFDs = [-1, -1]
+        let after = try #require(FileDescriptorSampler.list(of: pid, includeDetails: false))
+        #expect(!after.contains { $0.fd == openedFileFD && $0.kind == .vnode })
+        #expect(!after.contains { $0.fd == openedPipe0 && $0.kind == .pipe })
+        #expect(!after.contains { $0.fd == openedPipe1 && $0.kind == .pipe })
+    }
+
+    @Test func otherUsersProcessIsNilNotZero() {
+        #expect(FileDescriptorSampler.openFileCount(of: 1) == nil)
+        #expect(FileDescriptorSampler.breakdown(of: 1) == nil)
+    }
+
+    @Test func hotDetectorTracksOpenFilesMetric() {
+        var detector = HotProcessDetector(
+            parameters: ProcessHotParameters(metric: .openFiles, above: 100, sustainSeconds: 0))
+        let unknown = ProcessDelta(
+            pid: 1, name: "rootd", path: nil, cpuPct: 0, cpuSeconds: 0, windowSeconds: 5,
+            footprintMB: nil, diskReadMB: nil, diskWriteMB: nil, energyJoules: nil,
+            startedAt: 1_000_000, uid: 0, openFiles: nil)
+        let hot = ProcessDelta(
+            pid: 42, name: "leaker", path: nil, cpuPct: 0, cpuSeconds: 0, windowSeconds: 5,
+            footprintMB: 50, diskReadMB: 0, diskWriteMB: 0, energyJoules: 0,
+            startedAt: 1_000_000, uid: 501, openFiles: 250)
+        let cool = ProcessDelta(
+            pid: 42, name: "leaker", path: nil, cpuPct: 0, cpuSeconds: 0, windowSeconds: 5,
+            footprintMB: 50, diskReadMB: 0, diskWriteMB: 0, energyJoules: 0,
+            startedAt: 1_000_000, uid: 501, openFiles: 80)
+
+        let started = detector.update(rows: [unknown, hot], now: 10)
+        #expect(started.count == 1)
+        #expect(started.first?.phase == .started)
+        #expect(started.first?.metric == .openFiles)
+        #expect(started.first?.value == 250)
+
+        let ended = detector.update(rows: [unknown, cool], now: 15)
+        #expect(ended.count == 1)
+        #expect(ended.first?.phase == .ended)
+        #expect(ended.first?.value == 80)
+    }
+}

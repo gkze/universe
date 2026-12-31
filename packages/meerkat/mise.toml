@@ -14,9 +14,14 @@ swift = { version = "latest", os = ["macos"] }
 # ~/.local/bin/meerkat.
 [bootstrap.hooks]
 post-tools = """
+{% if vars.meerkat_use_installed %}
+"$HOME/.local/bin/meerkat" agent status
+{% else %}
+set -e
 {{ vars.run_bun }} {{ config_root }}/src/Bin.ts build --install --install-destination "$HOME/Applications/Meerkat.app"
 /usr/bin/install -d "$HOME/.local/bin"
 ln -sf "$HOME/Applications/Meerkat.app/Contents/MacOS/meerkat" "$HOME/.local/bin/meerkat"
+{% endif %}
 """
 
 # Allow the bundled CLI symlink in ~/.local/bin (checked by packages/xdg).

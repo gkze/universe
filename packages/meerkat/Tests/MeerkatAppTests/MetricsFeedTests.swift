@@ -63,8 +63,9 @@ struct MetricsFeedTests {
         (LowPowerModeEvent.descriptor.name, [.power], [.cpu, .power]),
         // The cards' rows; the pages' tables list `process.list`.
         (ProcessTopEvent.descriptor.name, [.cpu, .disk], []),
-        (ProcessListEvent.descriptor.name, [], [.cpu, .memory, .disk, .power]),
+        (ProcessListEvent.descriptor.name, [], [.cpu, .memory, .disk, .power, .files]),
         (FSChurnEvent.descriptor.name, [.files], [.files]),
+        (FSFileDescriptorsEvent.descriptor.name, [.files], [.files]),
     ]
 
     @Test func everyFeedIsDrawnSomewhere() {

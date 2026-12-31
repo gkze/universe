@@ -456,3 +456,46 @@ public enum FSChurnEvent: EventKind {
             })
     }
 }
+
+// MARK: - fs.fds
+
+extension FileDescriptorSample: EventPayload {
+    public static var schema: TypeSchema {
+        .named(
+            "FileDescriptorSample",
+            ObjectSchema([
+                .field("openFiles", Int.self, doc: "Total open file descriptors across every process."),
+                .field("maxFiles", Int.self, doc: "System-wide open file descriptor limit (`kern.maxfiles`)."),
+                .field(
+                    "maxFilesPerProcess", Int.self,
+                    doc: "Default per-process open file descriptor limit (`kern.maxfilesperproc`)."),
+                .field("utilizationPercent", Double.self, doc: "Percent of `maxFiles` currently open."),
+            ]))
+    }
+
+    public static var examples: [FileDescriptorSample] {
+        [FileDescriptorSample(openFiles: 18_420, maxFiles: 245_760, maxFilesPerProcess: 122_880)]
+    }
+}
+
+public enum FSFileDescriptorsEvent: EventKind, IntervalParameterDefaults {
+    public static let defaultInterval = 2.0
+    public static let intervalRange = 0.25...3600.0
+
+    public static let descriptor = EventDescriptor(
+        "fs.fds",
+        "Machine-wide open file descriptors and kernel limits, sampled. Covers every user's processes.",
+        mechanism: .poll, semantics: .state, loss: .lossy,
+        observation: .open,
+        source: "sysctl kern.num_files, kern.maxfiles, kern.maxfilesperproc"
+    )
+
+    public static func makeSource(
+        _ parameters: IntervalParameters<FSFileDescriptorsEvent>, environment: SourceEnvironment,
+        emit: Emitter<FileDescriptorSample>
+    ) throws -> any EventSource {
+        PollingSource(label: "fs-fds", interval: parameters.interval, failingThrough: emit) {
+            emit(try FileDescriptorSampler.systemSample())
+        }
+    }
+}

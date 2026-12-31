@@ -304,7 +304,7 @@ final class MCPService: Sendable {
         Resource(
             name: "effects", uri: "meerkat://effects", title: "Effect catalog",
             description:
-                "What rules can do, as `meerkat effects --json` lists it: every effect with its place on ctx, the grant and permission it needs and its request type, then the grants observing needs.",
+                "What rules can do, as `meerkat effects --json` lists it: every effect with its Effect service, the grant and permission it needs and its request type, then the grants observing needs.",
             mimeType: json),
         Resource(
             name: "rules", uri: "meerkat://rules", title: "Rules",

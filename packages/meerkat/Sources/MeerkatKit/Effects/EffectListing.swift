@@ -1,13 +1,13 @@
 import Foundation
 
 /// What rules can do, as a person or an agent reads it: every effect with
-/// its place on `ctx` and the grant it needs, then the grants observing
+/// its Effect service and the grant it needs, then the grants observing
 /// needs. `meerkat effects`, `meerkat://effects` and the app's Effects page
 /// read this one list.
 public struct EffectListing: Sendable, Encodable {
     public struct Entry: Sendable, Encodable, Identifiable {
         public let kind: String
-        /// `ctx.notify`, `ctx.app.quit`.
+        /// For example, `(yield* Notify).send`.
         public let method: String
         /// `capabilities.notify`; nil for an effect every rule may use.
         public let grant: String?
@@ -35,7 +35,7 @@ public struct EffectListing: Sendable, Encodable {
     public init(effects catalog: EffectCatalog = .standard, events: EventCatalog = .standard) {
         effects = catalog.effects.map { effect in
             Entry(
-                kind: effect.kind, method: "ctx." + effect.method.joined(separator: "."),
+                kind: effect.kind, method: "(yield* \(effect.serviceName)).\(effect.serviceMember)",
                 grant: effect.grant.grantKey.map { "capabilities.\($0)" }, permission: effect.permission,
                 summary: effect.summary, request: TypeScriptDeclarations.inlineType(effect.requestType))
         }

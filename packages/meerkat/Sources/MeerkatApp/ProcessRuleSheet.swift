@@ -147,6 +147,7 @@ extension ProcessHotParameters.Metric {
         case .networkInMBps: "Network received"
         case .networkOutMBps: "Network sent"
         case .networkMBps: "Network"
+        case .openFiles: "Open files"
         }
     }
 
@@ -156,6 +157,7 @@ extension ProcessHotParameters.Metric {
         case .footprintMB: "MB"
         case .energyWatts: "W"
         case .diskWriteMBps, .diskReadMBps, .networkInMBps, .networkOutMBps, .networkMBps: "MB/s"
+        case .openFiles: "FDs"
         }
     }
 
@@ -166,6 +168,7 @@ extension ProcessHotParameters.Metric {
         case .energyWatts: 5
         case .diskWriteMBps, .diskReadMBps: 50
         case .networkInMBps, .networkOutMBps, .networkMBps: 10
+        case .openFiles: 2000
         }
     }
 
@@ -181,6 +184,7 @@ extension ProcessHotParameters.Metric {
         case .networkInMBps: "is downloading a lot"
         case .networkOutMBps: "is uploading a lot"
         case .networkMBps: "is using a lot of network"
+        case .openFiles: "has a lot of open files"
         }
     }
 }

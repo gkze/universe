@@ -41,7 +41,10 @@ TypeScript rules (`meerkatd`, `meerkat`, and `Meerkat.app`), ported from
   Clippy and `cargo test` on the Rust workspace.
 - **Bootstrap wiring** ([`mise.toml`](mise.toml)): installs `Meerkat.app` into
   `~/Applications/Meerkat.app`, registers the LaunchAgent via `SMAppService`,
-  and links `~/.local/bin/meerkat`.
+  and links `~/.local/bin/meerkat`. On a Mac with a separately installed
+  signed bundle and a working CLI link, set `meerkat_use_installed = true`
+  under `[vars]` in the local device configuration. Bootstrap then checks
+  the registered agent with `meerkat agent status` and leaves the bundle alone.
 
 ## Generating the rule runtime
 
@@ -57,6 +60,12 @@ the matching TypeScript declarations. Both files stay out of Git.
 `universe meerkat bundle-effect --check` regenerates them in memory or
 temporary storage and checks for byte-for-byte agreement.
 
+Rule handlers receive the event and its metadata and return an Effect.
+Inside `Effect.gen`, use `yield* State` for persistent state and request
+services such as `Notify` through the rule's capabilities. The
+[low-battery rule](Sources/meerkat-rules/examples/low-battery.ts) shows both.
+Use `meerkat effects` to look up service methods and grants.
+
 ## Build and assemble the app
 
 The [native build](src/Native.ts) runs the locked [Cargo](Cargo.toml) and
@@ -71,6 +80,19 @@ this package. The [bundler](Tools/Bundler/Bundler.swift) uses an explicit
 `--identity` first, then `MEERKAT_SIGNING_IDENTITY`, then a single eligible
 keychain identity. Use `--identity -` for an ad hoc signature when checking
 the bundle. The daemon requires clients signed by the same team.
+
+Before replacing a working installation, check the saved rules with the
+candidate app's compiler from this package directory. This also checks
+prebuilt apps for a mismatch between the embedded runtime declarations and
+the APIs the rules use.
+
+```sh
+build/Meerkat.app/Contents/MacOS/meerkat rules check ~/.config/meerkat/rules
+```
+
+After installation, run `meerkat rules list` to check the daemon's load
+report. Use `meerkat rules dry-run <file>` to exercise a handler with its
+effects captured.
 
 To inspect the app before signing, set `OUT` to a private directory and
 choose a fresh destination for the app itself. Run this command from the

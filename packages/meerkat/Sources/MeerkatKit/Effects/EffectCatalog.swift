@@ -2,9 +2,9 @@ import Foundation
 
 /// Every grant and every effect a rule can use, declared once.
 ///
-/// The TypeScript `Grants` and `Context` types, the daemon's grant parsing
+/// The TypeScript `Grants` and `RuleServices` types, the daemon's grant parsing
 /// and authorization, the request checks and defaults, and the runtime's
-/// `ctx` are all derived from this catalog (docs/design/effects.md). Each
+/// Effect services are all derived from this catalog. Each
 /// effect's typed decode and the code that performs it stay hand-written in
 /// the daemon, which switches over `EffectKind`, so neither can miss one.
 public struct EffectCatalog: Sendable {
@@ -100,8 +100,8 @@ public struct EffectCatalog: Sendable {
         }
     }
 
-    /// What the runtime needs to build `ctx`: each effect's wire name, its
-    /// place on `ctx`, how its arguments map to request fields and how its
+    /// What the runtime needs to build Effect services: each effect's wire name, its
+    /// service and member, how its arguments map to request fields and how its
     /// result comes back. Sent with every `Load`.
     public var runtimeTable: JSONValue {
         .array(
@@ -248,7 +248,7 @@ public enum EffectKind: String, Sendable, CaseIterable {
 
 public struct EffectDescriptor: Sendable, Equatable {
     public let id: EffectKind
-    /// Where the method is on `ctx`: `["process", "signal"]`.
+    /// Method path used to derive the service member: `["process", "signal"]`.
     public let method: [String]
     public let arguments: Arguments
     /// The request, with each field's bounds and default. `kind` is added

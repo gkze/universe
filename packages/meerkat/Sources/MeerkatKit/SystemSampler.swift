@@ -79,6 +79,7 @@ public enum SystemSampler {
         }
 
         let memory = try MemorySampler.sample()
+        let fileDescriptors = try? FileDescriptorSampler.systemSample()
         let load = try HostSampler.loadAverages()
 
         let raw = ProcessSampler.deltas(
@@ -99,6 +100,7 @@ public enum SystemSampler {
             cpuUsagePercent: window.cpuPercent,
             load1: load.0, load5: load.1, load15: load.2,
             memory: memory,
+            fileDescriptors: fileDescriptors,
             processes: processes,
             churn: churn
         )

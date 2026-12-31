@@ -21,7 +21,7 @@ struct ResourcePage: View {
                 case .disk: DiskPage(model: model, app: app)
                 case .network: NetworkPage(model: model)
                 case .power: PowerPage(model: model, app: app)
-                case .files: FilesPage(model: model)
+                case .files: FilesPage(model: model, app: app)
                 }
             }
             .padding(20)
@@ -337,6 +337,7 @@ private struct ProcessRow: Identifiable {
     let watts: ProcessCounter
     let writtenMBps: ProcessCounter
     let readMBps: ProcessCounter
+    let openFiles: ProcessCounter
     let user: String
     /// For the process card; nil for a row that names no instance.
     let target: ProcessTarget?
@@ -350,6 +351,7 @@ private struct ProcessRow: Identifiable {
         watts = ProcessCounter(value: p.energyWatts)
         writtenMBps = ProcessCounter(value: p.diskWriteMBps)
         readMBps = ProcessCounter(value: p.diskReadMBps)
+        openFiles = ProcessCounter(value: p.openFiles.map(Double.init))
         user = UserName.of(p.uid)
     }
 }
@@ -393,6 +395,13 @@ private enum ProcessColumn {
     static var read: some Column {
         TableColumn("Read", value: \.readMBps) { Text($0.readMBps.text(RateUnit.text)).monospacedDigit() }
             .width(90).alignment(.trailing)
+    }
+
+    static var openFiles: some Column {
+        TableColumn("Open FDs", value: \.openFiles) {
+            Text($0.openFiles.text { Int($0).formatted() }).monospacedDigit()
+        }
+        .width(80).alignment(.trailing)
     }
 
     static var user: some Column {
@@ -954,10 +963,12 @@ private struct FolderRow: Identifiable {
 
 private struct FilesPage: View {
     let model: MetricsModel
+    let app: AppState
     @State private var order = [KeyPathComparator(\FolderRow.events, order: .reverse)]
 
     var body: some View {
         let c = model.churn
+        let fds = model.fileDescriptors
         PageLayout {
             PageHeader(
                 resource: .files,
@@ -967,6 +978,7 @@ private struct FilesPage: View {
                     .init(label: "Created", value: c.map { $0.created.formatted() } ?? "–"),
                     .init(label: "Removed", value: c.map { $0.removed.formatted() } ?? "–"),
                     .init(label: "Renamed", value: c.map { $0.renamed.formatted() } ?? "–"),
+                    .init(label: "Open FDs", value: fds.map { $0.openFiles.formatted() } ?? "–"),
                 ]
             ) {
                 EmptyView()
@@ -974,6 +986,17 @@ private struct FilesPage: View {
                 ResourceChart(resource: .files, model: model, height: 150)
             }
         } breakdown: {
+            Panel(title: "Open file descriptors") {
+                ValueRow(
+                    "System-wide",
+                    fds.map { "\($0.openFiles.formatted()) / \($0.maxFiles.formatted())" } ?? "–")
+                ValueRow(
+                    "Utilization",
+                    fds.map { "\(Format.number($0.utilizationPercent, digits: 1))%" } ?? "–")
+                ValueRow(
+                    "Per-process limit",
+                    fds.map { $0.maxFilesPerProcess.formatted() } ?? "–")
+            }
             Panel(title: "By kind") {
                 // Four entries always (dashes until a reading, or "–" names
                 // when fewer kinds changed), so the legend keeps its two lines.
@@ -999,22 +1022,37 @@ private struct FilesPage: View {
                 ValueRow("Set in", "meerkat.json")
             }
         } detail: {
-            Panel(title: "Busiest folders", note: "double-click to show in Finder") {
-                let rows = (c?.buckets ?? []).map { FolderRow(id: $0.path, events: $0.events) }.sorted(using: order)
-                TableSlot(note: rows.isEmpty ? EmptyList.churn : nil) {
-                    Table(rows, sortOrder: $order) {
-                        TableColumn("Folder", value: \.id) {
-                            Text($0.id).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 14) {
+                ProcessPanel(
+                    title: "Processes by open files",
+                    note: "your own processes · double-click for details",
+                    empty: listingProcesses,
+                    processes: model.allProcesses.filter { $0.openFiles != nil },
+                    sortedBy: KeyPathComparator(\.openFiles, order: .reverse),
+                    model: model, app: app
+                ) {
+                    ProcessColumn.name
+                    ProcessColumn.openFiles
+                    ProcessColumn.cpu
+                    ProcessColumn.pid
+                }
+                Panel(title: "Busiest folders", note: "double-click to show in Finder") {
+                    let rows = (c?.buckets ?? []).map { FolderRow(id: $0.path, events: $0.events) }.sorted(using: order)
+                    TableSlot(note: rows.isEmpty ? EmptyList.churn : nil) {
+                        Table(rows, sortOrder: $order) {
+                            TableColumn("Folder", value: \.id) {
+                                Text($0.id).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                            }
+                            TableColumn("Events", value: \.events) { Text($0.events.formatted()).monospacedDigit() }
+                                .width(80).alignment(.trailing)
                         }
-                        TableColumn("Events", value: \.events) { Text($0.events.formatted()).monospacedDigit() }
-                            .width(80).alignment(.trailing)
-                    }
-                    .contextMenu(forSelectionType: FolderRow.ID.self) { paths in
-                        if !paths.isEmpty {
-                            Button("Show in Finder", systemImage: "folder") { Finder.reveal(Array(paths)) }
+                        .contextMenu(forSelectionType: FolderRow.ID.self) { paths in
+                            if !paths.isEmpty {
+                                Button("Show in Finder", systemImage: "folder") { Finder.reveal(Array(paths)) }
+                            }
+                        } primaryAction: { paths in
+                            Finder.reveal(Array(paths))
                         }
-                    } primaryAction: { paths in
-                        Finder.reveal(Array(paths))
                     }
                 }
             }

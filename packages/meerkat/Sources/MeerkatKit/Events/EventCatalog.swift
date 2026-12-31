@@ -38,6 +38,7 @@ public struct EventCatalog: Sendable {
         // fs, volume, disk
         AnyEventKind(FSChangeEvent.self),
         AnyEventKind(FSChurnEvent.self),
+        AnyEventKind(FSFileDescriptorsEvent.self),
         AnyEventKind(VolumeMountedEvent.self),
         AnyEventKind(VolumeWillUnmountEvent.self),
         AnyEventKind(VolumeUnmountedEvent.self),

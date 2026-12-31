@@ -164,6 +164,7 @@ final class MetricsModel {
     /// page's timeline. The first entry is the level at the span's start.
     private(set) var pressureLog: [(at: Date, level: PressureLevel)] = []
     private(set) var churn: ChurnResult?
+    private(set) var fileDescriptors: FileDescriptorSample?
     private(set) var load: (Double, Double, Double) = (0, 0, 0)
     private(set) var pressure: PressureLevel = .normal
     /// Physical disks only (`DiskSamplePayload` totals): area write, line read.
@@ -612,7 +613,7 @@ extension MetricsModel {
             }),
         // Every process, once per ranking, for the pages' tables to sort.
         Feed(
-            ProcessListEvent.self, rates: [.rank], pages: [.cpu, .memory, .disk, .power],
+            ProcessListEvent.self, rates: [.rank], pages: [.cpu, .memory, .disk, .power, .files],
             parameters: { .init(interval: $0.rank) },
             apply: { model, list in
                 model.allProcesses = list.processes
@@ -626,6 +627,12 @@ extension MetricsModel {
                 model.churn = result
                 model.resolveScopeName(result.root)
                 model.churnSeries.append(Double(result.totalEvents))
+            }),
+        Feed(
+            FSFileDescriptorsEvent.self, rates: [.chart], cards: [.files], pages: [.files],
+            parameters: { .init(interval: $0.chart) },
+            apply: { model, sample in
+                model.fileDescriptors = sample
             }),
     ]
 

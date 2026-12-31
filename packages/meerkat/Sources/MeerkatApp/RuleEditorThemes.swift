@@ -255,7 +255,7 @@ struct RuleEditorThemePreview: View {
                 "\(run("export const", palette.keyword)) \(run("every", palette.text)) \(run("=", palette.text)) \(run("300", palette.number));"
             )
             Text(
-                "\(run("ctx", palette.text)).\(run("log", palette.function))(\(run("\"tick\"", palette.string)) \(run("as", palette.keyword)) \(run("Label", palette.type)));"
+                "\(run("Effect", palette.type)).\(run("logInfo", palette.function))(\(run("\"tick\"", palette.string)) \(run("as", palette.keyword)) \(run("Label", palette.type)));"
             )
         }
         .font(.callout.monospaced())

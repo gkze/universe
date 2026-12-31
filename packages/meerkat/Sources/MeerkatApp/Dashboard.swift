@@ -625,11 +625,13 @@ private struct ChurnCard: View {
             // The same rows before the first reading, with dashes, so the
             // card does not grow when it arrives.
             let c = model.churn
+            let fds = model.fileDescriptors
             Readout(model.reading(.files, on: .card))
             StatRow(items: [
                 .init(label: "Modified", value: c.map { "\($0.modified)" } ?? "–"),
                 .init(label: "Created", value: c.map { "\($0.created)" } ?? "–"),
                 .init(label: "Removed", value: c.map { "\($0.removed)" } ?? "–"),
+                .init(label: "Open FDs", value: fds.map { $0.openFiles.formatted() } ?? "–"),
             ])
             // Keyed by path so a re-ranked folder moves rows instead of one
             // row's bar taking another folder's count. Paths are unique per

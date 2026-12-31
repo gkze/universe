@@ -65,19 +65,27 @@ public struct NetworkCounters: Sendable, Equatable {
 }
 
 /// The `proc_pid_rusage` counters beyond CPU time, which the kernel gives
-/// together or not at all.
+/// together or not at all, plus the open file descriptor count from
+/// `proc_pidinfo(PROC_PIDLISTFDS)` (same privilege boundary).
 public struct ResourceUsage: Sendable, Equatable {
     /// Physical memory footprint, matching what Activity Monitor reports.
     public let footprintBytes: UInt64
     public let diskReadBytes: UInt64
     public let diskWriteBytes: UInt64
     public let energyNanojoules: UInt64
+    /// Live open file descriptors at the time of the snapshot; nil when not
+    /// readable.
+    public let openFiles: Int?
 
-    public init(footprintBytes: UInt64, diskReadBytes: UInt64, diskWriteBytes: UInt64, energyNanojoules: UInt64) {
+    public init(
+        footprintBytes: UInt64, diskReadBytes: UInt64, diskWriteBytes: UInt64, energyNanojoules: UInt64,
+        openFiles: Int? = nil
+    ) {
         self.footprintBytes = footprintBytes
         self.diskReadBytes = diskReadBytes
         self.diskWriteBytes = diskWriteBytes
         self.energyNanojoules = energyNanojoules
+        self.openFiles = openFiles
     }
 }
 
@@ -142,13 +150,17 @@ public struct ProcessDelta: Codable, Sendable, Equatable {
     /// known for every user's processes.
     public let networkInMB: Double?
     public let networkOutMB: Double?
+    /// Open file descriptors at the end of the window; nil when the kernel
+    /// refused inspection (another user's process).
+    public let openFiles: Int?
 
     public init(
         pid: Int32, name: String, path: String?, cpuPct: Double,
         cpuSeconds: Double, windowSeconds: Double,
         footprintMB: Double?, diskReadMB: Double?, diskWriteMB: Double?,
         energyJoules: Double?, startedAt: Double, uid: UInt32,
-        networkInMB: Double? = nil, networkOutMB: Double? = nil
+        networkInMB: Double? = nil, networkOutMB: Double? = nil,
+        openFiles: Int? = nil
     ) {
         self.pid = pid
         self.name = name
@@ -164,6 +176,7 @@ public struct ProcessDelta: Codable, Sendable, Equatable {
         self.uid = uid
         self.networkInMB = networkInMB
         self.networkOutMB = networkOutMB
+        self.openFiles = openFiles
     }
 
     /// Whether the executable ships as part of macOS. Decided by path,
@@ -283,13 +296,14 @@ public struct SystemSample: Codable, Sendable {
     public let load5: Double
     public let load15: Double
     public let memory: MemorySample
+    public let fileDescriptors: FileDescriptorSample?
     public let processes: [ProcessDelta]
     public let churn: ChurnResult?
 
     public init(
         timestamp: String, host: String, cpuCount: Int,
         windowSeconds: Double, cpuUsagePercent: Double?, load1: Double, load5: Double,
-        load15: Double, memory: MemorySample,
+        load15: Double, memory: MemorySample, fileDescriptors: FileDescriptorSample? = nil,
         processes: [ProcessDelta], churn: ChurnResult?
     ) {
         self.timestamp = timestamp
@@ -301,6 +315,7 @@ public struct SystemSample: Codable, Sendable {
         self.load5 = load5
         self.load15 = load15
         self.memory = memory
+        self.fileDescriptors = fileDescriptors
         self.processes = processes
         self.churn = churn
     }
@@ -317,6 +332,8 @@ public enum MeerkatError: Error, CustomStringConvertible {
     case processTableUnreadable(Int32)
     /// `ps`, the CPU time of the processes `proc_pid_rusage` refuses, failed.
     case cpuTimesUnreadable(String)
+    /// Reading a kernel file-descriptor `sysctl` failed with this errno.
+    case fileDescriptorsUnavailable(String, Int32)
 
     public var description: String {
         switch self {
@@ -332,6 +349,8 @@ public enum MeerkatError: Error, CustomStringConvertible {
             return "the process table could not be read: \(String(cString: strerror(code)))"
         case .cpuTimesUnreadable(let reason):
             return "other users' CPU times could not be read: \(reason)"
+        case .fileDescriptorsUnavailable(let name, let code):
+            return "\(name) sysctl unavailable: \(String(cString: strerror(code)))"
         }
     }
 }

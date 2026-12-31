@@ -148,19 +148,13 @@ declare module "meerkat" {
     networkInMB?: number;
     /** Sent over the network during the window; absent while the network filter is off. */
     networkOutMB?: number;
+    /** Open file descriptors at the end of the window; absent for other users' processes. */
+    openFiles?: number;
   }
 
   export interface ProcessHot {
     phase: "started" | "ended";
-    metric:
-      | "cpuPercent"
-      | "diskWriteMBps"
-      | "diskReadMBps"
-      | "footprintMB"
-      | "energyWatts"
-      | "networkInMBps"
-      | "networkOutMBps"
-      | "networkMBps";
+    metric: "cpuPercent" | "diskWriteMBps" | "diskReadMBps" | "footprintMB" | "energyWatts" | "networkInMBps" | "networkOutMBps" | "networkMBps" | "openFiles";
     /** The metric's latest value. */
     value: number;
     threshold: number;
@@ -173,6 +167,8 @@ declare module "meerkat" {
     io: ProcessUsage[];
     /** Largest footprints at the last ranking; empty unless memoryCount is set. */
     memory: ProcessUsage[];
+    /** Most open file descriptors at the last ranking; empty unless openFilesCount is set. */
+    openFiles: ProcessUsage[];
     diskReadMBps: number;
     diskWriteMBps: number;
     rankWindowSeconds: number;
@@ -195,29 +191,10 @@ declare module "meerkat" {
   export interface FSChange {
     path: string;
     /** What changed; FSEvents may coalesce several into one event. */
-    changes: (
-      | "created"
-      | "removed"
-      | "modified"
-      | "renamed"
-      | "inodeMetadataModified"
-      | "finderInfoModified"
-      | "ownerChanged"
-      | "xattrModified"
-      | "cloned"
-    )[];
+    changes: ("created" | "removed" | "modified" | "renamed" | "inodeMetadataModified" | "finderInfoModified" | "ownerChanged" | "xattrModified" | "cloned")[];
     itemType: "file" | "directory" | "symlink" | "hardlink" | "unknown";
     /** Stream conditions such as mustScanSubDirs; usually empty. */
-    streamFlags: (
-      | "mustScanSubDirs"
-      | "userDropped"
-      | "kernelDropped"
-      | "eventIdsWrapped"
-      | "historyDone"
-      | "rootChanged"
-      | "mount"
-      | "unmount"
-    )[];
+    streamFlags: ("mustScanSubDirs" | "userDropped" | "kernelDropped" | "eventIdsWrapped" | "historyDone" | "rootChanged" | "mount" | "unmount")[];
     /** Pass as `sinceEventId` to resume after this event. */
     eventId: number;
   }
@@ -243,6 +220,17 @@ declare module "meerkat" {
     excluded: string[];
   }
 
+  export interface FileDescriptorSample {
+    /** Total open file descriptors across every process. */
+    openFiles: number;
+    /** System-wide open file descriptor limit (`kern.maxfiles`). */
+    maxFiles: number;
+    /** Default per-process open file descriptor limit (`kern.maxfilesperproc`). */
+    maxFilesPerProcess: number;
+    /** Percent of `maxFiles` currently open. */
+    utilizationPercent: number;
+  }
+
   export interface Volume {
     /** Mount point, for example "/Volumes/Backup". */
     path: string;
@@ -263,25 +251,7 @@ declare module "meerkat" {
 
   export interface VolumeSpace {
     /** Kernel volume conditions signalled since the last event, for any file system; empty when only bits this version does not name were set. */
-    conditions: (
-      | "notResponding"
-      | "needAuth"
-      | "lowDisk"
-      | "mount"
-      | "unmount"
-      | "dead"
-      | "assist"
-      | "notRespondingLock"
-      | "update"
-      | "veryLowDisk"
-      | "serverEvent"
-      | "quota"
-      | "nearLowDisk"
-      | "desiredDisk"
-      | "freeSpaceChange"
-      | "purgeableSpaceChange"
-      | "idlePurgeNotify"
-    )[];
+    conditions: ("notResponding" | "needAuth" | "lowDisk" | "mount" | "unmount" | "dead" | "assist" | "notRespondingLock" | "update" | "veryLowDisk" | "serverEvent" | "quota" | "nearLowDisk" | "desiredDisk" | "freeSpaceChange" | "purgeableSpaceChange" | "idlePurgeNotify")[];
     /** Bytes available to unprivileged users on /System/Volumes/Data; absent if statfs failed. */
     dataVolumeFreeBytes?: number;
     /** Size of /System/Volumes/Data; absent if statfs failed. */
@@ -408,18 +378,7 @@ declare module "meerkat" {
     /** CGDirectDisplayID. */
     displayId: number;
     /** What changed for this display; can be empty for an on-line display that was not affected. */
-    changes: (
-      | "added"
-      | "removed"
-      | "moved"
-      | "setMain"
-      | "setMode"
-      | "mirrored"
-      | "unmirrored"
-      | "enabled"
-      | "disabled"
-      | "desktopShapeChanged"
-    )[];
+    changes: ("added" | "removed" | "moved" | "setMain" | "setMode" | "mirrored" | "unmirrored" | "enabled" | "disabled" | "desktopShapeChanged")[];
     /** Absent for a removed display, which CoreGraphics no longer describes. */
     isMain?: boolean;
     /** Absent for a removed display. */
@@ -646,24 +605,7 @@ declare module "meerkat" {
     /** Output channels across all output streams; 0 for input-only devices. */
     outputChannels: number;
     /** How the device is connected; absent when CoreAudio does not say. */
-    transport?:
-      | "builtIn"
-      | "usb"
-      | "bluetooth"
-      | "bluetoothLE"
-      | "hdmi"
-      | "displayPort"
-      | "airPlay"
-      | "aggregate"
-      | "virtual"
-      | "thunderbolt"
-      | "pci"
-      | "firewire"
-      | "avb"
-      | "continuityCapture"
-      | "remoteScreen"
-      | "remoteStreaming"
-      | "unknown";
+    transport?: "builtIn" | "usb" | "bluetooth" | "bluetoothLE" | "hdmi" | "displayPort" | "airPlay" | "aggregate" | "virtual" | "thunderbolt" | "pci" | "firewire" | "avb" | "continuityCapture" | "remoteScreen" | "remoteStreaming" | "unknown";
   }
 
   export interface AudioDefaultDevices {
@@ -761,17 +703,7 @@ declare module "meerkat" {
     connected: boolean;
     paired: boolean;
     /** Bluetooth Classic device class; Low Energy-only devices are "other". */
-    majorClass:
-      | "computer"
-      | "phone"
-      | "network"
-      | "audio"
-      | "peripheral"
-      | "imaging"
-      | "wearable"
-      | "toy"
-      | "health"
-      | "other";
+    majorClass: "computer" | "phone" | "network" | "audio" | "peripheral" | "imaging" | "wearable" | "toy" | "health" | "other";
   }
 
   export interface BluetoothDevices {
@@ -1084,18 +1016,20 @@ declare module "meerkat" {
     "process.exited": ProcessExited;
     /** A process replaced its executable image (exec). Same pid and start time, new path and name. (push, occurrence, loss: none, rules need `capabilities: { process: { observe: "own" } }`; kqueue EVFILT_PROC NOTE_EXEC) */
     "process.exec": ProcessExec;
-    /** A process's CPU, disk, memory, energy or network use stayed above a threshold (phase "started"), or stopped doing so ("ended"). Processes owned by other users report CPU and network only. The network metrics need the network filter (Meerkat › Settings › General › Network); without it a subscription to one is refused. (derived, occurrence, loss: lossy, rules need `capabilities: { process: { observe: "own" } }`; proc_pid_rusage, ps (other users' CPU time), the network filter (network metrics)) */
+    /** A process's CPU, disk, memory, energy, network or open file descriptor use stayed above a threshold (phase "started"), or stopped doing so ("ended"). Processes owned by other users report CPU and network only. The network metrics need the network filter (Meerkat › Settings › General › Network); without it a subscription to one is refused. (derived, occurrence, loss: lossy, rules need `capabilities: { process: { observe: "own" } }`; proc_pid_rusage, proc_pidinfo (open files), ps (other users' CPU time), the network filter (network metrics)) */
     "process.hot": ProcessHot;
-    /** The busiest processes by CPU and by disk I/O, optionally the largest by memory, with machine-wide disk rates. The first event arrives after one ranking interval. (poll, state, loss: lossy, rules need `capabilities: { process: { observe: "own" } }`; proc_pid_rusage, ps (other users' CPU time)) */
+    /** The busiest processes by CPU and by disk I/O, optionally the largest by memory or open file descriptors, with machine-wide disk rates. The first event arrives after one ranking interval. (poll, state, loss: lossy, rules need `capabilities: { process: { observe: "own" } }`; proc_pid_rusage, proc_pidinfo (open files), ps (other users' CPU time)) */
     "process.top": ProcessTop;
-    /** Every process, idle ones included, with its CPU, memory, disk and energy over the last interval, busiest CPU first. Processes owned by other users report CPU only. For the few busiest, `process.top` is cheaper. The first event arrives after one interval. (poll, state, loss: lossy, rules need `capabilities: { process: { observe: "own" } }`; proc_pid_rusage, ps (other users' CPU time)) */
+    /** Every process, idle ones included, with its CPU, memory, disk, energy and open file descriptors over the last interval, busiest CPU first. Processes owned by other users report CPU only. For the few busiest, `process.top` is cheaper. The first event arrives after one interval. (poll, state, loss: lossy, rules need `capabilities: { process: { observe: "own" } }`; proc_pid_rusage, proc_pidinfo (open files), ps (other users' CPU time)) */
     "process.list": ProcessList;
-    /** One process's CPU, memory, disk and energy every `interval`, idle or not, until it exits; then one event with `running: false`. The first sample arrives after one interval. (poll, state, loss: lossy, rules need `capabilities: { process: { observe: "own" } }`; proc_pid_rusage, ps (other users' CPU time)) */
+    /** One process's CPU, memory, disk, energy and open file descriptors every `interval`, idle or not, until it exits; then one event with `running: false`. The first sample arrives after one interval. (poll, state, loss: lossy, rules need `capabilities: { process: { observe: "own" } }`; proc_pid_rusage, proc_pidinfo (open files), ps (other users' CPU time)) */
     "process.sample": ProcessSample;
     /** A file or directory under a watched path changed. FSEvents coalesces within `latency`, so one event can carry several changes; paths protected by privacy controls produce no events. Changes made by this daemon have origin "meerkat". (push, occurrence, loss: coalesced, rules need `capabilities: { fs: { read: ["…"] } }` covering what `params` watch; FSEvents (file-level)) */
     "fs.change": FSChange;
     /** How much changed under a directory (by default the whole startup volume, less meerkat.json's exclusions) during a measurement window, by directory cluster and by file kind. Measures `window` seconds out of every `every`. (derived, state, loss: lossy, rules need `capabilities: { fs: { read: ["…"] } }` covering what `params` watch; FSEvents (file-level)) */
     "fs.churn": Churn;
+    /** Machine-wide open file descriptors and kernel limits, sampled. Covers every user's processes. (poll, state, loss: lossy; sysctl kern.num_files, kern.maxfiles, kern.maxfilesperproc) */
+    "fs.fds": FileDescriptorSample;
     /** A volume was mounted: a disk, a disk image (including ones hidden from Finder) or a network share. The device and file system are not reported. (push, occurrence, loss: none; NSWorkspace.didMountNotification) */
     "volume.mounted": Volume;
     /** A volume is about to be unmounted. Unmounting does not wait for handlers, and a forced unmount may skip this event. (push, occurrence, loss: none; NSWorkspace.willUnmountNotification) */
@@ -1195,7 +1129,7 @@ declare module "meerkat" {
     /** The local calendar day changed. If the Mac slept through one or more midnights, one event arrives after wake, so skipped days are not reported individually. (push, occurrence, loss: coalesced; wall-clock timer at local midnight, NSSystemTimeZoneDidChange, NSSystemClockDidChange) */
     "time.dayChanged": DayChanged;
     /** Fires every `every` seconds, first one interval after subscribing. Wakeups may be batched by up to 10% of the interval; missed fires during sleep are not replayed. (poll, occurrence, loss: lossy; DispatchSourceTimer) */
-    timer: {
+    "timer": {
       /** 1 for the first event, then 2, 3, … */
       count: number;
     };
@@ -1259,15 +1193,7 @@ declare module "meerkat" {
     "process.exec": {};
     "process.hot": {
       /** Which per-process value to watch. Rates are per second over the sample window. */
-      metric:
-        | "cpuPercent"
-        | "diskWriteMBps"
-        | "diskReadMBps"
-        | "footprintMB"
-        | "energyWatts"
-        | "networkInMBps"
-        | "networkOutMBps"
-        | "networkMBps";
+      metric: "cpuPercent" | "diskWriteMBps" | "diskReadMBps" | "footprintMB" | "energyWatts" | "networkInMBps" | "networkOutMBps" | "networkMBps" | "openFiles";
       /** Threshold; the episode starts when the value stays above it. At least 0. */
       above: number;
       /** How long the value must stay above `above`; 0 is one sample, 0–86400. Default 0. */
@@ -1286,6 +1212,8 @@ declare module "meerkat" {
       ioCount?: number;
       /** Rows ranked by memory footprint. Only processes whose footprint this user can read (their own) rank. 0–100. Default 0. */
       memoryCount?: number;
+      /** Rows ranked by open file descriptors. Only processes whose descriptors this user can read (their own) rank. 0–100. Default 0. */
+      openFilesCount?: number;
     };
     "process.list": {
       /** Seconds between samples, 0.5–600. Default 5. */
@@ -1320,6 +1248,10 @@ declare module "meerkat" {
       depth?: number;
       /** Buckets reported, 1–500. Default 12. */
       top?: number;
+    };
+    "fs.fds": {
+      /** Seconds between samples, 0.25–3600. Default 2. */
+      interval?: number;
     };
     "volume.mounted": {};
     "volume.willUnmount": {};
@@ -1379,7 +1311,7 @@ declare module "meerkat" {
     "time.clockSet": {};
     "time.zone": {};
     "time.dayChanged": {};
-    timer: {
+    "timer": {
       /** Seconds between events, 1–604800. */
       every: number;
     };
@@ -1432,646 +1364,87 @@ declare module "meerkat" {
 
   /** Delivery guarantees of each event kind (see `meerkat events list`). */
   export interface EventSemantics {
-    "memory.pressure": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "memory.sample": {
-      mechanism: "poll";
-      semantics: "state";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "cpu.sample": {
-      mechanism: "poll";
-      semantics: "state";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "disk.sample": {
-      mechanism: "poll";
-      semantics: "state";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "network.sample": {
-      mechanism: "poll";
-      semantics: "state";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "network.flows": {
-      mechanism: "poll";
-      semantics: "occurrence";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "process.spawned": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "process.exited": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "process.exec": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "process.hot": {
-      mechanism: "derived";
-      semantics: "occurrence";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "process.top": {
-      mechanism: "poll";
-      semantics: "state";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "process.list": {
-      mechanism: "poll";
-      semantics: "state";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "process.sample": {
-      mechanism: "poll";
-      semantics: "state";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "fs.change": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "paths";
-    };
-    "fs.churn": {
-      mechanism: "derived";
-      semantics: "state";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "paths";
-    };
-    "volume.mounted": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "volume.willUnmount": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "volume.unmounted": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "volume.renamed": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "volume.space": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "disk.appeared": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "disk.disappeared": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "power.source": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "power.lowPowerMode": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "power.sleep": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "power.willPowerOff": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "thermal.state": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "thermal.pressure": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "power.assertions": {
-      mechanism: "poll";
-      semantics: "state";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "power.lid": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "battery.sample": {
-      mechanism: "poll";
-      semantics: "state";
-      loss: "lossy";
-      stability: "undocumented";
-      permission: null;
-      observation: "open";
-    };
-    "display.sleep": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "display.reconfigured": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "display.topology": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "session.active": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "session.lock": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "undocumented";
-      permission: null;
-      observation: "open";
-    };
-    "session.screensaver": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "undocumented";
-      permission: null;
-      observation: "open";
-    };
-    "session.logins": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "app.launched": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "app.terminated": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "app.activated": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "app.deactivated": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "app.hidden": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "app.unhidden": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "processes";
-    };
-    "space.changed": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "window.focused": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: { permission: "accessibility"; without: "refused" };
-      observation: "named";
-    };
-    "network.path": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "network.configuration": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "network.hostname": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "network.link": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "network.wifi": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: { permission: "location"; without: "reportsLess" };
-      observation: "named";
-    };
-    "audio.defaultDevice": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "audio.devices": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "audio.inUse": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "audio.volume": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "camera.inUse": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "usb.attached": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "usb.detached": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "hid.attached": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "hid.detached": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "bluetooth.devices": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: { permission: "bluetooth"; without: "refused" };
-      observation: "named";
-    };
-    "time.clockSet": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "time.zone": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "time.dayChanged": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    timer: {
-      mechanism: "poll";
-      semantics: "occurrence";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "input.source": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "appearance.theme": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "undocumented";
-      permission: null;
-      observation: "open";
-    };
-    "accessibility.display": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "locale.changed": {
-      mechanism: "push";
-      semantics: "state";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "pasteboard.changed": {
-      mechanism: "poll";
-      semantics: "occurrence";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "input.idle": {
-      mechanism: "poll";
-      semantics: "state";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "input.activity": {
-      mechanism: "derived";
-      semantics: "state";
-      loss: "coalesced";
-      stability: "documented";
-      permission: { permission: "inputMonitoring"; without: "refused" };
-      observation: "named";
-    };
-    "darwin.notification": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "coalesced";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "distributed.notification": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "iokit.attached": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "iokit.detached": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "log.entry": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "lossy";
-      stability: "documented";
-      permission: null;
-      observation: "named";
-    };
-    "meerkat.rule": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "meerkat.dropped": {
-      mechanism: "derived";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
-    "meerkat.notification": {
-      mechanism: "push";
-      semantics: "occurrence";
-      loss: "none";
-      stability: "documented";
-      permission: null;
-      observation: "open";
-    };
+    "memory.pressure": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "memory.sample": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "open" };
+    "cpu.sample": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "open" };
+    "disk.sample": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "open" };
+    "network.sample": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "open" };
+    "network.flows": { mechanism: "poll"; semantics: "occurrence"; loss: "lossy"; stability: "documented"; permission: null; observation: "named" };
+    "process.spawned": { mechanism: "push"; semantics: "occurrence"; loss: "lossy"; stability: "documented"; permission: null; observation: "processes" };
+    "process.exited": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "processes" };
+    "process.exec": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "processes" };
+    "process.hot": { mechanism: "derived"; semantics: "occurrence"; loss: "lossy"; stability: "documented"; permission: null; observation: "processes" };
+    "process.top": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "processes" };
+    "process.list": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "processes" };
+    "process.sample": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "processes" };
+    "fs.change": { mechanism: "push"; semantics: "occurrence"; loss: "coalesced"; stability: "documented"; permission: null; observation: "paths" };
+    "fs.churn": { mechanism: "derived"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "paths" };
+    "fs.fds": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "open" };
+    "volume.mounted": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "volume.willUnmount": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "volume.unmounted": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "volume.renamed": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "volume.space": { mechanism: "push"; semantics: "occurrence"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "disk.appeared": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "disk.disappeared": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "power.source": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "power.lowPowerMode": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "power.sleep": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "power.willPowerOff": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "thermal.state": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "thermal.pressure": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "power.assertions": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "named" };
+    "power.lid": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "battery.sample": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "undocumented"; permission: null; observation: "open" };
+    "display.sleep": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "display.reconfigured": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "display.topology": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "session.active": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "session.lock": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "undocumented"; permission: null; observation: "open" };
+    "session.screensaver": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "undocumented"; permission: null; observation: "open" };
+    "session.logins": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "named" };
+    "app.launched": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "processes" };
+    "app.terminated": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "processes" };
+    "app.activated": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "processes" };
+    "app.deactivated": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "processes" };
+    "app.hidden": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "processes" };
+    "app.unhidden": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "processes" };
+    "space.changed": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "window.focused": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: { permission: "accessibility"; without: "refused" }; observation: "named" };
+    "network.path": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "network.configuration": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "network.hostname": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "network.link": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "network.wifi": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: { permission: "location"; without: "reportsLess" }; observation: "named" };
+    "audio.defaultDevice": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "audio.devices": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "audio.inUse": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "named" };
+    "audio.volume": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "camera.inUse": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: null; observation: "named" };
+    "usb.attached": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "usb.detached": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "hid.attached": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "hid.detached": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "bluetooth.devices": { mechanism: "push"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: { permission: "bluetooth"; without: "refused" }; observation: "named" };
+    "time.clockSet": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "time.zone": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "time.dayChanged": { mechanism: "push"; semantics: "occurrence"; loss: "coalesced"; stability: "documented"; permission: null; observation: "open" };
+    "timer": { mechanism: "poll"; semantics: "occurrence"; loss: "lossy"; stability: "documented"; permission: null; observation: "open" };
+    "input.source": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "appearance.theme": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "undocumented"; permission: null; observation: "open" };
+    "accessibility.display": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "locale.changed": { mechanism: "push"; semantics: "state"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "pasteboard.changed": { mechanism: "poll"; semantics: "occurrence"; loss: "lossy"; stability: "documented"; permission: null; observation: "named" };
+    "input.idle": { mechanism: "poll"; semantics: "state"; loss: "lossy"; stability: "documented"; permission: null; observation: "open" };
+    "input.activity": { mechanism: "derived"; semantics: "state"; loss: "coalesced"; stability: "documented"; permission: { permission: "inputMonitoring"; without: "refused" }; observation: "named" };
+    "darwin.notification": { mechanism: "push"; semantics: "occurrence"; loss: "coalesced"; stability: "documented"; permission: null; observation: "named" };
+    "distributed.notification": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "named" };
+    "iokit.attached": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "named" };
+    "iokit.detached": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "named" };
+    "log.entry": { mechanism: "push"; semantics: "occurrence"; loss: "lossy"; stability: "documented"; permission: null; observation: "named" };
+    "meerkat.rule": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "meerkat.dropped": { mechanism: "derived"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
+    "meerkat.notification": { mechanism: "push"; semantics: "occurrence"; loss: "none"; stability: "documented"; permission: null; observation: "open" };
   }
 
   /** Kinds a rule observes only when `capabilities.observe.allow` names them. */
@@ -2114,6 +1487,7 @@ declare module "meerkat" {
     "process.sample": { process: { observe: "own" | "all" } };
     "fs.change": { fs: { read: readonly string[] } };
     "fs.churn": { fs: { read: readonly string[] } };
+    "fs.fds": {};
     "volume.mounted": {};
     "volume.willUnmount": {};
     "volume.unmounted": {};
@@ -2163,7 +1537,7 @@ declare module "meerkat" {
     "time.clockSet": {};
     "time.zone": {};
     "time.dayChanged": {};
-    timer: {};
+    "timer": {};
     "input.source": {};
     "appearance.theme": {};
     "accessibility.display": {};
@@ -2250,19 +1624,14 @@ declare module "meerkat" {
    * A literal compares for equality; an object applies operators. Free-form
    * JSON fields compare for equality only; record fields match per key.
    */
-  export type FieldMatch<V> = [Schema.Json] extends [V]
-    ? Schema.Json
-    : [V] extends [string]
-      ? V | (StringMatch & { eq?: V; ne?: V; in?: readonly V[] })
-      : [V] extends [number]
-        ? V | NumberMatch
-        : [V] extends [boolean]
-          ? V
-          : [V] extends [readonly (infer E)[]]
-            ? ArrayMatch<E>
-            : [V] extends [object]
-              ? Match<V>
-              : never;
+  export type FieldMatch<V> =
+    [Schema.Json] extends [V] ? Schema.Json :
+    [V] extends [string] ? V | (StringMatch & { eq?: V; ne?: V; in?: readonly V[] }) :
+    [V] extends [number] ? V | NumberMatch :
+    [V] extends [boolean] ? V :
+    [V] extends [readonly (infer E)[]] ? ArrayMatch<E> :
+    [V] extends [object] ? Match<V> :
+    never;
 
   /**
    * Payload filter evaluated by the daemon before JavaScript runs. Every
@@ -2301,28 +1670,22 @@ declare module "meerkat" {
    */
   type OnlyGrants<Given, Known> = {
     [K in keyof Given]: K extends keyof Known
-      ? NonNullable<Known[K]> extends
-          | boolean
-          | string
-          | { allow: readonly string[] }
-          | readonly string[]
+      ? NonNullable<Known[K]> extends boolean | string | { allow: readonly string[] } | readonly string[]
         ? Given[K]
         : OnlyGrants<Given[K], NonNullable<Known[K]>>
       : never;
   };
 
-  type ParamsField<K extends EventName> = {} extends EventParameters[K]
-    ? { params?: EventParameters[K] }
-    : { params: EventParameters[K] };
+  type ParamsField<K extends EventName> =
+    {} extends EventParameters[K] ? { params?: EventParameters[K] } : { params: EventParameters[K] };
 
   /**
    * `capabilities` is required, with its grant, for a kind that needs one to
    * be observed. That `observe.allow` names the kind itself, and that
    * `fs.read` covers what `params` watch, is checked when the rule loads.
    */
-  type ObservationField<K extends EventName> = {} extends EventObservation[K]
-    ? {}
-    : { capabilities: EventObservation[K] };
+  type ObservationField<K extends EventName> =
+    {} extends EventObservation[K] ? {} : { capabilities: EventObservation[K] };
 
   export type RuleDefinition<K extends EventName, G extends Grants> = {
     /**
@@ -2343,8 +1706,7 @@ declare module "meerkat" {
     /** Seconds each invocation may run, from when the handler starts; past it a promise still pending is abandoned, and synchronous code still running stops the handler host, 0.1–60. Default 5. */
     timeoutSeconds?: number;
     handle(event: Events[K], meta: EventMeta<K>): Effect.Effect<void, unknown, RuleServices<G>>;
-  } & ParamsField<K> &
-    ObservationField<K>;
+  } & ParamsField<K> & ObservationField<K>;
 
   const ruleBrand: unique symbol;
 
@@ -2363,9 +1725,7 @@ declare module "meerkat" {
    * Defines a rule. Call it while the rule files load (at module top level,
    * in any module), and export the result from a top-level rule file.
    */
-  export function rule<K extends EventName, const G extends Grants = {}>(
-    definition: RuleDefinition<K, G>,
-  ): Rule<K>;
+  export function rule<K extends EventName, const G extends Grants = {}>(definition: RuleDefinition<K, G>): Rule<K>;
 
   /** What a rule may do. The daemon refuses any effect not granted here. */
   export interface Grants {
@@ -2447,20 +1807,9 @@ declare module "meerkat" {
     State,
     {
       /** Read a value from the rule's persistent storage. */
-      readonly get: <S extends Schema.Top>(
-        key: string,
-        schema: S,
-      ) => Effect.Effect<
-        Option.Option<S["Type"]>,
-        MeerkatEffectError | Schema.SchemaError,
-        S["DecodingServices"]
-      >;
+      readonly get: <S extends Schema.Top>(key: string, schema: S) => Effect.Effect<Option.Option<S["Type"]>, MeerkatEffectError | Schema.SchemaError, S["DecodingServices"]>;
       /** Store a JSON value in the rule's persistent storage: at most 1024 keys and 8 MiB of JSON. */
-      readonly set: <S extends Schema.Top>(
-        key: string,
-        value: S["Type"],
-        schema: S,
-      ) => Effect.Effect<void, MeerkatEffectError | Schema.SchemaError, S["EncodingServices"]>;
+      readonly set: <S extends Schema.Top>(key: string, value: S["Type"], schema: S) => Effect.Effect<void, MeerkatEffectError | Schema.SchemaError, S["EncodingServices"]>;
       /** Remove a value from the rule's persistent storage. */
       readonly delete: (key: string) => Effect.Effect<void, MeerkatEffectError>;
     }
@@ -2480,10 +1829,7 @@ declare module "meerkat" {
     ProcessSignal,
     {
       /** Send a signal to one of your own processes. */
-      readonly signal: (
-        target: ProcessTarget,
-        signal: "stop" | "continue" | "terminate" | "kill" | "hangup" | "interrupt",
-      ) => Effect.Effect<void, MeerkatEffectError>;
+      readonly signal: (target: ProcessTarget, signal: "stop" | "continue" | "terminate" | "kill" | "hangup" | "interrupt") => Effect.Effect<void, MeerkatEffectError>;
     }
   >()("meerkat/ProcessSignal") {}
 
@@ -2491,15 +1837,9 @@ declare module "meerkat" {
     ProcessPriority,
     {
       /** Move one of your own processes to background priority (CPU and I/O) or back. */
-      readonly setPriority: (
-        target: ProcessTarget,
-        priority: "background" | "normal",
-      ) => Effect.Effect<void, MeerkatEffectError>;
+      readonly setPriority: (target: ProcessTarget, priority: "background" | "normal") => Effect.Effect<void, MeerkatEffectError>;
       /** Set the nice value of one of your own processes. Only lowering priority (raising the value) is allowed. */
-      readonly setNice: (
-        target: ProcessTarget,
-        nice: number,
-      ) => Effect.Effect<void, MeerkatEffectError>;
+      readonly setNice: (target: ProcessTarget, nice: number) => Effect.Effect<void, MeerkatEffectError>;
     }
   >()("meerkat/ProcessPriority") {}
 
@@ -2531,9 +1871,7 @@ declare module "meerkat" {
     Power,
     {
       /** Keep the Mac (and optionally its display) awake until the timeout, `power.allowSleep(id)`, or the rule set reloads. */
-      readonly preventSleep: (
-        request: PreventSleepRequest,
-      ) => Effect.Effect<void, MeerkatEffectError>;
+      readonly preventSleep: (request: PreventSleepRequest) => Effect.Effect<void, MeerkatEffectError>;
       /** Release this rule's assertion with that id; nothing happens when there is none. */
       readonly allowSleep: (id: string) => Effect.Effect<void, MeerkatEffectError>;
     }
@@ -2544,28 +1882,28 @@ declare module "meerkat" {
     {
       /** Make a device the default output or input. */
       readonly setDefaultDevice: (request: {
-        /** The device's UID, from `audio.devices` events. */
-        device: string;
-        /** Default "output". */
-        direction?: "output" | "input";
-      }) => Effect.Effect<void, MeerkatEffectError>;
+      /** The device's UID, from `audio.devices` events. */
+      device: string;
+      /** Default "output". */
+      direction?: "output" | "input";
+    }) => Effect.Effect<void, MeerkatEffectError>;
       /** Set a device's volume. */
       readonly setVolume: (request: {
-        /** 0–1. */
-        volume: number;
-        /** Default "output". */
-        direction?: "output" | "input";
-        /** The device's UID, from `audio.devices` events; default the current default device. */
-        device?: string;
-      }) => Effect.Effect<void, MeerkatEffectError>;
+      /** 0–1. */
+      volume: number;
+      /** Default "output". */
+      direction?: "output" | "input";
+      /** The device's UID, from `audio.devices` events; default the current default device. */
+      device?: string;
+    }) => Effect.Effect<void, MeerkatEffectError>;
       /** Mute or unmute a device. */
       readonly setMute: (request: {
-        muted: boolean;
-        /** Default "output". */
-        direction?: "output" | "input";
-        /** The device's UID, from `audio.devices` events; default the current default device. */
-        device?: string;
-      }) => Effect.Effect<void, MeerkatEffectError>;
+      muted: boolean;
+      /** Default "output". */
+      direction?: "output" | "input";
+      /** The device's UID, from `audio.devices` events; default the current default device. */
+      device?: string;
+    }) => Effect.Effect<void, MeerkatEffectError>;
     }
   >()("meerkat/Audio") {}
 
@@ -2574,11 +1912,11 @@ declare module "meerkat" {
     {
       /** Open an application, or bring it to the front. */
       readonly open: (request: {
-        /** 1–256 bytes. */
-        bundleId: string;
-        /** Bring it to the front. Default true. */
-        activate?: boolean;
-      }) => Effect.Effect<void, MeerkatEffectError>;
+      /** 1–256 bytes. */
+      bundleId: string;
+      /** Bring it to the front. Default true. */
+      activate?: boolean;
+    }) => Effect.Effect<void, MeerkatEffectError>;
     }
   >()("meerkat/AppsOpen") {}
 
@@ -2616,13 +1954,10 @@ declare module "meerkat" {
     FilesTrash,
     {
       /** Move a file or folder to the Trash; a symlink is moved, not what it leads to. */
-      readonly trash: (path: string) => Effect.Effect<
-        {
-          /** Absent when macOS does not say. */
-          trashedPath?: string;
-        },
-        MeerkatEffectError
-      >;
+      readonly trash: (path: string) => Effect.Effect<{
+      /** Absent when macOS does not say. */
+      trashedPath?: string;
+    }, MeerkatEffectError>;
     }
   >()("meerkat/FilesTrash") {}
 
@@ -2638,22 +1973,9 @@ declare module "meerkat" {
     Defaults,
     {
       /** Read a user default; dates become Unix epoch milliseconds and data base64. */
-      readonly read: <S extends Schema.Top>(
-        domain: string,
-        key: string,
-        schema: S,
-      ) => Effect.Effect<
-        Option.Option<S["Type"]>,
-        MeerkatEffectError | Schema.SchemaError,
-        S["DecodingServices"]
-      >;
+      readonly read: <S extends Schema.Top>(domain: string, key: string, schema: S) => Effect.Effect<Option.Option<S["Type"]>, MeerkatEffectError | Schema.SchemaError, S["DecodingServices"]>;
       /** Write a user default for the current user. Apps read it at their next launch or when they look. */
-      readonly write: <S extends Schema.Top>(
-        domain: string,
-        key: string,
-        value: S["Type"],
-        schema: S,
-      ) => Effect.Effect<void, MeerkatEffectError | Schema.SchemaError, S["EncodingServices"]>;
+      readonly write: <S extends Schema.Top>(domain: string, key: string, value: S["Type"], schema: S) => Effect.Effect<void, MeerkatEffectError | Schema.SchemaError, S["EncodingServices"]>;
       /** Remove a user default. */
       readonly delete: (domain: string, key: string) => Effect.Effect<void, MeerkatEffectError>;
     }

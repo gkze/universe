@@ -126,6 +126,10 @@ struct DeclarationTests {
         }) });
         export const c = rule({ name: "c", on: "fs.churn", capabilities: { fs: { read: ["~"] } }, handle: () => Effect.void });
         export const d = rule({ name: "d", on: "memory.pressure", handle: () => Effect.void });
+        export const fds = rule({
+          name: "fds", on: "fs.fds",
+          handle: (event) => Effect.logInfo(event.openFiles, event.maxFiles),
+        });
         """.write(to: directory.appendingPathComponent("ok.ts"), atomically: true, encoding: .utf8)
 
         let output = try await Self.compiler().compile(

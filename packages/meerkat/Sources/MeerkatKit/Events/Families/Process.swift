@@ -222,6 +222,9 @@ extension ProcessDelta: SchemaDescribed {
                 .optional(
                     "networkOutMB", Double.self,
                     doc: "Sent over the network during the window; absent while the network filter is off."),
+                .optional(
+                    "openFiles", Int.self,
+                    doc: "Open file descriptors at the end of the window; absent for other users' processes."),
             ]))
     }
 
@@ -229,7 +232,8 @@ extension ProcessDelta: SchemaDescribed {
         pid: 812, name: "mds_stores",
         path: "/System/Library/Frameworks/CoreServices.framework/Frameworks/Metadata.framework/Support/mds_stores",
         cpuPct: 63.2, cpuSeconds: 3.16, windowSeconds: 5, footprintMB: 210, diskReadMB: 120, diskWriteMB: 8,
-        energyJoules: 1.9, startedAt: 1_792_870_301_000, uid: 0, networkInMB: 0.4, networkOutMB: 0.1
+        energyJoules: 1.9, startedAt: 1_792_870_301_000, uid: 0, networkInMB: 0.4, networkOutMB: 0.1,
+        openFiles: 142
     )
 }
 
@@ -239,6 +243,7 @@ public struct ProcessHotParameters: NetworkFilterParameters {
     public enum Metric: String, Codable, Sendable, CaseIterable, SchemaDescribed {
         case cpuPercent, diskWriteMBps, diskReadMBps, footprintMB, energyWatts
         case networkInMBps, networkOutMBps, networkMBps
+        case openFiles
 
         /// nil when the counter is unknown for this process.
         func value(of row: ProcessDelta) -> Double? {
@@ -251,6 +256,7 @@ public struct ProcessHotParameters: NetworkFilterParameters {
             case .networkInMBps: row.networkInMBps
             case .networkOutMBps: row.networkOutMBps
             case .networkMBps: row.networkMBps
+            case .openFiles: row.openFiles.map(Double.init)
             }
         }
 
@@ -259,7 +265,7 @@ public struct ProcessHotParameters: NetworkFilterParameters {
         var needsNetworkFilter: Bool {
             switch self {
             case .networkInMBps, .networkOutMBps, .networkMBps: true
-            case .cpuPercent, .diskWriteMBps, .diskReadMBps, .footprintMB, .energyWatts: false
+            case .cpuPercent, .diskWriteMBps, .diskReadMBps, .footprintMB, .energyWatts, .openFiles: false
             }
         }
     }
@@ -400,10 +406,10 @@ struct HotProcessDetector: Sendable {
 public enum ProcessHotEvent: EventKind {
     public static let descriptor = EventDescriptor(
         "process.hot",
-        "A process's CPU, disk, memory, energy or network use stayed above a threshold (phase \"started\"), or stopped doing so (\"ended\"). Processes owned by other users report CPU and network only. The network metrics need the network filter (Meerkat › Settings › General › Network); without it a subscription to one is refused.",
+        "A process's CPU, disk, memory, energy, network or open file descriptor use stayed above a threshold (phase \"started\"), or stopped doing so (\"ended\"). Processes owned by other users report CPU and network only. The network metrics need the network filter (Meerkat › Settings › General › Network); without it a subscription to one is refused.",
         mechanism: .derived, semantics: .occurrence, loss: .lossy,
         observation: .processes,
-        source: "proc_pid_rusage, ps (other users' CPU time), the network filter (network metrics)"
+        source: "proc_pid_rusage, proc_pidinfo (open files), ps (other users' CPU time), the network filter (network metrics)"
     )
 
     public static func makeSource(
@@ -448,12 +454,15 @@ public struct ProcessTopParameters: EventParameters {
     public var ioCount: Int
     /// Rows ranked by memory footprint; 0 leaves `memory` empty.
     public var memoryCount: Int
+    /// Rows ranked by open file descriptors; 0 leaves `openFiles` empty.
+    public var openFilesCount: Int
 
     public static let defaultInterval = 1.0
     public static let defaultRankInterval = 5.0
     public static let defaultCount = 5
     public static let defaultIOCount = 3
     public static let defaultMemoryCount = 0
+    public static let defaultOpenFilesCount = 0
     /// Seconds between refreshes.
     static let intervalRange = 0.5...60.0
     static let intervalBounds = NumberBounds(intervalRange)
@@ -463,13 +472,15 @@ public struct ProcessTopParameters: EventParameters {
 
     public init(
         interval: Double = defaultInterval, rankInterval: Double = defaultRankInterval, count: Int = defaultCount,
-        ioCount: Int = defaultIOCount, memoryCount: Int = defaultMemoryCount
+        ioCount: Int = defaultIOCount, memoryCount: Int = defaultMemoryCount,
+        openFilesCount: Int = defaultOpenFilesCount
     ) {
         self.interval = interval
         self.rankInterval = rankInterval
         self.count = count
         self.ioCount = ioCount
         self.memoryCount = memoryCount
+        self.openFilesCount = openFilesCount
     }
 
     public func validateRelations() throws {
@@ -500,6 +511,11 @@ public struct ProcessTopParameters: EventParameters {
                 doc:
                     "Rows ranked by memory footprint. Only processes whose footprint this user can read (their own) rank."
             ),
+            Field(
+                "openFilesCount", .bounded(.integer(0...100)), default: .number(Double(defaultOpenFilesCount)),
+                doc:
+                    "Rows ranked by open file descriptors. Only processes whose descriptors this user can read (their own) rank."
+            ),
         ])
     }
 
@@ -515,6 +531,9 @@ public struct ProcessTopPayload: RuleViewedPayload, Equatable {
     /// Largest memory footprints at the last ranking, idle processes
     /// included; empty unless `memoryCount` asks for rows.
     public let memory: [ProcessDelta]
+    /// Most open file descriptors at the last ranking, idle processes
+    /// included; empty unless `openFilesCount` asks for rows.
+    public let openFiles: [ProcessDelta]
     /// Machine-wide disk rates over the last ranking window, summed over the
     /// processes whose counters are readable.
     public let diskReadMBps: Double
@@ -531,7 +550,9 @@ public struct ProcessTopPayload: RuleViewedPayload, Equatable {
         guard view.user != nil else { return self }
         return Self(
             cpu: cpu.filter { $0.visible(to: view) }, io: io.filter { $0.visible(to: view) },
-            memory: memory.filter { $0.visible(to: view) }, diskReadMBps: diskReadMBps,
+            memory: memory.filter { $0.visible(to: view) },
+            openFiles: openFiles.filter { $0.visible(to: view) },
+            diskReadMBps: diskReadMBps,
             diskWriteMBps: diskWriteMBps, rankWindowSeconds: rankWindowSeconds, rankedAt: rankedAt)
     }
 
@@ -544,6 +565,9 @@ public struct ProcessTopPayload: RuleViewedPayload, Equatable {
                 .init(
                     "memory", .array(ProcessDelta.schema),
                     doc: "Largest footprints at the last ranking; empty unless memoryCount is set."),
+                .init(
+                    "openFiles", .array(ProcessDelta.schema),
+                    doc: "Most open file descriptors at the last ranking; empty unless openFilesCount is set."),
                 .field("diskReadMBps", Double.self),
                 .field("diskWriteMBps", Double.self),
                 .field("rankWindowSeconds", Double.self),
@@ -556,7 +580,8 @@ public struct ProcessTopPayload: RuleViewedPayload, Equatable {
     public static var examples: [Self] {
         [
             Self(
-                cpu: [.example], io: [.example], memory: [.example], diskReadMBps: 24, diskWriteMBps: 1.6,
+                cpu: [.example], io: [.example], memory: [.example], openFiles: [.example], diskReadMBps: 24,
+                diskWriteMBps: 1.6,
                 rankWindowSeconds: 5,
                 rankedAt: 1_792_887_400_000)
         ]
@@ -584,6 +609,7 @@ final class ProcessTopSource: EventSource {
         var cpu: [ProcessDelta] = []
         var io: [ProcessDelta] = []
         var memory: [ProcessDelta] = []
+        var openFiles: [ProcessDelta] = []
         var rates = (read: 0.0, write: 0.0, window: 0.0)
         var rankedAt = 0.0
     }
@@ -647,14 +673,22 @@ final class ProcessTopSource: EventSource {
                 deltas.filter { $0.diskMB > 0 }
                     .sorted { $0.diskMB > $1.diskMB }
                     .prefix(parameters.ioCount))
-            if parameters.memoryCount > 0 {
-                // Idle processes too: the largest footprints are often apps
-                // that did nothing this window.
-                state.memory = Array(
-                    ProcessSampler.deltas(previous: previous, current: snapshot, top: .max, includeIdle: true)
-                        .filter { $0.footprintMB != nil }
-                        .sorted { ($0.footprintMB ?? 0) > ($1.footprintMB ?? 0) }
-                        .prefix(parameters.memoryCount))
+            if parameters.memoryCount > 0 || parameters.openFilesCount > 0 {
+                // Idle processes too: the largest footprints and FD counts are
+                // often apps that did nothing this window.
+                let all = ProcessSampler.deltas(previous: previous, current: snapshot, top: .max, includeIdle: true)
+                if parameters.memoryCount > 0 {
+                    state.memory = Array(
+                        all.filter { $0.footprintMB != nil }
+                            .sorted { ($0.footprintMB ?? 0) > ($1.footprintMB ?? 0) }
+                            .prefix(parameters.memoryCount))
+                }
+                if parameters.openFilesCount > 0 {
+                    state.openFiles = Array(
+                        all.filter { $0.openFiles != nil }
+                            .sorted { ($0.openFiles ?? 0) > ($1.openFiles ?? 0) }
+                            .prefix(parameters.openFilesCount))
+                }
             }
             state.focus = state.cpu.compactMap(\.identity)
             let focus = Set(state.focus)
@@ -687,7 +721,8 @@ final class ProcessTopSource: EventSource {
 
     private func makePayload(_ state: State) -> ProcessTopPayload {
         ProcessTopPayload(
-            cpu: state.cpu, io: state.io, memory: state.memory, diskReadMBps: state.rates.read,
+            cpu: state.cpu, io: state.io, memory: state.memory, openFiles: state.openFiles,
+            diskReadMBps: state.rates.read,
             diskWriteMBps: state.rates.write, rankWindowSeconds: state.rates.window,
             rankedAt: state.rankedAt)
     }
@@ -696,10 +731,10 @@ final class ProcessTopSource: EventSource {
 public enum ProcessTopEvent: EventKind {
     public static let descriptor = EventDescriptor(
         "process.top",
-        "The busiest processes by CPU and by disk I/O, optionally the largest by memory, with machine-wide disk rates. The first event arrives after one ranking interval.",
+        "The busiest processes by CPU and by disk I/O, optionally the largest by memory or open file descriptors, with machine-wide disk rates. The first event arrives after one ranking interval.",
         mechanism: .poll, semantics: .state, loss: .lossy,
         observation: .processes,
-        source: "proc_pid_rusage, ps (other users' CPU time)"
+        source: "proc_pid_rusage, proc_pidinfo (open files), ps (other users' CPU time)"
     )
 
     public static func makeSource(
@@ -795,10 +830,10 @@ public enum ProcessListEvent: EventKind, IntervalParameterDefaults {
 
     public static let descriptor = EventDescriptor(
         "process.list",
-        "Every process, idle ones included, with its CPU, memory, disk and energy over the last interval, busiest CPU first. Processes owned by other users report CPU only. For the few busiest, `process.top` is cheaper. The first event arrives after one interval.",
+        "Every process, idle ones included, with its CPU, memory, disk, energy and open file descriptors over the last interval, busiest CPU first. Processes owned by other users report CPU only. For the few busiest, `process.top` is cheaper. The first event arrives after one interval.",
         mechanism: .poll, semantics: .state, loss: .lossy,
         observation: .processes,
-        source: "proc_pid_rusage, ps (other users' CPU time)"
+        source: "proc_pid_rusage, proc_pidinfo (open files), ps (other users' CPU time)"
     )
 
     public static func makeSource(
@@ -924,10 +959,10 @@ final class ProcessSampleSource: EventSource {
 public enum ProcessSampleEvent: EventKind {
     public static let descriptor = EventDescriptor(
         "process.sample",
-        "One process's CPU, memory, disk and energy every `interval`, idle or not, until it exits; then one event with `running: false`. The first sample arrives after one interval.",
+        "One process's CPU, memory, disk, energy and open file descriptors every `interval`, idle or not, until it exits; then one event with `running: false`. The first sample arrives after one interval.",
         mechanism: .poll, semantics: .state, loss: .lossy,
         observation: .processes,
-        source: "proc_pid_rusage, ps (other users' CPU time)"
+        source: "proc_pid_rusage, proc_pidinfo (open files), ps (other users' CPU time)"
     )
 
     public static func makeSource(

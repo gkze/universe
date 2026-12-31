@@ -1,7 +1,7 @@
 import MeerkatKit
 import SwiftUI
 
-/// What rules can do: every effect, where it sits on `ctx`, and the grant
+/// What rules can do: every effect, its Effect service, and the grant
 /// and permission it needs, then the grants observing needs. The same list
 /// as `meerkat effects` and `meerkat://effects` (`EffectListing`), so a
 /// person writing a rule sees what an agent reads.

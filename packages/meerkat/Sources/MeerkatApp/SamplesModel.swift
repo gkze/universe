@@ -5,7 +5,7 @@ import MeerkatStore
 import Observation
 
 /// Where the Samples page reads: the daemon's sample store, the one rules
-/// record to (`ctx.samples.record`) and `meerkat://analysis` reads, or
+/// record to (`(yield* Store).record`) and `meerkat://analysis` reads, or
 /// sample data's made-up one.
 struct SampleStoreSource: Sendable {
     /// Shown under the page, so a person knows which file this is.

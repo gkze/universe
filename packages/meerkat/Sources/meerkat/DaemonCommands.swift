@@ -180,9 +180,9 @@ func addRules(_ rules: [RuleSummary], to output: inout TerminalOutput) {
 struct Effects: ParsableCommand, JSONOutput {
     static let configuration = CommandConfiguration(
         abstract:
-            "List what rules can do: every effect, its place on ctx, and the grant it needs; then the grants for observing.",
+            "List what rules can do: Effect services, methods, and required grants.",
         discussion:
-            "The list is the daemon's effect catalog; docs/design/effects.md explains it. `meerkat events list` says which kinds need which observation grant."
+            "Use `yield*` inside `Effect.gen` to access a service. `meerkat events list` says which kinds need which observation grant."
     )
 
     @Flag(name: .shortAndLong, help: "Print JSON, including each effect's request type.")

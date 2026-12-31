@@ -54,7 +54,7 @@ struct SamplesPage: View {
                 Label("No Samples", systemImage: "chart.bar.doc.horizontal")
             } description: {
                 Text(
-                    "Rules record samples with ctx.samples.record, and `meerkat sample --label <name> --db <store>` writes them to a store of its own."
+                    "Rules record samples with (yield* Store).record, and `meerkat sample --label <name> --db <store>` writes them to a store of its own."
                 )
             }
         case .failed(let message):

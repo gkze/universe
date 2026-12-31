@@ -5,6 +5,9 @@ import Testing
 @testable import bundle
 
 internal struct StagingTests {
+  // Qualify in type position so Foundation’s #bundle macro cannot shadow the module.
+  private typealias BundleCommand = bundle.Bundle
+
   private let files = FileManager.default
   private let arguments = [
     "--app", "MeerkatApp", "--app-version", "1.2.3", "--minimum-system-version", "27.0",
@@ -18,8 +21,8 @@ internal struct StagingTests {
     let app = files.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).app")
     let assembly = arguments + ["--assemble-only"]
     let base = assembly + ["--output", app.path]
-    #expect(try bundle.Bundle.parse(base).assembleOnly)
-    #expect(throws: (any Error).self) { try bundle.Bundle.parse(assembly) }
+    #expect(try BundleCommand.parse(base).assembleOnly)
+    #expect(throws: (any Error).self) { try BundleCommand.parse(assembly) }
     let forbidden = [
       ["--identity", "developer"], ["--notarize"], ["--archive", "app.zip"],
       ["--overwrite-archive"], ["--install"], ["--install-destination", "App.app"],
@@ -27,9 +30,9 @@ internal struct StagingTests {
       ["--app-profile", "app", "--network-filter-profile", "filter"],
     ]
     for options in forbidden {
-      #expect(throws: (any Error).self) { try bundle.Bundle.parse(base + options) }
+      #expect(throws: (any Error).self) { try BundleCommand.parse(base + options) }
     }
-    let signed = try bundle.Bundle.parse(arguments + ["--identity", "developer"])
+    let signed = try BundleCommand.parse(arguments + ["--identity", "developer"])
     #expect(!signed.assembleOnly)
     #expect(signed.identity == "developer")
   }
@@ -43,15 +46,15 @@ internal struct StagingTests {
     let marker = staging.appendingPathComponent("assembled")
     try Data("new".utf8).write(to: marker)
     let command = arguments + ["--assemble-only", "--output", app.path]
-    _ = try bundle.Bundle.parse(command)
+    _ = try BundleCommand.parse(command)
     try files.createDirectory(at: app, withIntermediateDirectories: false)
-    #expect(throws: (any Error).self) { try bundle.Bundle.parse(command) }
+    #expect(throws: (any Error).self) { try BundleCommand.parse(command) }
     #expect(throws: POSIXError.self) { try files.publishFreshAssembly(at: staging, to: app) }
     #expect(try files.contentsOfDirectory(atPath: app.path).isEmpty)
     try files.removeItem(at: app)
     let target = root.appendingPathComponent("missing")
     try files.createSymbolicLink(at: app, withDestinationURL: target)
-    #expect(throws: (any Error).self) { try bundle.Bundle.parse(command) }
+    #expect(throws: (any Error).self) { try BundleCommand.parse(command) }
     #expect(throws: POSIXError.self) { try files.publishFreshAssembly(at: staging, to: app) }
     #expect(try files.destinationOfSymbolicLink(atPath: app.path) == target.path)
     try files.removeItem(at: app)

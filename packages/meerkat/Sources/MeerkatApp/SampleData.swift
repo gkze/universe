@@ -528,7 +528,7 @@
 
         private static func process(
             _ pid: Int32, _ name: String, cpu: Double, writeMB: Double, readMB: Double, window: Double,
-            footprintMB: Double = 420
+            footprintMB: Double = 420, openFiles: Int = 96
         )
             -> JSONValue
         {
@@ -539,6 +539,7 @@
                 "energyJoules": .number(cpu / 10),
                 // A start time per pid, so each row opens a process card.
                 "startedAt": .number(now - Double(pid) * 60_000), "uid": .number(501),
+                "openFiles": .number(Double(openFiles)),
             ])
         }
 
@@ -683,7 +684,8 @@
                         footprintMB: $0.2 + wave(ranked, 0, [($0.2 / 20, 30)], jitter: 0))
                 }
                 return .object([
-                    "cpu": .array(cpu), "io": .array(io), "memory": .array(memory), "diskReadMBps": .number(read),
+                    "cpu": .array(cpu), "io": .array(io), "memory": .array(memory), "openFiles": .array([]),
+                    "diskReadMBps": .number(read),
                     "diskWriteMBps": .number(write), "rankWindowSeconds": .number(rankInterval),
                     "rankedAt": .number(now + ranked * 1000),
                 ])
@@ -745,6 +747,15 @@
                         }),
                     "categories": .array([]),
                     "excluded": .array([.string(NSHomeDirectory() + "/Library/Logs")]),
+                ])
+            case "fs.fds":
+                let open = Int(wave(t, 18_400, [(450, 23), (120, 5)], jitter: 30))
+                let maxFiles = 245_760
+                return .object([
+                    "openFiles": .number(Double(open)),
+                    "maxFiles": .number(Double(maxFiles)),
+                    "maxFilesPerProcess": .number(122_880),
+                    "utilizationPercent": .number(Double(open) / Double(maxFiles) * 100),
                 ])
             default:
                 return nil

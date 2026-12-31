@@ -53,6 +53,8 @@ final class ProcessCardModel {
     private(set) var disk = ProcessCardModel.tileSeries
     /// Direct children now: what "helpers" means here.
     private(set) var helpers: [String] = []
+    /// Open file descriptors by kernel type for the user’s own processes.
+    private(set) var fdBreakdown: FileDescriptorBreakdown?
     private(set) var problem: String?
 
     private let client: any DaemonConnection
@@ -149,8 +151,10 @@ final class ProcessCardModel {
         // (or, in sample mode, never did).
         guard table.contains(where: { $0.identity == identity }) else {
             helpers = []
+            fdBreakdown = nil
             return
         }
         helpers = table.filter { $0.parentPid == identity.pid }.map(\.command).sorted()
+        fdBreakdown = FileDescriptorSampler.breakdown(of: identity.pid)
     }
 }

@@ -49,7 +49,8 @@ struct ObservationCatalogTests {
                 "network.wifi", "bluetooth.devices", "session.logins", "log.entry", "darwin.notification",
                 "distributed.notification", "iokit.attached", "iokit.detached", "power.assertions",
             ])
-        #expect(byClass[.open]?.count == 50)
+        #expect(byClass[.open]?.count == 51)
+        #expect(byClass[.open]?.contains("fs.fds") == true)
     }
 
     /// An open kind is about this Mac, not about other users' processes:
@@ -115,6 +116,7 @@ struct ObservationCatalogTests {
         }
         let payload = JSONValue.object([
             "cpu": .array([row(0), row(501)]), "io": .array([row(0)]), "memory": .array([]),
+            "openFiles": .array([row(0), row(501)]),
             "diskReadMBps": .number(1), "diskWriteMBps": .number(2), "rankWindowSeconds": .number(5),
             "rankedAt": .number(1_000),
         ])
@@ -122,6 +124,8 @@ struct ObservationCatalogTests {
         #expect(seen["cpu"]?.arrayValue?.count == 1)
         #expect(seen["cpu"]?.arrayValue?.first?["uid"] == .number(501))
         #expect(seen["io"]?.arrayValue?.isEmpty == true)
+        #expect(seen["openFiles"]?.arrayValue?.count == 1)
+        #expect(seen["openFiles"]?.arrayValue?.first?["uid"] == .number(501))
         #expect(seen["diskWriteMBps"] == .number(2))
     }
 

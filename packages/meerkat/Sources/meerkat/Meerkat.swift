@@ -236,18 +236,25 @@ struct Sample: AsyncParsableCommand, JSONOutput {
             String(
                 format: "mem  free %.0fMB  compressed %.0fMB  wired %.0fMB  swap %.0fMB",
                 s.memory.freeMB, s.memory.compressedMB, s.memory.wiredMB, s.memory.swapUsedMB))
+        if let fds = s.fileDescriptors {
+            print(
+                String(
+                    format: "fds  %d / %d (%.1f%%, %d/proc)",
+                    fds.openFiles, fds.maxFiles, fds.utilizationPercent, fds.maxFilesPerProcess))
+        }
         print("cpu  " + (s.cpuUsagePercent.map { String(format: "%.1f%% of %d cores", $0, s.cpuCount) } ?? "unknown"))
         // "-" is a counter the kernel refused (another user's process).
         func column(_ value: Double?, _ format: String, width: Int) -> String {
             padField(value.map { String(format: format, $0) } ?? "-", width, right: true)
         }
-        print("\npid      cpu%   rMB/s  wMB/s    footprint  name")
+        print("\npid      cpu%   rMB/s  wMB/s    footprint    fds  name")
         for p in s.processes {
             print(
                 padField("\(p.pid)", 7) + padField(String(format: "%.1f", p.cpuPct), 7, right: true)
                     + column(p.diskReadMBps, "%.1f", width: 7)
                     + column(p.diskWriteMBps, "%.1f", width: 7)
                     + column(p.footprintMB, "%.0fMB", width: 12)
+                    + padField(p.openFiles.map(String.init) ?? "-", 7, right: true)
                     + "  " + terminalSafe(p.name))
         }
         if let c = s.churn {

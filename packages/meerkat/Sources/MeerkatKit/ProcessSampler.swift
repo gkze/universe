@@ -107,6 +107,11 @@ public enum ProcessSampler {
 
     /// Absolute counters for one process, or nil if it exited or we lack access.
     public static func counters(for record: ProcessRecord) -> ProcessCounters? {
+        var scratch: [proc_fdinfo] = []
+        return counters(for: record, fdScratch: &scratch)
+    }
+
+    private static func counters(for record: ProcessRecord, fdScratch: inout [proc_fdinfo]) -> ProcessCounters? {
         var info = rusage_info_v6()
         let rc: Int32 = withUnsafeMutablePointer(to: &info) { ptr -> Int32 in
             ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { rebound in
@@ -119,6 +124,7 @@ public enum ProcessSampler {
             MachTime.seconds(fromTicks: info.ri_user_time)
             + MachTime.seconds(fromTicks: info.ri_system_time)
 
+        let openFiles = FileDescriptorSampler.openFileCount(of: record.pid, scratch: &fdScratch)
         let names = names(of: record)
         return ProcessCounters(
             identity: record.identity,
@@ -130,7 +136,8 @@ public enum ProcessSampler {
                 footprintBytes: info.ri_phys_footprint,
                 diskReadBytes: info.ri_diskio_bytesread,
                 diskWriteBytes: info.ri_diskio_byteswritten,
-                energyNanojoules: info.ri_energy_nj)
+                energyNanojoules: info.ri_energy_nj,
+                openFiles: openFiles)
         )
     }
 
@@ -191,8 +198,9 @@ public enum ProcessSampler {
         var counters: [ProcessIdentity: ProcessCounters] = [:]
         counters.reserveCapacity(records.count)
         var refused: [pid_t: ProcessRecord] = [:]
+        var fdScratch: [proc_fdinfo] = []
         for record in records {
-            if let c = Self.counters(for: record) {
+            if let c = Self.counters(for: record, fdScratch: &fdScratch) {
                 counters[record.identity] = c
             } else {
                 refused[record.pid] = record
@@ -215,13 +223,14 @@ public enum ProcessSampler {
         var counters: [ProcessIdentity: ProcessCounters] = [:]
         var exited: Set<ProcessIdentity> = []
         var refused: [pid_t: ProcessRecord] = [:]
+        var fdScratch: [proc_fdinfo] = []
         for identity in identities {
             // Re-check the identity: the pid may now belong to another process.
             guard let record = ProcessTable.record(of: identity) else {
                 exited.insert(identity)
                 continue
             }
-            if let c = Self.counters(for: record) {
+            if let c = Self.counters(for: record, fdScratch: &fdScratch) {
                 counters[identity] = c
             } else {
                 refused[record.pid] = record
@@ -318,7 +327,8 @@ public enum ProcessSampler {
                     startedAt: identity.startedAt,
                     uid: a.uid,
                     networkInMB: network.map { Double($0.bytesIn) / 1_000_000.0 },
-                    networkOutMB: network.map { Double($0.bytesOut) / 1_000_000.0 }
+                    networkOutMB: network.map { Double($0.bytesOut) / 1_000_000.0 },
+                    openFiles: usage?.end.openFiles
                 ))
         }
 

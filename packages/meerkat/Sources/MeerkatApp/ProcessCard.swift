@@ -276,6 +276,26 @@ private struct ProcessFacts: View {
                     title: model.helpers.count == 1 ? "Running 1 helper" : "Running \(model.helpers.count) helpers",
                     detail: model.helpers.prefix(4).joined(separator: ", ") + (model.helpers.count > 4 ? ", …" : ""))
             }
+            if let breakdown = model.fdBreakdown {
+                let parts = [
+                    breakdown.vnode > 0 ? "\(breakdown.vnode) files" : nil,
+                    breakdown.socket > 0 ? "\(breakdown.socket) sockets" : nil,
+                    breakdown.pipe > 0 ? "\(breakdown.pipe) pipes" : nil,
+                    breakdown.kqueue > 0 ? "\(breakdown.kqueue) kqueues" : nil,
+                    breakdown.other > 0 ? "\(breakdown.other) other" : nil,
+                ].compactMap { $0 }
+                ProcessFact(
+                    symbol: "doc.on.doc", tint: Theme.churn,
+                    title: breakdown.total == 1
+                        ? "1 open file descriptor" : "\(breakdown.total.formatted()) open file descriptors",
+                    detail: parts.isEmpty ? "None open" : parts.joined(separator: ", "))
+            } else if let openFiles = model.latest?.openFiles {
+                ProcessFact(
+                    symbol: "doc.on.doc", tint: Theme.churn,
+                    title: openFiles == 1
+                        ? "1 open file descriptor" : "\(openFiles.formatted()) open file descriptors",
+                    detail: "Measured at last sample")
+            }
             if processRules.isEmpty {
                 ProcessFact(
                     symbol: "wand.and.rays", tint: Status.neutral.color, title: "No rule listens to process events",
