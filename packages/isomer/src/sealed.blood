@@ -127,7 +127,13 @@ priv fn valid_grant_path(path: str) -> bool {
     path.len() > 0 && path.starts_with("/") && !path.contains("\x00")
 }
 
+priv fn is_immutable_os_root(path: str) -> bool {
+    path == "/System" || path == "/usr/lib" || path == "/bin" || path == "/usr/bin"
+}
+
 priv fn sealed_policy_digest(req: SealedRequest) -> str
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
     ensures { d => d.len() == 64 }
 {
     let buf: Vec<u8> = []
@@ -135,23 +141,32 @@ priv fn sealed_policy_digest(req: SealedRequest) -> str
     buf.push_str("${req.read_only_grants.len()}\x00")
     for p in req.read_only_grants {
         buf.push_str("$p\x00")
+        if !is_immutable_os_root(p) {
+            // Non-OS grants must be exact regular files whose content digest enters the key.
+            let hash = executable_id(p)?
+            buf.push_str("file:$hash\x00")
+        }
     }
     buf.push_str("${req.executable_grants.len()}\x00")
     for p in req.executable_grants {
         buf.push_str("$p\x00")
+        if !is_immutable_os_root(p) {
+            let hash = executable_id(p)?
+            buf.push_str("file:$hash\x00")
+        }
     }
     std.enc.hex_32(std.crypto.sha256(buf.view_of()))
 }
 
-// Compute the canonical, domain-separated NodeKey for one Sealed execution.
-// Temporary workspace paths, nonces, and request IDs never enter this key.
 priv fn push_nul_field(mut buf: Vec<u8>, field: str) {
     if !buf.is_empty() { buf.push_byte(0u8) }
     buf.push_str(field)
 }
 
-fn sealed_node_key(req: SealedRequest) -> NodeKey
-    requires req.operation.len() > 0 && req.semantics_version > 0
+// Compute the canonical, domain-separated NodeKey for one Sealed execution.
+// Temporary workspace paths, nonces, and request IDs never enter this key.
+fn sealed_node_key(req: SealedRequest, policy_digest: str) -> NodeKey
+    requires req.operation.len() > 0 && req.semantics_version > 0 && policy_digest.len() == 64
 {
     let args: Vec<str> = []
     match req.tool {
@@ -171,9 +186,7 @@ fn sealed_node_key(req: SealedRequest) -> NodeKey
     sorted_env.sort_by(|a, b| a.key.cmp(b.key))
     for item in sorted_env { args.push(present_argument("env:${item.key}=${item.value}")) }
     for inp in req.inputs {
-        let exec_tag = if inp.executable { "x" } else { "-" }
-        let kind_tag = value_kind_name(inp.kind)
-        args.push(present_argument("in:${inp.path}:$kind_tag:${inp.digest}:${inp.length}:$exec_tag:${inp.target}"))
+        args.push(present_argument("in:${std.json.encode(inp)}"))
     }
     for out in req.declared_outputs {
         let kind_tag = match out.kind {
@@ -187,6 +200,8 @@ fn sealed_node_key(req: SealedRequest) -> NodeKey
     }
     let children: Vec<str> = []
     for obs in req.extra_trace {
+        let okind = obs_kind_name(obs.kind)
+        args.push(present_argument("obs:$okind:${obs.authority}:${obs.question}:${obs.answer_digest}"))
         if obs.child_key is .Some(ck) { children.push(ck.clone()) }
     }
     NodeKey {
@@ -198,7 +213,7 @@ fn sealed_node_key(req: SealedRequest) -> NodeKey
         children,
         execution_platform: req.platforms.execution,
         target_platform: req.platforms.target,
-        policy_digest: sealed_policy_digest(req),
+        policy_digest: policy_digest.clone(),
         producer_contract: ISOLATED_PRODUCER.clone(),
     }
 }
@@ -207,21 +222,43 @@ priv fn validate_sealed_request(root: str, req: SealedRequest)
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
+    if req.platforms.execution != owner_host_platform() { fail Error.Unavailable }
     if req.operation.len() == 0 || req.semantics_version == 0 || req.timeout_ms == 0 ||
         req.timeout_ms > SEALED_TIMEOUT_LIMIT_MS || req.declared_outputs.is_empty() {
         fail Error.InvalidRequest
     }
     if req.arguments.any(|a| a.contains("\x00")) { fail Error.InvalidRequest }
     if req.env.any(|e| !valid_env_var(e)) { fail Error.InvalidRequest }
-    if req.read_only_grants.any(|p| !valid_grant_path(p)) { fail Error.InvalidRequest }
-    if req.executable_grants.any(|p| !valid_grant_path(p)) { fail Error.InvalidRequest }
-    // Validate inputs: relative, strictly sorted, case-insensitively unique, verified in store.
+    for p in req.read_only_grants {
+        if !valid_grant_path(p) { fail Error.InvalidRequest }
+        if !is_immutable_os_root(p) {
+            let info = std.os.lstat(p) ?? fail Error.Unavailable
+            if (std.sys.stat_mode(info) & 0o170000) != 0o100000 { fail Error.InvalidRequest }
+        }
+    }
+    for p in req.executable_grants {
+        if !valid_grant_path(p) { fail Error.InvalidRequest }
+        if !is_immutable_os_root(p) {
+            let info = std.os.lstat(p) ?? fail Error.Unavailable
+            if (std.sys.stat_mode(info) & 0o170000) != 0o100000 { fail Error.InvalidRequest }
+        }
+    }
+    for obs in req.extra_trace {
+        if obs.authority.len() == 0 || obs.question.len() == 0 || !is_hex_digest(obs.answer_digest) {
+            fail Error.InvalidRequest
+        }
+        if obs.child_key is .Some(ck) && !is_hex_digest(ck) { fail Error.InvalidRequest }
+    }
+    // Validate inputs: relative, strictly sorted, case-insensitively unique,
+    // non-overlapping (no file/symlink ancestor), verified in store.
     let prev_in = ""
     let in_aliases: Vec<str> = []
     for inp in req.inputs {
         if !relative(inp.path) || inp.path <= prev_in { fail Error.InvalidRequest }
         let lower = std.text.ascii_lower_str(inp.path)
-        if in_aliases.any(|a| a == lower) { fail Error.InvalidRequest }
+        if in_aliases.any(|a| a == lower || lower.starts_with("$a/") || a.starts_with("$lower/")) {
+            fail Error.InvalidRequest
+        }
         in_aliases.push(lower)
         prev_in = inp.path.clone()
         match inp.kind {
@@ -231,7 +268,7 @@ priv fn validate_sealed_request(root: str, req: SealedRequest)
                 let _ = verified_object(root, obj) ?? fail Error.Storage
             }
             .Symlink => {
-                if inp.executable { fail Error.InvalidRequest }
+                if inp.executable || inp.digest.len() != 0 || inp.length != 0 { fail Error.InvalidRequest }
                 let parts = inp.path.split("/")
                 let parent_depth = if parts.len() > 0 { parts.len() - 1 } else { 0 }
                 if !valid_symlink_target(inp.target, parent_depth) { fail Error.InvalidRequest }
@@ -375,9 +412,39 @@ priv fn capture_dir_node(root: str, path: str, depth: u64, mut budget: VisitBudg
     tree(.Stage { root: root.clone() }, mut entries)?
 }
 
+// Verify every intermediate ancestor directory of a declared output path under
+// `out_dir` is a real directory opened with O_NOFOLLOW (never a symlink).
+priv fn verify_output_ancestors_nofollow(out_dir: str, rel: str)
+    needs { std.os.Libc }
+    fails { Error }
+{
+    let parts = rel.split("/")
+    let dir = std.os.DirFd.open_dir_nofollow(out_dir) ?? fail Error.Storage
+    for i in 0..(parts.len() - 1) {
+        let next = try dir.open_dir_at_nofollow(parts[i])
+        std.os.DirFd.close_quiet(move dir)
+        dir = match move next { .Ok(v) => move v, .Err(_) => fail Error.Storage }
+    }
+    std.os.DirFd.close_quiet(move dir)
+}
+
+priv fn wrap_nested_node(root: str, parts: Vec<str>, idx: u64, leaf: Node) -> Member
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    if idx + 1 == parts.len() {
+        return Member { name: parts[idx].clone(), child: leaf.clone() }
+    }
+    let inner = wrap_nested_node(root, parts, idx + 1, leaf)?
+    let entries: Vec<Member> = [inner]
+    let dir_node = tree(.Stage { root: root.clone() }, mut entries)?
+    Member { name: parts[idx].clone(), child: dir_node }
+}
+
 // Capture every declared output from `out_dir` into content-addressed objects
 // and canonical TreeV1 manifests. Fails closed if any declared output is
-// missing, has the wrong kind, or contains an escaping/cyclic symlink.
+// missing, has a symlink ancestor, has the wrong kind, or contains an
+// escaping/cyclic symlink.
 priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputSpec>) -> (ObjectRef, Value)
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
@@ -386,6 +453,7 @@ priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputS
     let members_out: Vec<Member> = []
     let value_entries: Vec<ManifestEntry> = []
     for spec in specs {
+        verify_output_ancestors_nofollow(out_dir, spec.path)?
         let full = "$out_dir/${spec.path}"
         let info = std.os.lstat(full) ?? fail Error.Storage
         let kind_bits = std.sys.stat_mode(info) & 0o170000
@@ -422,10 +490,8 @@ priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputS
         }
         // Verify each captured node's symlink containment & closure before accepting.
         walk_tree(root, node, "", .Verify)?
-        // Store top-level outputs by their normalized path name in Value.Directory
-        // and nest single-component entries in TreeV1.
-        let safe_name = spec.path.replace("/", "__")
-        members_out.push(Member { name: safe_name, child: node })
+        let parts = spec.path.split("/")
+        members_out.push(wrap_nested_node(root, parts, 0, node)?)
         value_entries.push(v_entry)
     }
     let root_node = tree(.Stage { root: root.clone() }, mut members_out)?
@@ -437,10 +503,13 @@ priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputS
     (manifest, value)
 }
 
-priv fn parent_dir_of(path: str) -> str {
-    let parts = path.split("/")
-    if parts.len() <= 2 { return "/" }
-    std.text.join(parts[..parts.len() - 1].to_vec(), "/")
+priv fn verify_sealed_outcome(outcome: SealedRunOutcome)
+    fails { Error }
+{
+    if outcome.fingerprint.len() == 0 { fail Error.Unavailable }
+    for req_ctrl in ["ImmutableInputs", "PrivateWrites", "CleanEnvironment", "ClosedDescriptors", "NoNetwork", "Descendants"] {
+        if !outcome.enforced.any(|c| c == req_ctrl) { fail Error.Unavailable }
+    }
 }
 
 priv fn build_sealed_trace(req: SealedRequest) -> Vec<TraceEntry> {
@@ -499,18 +568,24 @@ fn execute_sealed(root: str, req: SealedRequest, run_sandbox: |SealedRunSpec| ->
     fails { Error, E }
 {
     validate_sealed_request(root, req)?
-    let key = sealed_node_key(req)
+    let policy_digest = sealed_policy_digest(req)?
+    let key = sealed_node_key(req, policy_digest)
     let key_digest = node_key_digest(key)
+    let expected_trace = build_sealed_trace(req)
 
-    // 1. Check owner.blood evaluation cache before staging or spawning anything.
+    // 1. Acquire coordinator.lock and check owner.blood evaluation cache.
+    let lock = std.sys.Fs.open("$root/coordinator.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move lock)
+    database_lock(root, lock)?
     let reader = owner_state(root)
     owner_open_store(mut reader)?
     let cached = try owner_load_shared_cache(reader.connection, [key_digest.clone()])
     owner_close(mut reader)
-    if cached is .Ok(entries) && entries.len() == 1 {
+    let entries = match cached { .Ok(v) => v, .Err(err) => fail err }
+    if entries.len() == 1 {
         let hit = entries[0]
         if hit.policy_digest == key.policy_digest && hit.producer_contract == key.producer_contract &&
-            hit.value is .Directory { digest, length, .. } {
+            hit.trace == expected_trace && hit.value is .Directory { digest, length, .. } {
             let manifest = ObjectRef { digest: digest.clone(), length }
             if (try walk_tree(root, Node.Directory { manifest: manifest.clone() }, "", .Verify)) is .Ok(_) {
                 return SealedResult {
@@ -525,6 +600,8 @@ fn execute_sealed(root: str, req: SealedRequest, run_sandbox: |SealedRunSpec| ->
             }
         }
     }
+    // Release coordinator.lock while staging and executing inside the sandbox.
+    std.sys.Fs.lock(lock, .Unlock) ?? fail Error.Storage
 
     // 2. Stage inputs into a private per-attempt directory, always cleaned up on exit.
     let nonce = fresh_nonce()?
@@ -539,13 +616,13 @@ fn execute_sealed(root: str, req: SealedRequest, run_sandbox: |SealedRunSpec| ->
     std.sys.Fs.create_dir_mode(tmp_dir, 0o700) ?? fail Error.Storage
     stage_sealed_inputs(root, in_dir, req.inputs)?
 
-    // 3. Assemble sandbox policy & execute.
+    // 3. Assemble sandbox policy & execute (granting only exact executable path, never its parent dir).
     let read_only: Vec<str> = [in_dir.clone()]
     for g in req.read_only_grants { read_only.push(g.clone()) }
     let executable: Vec<str> = []
     let program = match req.tool {
         .Executable { path, .. } => {
-            executable.push(parent_dir_of(path))
+            executable.push(path.clone())
             path.clone()
         }
         .Staged { relative_path } => {
@@ -573,6 +650,7 @@ fn execute_sealed(root: str, req: SealedRequest, run_sandbox: |SealedRunSpec| ->
         timeout_ms: req.timeout_ms,
     }
     let outcome = run_sandbox(run_spec)?
+    verify_sealed_outcome(outcome)?
     if outcome.exit_code != 0 { fail Error.InvalidRequest }
 
     // 4. Fail-closed capture of every declared output & verification.
@@ -583,13 +661,14 @@ fn execute_sealed(root: str, req: SealedRequest, run_sandbox: |SealedRunSpec| ->
         key_digest: key_digest.clone(),
         value: value.clone(),
         value_hash: value_hash.clone(),
-        trace: build_sealed_trace(req),
+        trace: expected_trace,
         policy_digest: key.policy_digest.clone(),
         producer_contract: key.producer_contract.clone(),
     }
     if !valid_published(entry) { fail Error.Storage }
 
-    // 5. Publish value + manifest + trace atomically into owner.blood.
+    // 5. Re-acquire coordinator.lock and publish value + manifest + trace atomically.
+    database_lock(root, lock)?
     let writer = owner_state(root)
     owner_open_store(mut writer)?
     defer owner_close(mut writer)

@@ -365,11 +365,13 @@ priv fn owner_reconcile_startup(mut owner: OwnerState)
     needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { Error }
 {
-    // 1. Remove any abandoned stage-<hex64> directories left by a crashed publish_tree.
+    // 1. Remove any abandoned stage-<hex64> or sealed-<hex64> directories left
+    //    by a crashed publish_tree or sealed-exec attempt.
     let entries = std.sys.Fs.list(owner.root) ?? fail Error.Storage
     let removed_stage = false
     for entry in entries {
-        if (try entry.name.strip_prefix("stage-")) is .Ok(suffix) && canonical_hex_32(suffix) {
+        if ((try entry.name.strip_prefix("stage-")) is .Ok(suffix) && canonical_hex_32(suffix)) ||
+            ((try entry.name.strip_prefix("sealed-")) is .Ok(suffix2) && canonical_hex_32(suffix2)) {
             clear_stage(owner.root, entry.name)?
             removed_stage = true
         }

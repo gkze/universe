@@ -13,6 +13,10 @@ priv fn sealed_test_env(spec: SealedRunSpec, name: str) -> str
     fail Error.Storage
 }
 
+priv fn sealed_test_enforced() -> Vec<str> {
+    ["ImmutableInputs", "PrivateWrites", "CleanEnvironment", "ClosedDescriptors", "NoNetwork", "Descendants"]
+}
+
 priv fn sealed_test_platforms() -> Platforms {
     Platforms { execution: .MacOSARM64, target: .MacOSARM64 }
 }
@@ -86,7 +90,7 @@ test "Sealed executes once, hits owner.blood cache on repeat, and cleans up scra
             std.sys.Fs.symlink("msg.txt", "$out_dir/bundle/latest") ?? fail Error.Storage
             std.sys.write_text("$out_dir/tool.bin", "#!/bin/sh\necho ok\n") ?? fail Error.Storage
             set_executable("$out_dir/tool.bin")?
-            SealedRunOutcome { exit_code: 0, fingerprint: "mock-seatbelt", enforced: ["NoNetwork"], stderr: "" }
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock-seatbelt", enforced: sealed_test_enforced(), stderr: "" }
         })?
         assert runs == 1
         assert !first.reused
@@ -132,7 +136,7 @@ test "Sealed fails closed on missing declared output or escaping symlink and cle
             extra_trace: [],
         }
         let missing_res = try execute_sealed(root, req_missing, |_| {
-            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: [], stderr: "" }
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: sealed_test_enforced(), stderr: "" }
         })
         assert missing_res is .Err(.Storage)
         assert !(std.sys.Fs.list(root)?.any(|e| e.name.starts_with("sealed-")))
@@ -158,10 +162,42 @@ test "Sealed fails closed on missing declared output or escaping symlink and cle
             let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
             std.sys.Fs.create_dir_mode("$out_dir/dir", 0o700) ?? fail Error.Storage
             std.sys.Fs.symlink("../../etc/passwd", "$out_dir/dir/leak") ?? fail Error.Storage
-            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: [], stderr: "" }
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: sealed_test_enforced(), stderr: "" }
         })
         assert esc_res is .Err(.Storage)
         assert !(std.sys.Fs.list(root)?.any(|e| e.name.starts_with("sealed-")))
+
+        // Missing required sandbox control in outcome must fail closed with Unavailable.
+        let unqual_res = try execute_sealed(root, req_missing, |_| {
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: ["NoNetwork"], stderr: "" }
+        })
+        assert unqual_res is .Err(.Unavailable)
+
+        // Nested output with intermediate symlink ancestor must fail closed via DirFd nofollow.
+        let req_nested_sym = SealedRequest {
+            operation: "nested-sym-ancestor",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "run" },
+            arguments: [],
+            env: [],
+            inputs: [
+                SealedInput { path: "run", kind: .File, digest: tool_obj.digest.clone(), length: tool_obj.length, executable: true, target: "" },
+            ],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [SealedOutputSpec { path: "sub/out.txt", kind: .File }],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let nested_sym_res = try execute_sealed(root, req_nested_sym, |spec| {
+            let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
+            std.sys.Fs.create_dir_mode("$out_dir/real", 0o700) ?? fail Error.Storage
+            std.sys.write_text("$out_dir/real/out.txt", "hijacked") ?? fail Error.Storage
+            std.sys.Fs.symlink("real", "$out_dir/sub") ?? fail Error.Storage
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: sealed_test_enforced(), stderr: "" }
+        })
+        assert nested_sym_res is .Err(.Storage)
     }
 }
 
@@ -190,7 +226,7 @@ priv fn sealed_cutoff_step1(root: str, tool_obj: ObjectRef, src: ObjectRef, mut 
         counter[0] += 1
         let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
         std.sys.write_text("$out_dir/val.txt", "42") ?? fail Error.Storage
-        SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: [], stderr: "" }
+        SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: sealed_test_enforced(), stderr: "" }
     })?
 }
 
@@ -219,7 +255,7 @@ priv fn sealed_cutoff_step2(root: str, tool_obj: ObjectRef, val_digest: str, val
         counter[0] += 1
         let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
         std.sys.write_text("$out_dir/final.txt", "done:42") ?? fail Error.Storage
-        SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: [], stderr: "" }
+        SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: sealed_test_enforced(), stderr: "" }
     })?
 }
 
@@ -299,9 +335,10 @@ test "verify.property: sealed_node_key is deterministic, env-order-independent, 
             platforms: sealed_test_platforms(),
             extra_trace: [],
         }
-        let d_base = node_key_digest(sealed_node_key(base))
-        let d_reordered = node_key_digest(sealed_node_key(reordered))
-        let d_changed = node_key_digest(sealed_node_key(changed))
+        let policy = "a".repeat(64)
+        let d_base = node_key_digest(sealed_node_key(base, policy))
+        let d_reordered = node_key_digest(sealed_node_key(reordered, policy))
+        let d_changed = node_key_digest(sealed_node_key(changed, policy))
         d_base == d_reordered && d_base != d_changed && canonical_hex_32(d_base)
     })
 }

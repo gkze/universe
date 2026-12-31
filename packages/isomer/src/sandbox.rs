@@ -1198,21 +1198,39 @@ pub fn run_with_pgroup_timeout_stdin(
         })
     });
 
-    // Drain stdout and stderr concurrently so a child writing more than a pipe
-    // buffer never deadlocks waiting for the parent to reap it.
-    let stdout_reader = child.stdout.take().map(|mut out| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = io::Read::read_to_end(&mut out, &mut buf);
-            buf
-        })
+    // Drain stdout and stderr concurrently with bounded memory retention (1 mebibyte)
+    // and send results over channels so an escaped process-group descendant
+    // holding pipe FDs open after leader exit can never block past `deadline`.
+    const MAX_CAPTURE_BYTES: usize = 1_048_576;
+    fn read_bounded(mut reader: impl io::Read) -> Vec<u8> {
+        let mut buf = Vec::new();
+        let mut scratch = [0u8; 8192];
+        loop {
+            match reader.read(&mut scratch) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if buf.len() < MAX_CAPTURE_BYTES {
+                        let take = n.min(MAX_CAPTURE_BYTES - buf.len());
+                        buf.extend_from_slice(&scratch[..take]);
+                    }
+                }
+            }
+        }
+        buf
+    }
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel();
+    let has_stdout = child.stdout.take().is_some_and(|out| {
+        let _ = std::thread::spawn(move || {
+            let _ = stdout_tx.send(read_bounded(out));
+        });
+        true
     });
-    let stderr_reader = child.stderr.take().map(|mut err| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = io::Read::read_to_end(&mut err, &mut buf);
-            buf
-        })
+    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
+    let has_stderr = child.stderr.take().is_some_and(|err| {
+        let _ = std::thread::spawn(move || {
+            let _ = stderr_tx.send(read_bounded(err));
+        });
+        true
     });
 
     let status = loop {
@@ -1244,12 +1262,22 @@ pub fn run_with_pgroup_timeout_stdin(
     if let Some(handle) = stdin_writer {
         let _ = handle.join();
     }
-    let stdout = stdout_reader
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
-    let stderr = stderr_reader
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default();
+    let stdout = if has_stdout {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        stdout_rx
+            .recv_timeout(rem)
+            .map_err(|_| SandboxError::TimedOut)?
+    } else {
+        Vec::new()
+    };
+    let stderr = if has_stderr {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        stderr_rx
+            .recv_timeout(rem)
+            .map_err(|_| SandboxError::TimedOut)?
+    } else {
+        Vec::new()
+    };
     let exit_code = status
         .code()
         .unwrap_or_else(|| status.signal().map_or(128, |sig| 128 + sig));
@@ -1262,6 +1290,7 @@ pub fn run_with_pgroup_timeout_stdin(
     })
 }
 
+#[cfg(target_os = "macos")]
 fn json_escape_into(out: &mut String, text: &str) {
     out.push('"');
     for ch in text.chars() {

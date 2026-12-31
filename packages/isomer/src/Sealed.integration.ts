@@ -110,7 +110,14 @@ const makeRunner = (engine: string, root: string) => {
   return {
     run: (request: unknown, extraEnv?: Record<string, string>) =>
       exec(request, extraEnv).pipe(Effect.flatMap(decodeResult)),
-    expectFail: (request: unknown) => Effect.flip(exec(request)),
+    expectFail: (request: unknown, expectedError?: string) =>
+      Effect.gen(function* () {
+        const err = yield* Effect.flip(exec(request));
+        if (expectedError !== undefined) {
+          expect(err.stdout).toContain(`"${expectedError}"`);
+        }
+        return err;
+      }),
   };
 };
 
@@ -206,6 +213,7 @@ Testing.effect("kills process group descendants on timeout", () =>
         operation: "hostile-timeout",
         timeout_ms: shortTimeoutMs,
       }),
+      "Cancelled",
     );
     expect(Date.now() - started).toBeLessThan(maxKillElapsedMs);
   }).pipe(Effect.timeout(timeout)),
@@ -219,18 +227,21 @@ Testing.effect("rejects missing output, escaping symlink output, and unmet Requi
         operation: "missing-declared-output",
         declared_outputs: [{ path: "must-exist.txt", kind: "File" }],
       }),
+      "Storage",
     );
     yield* trial.expectFail(
       trial.sh('mkdir -p "$ISOMER_OUT/dir" && ln -s ../../etc/passwd "$ISOMER_OUT/dir/escape"', {
         operation: "escaping-symlink-output",
         declared_outputs: [{ path: "dir", kind: "Directory" }],
       }),
+      "Storage",
     );
     yield* trial.expectFail(
       trial.sh("echo hi", {
         operation: "unmet-required-tool",
         tool: { Required: { name: "sh" } },
       }),
+      "Unavailable",
     );
   }).pipe(Effect.timeout(timeout)),
 );
