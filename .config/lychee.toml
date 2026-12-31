@@ -18,10 +18,16 @@ require_https = true
 # aren't reachable when checking links.
 exclude_loopback = true
 
-# Authenticated endpoints referenced in docs that return 401 without a token:
+# Endpoints referenced in docs that return 401/403 to unauthenticated or
+# automated HTTP clients:
 # - https://mcp.executor.sh/mcp
-#   (packages/skills/files/skills/executor/references/admin.md)
-exclude = ["^https://mcp\\.executor\\.sh/mcp$"]
+#   (packages/skills/files/skills/executor/references/admin.md: 401 without token)
+# - https://doi.org/10.1145/3341694
+#   (docs/isomer-contracts.md: ACM Digital Library bot-blocks automated clients with 403)
+exclude = [
+  "^https://mcp\\.executor\\.sh/mcp$",
+  "^https://doi\\.org/10\\.1145/3341694$",
+]
 
 max_retries = 3
 retry_wait_time = 2

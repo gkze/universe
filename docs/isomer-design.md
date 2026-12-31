@@ -341,7 +341,7 @@ Three comparisons matter most before stabilizing the API.
   composition and named selection. Require a separately authorized pin
   refresh so inspection cannot silently lock a newly observed download.
   A changed response at an unchanged URL must leave a frozen pin intact.
-- [Tangram](https://www.tangram.dev/docs/introduction) makes a command's
+- [Tangram](https://www.tangram.dev/) makes a command's
   output addressable before checkout. Preserve that separation for Isomer
   receipts. A retained object and a missing destination require different
   decisions. A destructive checkout still needs permission.
