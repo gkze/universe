@@ -395,6 +395,18 @@ test "Sealed merges 3-level sibling nested outputs and survives concurrent owner
         assert std.sys.Fs.read_text("$expanded/a/b/c1.txt")? == "one"
         assert std.sys.Fs.read_text("$expanded/a/b/c2.txt")? == "two"
         assert std.sys.Fs.read_text("$expanded/a/d/e.txt")? == "three"
+
+        // Case-colliding ancestor segments (a/B/x vs a/b/y) must fail at admission.
+        let req_case = SealedRequest {
+            declared_outputs: [
+                SealedOutputSpec { path: "a/B/x.txt", kind: .File },
+                SealedOutputSpec { path: "a/b/y.txt", kind: .File },
+            ],
+            ..req
+        }
+        assert (try execute_sealed(root, req_case, tree_budget(), |_| {
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: sealed_test_enforced(), stderr: "" }
+        })) is .Err(.InvalidRequest)
     }
 }
 

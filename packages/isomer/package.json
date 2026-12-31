@@ -26,6 +26,7 @@
     "./Native": null,
     "./Projection": null,
     "./Rules": null,
+    "./SealedFixture": null,
     "./StandaloneFixture": null,
     "./SwiftTrace": null,
     "./testing/SwiftTrace": "./src/SwiftTrace.ts",

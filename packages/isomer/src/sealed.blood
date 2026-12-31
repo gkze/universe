@@ -159,15 +159,25 @@ priv fn validate_grant_list(grants: Vec<str>)
     }
 }
 
-priv fn check_unique_non_overlapping_path(path: str, prev: str, mut aliases: Vec<str>) -> str
+priv fn check_unique_non_overlapping_path(path: str, prev: str, mut seen: Vec<str>) -> str
     fails { Error }
 {
     if !relative(path) || path <= prev { fail Error.InvalidRequest }
     let lower = std.text.ascii_lower_str(path)
-    if aliases.any(|a| a == lower || lower.starts_with("$a/") || a.starts_with("$lower/")) {
-        fail Error.InvalidRequest
+    let parts = path.split("/")
+    for existing in seen {
+        let e_lower = std.text.ascii_lower_str(existing)
+        if e_lower == lower || lower.starts_with("$e_lower/") || e_lower.starts_with("$lower/") {
+            fail Error.InvalidRequest
+        }
+        let e_parts = existing.split("/")
+        let limit = if parts.len() < e_parts.len() { parts.len() } else { e_parts.len() }
+        for i in 0..limit {
+            if std.text.ascii_lower_str(parts[i]) != std.text.ascii_lower_str(e_parts[i]) { break }
+            if parts[i] != e_parts[i] { fail Error.InvalidRequest }
+        }
     }
-    aliases.push(lower)
+    seen.push(path.clone())
     path.clone()
 }
 
