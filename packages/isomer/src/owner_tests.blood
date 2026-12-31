@@ -167,7 +167,7 @@ test "production owner idempotently records invalid state transitions" {
     }
 }
 
-test "production owner recovers from stale owner-staging directory on open" {
+test "production owner preserves interrupted owner-staging directory on open" {
     provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
         let root_dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move root_dir)
@@ -175,19 +175,23 @@ test "production owner recovers from stale owner-staging directory on open" {
         let staging = "$root/$OWNER_STAGING"
         std.sys.Fs.create_dir_mode(staging, 0o700)?
         std.sys.Fs.write_atomic("$staging/partial.db", "interrupted")?
-        // First open cleans up stale staging before seeding and publishing store.
+        // Without a published store, an interrupted staging directory refuses init and stays intact.
         let first = owner_state(root)
-        owner_open(mut first)?
-        assert !(std.sys.Fs.exists(staging)?)
-        assert first.ready
-        owner_close(mut first)
-        // Second open also cleans up a stale staging directory when store already exists.
+        assert (try owner_open(mut first)) is .Err(.Storage)
+        assert std.sys.Fs.exists("$staging/partial.db")?
+        assert !(std.sys.Fs.exists("$root/$OWNER_DIR")?)
+        // Once a valid root initializes cleanly, a later orphan staging directory stays preserved while store opens.
+        std.sys.Fs.remove_tree(staging)?
+        let seeded = owner_state(root)
+        owner_open(mut seeded)?
+        assert seeded.ready
+        owner_close(mut seeded)
         std.sys.Fs.create_dir_mode(staging, 0o700)?
         std.sys.Fs.write_atomic("$staging/orphan.db", "orphan")?
         let second = owner_state(root)
         defer { owner_close(mut second) }
         owner_open(mut second)?
-        assert !(std.sys.Fs.exists(staging)?)
+        assert std.sys.Fs.exists("$staging/orphan.db")?
         assert second.ready
     }
 }
@@ -399,5 +403,17 @@ test "production owner releases abandoned pending destination on restart and sur
         let prop_b = owner_test_proposal("fresh-b", "b", "shared-dest")
         let sub_b = owner_handle(mut owner2, owner_test_frame(OwnerRequest.Submit { request_id: "sub-b", base, proposal: prop_b }))
         let _ = owner_test_ticket(sub_b)?
+    }
+}
+
+test "missing store refuses initialization over surviving sha256 objects" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir1 = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir1)
+        let root1 = std.sys.Fs.resolve(dir1.path())?
+        std.sys.write_text("$root1/sha256-${"a".repeat(64)}", "surviving-object")?
+        let owner1 = owner_state(root1)
+        assert (try owner_open(mut owner1)) is .Err(.Storage)
+        assert !(std.sys.Fs.exists("$root1/store")?)
     }
 }

@@ -168,23 +168,44 @@ priv fn valid_symlink_target(target: str, parent_depth: u64) -> bool
     true
 }
 
-// Resolve a relative symlink target against a parent component list. Returns
-// .None if resolution ever escapes above the tree root.
-priv fn resolve_relative_components(parent: Vec<str>, target: str) -> Option<Vec<str>> {
+// Walk symlink resolution component-by-component in POSIX filesystem order so
+// `..` is evaluated AFTER expanding any preceding symlink component (e.g.
+// `hop -> .` + `link -> hop/../outside` escapes and fails).
+priv fn resolve_symlink_chain(links: Vec<(Vec<str>, str)>, start_parent: Vec<str>, target: str)
+    fails { Error }
+{
     if target.len() == 0 || target.len() > SYMLINK_TARGET_LIMIT || target.contains("\x00") || target.starts_with("/") {
-        return .None
+        fail Error.Storage
     }
-    let stack = parent.clone()
-    for part in target.split("/") {
+    let cur = start_parent.clone()
+    let rem = target.split("/")
+    let hops: u64 = 0
+    while rem.len() > 0 {
+        let part = rem[0].clone()
+        rem = rem[1..].to_vec()
         if part == "" || part == "." { continue }
         if part == ".." {
-            if stack.is_empty() { return .None }
-            let _ = try stack.pop()
-        } else {
-            stack.push(part.clone())
+            if cur.is_empty() { fail Error.Storage }
+            let _ = cur.pop() ?? fail Error.Storage
+            continue
+        }
+        cur.push(part)
+        if links.find_index(|link| link.0 == cur) is .Some(idx) {
+            hops += 1
+            if hops > MAX_SYMLINK_HOPS { fail Error.Storage }
+            let next_target = links[idx].1.clone()
+            if next_target.len() == 0 || next_target.len() > SYMLINK_TARGET_LIMIT ||
+                next_target.contains("\x00") || next_target.starts_with("/") {
+                fail Error.Storage
+            }
+            let _ = cur.pop() ?? fail Error.Storage
+            let expanded = next_target.split("/")
+            for tail in rem {
+                expanded.push(tail.clone())
+            }
+            rem = expanded
         }
     }
-    .Some(stack)
 }
 
 priv fn collect_symlinks(root: str, node: Node, prefix: Vec<str>, depth: u64, mut budget: VisitBudget, mut out: Vec<(Vec<str>, str)>)
@@ -222,33 +243,8 @@ priv fn verify_tree_symlinks(root: str, node: Node)
     collect_symlinks(root, node, [], 0, mut budget, mut links)?
     for item in links {
         let current = item.0.clone()
-        let hops: u64 = 0
-        let seen: Vec<Vec<str>> = [current.clone()]
         let first_parent = if current.len() > 0 { current[..current.len() - 1].to_vec() } else { [] }
-        let resolved = resolve_relative_components(first_parent, item.1) ?? fail Error.Storage
-        loop {
-            // Check every prefix of `resolved` to see if it hits another symlink.
-            let matched: Option<(u64, str)> = .None
-            for pref_len in 1..resolved.len() + 1 {
-                let probe = resolved[..pref_len].to_vec()
-                if links.find_index(|link| link.0 == probe) is .Some(idx) {
-                    matched = .Some((pref_len, links[idx].1.clone()))
-                    break
-                }
-            }
-            let .Some((pref_len, next_target)) = matched else { break }
-            hops += 1
-            if hops > MAX_SYMLINK_HOPS { fail Error.Storage }
-            let link_path = resolved[..pref_len].to_vec()
-            if seen.any(|prior| prior == link_path) { fail Error.Storage }
-            seen.push(link_path.clone())
-            let parent = if pref_len > 1 { resolved[..pref_len - 1].to_vec() } else { [] }
-            let expanded = resolve_relative_components(parent, next_target) ?? fail Error.Storage
-            for tail_i in pref_len..resolved.len() {
-                expanded.push(resolved[tail_i].clone())
-            }
-            resolved = expanded
-        }
+        resolve_symlink_chain(links, first_parent, item.1)?
     }
 }
 

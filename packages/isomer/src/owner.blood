@@ -267,25 +267,6 @@ priv fn owner_seed(path: str)
 
 // Clean up an interrupted staging directory under the exclusive owner lock.
 // Verify directory ownership, permissions, and file types before unlinking.
-priv fn owner_clear_staging(root: str, staging: str)
-    needs { std.sys.Fs, std.os.Libc }
-    fails { Error }
-{
-    if !(coordinator_root(staging) ?? false) { fail Error.Storage }
-    let uid = std.os.current_euid() ?? fail Error.Storage
-    let entries = std.sys.Fs.list(staging) ?? fail Error.Storage
-    for entry in entries {
-        let leaf = "$staging/${entry.name}"
-        let node = std.os.lstat(leaf) ?? fail Error.Storage
-        if std.sys.stat_uid(node) != uid || (std.sys.stat_mode(node) & 0o170000) != 0o100000 || std.sys.stat_nlink(node) != 1 {
-            fail Error.Storage
-        }
-        std.sys.Fs.remove(leaf) ?? fail Error.Storage
-    }
-    std.sys.Fs.remove_tree(staging) ?? fail Error.Storage
-    std.os.sync_dir(root) ?? fail Error.Storage
-}
-
 priv fn root_has_incompatible_state(root: str) -> bool
     needs { std.sys.Fs }
     fails { Error }
@@ -294,13 +275,16 @@ priv fn root_has_incompatible_state(root: str) -> bool
     for entry in entries {
         let lower = std.text.ascii_lower_str(entry.name)
         if lower == "isomer.db" || lower.starts_with("isomer.db-") { return true }
-        if entry.name.starts_with("result-") || entry.name.starts_with("stage-") { return true }
+        if entry.name.starts_with("result-") || entry.name.starts_with("stage-") || entry.name.starts_with("sha256-") {
+            return true
+        }
     }
     false
 }
 
 // Stage the complete database in a private directory and publish it with one
 // rename. Recovery opens the existing pair read-write only under the owner lock.
+// Never initialize over surviving state or delete an interrupted staging dir.
 priv fn owner_open_store(mut owner: OwnerState)
     needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { Error }
@@ -313,9 +297,8 @@ priv fn owner_open_store(mut owner: OwnerState)
     let path = "$store/$OWNER_FILE"
     let store_present = std.sys.Fs.exists(store) ?? fail Error.Storage
     let staging_present = std.sys.Fs.exists(staging) ?? fail Error.Storage
-    if staging_present { owner_clear_staging(root, staging)? }
     if !store_present {
-        if root_has_incompatible_state(root)? { fail Error.Storage }
+        if staging_present || root_has_incompatible_state(root)? { fail Error.Storage }
         std.sys.Fs.create_dir_mode(staging, 0o700) ?? fail Error.Storage
         if !(coordinator_root(staging) ?? false) { fail Error.Storage }
         owner_seed("$staging/$OWNER_FILE")?
@@ -342,6 +325,13 @@ priv fn owner_open_store(mut owner: OwnerState)
     let version: [u8; 1] = [0u8]
     if MVCC.read(conn, c"SELECT version FROM format WHERE id=?1", key[..], mut version[..]) != MVCC_OK ||
         version[0] != OWNER_FORMAT {
+        let _ = MVCC.disconnect(conn)
+        MVCC.close(db)
+        fail Error.Storage
+    }
+    // Verify required build-claim idempotency columns exist before any mutation.
+    let schema_params = sql_params()
+    if (try sql_query(conn, c"SELECT claim_request_id, claim_action_digest FROM build LIMIT 0", mut schema_params)) is .Err(_) {
         let _ = MVCC.disconnect(conn)
         MVCC.close(db)
         fail Error.Storage
@@ -523,12 +513,24 @@ priv fn owner_lookup_request(conn: u64, request_id: str) -> Option<RecordedReque
     let params = sql_params()
     params.text(request_id)
     let rows = sql_query(conn, c"SELECT action_digest, outcome FROM request WHERE id=?1", mut params)?
-    if rows.rows == 0 { return .None }
-    if rows.rows != 1 || rows.cols != 2 { fail Error.Storage }
-    let digest = rows.next_text()?
-    let outcome = rows.next_text()?
-    if digest.len() != 64 || !rows.done() { fail Error.Storage }
-    .Some(RecordedRequest { digest, outcome })
+    if rows.rows == 1 {
+        if rows.cols != 2 { fail Error.Storage }
+        let digest = rows.next_text()?
+        let outcome = rows.next_text()?
+        if digest.len() != 64 || !rows.done() { fail Error.Storage }
+        return .Some(RecordedRequest { digest, outcome })
+    }
+    if rows.rows != 0 { fail Error.Storage }
+    // Also check active delivery claims so a same-epoch publication failure
+    // before request-row recording can never lose idempotency or allow reuse.
+    let cparams = sql_params()
+    cparams.text(request_id)
+    let crows = sql_query(conn, c"SELECT claim_action_digest FROM build WHERE claim_request_id=?1", mut cparams)?
+    if crows.rows == 0 { return .None }
+    if crows.rows != 1 || crows.cols != 1 { fail Error.Storage }
+    let digest = crows.next_text()?
+    if digest.len() != 64 || !crows.done() { fail Error.Storage }
+    .Some(RecordedRequest { digest, outcome: "indeterminate" })
 }
 
 priv fn owner_action_digest(action: OwnerAction) -> str
@@ -1016,7 +1018,9 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
     let commit = owner_commit(mut owner, start)
     if commit != MVCC_OK { owner_map_status(commit, true)? }
     let tree = Node.Directory { manifest: wrapper }
-    publish_tree(owner.root.clone(), id.clone(), tree.clone(), |_| true)?
+    if (try publish_tree(owner.root.clone(), id.clone(), tree.clone(), |_| true)) is .Err(_) {
+        return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
+    }
     if (try confirm_tree(owner.root, id, tree)) is .Err(_) {
         return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
     }
@@ -2011,6 +2015,15 @@ priv fn owner_write_journal_row(conn: u64, id: str, journal: Journal) -> u32
         c"INSERT OR REPLACE INTO work_journal(id,generation,attempt,state,nonce,bytes_digest,bytes_length,executable,trace_digest,trace_length) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
         mut params,
     )
+}
+
+fn owner_ensure_store(root: str)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    owner_close(mut owner)
 }
 
 fn owner_journal_get(root: str, id: str) -> Option<Journal>

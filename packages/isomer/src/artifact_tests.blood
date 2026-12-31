@@ -354,5 +354,34 @@ test "tree publication preserves executable bits and symlinks and rejects tamper
         ]
         let esc = tree(.Stage { root: root.clone() }, mut esc_entries)?
         assert (try walk_tree(root, esc, "", .Verify)) is .Err(.Storage)
+        // POSIX namei order: `hop -> .` + `link -> hop/../outside` must fail (not collapse `hop/..` before expanding `hop`).
+        let dot_hop_entries: Vec<Member> = [
+            Member { name: "hop", child: .Symlink { target: "." } },
+            Member { name: "link", child: .Symlink { target: "hop/../outside" } },
+        ]
+        let dot_hop = tree(.Stage { root: root.clone() }, mut dot_hop_entries)?
+        assert (try walk_tree(root, dot_hop, "", .Verify)) is .Err(.Storage)
+        // Nested POSIX namei escape: `dir/hop -> ..` + `dir/link -> hop/../outside` must fail.
+        let nested_hop_entries: Vec<Member> = [
+            Member { name: "hop", child: .Symlink { target: ".." } },
+            Member { name: "link", child: .Symlink { target: "hop/../outside" } },
+        ]
+        let nested_hop_dir = tree(.Stage { root: root.clone() }, mut nested_hop_entries)?
+        let nested_hop_root: Vec<Member> = [Member { name: "dir", child: nested_hop_dir }]
+        let nested_hop = tree(.Stage { root: root.clone() }, mut nested_hop_root)?
+        assert (try walk_tree(root, nested_hop, "", .Verify)) is .Err(.Storage)
+        // Deeper POSIX namei escape: `a/b/c/s -> ../../..` + `m -> a/b/c/s/../probe` must fail.
+        let c_entries: Vec<Member> = [Member { name: "s", child: .Symlink { target: "../../.." } }]
+        let c_dir = tree(.Stage { root: root.clone() }, mut c_entries)?
+        let b_entries: Vec<Member> = [Member { name: "c", child: c_dir }]
+        let b_dir = tree(.Stage { root: root.clone() }, mut b_entries)?
+        let a_entries: Vec<Member> = [Member { name: "b", child: b_dir }]
+        let a_dir = tree(.Stage { root: root.clone() }, mut a_entries)?
+        let deep_entries: Vec<Member> = [
+            Member { name: "a", child: a_dir },
+            Member { name: "m", child: .Symlink { target: "a/b/c/s/../probe" } },
+        ]
+        let deep = tree(.Stage { root: root.clone() }, mut deep_entries)?
+        assert (try walk_tree(root, deep, "", .Verify)) is .Err(.Storage)
     }
 }

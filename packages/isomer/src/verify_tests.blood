@@ -167,11 +167,14 @@ test "verify.property: object_ref and symlink containment invariants hold across
         let rel = std.text.join(parts, "/")
         // Absolute paths must always be rejected.
         if valid_symlink_target("/$rel", depth) { return false }
-        // Relative containment must agree with resolve_relative_components.
+        // Relative containment without intermediate symlinks must agree with resolve_symlink_chain.
         let parent: Vec<str> = []
         for _ in 0..depth { parent.push("d") }
-        let contained = resolve_relative_components(parent, rel) is .Some(_)
-        valid_symlink_target(rel, depth) == contained
+        let contained = (try resolve_symlink_chain([], parent, rel)) is .Ok(_)
+        if valid_symlink_target(rel, depth) != contained { return false }
+        // With an intermediate root symlink `hop -> .`, `hop/../<rel>` must always fail at root.
+        let links: Vec<(Vec<str>, str)> = [(["hop"], ".")]
+        (try resolve_symlink_chain(links, [], "hop/../$rel")) is .Err(_)
     })
 }
 

@@ -253,6 +253,7 @@ fn serialized_work(args: Vec<str>, input: str, lock: std.os.Fd) -> str
     defer std.sys.Fs.close_quiet(move executor)
     std.sys.Fs.lock(executor, .Exclusive) ?? fail Error.Unavailable
     database_lock(root, lock)?
+    owner_ensure_store(root)?
     if mode == "rekey" {
         rekey_jobs(root)?
         return std.json.encode(pending_jobs(root)?)
