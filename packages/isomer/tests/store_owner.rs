@@ -2621,12 +2621,6 @@ fn wait_for_owner_socket(root: &Path) -> Result {
     Err("coordinator socket did not appear".into())
 }
 
-fn shared_request(evaluator: &str, source: &str, branch: &str, isolated: bool) -> String {
-    format!(
-        r#"{{"SharedEval":{{"evaluator":"{evaluator}","source":"{source}","branch":"{branch}","isolated":{isolated}}}}}"#
-    )
-}
-
 #[test]
 #[ignore = "requires built libisomer_turso.a and blood on PATH"]
 fn production_owner_survives_owner_loss() -> Result {
@@ -2634,6 +2628,10 @@ fn production_owner_survives_owner_loss() -> Result {
     let binary = production_binary(workspace.path())?;
     let temp = private_root()?;
     let root = fs::canonicalize(temp.path())?;
+    let base_dir = tempfile::tempdir()?;
+    let base = fs::canonicalize(base_dir.path())?;
+    let base_str = base.to_str().ok_or("non-utf8 base path")?;
+    let proposal = r#"{"platforms":{"execution":"MacOSARM64","target":"MacOSARM64"},"instructions":[{"Text":{"content":"owner-loss-payload"}},{"Tree":{"names":["out.txt"]}},{"Materialize":{"destination":"dist"}}],"expected":"Receipt"}"#;
     let mut owner = Command::new(&binary)
         .args(["serve-idle"])
         .arg(&root)
@@ -2649,13 +2647,22 @@ fn production_owner_survives_owner_loss() -> Result {
         canonical_hex64(first_epoch),
         "owner epoch is not lowercase hex64: {first_epoch}"
     );
-    let cold = owner_request(
-        &binary,
-        &root,
-        &shared_request("rule", "Hello", "left", false),
-    )?;
-    assert_eq!(json_field(&cold, "child_executions")?, "1", "{cold}");
-    assert_eq!(json_field(&cold, "fresh_equal")?, "true", "{cold}");
+    let submit_req = format!(
+        r#"{{"Submit":{{"request_id":"loss-sub","base":"{base_str}","proposal":{proposal}}}}}"#
+    );
+    let ticket = owner_request(&binary, &root, &submit_req)?;
+    let (id, nonce) = ticket
+        .split_once('/')
+        .ok_or_else(|| format!("expected id/nonce ticket, got {ticket}"))?;
+    assert!(canonical_hex64(id) && canonical_hex64(nonce));
+    assert_eq!(
+        owner_request(
+            &binary,
+            &root,
+            &format!(r#"{{"Finish":{{"request_id":"loss-fin","id":"{id}","nonce":"{nonce}"}}}}"#),
+        )?,
+        "committed"
+    );
     owner.kill()?;
     assert_eq!(owner.wait()?.signal(), Some(9));
     let restarted = owner_request(&binary, &root, r#"{"Status":{}}"#)?;
@@ -2666,23 +2673,40 @@ fn production_owner_survives_owner_loss() -> Result {
         canonical_hex64(next_epoch),
         "restarted owner epoch is not lowercase hex64: {next_epoch}"
     );
-    let cross = owner_request(
+    // Idempotent replay of the pre-crash Submit returns the exact ticket; a different proposal mismatches.
+    assert_eq!(owner_request(&binary, &root, &submit_req)?, ticket);
+    let altered = format!(
+        r#"{{"Submit":{{"request_id":"loss-sub","base":"{base_str}","proposal":{{"platforms":{{"execution":"MacOSARM64","target":"MacOSARM64"}},"instructions":[{{"Text":{{"content":"different"}}}},{{"Tree":{{"names":["out.txt"]}}}},{{"Materialize":{{"destination":"dist"}}}}],"expected":"Receipt"}}}}}}"#
+    );
+    assert_eq!(owner_request(&binary, &root, &altered)?, "mismatch");
+    let renewed = owner_request(
         &binary,
         &root,
-        &shared_request("transform", "Hello", "left", false),
+        &format!(
+            r#"{{"Renew":{{"request_id":"loss-ren","id":"{id}","base":"{base_str}","proposal":{proposal}}}}}"#
+        ),
     )?;
-    assert_eq!(json_field(&cross, "child_executions")?, "0", "{cross}");
-    assert_eq!(json_field(&cross, "parent_executions")?, "1", "{cross}");
-    assert_eq!(json_field(&cross, "fresh_equal")?, "true", "{cross}");
-    let cutoff = owner_request(
-        &binary,
-        &root,
-        &shared_request("rule", "HELLO", "left", false),
-    )?;
-    assert_eq!(json_field(&cutoff, "child_executions")?, "1", "{cutoff}");
-    assert_eq!(json_field(&cutoff, "parent_executions")?, "0", "{cutoff}");
-    assert_eq!(json_field(&cutoff, "reused")?, "true", "{cutoff}");
-    assert_eq!(json_field(&cutoff, "fresh_equal")?, "true", "{cutoff}");
+    let (rid, rnonce) = renewed
+        .split_once('/')
+        .ok_or_else(|| format!("expected renewed id/nonce, got {renewed}"))?;
+    assert_eq!(rid, id);
+    assert_ne!(rnonce, nonce);
+    assert_eq!(
+        owner_request(
+            &binary,
+            &root,
+            &format!(r#"{{"Deliver":{{"request_id":"loss-del","id":"{id}","nonce":"{rnonce}"}}}}"#),
+        )?,
+        "delivered"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join(format!("result-{id}/dist/out.txt")))?,
+        "owner-loss-payload"
+    );
+    assert_eq!(
+        owner_request(&binary, &root, &format!(r#"{{"Resume":{{"id":"{id}"}}}}"#))?,
+        "delivered"
+    );
     Ok(())
 }
 

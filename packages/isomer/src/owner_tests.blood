@@ -27,10 +27,59 @@ priv fn owner_test_ticket(reply: str) -> (str, str)
     (parts[0].clone(), parts[1].clone())
 }
 
-priv fn owner_test_metrics(reply: str) -> SharedMetrics
-    fails { Error }
+priv fn owner_test_shared_eval(
+    mut owner: OwnerState,
+    evaluator: str,
+    source: str,
+    branch: str,
+    isolated: bool,
+) -> SharedOutcome
+    needs { MVCC, std.sys.Clock }
+    fails { Error, OwnerFailure }
 {
-    std.json.decode<SharedMetrics>(reply) ?? fail Error.Storage
+    let scope = if isolated { isolated_scope() } else { host_scope() }
+    let left_key = node_key_digest(shared_child_key("left", scope))
+    let right_key = node_key_digest(shared_child_key("right", scope))
+    let rule_key = node_key_digest(rule_parent_key(scope, left_key, right_key))
+    let transform_key = node_key_digest(transform_parent_key(scope, left_key))
+    let keys: Vec<str> = [left_key, right_key, rule_key, transform_key]
+    let loaded = owner_load_shared_cache(owner.connection, keys)?
+    let cache = SharedCache { entries: loaded.clone() }
+    let world = EvaluationWorld { source: source.clone(), branch: branch.clone() }
+    let outcome = if evaluator == "rule" {
+        evaluate_rule(mut cache, world, scope)
+    } else {
+        evaluate_transform(mut cache, world, scope)
+    }
+    let fresh_cache = SharedCache { entries: [] }
+    let fresh = if evaluator == "rule" {
+        evaluate_rule(mut fresh_cache, world, scope)
+    } else {
+        evaluate_transform(mut fresh_cache, world, scope)
+    }
+    assert outcome.value == fresh.value && outcome.value_hash == fresh.value_hash
+    let dirty: Vec<PublishedEvaluation> = []
+    for entry in cache.entries {
+        let index = loaded.find_index(|previous| previous.key_digest == entry.key_digest)
+        let changed = match index {
+            .Some(i) => loaded[i] != entry,
+            .None => true,
+        }
+        if changed { dirty.push(entry.clone()) }
+    }
+    if dirty.len() > 0 {
+        let start = owner_begin(mut owner)?
+        for entry in dirty {
+            let saved = owner_save_shared_entry(owner.connection, entry)
+            if saved != MVCC_OK {
+                owner_rollback(mut owner, start)
+                owner_map_status(saved, false)?
+            }
+        }
+        let commit = owner_commit(mut owner, start)
+        if commit != MVCC_OK { owner_map_status(commit, true)? }
+    }
+    outcome
 }
 
 test "production owner busy drain latches gate stopped and closes next request" {
@@ -38,6 +87,9 @@ test "production owner busy drain latches gate stopped and closes next request" 
         let root_dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move root_dir)
         let root = std.sys.Fs.resolve(root_dir.path())?
+        let base_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move base_dir)
+        let base = std.sys.Fs.resolve(base_dir.path())?
         let owner = owner_state(root)
         defer { owner_close(mut owner) }
         owner_open(mut owner)?
@@ -62,7 +114,11 @@ test "production owner busy drain latches gate stopped and closes next request" 
             if checkpoint_due(owner.database)? { break }
         }
         assert checkpoint_due(owner.database)?
-        let frame = owner_test_frame(OwnerRequest.SharedEval { evaluator: "rule", source: "Hello", branch: "left", isolated: false })
+        let frame = owner_test_frame(OwnerRequest.Submit {
+            request_id: "drain-submit",
+            base: base.clone(),
+            proposal: owner_test_proposal("drain-payload", "drain", "drain"),
+        })
         assert owner_handle(mut owner, frame) == "unavailable"
         assert owner.gate.state == .Stopped
         assert owner_latched(owner)
@@ -74,8 +130,7 @@ test "production owner busy drain latches gate stopped and closes next request" 
         defer { owner_close(mut fresh) }
         owner_open(mut fresh)?
         let third = owner_handle(mut fresh, frame)
-        let metrics = owner_test_metrics(third)?
-        assert metrics.child_executions == 1 && metrics.parent_executions == 1 && metrics.fresh_equal && !metrics.reused
+        let _ = owner_test_ticket(third)?
         assert fresh.gate.state == .Open
         assert !owner_latched(fresh)
     }
@@ -124,26 +179,22 @@ test "production owner persists SharedCache across restart with cross-evaluator 
         let root = std.sys.Fs.resolve(root_dir.path())?
         let first = owner_state(root)
         owner_open(mut first)?
-        let cold_reply = owner_handle(mut first, owner_test_frame(OwnerRequest.SharedEval { evaluator: "rule", source: "Hello", branch: "left", isolated: false }))
-        let cold = owner_test_metrics(cold_reply)?
-        assert cold.child_executions == 1 && cold.parent_executions == 1 && cold.fresh_equal && !cold.reused
+        let cold = owner_test_shared_eval(mut first, "rule", "Hello", "left", false)?
+        assert cold.child_executions == 1 && cold.parent_executions == 1 && !cold.reused
         owner_close(mut first)
         assert first.database == 0 && first.connection == 0
         let second = owner_state(root)
         defer { owner_close(mut second) }
         owner_open(mut second)?
         assert second.epoch != first.epoch
-        let cross_reply = owner_handle(mut second, owner_test_frame(OwnerRequest.SharedEval { evaluator: "transform", source: "Hello", branch: "left", isolated: false }))
-        let cross = owner_test_metrics(cross_reply)?
-        assert cross.child_executions == 0 && cross.parent_executions == 1 && cross.fresh_equal && !cross.reused
+        let cross = owner_test_shared_eval(mut second, "transform", "Hello", "left", false)?
+        assert cross.child_executions == 0 && cross.parent_executions == 1 && !cross.reused
         // A case-only input change normalizes to the same child output, so the
         // cached parent record cuts off without another parent execution.
-        let cutoff_reply = owner_handle(mut second, owner_test_frame(OwnerRequest.SharedEval { evaluator: "rule", source: "HELLO", branch: "left", isolated: false }))
-        let cutoff = owner_test_metrics(cutoff_reply)?
-        assert cutoff.child_executions == 1 && cutoff.parent_executions == 0 && cutoff.reused && cutoff.fresh_equal
-        let isolated_reply = owner_handle(mut second, owner_test_frame(OwnerRequest.SharedEval { evaluator: "rule", source: "Hello", branch: "left", isolated: true }))
-        let isolated = owner_test_metrics(isolated_reply)?
-        assert isolated.child_executions == 1 && isolated.parent_executions == 1 && !isolated.reused && isolated.fresh_equal
+        let cutoff = owner_test_shared_eval(mut second, "rule", "HELLO", "left", false)?
+        assert cutoff.child_executions == 1 && cutoff.parent_executions == 0 && cutoff.reused
+        let isolated = owner_test_shared_eval(mut second, "rule", "Hello", "left", true)?
+        assert isolated.child_executions == 1 && isolated.parent_executions == 1 && !isolated.reused
     }
 }
 

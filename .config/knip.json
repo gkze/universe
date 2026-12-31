@@ -50,7 +50,7 @@
       "project": [
         "src/**/*.ts!",
         "!src/**/*.{test,integration}.ts!",
-        "!src/{BuildMeasurement,BuildReference,StandaloneFixture}.ts!"
+        "!src/{BuildMeasurement,BuildReference,SealedFixture,StandaloneFixture}.ts!"
       ]
     },
     "packages/macos-desktop": {

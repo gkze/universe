@@ -832,16 +832,12 @@ approval.
 
 The canonical shared reuse core in [value.blood](src/value.blood) defines
 the versioned `NodeKey`, tagged `Value`, ordered `Trace` and
-`SharedCache`. The `shared-reuse` command in [owner.blood](src/owner.blood)
-and [Reuse.integration.ts](src/Reuse.integration.ts) exercise two
-specialized fixture evaluators over an in-memory `SharedCache`, with 9
-native Blood tests in [value_tests.blood](src/value_tests.blood). The
-production owner now persists this cache in `store/owner.db`'s normalized
+`SharedCache`, exercised by [value_tests.blood](src/value_tests.blood).
+The production owner persists this cache in `store/owner.db`'s normalized
 `evaluation`, `evaluation_manifest_entry` and `evaluation_trace` tables
-(`OWNER_FORMAT = 1`) through `SharedEval`;
-[Owner.integration.ts](src/Owner.integration.ts) and
-[owner_tests.blood](src/owner_tests.blood) verify cross-evaluator reuse
-and early cutoff across restart. Wiring `SharedCache` into the live
+(`OWNER_FORMAT = 1`), used by [sealed.blood](src/sealed.blood) and
+verified across restart in [owner_tests.blood](src/owner_tests.blood).
+Wiring `SharedCache` into the live
 [evaluate.blood](src/evaluate.blood) / [tree.blood](src/tree.blood)
 paths remains open before cutover.
 

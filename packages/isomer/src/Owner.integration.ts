@@ -21,17 +21,8 @@ const OwnerStatus = Schema.Struct({
   checkpoint_limit: Schema.Int.check(Schema.isGreaterThan(0)),
   gate_state: Schema.Literals(["open", "draining", "stopped"]),
 });
-const SharedMetrics = Schema.Struct({
-  value_hash: Schema.String.check(Schema.isPattern(hex32)),
-  reused: Schema.Boolean,
-  child_executions: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  parent_executions: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  fresh_equal: Schema.Boolean,
-});
-type SharedMetrics = typeof SharedMetrics.Type;
 const strict = { onExcessProperty: "error" } as const;
 const decodeStatus = Schema.decodeEffect(Schema.fromJsonString(OwnerStatus), strict);
-const decodeShared = Schema.decodeEffect(Schema.fromJsonString(SharedMetrics), strict);
 type Field = Record<string, string | string[]>;
 type Proposal = {
   platforms: typeof mac;
@@ -96,15 +87,6 @@ const expectReply = (trial: Fixture, request: unknown, expected: string) =>
   Effect.gen(function* () {
     expect(yield* trial.send(request)).toBe(expected);
   });
-const expectShared = (report: SharedMetrics, expected: readonly [number, number, boolean]) => {
-  const [child_executions, parent_executions, reused] = expected;
-  expect(report).toMatchObject({ child_executions, parent_executions, reused, fresh_equal: true });
-};
-const evalStep = (evaluator: "rule" | "transform", source: string, isolated: boolean) => ({
-  SharedEval: { evaluator, source, branch: "left", isolated },
-});
-const sendEval = (trial: Fixture, step: unknown) =>
-  trial.send(step).pipe(Effect.flatMap(decodeShared));
 const submitTicket = (trial: Fixture, item: Job, requestId: string) =>
   trial
     .send(trial.submit(requestId, item.proposal))
@@ -265,22 +247,12 @@ Testing.effect("a fresh root creates the private owner store", () =>
     expect(yield* trial.fs.exists(`${trial.root}/store/owner.db`)).toBe(true);
   }).pipe(Effect.timeout(timeout)),
 );
-const verifyShared = (trial: Fixture) =>
+Testing.effect("refuses to initialize a store over a legacy isomer.db root", () =>
   Effect.gen(function* () {
-    const owner = yield* startOwner(trial);
-    const cold = yield* sendEval(trial, evalStep("rule", "Hello", false));
-    expectShared(cold, [1, 1, false]);
-    yield* owner.kill({ killSignal: "SIGKILL" });
-    expect(yield* owner.exitStatus).toEqual({ _tag: "Signaled", signal: "SIGKILL" });
-    for (const [evaluator, source, isolated, expected] of [
-      ["transform", "Hello", false, [0, 1, false]],
-      ["rule", "HELLO", false, [1, 0, true]],
-      ["rule", "Hello", true, [1, 1, false]],
-    ] as const) {
-      expectShared(yield* sendEval(trial, evalStep(evaluator, source, isolated)), expected);
-    }
-  });
-Testing.effect(
-  "persists shared cross-evaluator reuse and early cutoff across owner SIGKILL restart",
-  () => fixture.pipe(Effect.flatMap(verifyShared), Effect.timeout(timeout)),
+    const trial = yield* fixture;
+    yield* trial.fs.writeFileString(`${trial.root}/isomer.db`, "legacy");
+    const failed = yield* trial.status().pipe(Effect.flip);
+    expect(failed).toBeDefined();
+    expect(yield* trial.fs.exists(`${trial.root}/store/owner.db`)).toBe(false);
+  }).pipe(Effect.timeout(timeout)),
 );

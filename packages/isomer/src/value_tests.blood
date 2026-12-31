@@ -3,6 +3,369 @@
 // independent evaluation of the same world.
 namespace isomer
 
+@derive(Copy, Eq, std.Json)
+enum EvaluatorKind {
+    RuleEvaluator,
+    TransformEvaluator,
+}
+
+priv fn evaluator_operation(kind: EvaluatorKind) -> str {
+    match kind {
+        .RuleEvaluator => "rule.evaluate",
+        .TransformEvaluator => "transform.evaluate",
+    }
+}
+
+@derive(Eq, std.Json)
+struct EvaluationScope {
+    policy_digest: str,
+    producer_contract: str,
+    authority: str,
+    execution_platform: Platform,
+    target_platform: Platform,
+}
+
+@derive(Eq, std.Json)
+struct EvaluationWorld {
+    source: str,
+    executable: bool = false,
+    override_value: Option<str> = .None,
+    branch: str = "left",
+    tool: str = "transform-v1",
+}
+
+@derive(Eq, std.Json)
+struct SharedOutcome {
+    value: Value,
+    value_hash: str,
+    reused: bool,
+    child_executions: u64,
+    parent_executions: u64,
+    trace: Vec<TraceEntry>,
+}
+
+priv fn branch_of(world: EvaluationWorld) -> str {
+    if world.branch == "right" { "right" } else { "left" }
+}
+
+priv fn world_answer(world: EvaluationWorld, kind: ObservationKind, question: str) -> Option<str> {
+    match kind {
+        .Input => if question == "source" { .Some(world.source.clone()) } else { .None },
+        .NegativeLookup => if question == "override" {
+            if world.override_value is .Some(text) { .Some("present:$text") } else { .Some("absent") }
+        } else { .None },
+        .Membership => if question == "branch" { .Some(branch_of(world)) } else { .None },
+        .ToolSelection => if question == "transform.tool" { .Some(world.tool.clone()) } else { .None },
+        .EnvPresence => if question == "executable" {
+            .Some(if world.executable { "executable" } else { "regular" })
+        } else { .None },
+        .ChildValue => .None,
+    }
+}
+
+priv fn observe_world(
+    world: EvaluationWorld,
+    authority: str,
+    kind: ObservationKind,
+    asked_authority: str,
+    question: str,
+) -> Option<str> {
+    if asked_authority != authority { return .None }
+    let answer = world_answer(world, kind, question) ?? return .None
+    .Some(observation_digest(answer))
+}
+
+priv fn observe_world_with_child(
+    world: EvaluationWorld,
+    authority: str,
+    child_key: str,
+    child_hash: str,
+    kind: ObservationKind,
+    asked_authority: str,
+    question: str,
+) -> Option<str> {
+    if asked_authority != authority { return .None }
+    if kind == .ChildValue {
+        if question == child_key { return .Some(child_hash.clone()) }
+        return .None
+    }
+    observe_world(world, authority, kind, asked_authority, question)
+}
+
+priv fn shared_child_key(branch: str, scope: EvaluationScope) -> NodeKey {
+    NodeKey {
+        version: NODE_KEY_VERSION,
+        operation: "value.normalize",
+        semantics_version: 1,
+        arguments: [argument_of(.Some(branch.clone())), argument_of(.None)],
+        output_kind: .File,
+        children: [],
+        execution_platform: scope.execution_platform,
+        target_platform: scope.target_platform,
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+}
+
+priv fn rule_parent_key(scope: EvaluationScope, left_child: str, right_child: str) -> NodeKey {
+    NodeKey {
+        version: NODE_KEY_VERSION,
+        operation: evaluator_operation(.RuleEvaluator),
+        semantics_version: 1,
+        arguments: [argument_of(.Some("rule")), argument_of(.None)],
+        output_kind: .Text,
+        children: [left_child.clone(), right_child.clone()],
+        execution_platform: scope.execution_platform,
+        target_platform: scope.target_platform,
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+}
+
+priv fn transform_parent_key(scope: EvaluationScope, child_digest: str) -> NodeKey {
+    NodeKey {
+        version: NODE_KEY_VERSION,
+        operation: evaluator_operation(.TransformEvaluator),
+        semantics_version: 1,
+        arguments: [argument_of(.Some("transform")), argument_of(.None)],
+        output_kind: .Text,
+        children: [child_digest.clone()],
+        execution_platform: scope.execution_platform,
+        target_platform: scope.target_platform,
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+}
+
+priv struct ChildRun {
+    key_digest: str,
+    value: Value,
+    value_hash: str,
+    trace: Vec<TraceEntry>,
+    executed: bool,
+}
+
+priv fn evaluate_child(
+    mut cache: SharedCache,
+    world: EvaluationWorld,
+    branch: str,
+    scope: EvaluationScope,
+) -> ChildRun {
+    let key_digest = node_key_digest(shared_child_key(branch, scope))
+    let cached = cache_lookup(cache, key_digest)
+    if cached is .Some(entry) {
+        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, |kind, asked_authority, question| {
+            observe_world(world, scope.authority, kind, asked_authority, question)
+        })
+        if valid {
+            return ChildRun {
+                key_digest,
+                value: entry.value.clone(),
+                value_hash: entry.value_hash.clone(),
+                trace: entry.trace.clone(),
+                executed: false,
+            }
+        }
+    }
+    let source_answer = world_answer(world, .Input, "source") ?? ""
+    let override_answer = world_answer(world, .NegativeLookup, "override") ?? ""
+    let executable_answer = world_answer(world, .EnvPresence, "executable") ?? ""
+    let trace: Vec<TraceEntry> = [
+        TraceEntry {
+            position: 0,
+            kind: .Input,
+            authority: scope.authority.clone(),
+            question: "source",
+            answer_digest: observation_digest(source_answer),
+            child_key: .None,
+        },
+        TraceEntry {
+            position: 1,
+            kind: .NegativeLookup,
+            authority: scope.authority.clone(),
+            question: "override",
+            answer_digest: observation_digest(override_answer),
+            child_key: .None,
+        },
+        TraceEntry {
+            position: 2,
+            kind: .EnvPresence,
+            authority: scope.authority.clone(),
+            question: "executable",
+            answer_digest: observation_digest(executable_answer),
+            child_key: .None,
+        },
+    ]
+    let normalized = "${branch}:${std.text.ascii_lower_str(world.source)}"
+    let body = if world.override_value is .Some(extra) {
+        "$normalized\n${std.text.ascii_lower_str(extra)}"
+    } else {
+        normalized.clone()
+    }
+    let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(body)))
+    let value = Value.File { digest, length: body.len(), executable: world.executable }
+    let value_hash = value_digest(value)
+    let entry = PublishedEvaluation {
+        version: RECORD_VERSION,
+        key_digest: key_digest.clone(),
+        value: value.clone(),
+        value_hash: value_hash.clone(),
+        trace: trace.clone(),
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+    let _ = cache_publish(mut cache, entry)
+    ChildRun { key_digest, value, value_hash, trace, executed: true }
+}
+
+priv fn evaluate_rule(
+    mut cache: SharedCache,
+    world: EvaluationWorld,
+    scope: EvaluationScope,
+) -> SharedOutcome {
+    let left_digest = node_key_digest(shared_child_key("left", scope))
+    let right_digest = node_key_digest(shared_child_key("right", scope))
+    let parent_digest = node_key_digest(rule_parent_key(scope, left_digest, right_digest))
+    let branch = branch_of(world)
+    let child = evaluate_child(mut cache, world, branch, scope)
+    let child_executions: u64 = if child.executed { 1 } else { 0 }
+    let condition_answer = world_answer(world, .Membership, "branch") ?? ""
+    let trace: Vec<TraceEntry> = [
+        TraceEntry {
+            position: 0,
+            kind: .Membership,
+            authority: scope.authority.clone(),
+            question: "branch",
+            answer_digest: observation_digest(condition_answer),
+            child_key: .None,
+        },
+        TraceEntry {
+            position: 1,
+            kind: .ChildValue,
+            authority: scope.authority.clone(),
+            question: child.key_digest.clone(),
+            answer_digest: child.value_hash.clone(),
+            child_key: .Some(child.key_digest.clone()),
+        },
+    ]
+    let cached = cache_lookup(cache, parent_digest)
+    if cached is .Some(entry) {
+        let child_key = child.key_digest.clone()
+        let child_hash = child.value_hash.clone()
+        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, |kind, asked_authority, question| {
+            observe_world_with_child(world, scope.authority, child_key, child_hash, kind, asked_authority, question)
+        })
+        if valid {
+            return SharedOutcome {
+                value: entry.value.clone(),
+                value_hash: entry.value_hash.clone(),
+                reused: true,
+                child_executions,
+                parent_executions: 0,
+                trace: entry.trace.clone(),
+            }
+        }
+    }
+    let rendered = if child.value is .File { digest, length, executable } {
+        let mode = if executable { "executable" } else { "regular" }
+        Value.Text { value: "rule:${digest}:${length}:${mode}" }
+    } else {
+        Value.Text { value: "rule:${child.value_hash}" }
+    }
+    let value_hash = value_digest(rendered)
+    let entry = PublishedEvaluation {
+        version: RECORD_VERSION,
+        key_digest: parent_digest,
+        value: rendered.clone(),
+        value_hash: value_hash.clone(),
+        trace: trace.clone(),
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+    let _ = cache_publish(mut cache, entry)
+    SharedOutcome {
+        value: rendered,
+        value_hash,
+        reused: false,
+        child_executions,
+        parent_executions: 1,
+        trace,
+    }
+}
+
+priv fn evaluate_transform(
+    mut cache: SharedCache,
+    world: EvaluationWorld,
+    scope: EvaluationScope,
+) -> SharedOutcome {
+    let child_digest = node_key_digest(shared_child_key("left", scope))
+    let parent_digest = node_key_digest(transform_parent_key(scope, child_digest))
+    let child = evaluate_child(mut cache, world, "left", scope)
+    let child_executions: u64 = if child.executed { 1 } else { 0 }
+    let tool_answer = world_answer(world, .ToolSelection, "transform.tool") ?? ""
+    let trace: Vec<TraceEntry> = [
+        TraceEntry {
+            position: 0,
+            kind: .ToolSelection,
+            authority: scope.authority.clone(),
+            question: "transform.tool",
+            answer_digest: observation_digest(tool_answer),
+            child_key: .None,
+        },
+        TraceEntry {
+            position: 1,
+            kind: .ChildValue,
+            authority: scope.authority.clone(),
+            question: child.key_digest.clone(),
+            answer_digest: child.value_hash.clone(),
+            child_key: .Some(child.key_digest.clone()),
+        },
+    ]
+    let cached = cache_lookup(cache, parent_digest)
+    if cached is .Some(entry) {
+        let child_key = child.key_digest.clone()
+        let child_hash = child.value_hash.clone()
+        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, |kind, asked_authority, question| {
+            observe_world_with_child(world, scope.authority, child_key, child_hash, kind, asked_authority, question)
+        })
+        if valid {
+            return SharedOutcome {
+                value: entry.value.clone(),
+                value_hash: entry.value_hash.clone(),
+                reused: true,
+                child_executions,
+                parent_executions: 0,
+                trace: entry.trace.clone(),
+            }
+        }
+    }
+    let rendered = if child.value is .File { digest, length, executable } {
+        let mode = if executable { "executable" } else { "regular" }
+        Value.Text { value: "${world.tool}:${digest}:${length}:${mode}" }
+    } else {
+        Value.Text { value: "${world.tool}:non-file" }
+    }
+    let value_hash = value_digest(rendered)
+    let entry = PublishedEvaluation {
+        version: RECORD_VERSION,
+        key_digest: parent_digest,
+        value: rendered.clone(),
+        value_hash: value_hash.clone(),
+        trace: trace.clone(),
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+    let _ = cache_publish(mut cache, entry)
+    SharedOutcome {
+        value: rendered,
+        value_hash,
+        reused: false,
+        child_executions,
+        parent_executions: 1,
+        trace,
+    }
+}
+
 priv fn host_scope() -> EvaluationScope {
     EvaluationScope {
         policy_digest: HOST_POLICY.clone(),

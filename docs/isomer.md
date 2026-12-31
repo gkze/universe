@@ -2253,26 +2253,18 @@ containers ran `rustc 1.101.0`.
     through `@owner` frames, and consolidating the duplicate state machine
     in `mvcc_build_tests.blood` into `owner.blood`.
 - **Milestone 3 · General reuse.** [value.blood](../packages/isomer/src/value.blood)
-  and [value_tests.blood](../packages/isomer/src/value_tests.blood)
-  add 9 native Blood tests; [owner.blood](../packages/isomer/src/owner.blood)
-  and [Reuse.integration.ts](../packages/isomer/src/Reuse.integration.ts)
-  exercise two evaluators over one canonical boundary. This demonstrates
-  the canonical `NodeKey` / `Value` / `Trace` cross-evaluator sharing
-  boundary on two specialized fixture evaluators over an in-memory
-  `SharedCache`. The production owner now persists this cache in
-  `store/owner.db`'s normalized `evaluation`, `evaluation_manifest_entry`
-  and `evaluation_trace` tables through `SharedEval`; wiring it
-  into the live [evaluate.blood](../packages/isomer/src/evaluate.blood) /
-  [tree.blood](../packages/isomer/src/tree.blood) paths remains open
-  before cutover. [Reuse.lean](../packages/isomer/src/Reuse.lean) proves
-  5 new theorems with 0 `sorry` and 0 custom axioms:
+  defines the canonical `NodeKey` / `Value` / `Trace` / `SharedCache`
+  boundary, exercised by [value_tests.blood](../packages/isomer/src/value_tests.blood)
+  and persisted in `store/owner.db`'s normalized `evaluation`,
+  `evaluation_manifest_entry` and `evaluation_trace` tables
+  ([owner_tests.blood](../packages/isomer/src/owner_tests.blood)); wiring
+  it into the live [evaluate.blood](../packages/isomer/src/evaluate.blood)
+  / [tree.blood](../packages/isomer/src/tree.blood) paths remains open.
+  [Reuse.lean](../packages/isomer/src/Reuse.lean) proves
+  5 theorems with 0 `sorry` and 0 custom axioms:
   `sharedSoundnessRule`, `sharedSoundnessTransform`,
   `crossEvaluatorReuse`, `equalOutputEarlyCutoff` and
-  `policyMismatchRefusesReuse`. Across all 6 scenarios (compiled-engine
-  shared-reuse on Argus and Rocinante; `Reuse.integration.ts` on Zeus),
-  cross-evaluator `child_executions=0`, equal-output
-  `parent_executions=0`, policy-mismatch is refused and
-  `fresh_equal=true`.
+  `policyMismatchRefusesReuse`.
 - **Milestone 4 · Scorecard tooling and incrementality.** The milestone
   added [Scorecard.ts](../packages/isomer/src/Scorecard.ts) (12 tests),
   [IsomerTiming.ts](../apps/cli-universe/src/IsomerTiming.ts) wired to

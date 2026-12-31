@@ -39,16 +39,6 @@ pub fn main() -> u8 {
                 return 0
             }
         }
-        if args.len() == 2 && args[0] == "shared-reuse" {
-            let reply = try { shared_reuse(args[1])? } catch {
-                error => {
-                    std.sys.Stdio.write_out(failure(error)) ?? return 1
-                    return 1
-                }
-            }
-            std.sys.Stdio.write_out("$reply\n") ?? return 1
-            return 0
-        }
         if args.len() == 3 && args[0] == "owner-request" {
             let reply = try { owner_client(args[1], args[2])? } catch {
                 error => {

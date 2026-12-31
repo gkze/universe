@@ -20,7 +20,6 @@ enum OwnerRequest {
     Deliver { request_id: str, id: str, nonce: str },
     Resume { id: str },
     Status {},
-    SharedEval { evaluator: str, source: str, branch: str, isolated: bool },
 }
 
 // The request_id is the idempotency key, not part of the operation payload.
@@ -70,15 +69,6 @@ struct OwnerStatus {
     gate_state: str,
 }
 
-@derive(std.Json)
-struct SharedMetrics {
-    value_hash: str,
-    reused: bool,
-    child_executions: u64,
-    parent_executions: u64,
-    fresh_equal: bool,
-}
-
 priv fn owner_state(root: str) -> OwnerState
     ensures { s => !s.ready && !s.failed && s.database == 0 && s.connection == 0 }
 {
@@ -104,82 +94,6 @@ priv fn owner_latched(owner: OwnerState) -> bool
     owner.ready && MVCC.log_bytes(owner.database) < 0
 }
 
-// Call the two value evaluators over one shared cache and compare the final
-// outcome with an independent fresh evaluation of the same world.
-priv fn reuse_metrics(outcome: SharedOutcome, fresh: SharedOutcome) -> SharedMetrics {
-    SharedMetrics {
-        value_hash: outcome.value_hash.clone(),
-        reused: outcome.reused,
-        child_executions: outcome.child_executions,
-        parent_executions: outcome.parent_executions,
-        fresh_equal: outcome.value == fresh.value && outcome.value_hash == fresh.value_hash,
-    }
-}
-
-fn shared_reuse(scenario: str) -> str
-    fails { Error }
-{
-    let host = owner_shared_scope(false)
-    let isolated = owner_shared_scope(true)
-    let cache = SharedCache { entries: [] }
-    let metrics = match scenario {
-        "cold" => {
-            let world = EvaluationWorld { source: "Hello" }
-            let outcome = evaluate_rule(mut cache, world, host)
-            let fresh_cache = SharedCache { entries: [] }
-            let fresh = evaluate_rule(mut fresh_cache, world, host)
-            reuse_metrics(outcome, fresh)
-        }
-        "cross-evaluator" => {
-            let world = EvaluationWorld { source: "Hello" }
-            let _ = evaluate_rule(mut cache, world, host)
-            let outcome = evaluate_transform(mut cache, world, host)
-            let fresh_cache = SharedCache { entries: [] }
-            let fresh = evaluate_transform(mut fresh_cache, world, host)
-            reuse_metrics(outcome, fresh)
-        }
-        "equal-output" => {
-            let world = EvaluationWorld { source: "Hello" }
-            let _ = evaluate_rule(mut cache, world, host)
-            world.source = "HELLO"
-            let outcome = evaluate_rule(mut cache, world, host)
-            let fresh_cache = SharedCache { entries: [] }
-            let fresh = evaluate_rule(mut fresh_cache, world, host)
-            reuse_metrics(outcome, fresh)
-        }
-        "branch-switch" => {
-            let world = EvaluationWorld { source: "Hello", branch: "left" }
-            let _ = evaluate_rule(mut cache, world, host)
-            world.branch = "right"
-            let outcome = evaluate_rule(mut cache, world, host)
-            let fresh_cache = SharedCache { entries: [] }
-            let fresh = evaluate_rule(mut fresh_cache, world, host)
-            reuse_metrics(outcome, fresh)
-        }
-        "revert" => {
-            let world = EvaluationWorld { source: "Hello", branch: "left" }
-            let _ = evaluate_rule(mut cache, world, host)
-            world.branch = "right"
-            let _ = evaluate_rule(mut cache, world, host)
-            world.branch = "left"
-            let outcome = evaluate_rule(mut cache, world, host)
-            let fresh_cache = SharedCache { entries: [] }
-            let fresh = evaluate_rule(mut fresh_cache, world, host)
-            reuse_metrics(outcome, fresh)
-        }
-        "policy-mismatch" => {
-            let world = EvaluationWorld { source: "Hello", branch: "left" }
-            let _ = evaluate_rule(mut cache, world, host)
-            let outcome = evaluate_rule(mut cache, world, isolated)
-            let fresh_cache = SharedCache { entries: [] }
-            let fresh = evaluate_rule(mut fresh_cache, world, isolated)
-            reuse_metrics(outcome, fresh)
-        }
-        _ => fail Error.InvalidRequest,
-    }
-    std.json.encode(metrics)
-}
-
 // Send one owner frame through the real coordinator's startup and election path.
 fn owner_client(root: str, json: str) -> str
     needs { std.sys.Fs, std.os.Libc, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Net, std.sys.Process }
@@ -187,6 +101,7 @@ fn owner_client(root: str, json: str) -> str
 {
     if !valid_line(json) { fail Error.InvalidRequest }
     if !(coordinator_root(root) ?? false) { fail Error.InvalidRequest }
+    if !(std.sys.Fs.exists("$root/$OWNER_DIR") ?? false) && root_has_incompatible_state(root)? { fail Error.Storage }
     let frame = "$OWNER_PREFIX$json"
     if !valid_line(frame) { fail Error.Limit }
     let raw = std.os.self_path() ?? fail Error.Unavailable
@@ -1058,27 +973,6 @@ priv fn owner_host_platform() -> Platform {
     .MacOSARM64
 }
 
-priv fn owner_shared_scope(isolated: bool) -> EvaluationScope {
-    let platform = owner_host_platform()
-    if isolated {
-        EvaluationScope {
-            policy_digest: ISOLATED_POLICY.clone(),
-            producer_contract: ISOLATED_PRODUCER.clone(),
-            authority: "isolated",
-            execution_platform: platform,
-            target_platform: platform,
-        }
-    } else {
-        EvaluationScope {
-            policy_digest: HOST_POLICY.clone(),
-            producer_contract: HOST_PRODUCER.clone(),
-            authority: "host",
-            execution_platform: platform,
-            target_platform: platform,
-        }
-    }
-}
-
 // Load the canonical child and parent records for one scope with keyed reads.
 // Each record is validated before it can enter the shared cache.
 priv fn value_kind_name(kind: ValueKind) -> str {
@@ -1357,60 +1251,6 @@ priv fn owner_save_shared_entry(conn: u64, entry: PublishedEvaluation) -> u32
     MVCC_OK
 }
 
-// Evaluate through the persistent shared cache under one writer reservation.
-// Records are read before evaluation and dirty entries publish atomically.
-priv fn owner_shared_eval(mut owner: OwnerState, evaluator: str, source: str, branch: str, isolated: bool) -> str
-    needs { MVCC, std.sys.Clock }
-    fails { Error, OwnerFailure }
-{
-    if owner.gate.state == .Stopped { return "storage" }
-    if evaluator != "rule" && evaluator != "transform" { fail Error.InvalidRequest }
-    let scope = owner_shared_scope(isolated)
-    let left_key = node_key_digest(shared_child_key("left", scope))
-    let right_key = node_key_digest(shared_child_key("right", scope))
-    let rule_key = node_key_digest(rule_parent_key(scope, left_key, right_key))
-    let transform_key = node_key_digest(transform_parent_key(scope, left_key))
-    let keys: Vec<str> = [left_key, right_key, rule_key, transform_key]
-    let loaded = owner_load_shared_cache(owner.connection, keys)?
-    let cache = SharedCache { entries: loaded.clone() }
-    let world = EvaluationWorld { source: source.clone(), branch: branch.clone() }
-    let outcome = if evaluator == "rule" {
-        evaluate_rule(mut cache, world, scope)
-    } else {
-        evaluate_transform(mut cache, world, scope)
-    }
-    let fresh_cache = SharedCache { entries: [] }
-    let fresh = if evaluator == "rule" {
-        evaluate_rule(mut fresh_cache, world, scope)
-    } else {
-        evaluate_transform(mut fresh_cache, world, scope)
-    }
-    let metrics = reuse_metrics(outcome, fresh)
-    if !metrics.fresh_equal { fail Error.Storage }
-    let dirty: Vec<PublishedEvaluation> = []
-    for entry in cache.entries {
-        let index = loaded.find_index(|previous| previous.key_digest == entry.key_digest)
-        let changed = match index {
-            .Some(i) => loaded[i] != entry,
-            .None => true,
-        }
-        if changed { dirty.push(entry.clone()) }
-    }
-    if dirty.len() > 0 {
-        let start = owner_begin(mut owner)?
-        for entry in dirty {
-            let saved = owner_save_shared_entry(owner.connection, entry)
-            if saved != MVCC_OK {
-                owner_rollback(mut owner, start)
-                owner_map_status(saved, false)?
-            }
-        }
-        let commit = owner_commit(mut owner, start)
-        if commit != MVCC_OK { owner_map_status(commit, true)? }
-    }
-    std.json.encode(metrics)
-}
-
 priv fn owner_mutate(mut owner: OwnerState, request_id: str, action: OwnerAction) -> str
     needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
     fails { Error, OwnerFailure }
@@ -1494,7 +1334,6 @@ priv fn owner_dispatch(mut owner: OwnerState, json: str) -> str
     match request {
         .Resume { id } => owner_resume(owner, id)?,
         .Status {} => owner_status(owner)?,
-        .SharedEval { evaluator, source, branch, isolated } => owner_shared_eval(mut owner, evaluator, source, branch, isolated)?,
         .Submit { request_id, base, proposal } => owner_mutate(mut owner, request_id, OwnerAction.Submit { base, proposal })?,
         .Renew { request_id, id, base, proposal } => owner_mutate(mut owner, request_id, OwnerAction.Renew { id, base, proposal })?,
         .Finish { request_id, id, nonce } => owner_mutate(mut owner, request_id, OwnerAction.Finish { id, nonce })?,

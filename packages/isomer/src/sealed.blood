@@ -466,11 +466,10 @@ priv fn charge_output_file_budget(mut budget: VisitBudget, byte_len: u64)
 // and canonical TreeV1 manifests. Fails closed if any declared output is
 // missing, has a symlink ancestor, exceeds VisitBudget, has the wrong kind, or
 // contains an escaping/cyclic symlink.
-priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputSpec>) -> (ObjectRef, Value)
+priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputSpec>, mut budget: VisitBudget) -> (ObjectRef, Value)
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
-    let budget = tree_budget()
     let members_out: Vec<Member> = []
     let value_entries: Vec<ManifestEntry> = []
     for spec in specs {
@@ -586,7 +585,7 @@ priv fn build_sealed_trace(req: SealedRequest) -> Vec<TraceEntry> {
 // private per-attempt staging, kernel sandbox execution, fail-closed output
 // capture, atomic publication, and guaranteed scratch cleanup.
 @inline
-fn execute_sealed(root: str, req: SealedRequest, run_sandbox: |SealedRunSpec| -> SealedRunOutcome fails E) -> SealedResult
+fn execute_sealed(root: str, req: SealedRequest, budget: VisitBudget, run_sandbox: |SealedRunSpec| -> SealedRunOutcome fails E) -> SealedResult
     needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
     fails { Error, E }
 {
@@ -685,7 +684,8 @@ fn execute_sealed(root: str, req: SealedRequest, run_sandbox: |SealedRunSpec| ->
     //    racing capture via path-based writes or symlink swaps.
     let captured_dir = "$work_dir/captured"
     std.sys.Fs.rename(out_dir, captured_dir) ?? fail Error.Storage
-    let (manifest, value) = capture_sealed_outputs(root, captured_dir, req.declared_outputs)?
+    let capture_budget = budget
+    let (manifest, value) = capture_sealed_outputs(root, captured_dir, req.declared_outputs, mut capture_budget)?
     let value_hash = value_digest(value)
     let entry = PublishedEvaluation {
         version: RECORD_VERSION,
@@ -734,6 +734,6 @@ fn sealed_cli(root: str) -> str
     let req = std.json.decode<SealedRequest>(text) ?? fail Error.InvalidRequest
     let helper = std.os.self_path() ?? fail Error.Unavailable
     let resolved_root = std.sys.Fs.resolve(root) ?? fail Error.InvalidRequest
-    let result = execute_sealed(resolved_root, req, |spec| { run_sealed_seatbelt(helper, spec)? })?
+    let result = execute_sealed(resolved_root, req, tree_budget(), |spec| { run_sealed_seatbelt(helper, spec)? })?
     std.json.encode(result)
 }

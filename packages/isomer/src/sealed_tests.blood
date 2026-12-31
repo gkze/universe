@@ -42,7 +42,7 @@ test "Sealed refuses unmet RequiredTool with Error.Unavailable before staging" {
             extra_trace: [],
         }
         let runs: u64 = 0
-        let res = try execute_sealed(root, req, |_| {
+        let res = try execute_sealed(root, req, tree_budget(), |_| {
             runs += 1
             SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: [], stderr: "" }
         })
@@ -80,7 +80,7 @@ test "Sealed executes once, hits owner.blood cache on repeat, and cleans up scra
             extra_trace: [],
         }
         let runs: u64 = 0
-        let first = execute_sealed(root, req, |spec| {
+        let first = execute_sealed(root, req, tree_budget(), |spec| {
             runs += 1
             let in_dir = sealed_test_env(spec, "ISOMER_IN")?
             let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
@@ -100,7 +100,7 @@ test "Sealed executes once, hits owner.blood cache on repeat, and cleans up scra
         assert !entries.any(|e| e.name.starts_with("sealed-"))
 
         // Second execution with identical request hits owner.blood without running sandbox.
-        let second = execute_sealed(root, req, |_| {
+        let second = execute_sealed(root, req, tree_budget(), |_| {
             runs += 1
             SealedRunOutcome { exit_code: 0, fingerprint: "should-not-run", enforced: [], stderr: "" }
         })?
@@ -135,7 +135,7 @@ test "Sealed fails closed on missing declared output or escaping symlink and cle
             platforms: sealed_test_platforms(),
             extra_trace: [],
         }
-        let missing_res = try execute_sealed(root, req_missing, |_| {
+        let missing_res = try execute_sealed(root, req_missing, tree_budget(), |_| {
             SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: sealed_test_enforced(), stderr: "" }
         })
         assert missing_res is .Err(.Storage)
@@ -158,7 +158,7 @@ test "Sealed fails closed on missing declared output or escaping symlink and cle
             platforms: sealed_test_platforms(),
             extra_trace: [],
         }
-        let esc_res = try execute_sealed(root, req_escape, |spec| {
+        let esc_res = try execute_sealed(root, req_escape, tree_budget(), |spec| {
             let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
             std.sys.Fs.create_dir_mode("$out_dir/dir", 0o700) ?? fail Error.Storage
             std.sys.Fs.symlink("../../etc/passwd", "$out_dir/dir/leak") ?? fail Error.Storage
@@ -168,7 +168,7 @@ test "Sealed fails closed on missing declared output or escaping symlink and cle
         assert !(std.sys.Fs.list(root)?.any(|e| e.name.starts_with("sealed-")))
 
         // Missing required sandbox control in outcome must fail closed with Unavailable.
-        let unqual_res = try execute_sealed(root, req_missing, |_| {
+        let unqual_res = try execute_sealed(root, req_missing, tree_budget(), |_| {
             SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: ["NoNetwork"], stderr: "" }
         })
         assert unqual_res is .Err(.Unavailable)
@@ -190,7 +190,7 @@ test "Sealed fails closed on missing declared output or escaping symlink and cle
             platforms: sealed_test_platforms(),
             extra_trace: [],
         }
-        let nested_sym_res = try execute_sealed(root, req_nested_sym, |spec| {
+        let nested_sym_res = try execute_sealed(root, req_nested_sym, tree_budget(), |spec| {
             let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
             std.sys.Fs.create_dir_mode("$out_dir/real", 0o700) ?? fail Error.Storage
             std.sys.write_text("$out_dir/real/out.txt", "hijacked") ?? fail Error.Storage
@@ -222,7 +222,7 @@ priv fn sealed_cutoff_step1(root: str, tool_obj: ObjectRef, src: ObjectRef, mut 
         platforms: sealed_test_platforms(),
         extra_trace: [],
     }
-    execute_sealed(root, req, |spec| {
+    execute_sealed(root, req, tree_budget(), |spec| {
         counter[0] += 1
         let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
         std.sys.write_text("$out_dir/val.txt", "42") ?? fail Error.Storage
@@ -251,7 +251,7 @@ priv fn sealed_cutoff_step2(root: str, tool_obj: ObjectRef, val_digest: str, val
         platforms: sealed_test_platforms(),
         extra_trace: [],
     }
-    execute_sealed(root, req, |spec| {
+    execute_sealed(root, req, tree_budget(), |spec| {
         counter[0] += 1
         let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
         std.sys.write_text("$out_dir/final.txt", "done:42") ?? fail Error.Storage
@@ -370,7 +370,7 @@ test "Sealed merges 3-level sibling nested outputs and survives concurrent owner
             platforms: sealed_test_platforms(),
             extra_trace: [],
         }
-        let result = execute_sealed(root, req, |spec| {
+        let result = execute_sealed(root, req, tree_budget(), |spec| {
             let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
             // Start an owner while execution.lock is held by this live Sealed run:
             // owner_reconcile_startup must NOT delete the active sealed-* workspace.
@@ -395,5 +395,84 @@ test "Sealed merges 3-level sibling nested outputs and survives concurrent owner
         assert std.sys.Fs.read_text("$expanded/a/b/c1.txt")? == "one"
         assert std.sys.Fs.read_text("$expanded/a/b/c2.txt")? == "two"
         assert std.sys.Fs.read_text("$expanded/a/d/e.txt")? == "three"
+    }
+}
+
+test "Sealed charges VisitBudget on File and Executable outputs and fails closed without publishing or leaking scratch" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        owner_ensure_store(root)?
+        let tool_obj = stage_object(root, "#!/bin/sh\n")?
+
+        // Case 1: .File outputs exceed byte budget (6 + 6 = 12 > 10).
+        let file_req = SealedRequest {
+            operation: "budget-file-overflow",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "run" },
+            arguments: [],
+            env: [],
+            inputs: [
+                SealedInput { path: "run", kind: .File, digest: tool_obj.digest.clone(), length: tool_obj.length, executable: true, target: "" },
+            ],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [
+                SealedOutputSpec { path: "one.txt", kind: .File },
+                SealedOutputSpec { path: "two.txt", kind: .File },
+            ],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let file_res = try execute_sealed(root, file_req, VisitBudget { nodes: 4, bytes: 10 }, |spec| {
+            let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
+            std.sys.write_text("$out_dir/one.txt", "123456") ?? fail Error.Storage
+            std.sys.write_text("$out_dir/two.txt", "abcdef") ?? fail Error.Storage
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: sealed_test_enforced(), stderr: "" }
+        })
+        assert file_res is .Err(.Limit)
+
+        // Case 2: .Executable output exceeds byte budget (8 > 5).
+        let exec_req = SealedRequest {
+            operation: "budget-exec-overflow",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "run" },
+            arguments: [],
+            env: [],
+            inputs: [
+                SealedInput { path: "run", kind: .File, digest: tool_obj.digest.clone(), length: tool_obj.length, executable: true, target: "" },
+            ],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [
+                SealedOutputSpec { path: "bin.sh", kind: .Executable },
+            ],
+            timeout_ms: 5000,
+            platforms: sealed_test_platforms(),
+            extra_trace: [],
+        }
+        let exec_res = try execute_sealed(root, exec_req, VisitBudget { nodes: 2, bytes: 5 }, |spec| {
+            let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
+            let bin = "$out_dir/bin.sh"
+            std.sys.write_text(bin, "#!/bin/s") ?? fail Error.Storage
+            set_executable(bin)?
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: sealed_test_enforced(), stderr: "" }
+        })
+        assert exec_res is .Err(.Limit)
+
+        // Neither failed run published into owner.db and no sealed-* scratch remains.
+        let file_key = node_key_digest(sealed_node_key(file_req, sealed_policy_digest(file_req)?))
+        let exec_key = node_key_digest(sealed_node_key(exec_req, sealed_policy_digest(exec_req)?))
+        let reader = owner_state(root)
+        owner_open_store(mut reader)?
+        defer owner_close(mut reader)
+        let stored = owner_load_shared_cache(reader.connection, [file_key, exec_key])?
+        assert stored.len() == 0
+        let entries = std.sys.Fs.list(root)?
+        for item in entries {
+            assert !item.name.starts_with("sealed-")
+        }
     }
 }
