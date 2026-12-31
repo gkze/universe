@@ -2706,6 +2706,8 @@ fn production_owner_recovers_build_lifecycle_across_sigkill() -> Result {
         .stderr(Stdio::null())
         .spawn()?;
     wait_for_owner_socket(&root)?;
+    let epoch1 =
+        json_field(&owner_request(&binary, &root, r#"{"Status":{}}"#)?, "epoch")?.to_string();
 
     // Submit -> Cancel -> SIGKILL -> fresh Submit -> Finish -> SIGKILL -> Renew -> Deliver.
     let sub1 = owner_request(
@@ -2726,6 +2728,18 @@ fn production_owner_recovers_build_lifecycle_across_sigkill() -> Result {
     owner.kill()?;
     assert_eq!(owner.wait()?.signal(), Some(9));
 
+    let mut owner2 = Command::new(&binary)
+        .args(["serve-idle"])
+        .arg(&root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    wait_for_owner_socket(&root)?;
+    let epoch2 =
+        json_field(&owner_request(&binary, &root, r#"{"Status":{}}"#)?, "epoch")?.to_string();
+    assert_ne!(epoch2, epoch1);
+
     let sub2 = owner_request(
         &binary,
         &root,
@@ -2742,7 +2756,15 @@ fn production_owner_recovers_build_lifecycle_across_sigkill() -> Result {
     )?;
     assert_eq!(finished, "committed");
 
-    // Verify result after restart: Renew + Deliver succeeds and writes payload.
+    owner2.kill()?;
+    assert_eq!(owner2.wait()?.signal(), Some(9));
+
+    let epoch3 =
+        json_field(&owner_request(&binary, &root, r#"{"Status":{}}"#)?, "epoch")?.to_string();
+    assert_ne!(epoch3, epoch2);
+    assert_ne!(epoch3, epoch1);
+
+    // Verify result after second SIGKILL: Renew + Deliver succeeds and writes payload.
     let renewed = owner_request(
         &binary,
         &root,

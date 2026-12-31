@@ -360,6 +360,11 @@ fn private_database(root: str) -> bool
     needs { std.sys.Fs, std.os.Libc }
     fails { std.sys.IoError, std.os.Errno }
 {
+    let root_entries = std.sys.Fs.list(root)?
+    for entry in root_entries {
+        let lower = std.text.ascii_lower_str(entry.name)
+        if lower == "isomer.db" || lower.starts_with("isomer.db-") { return false }
+    }
     let store = "$root/$OWNER_DIR"
     let present = try {
         let _ = std.os.lstat(store)?

@@ -2382,16 +2382,15 @@ offers only `CleanEnvironment` + `NoNetwork` and fails closed until
 hostile Linux tests pass), Linux Landlock and Windows backends, native
 Linux Bun/Effect end-to-end tests, native x86-64 Linux hardware
 qualification, the Linux `flock(2)` FFI path unexecuted on Linux, moving
-the `Invoke` runner into the Blood engine (with executables and symlinks in
-Blood's artifact store and `owner_deliver` crash reconciliation), and the
+the `Invoke` runner into the Blood engine (`Sealed` execution), and the
 standalone binding-only warm 0.80× target. Cargo shadow prediction stays
 retired (an open plan deviation requiring user awareness), and power-loss
-durability remains unqualified. User approval has been granted for (1)
-production store cutover (`coordinator.blood` routes live rule evaluation
-through `owner.blood` / `store/owner.db`) and (2) native execution on
-macOS (`isomer [name] --state ...` runs `Invoke` declarations inside
-`macos-seatbelt` in `Open` — always-run, non-caching —
-[input-closure](isomer-incrementality.md#input-closure-sealed-and-open)
-mode as a stopgap until the Blood engine owns `Sealed` execution). User
-approval gates that remain held back are (3) live `$HOME` switchover and
+durability remains unqualified. Production store cutover is active
+(`coordinator.blood`, `projection.blood`, `artifact.blood`, and
+`work.blood` are unified on `owner.blood` / `store/owner.db`,
+`OWNER_FORMAT = 1`, with executables, contained symlinks, startup
+reconciliation, and `SIGKILL` recovery), and the temporary TypeScript
+`NativeExec` stopgap has been removed so `Invoke` fails closed until
+Blood-owned `Sealed` execution lands. User approval gates that remain
+held back are live `$HOME` switchover and
 (4) live `hk` replacement.

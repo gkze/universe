@@ -625,9 +625,9 @@ Keep progressive ownership: Isomer declares repository consumers across all
 [macos-tcc](../packages/macos-tcc/Isomer.ts),
 [openapi-blood](../packages/openapi-blood/Isomer.ts) and
 [antfly](../packages/antfly/Isomer.ts)) plus
-[apps/cli-universe/Isomer.ts](../apps/cli-universe/Isomer.ts), and executes
-native `Invoke` declarations inside `macos-seatbelt` when invoked with
-`--state`.
+[apps/cli-universe/Isomer.ts](../apps/cli-universe/Isomer.ts). Native
+`Invoke` declarations currently fail closed with `Unavailable` in Blood
+until Blood-owned `Sealed` execution lands.
 [UniverseManifests.integration.ts](../packages/isomer/src/UniverseManifests.integration.ts)
 (covering all 27 `packages/*/Isomer.ts` manifests) and
 [meerkat/Isomer.integration.ts](../packages/meerkat/src/Isomer.integration.ts)
@@ -674,9 +674,9 @@ dotfile modes (external `~/` sources, `mode = "template"`, `merge = true`) —
 or reports them explicitly under `skipUnsupported` — rather than fabricating
 placeholder content. Unmanaged user data is preserved; live mise parity for
 templates and merge, and live `$HOME` switchover, wait for approval.
-Native `Invoke` execution currently runs in `Open` (always-run,
-non-caching) input-closure mode inside `macos-seatbelt` as a stopgap until
-the Blood engine owns `Sealed` staging and publication.
+The temporary TypeScript `NativeExec` stopgap has been removed; native
+`Invoke` declarations fail closed with `Unavailable` until the Blood engine
+owns `Sealed` staging, sandboxing, and publication.
 
 ### Cargo decides native package freshness (2026-12-29)
 

@@ -159,7 +159,7 @@ fn database_lock(root: str, lock: std.os.Fd)
         let result = try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)
         if result is .Ok(_) { break }
         if !(result is .Err(std.sys.IoError { kind: .WouldBlock, .. })) { fail Error.Storage }
-        if std.sys.Clock.now() - start >= 2000000000 { fail Error.Unavailable }
+        if std.sys.Clock.now() - start >= EXPIRY_NS { fail Error.Unavailable }
         std.sys.Clock.sleep(std.time.millis(5))
     }
     if !(private_database(root) ?? false) { fail Error.Storage }

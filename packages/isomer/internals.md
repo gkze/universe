@@ -796,12 +796,12 @@ recovery, and relational rule-snapshot persistence across restarts. The
 combined native batch lists 75 tests (`blood test isomer bloodeffect`: 72
 isomer and 3 blood-effect), including these 6.
 
-Production store cutover (`coordinator.blood` -> `owner.blood`) and
-macOS native execution (`isomer [name] --state ...` via `macos-seatbelt`
-in `Open` — always-run, non-caching —
-[input-closure](../../docs/isomer-incrementality.md#input-closure-sealed-and-open)
-mode as a stopgap until the Blood engine owns `Sealed` execution) are
-approved and active. The self-build driver in
+Production store cutover (`coordinator.blood`, `projection.blood`,
+`artifact.blood`, and `work.blood` unified on `owner.blood` /
+`store/owner.db`, `OWNER_FORMAT = 1`) is active, and the temporary
+TypeScript `NativeExec` stopgap has been removed (`Invoke` stays
+`Unavailable` in Blood until Milestone 2 implements Blood-owned `Sealed`
+execution). The self-build driver in
 [bootstrap.blood](src/bootstrap.blood) is a declared host-execution
 exception (runs `cargo` and `blood` directly via `Process.run_status` to
 bootstrap the engine before the engine exists). Live `$HOME` switchover

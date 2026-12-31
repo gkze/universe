@@ -376,6 +376,7 @@ depends = ["isomer:build"]
 run = [
   "cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact blood_owner_probe_survives_owner_loss",
   "cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact production_owner_survives_owner_loss",
+  "cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact production_owner_recovers_build_lifecycle_across_sigkill",
   "bun --no-install packages/isomer/src/Bin.ts bindings --project packages/isomer --check",
   "bun --no-install test ./packages/isomer/src/Boundary.test.ts ./packages/isomer/src/Platform.test.ts ./packages/isomer/src/Sandbox.test.ts ./packages/isomer/src/Scorecard.test.ts ./packages/isomer/src/Checks.test.ts ./packages/isomer/src/Remote.test.ts",
   "bun --no-install test --timeout 30000 ./packages/isomer/src/Manifest.integration.ts ./packages/isomer/src/Project.integration.ts ./packages/isomer/src/SwiftDiscovery.integration.ts ./packages/meerkat/src/Isomer.integration.ts ./packages/isomer/src/UniverseManifests.integration.ts ./packages/isomer/src/Activation.integration.ts ./packages/isomer/src/Composition.integration.ts ./apps/cli-universe/src/IsomerComposition.integration.ts",

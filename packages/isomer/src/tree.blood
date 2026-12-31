@@ -145,11 +145,111 @@ priv fn tree_budget() -> VisitBudget
 enum Publication { FileWritten, Staged, Renamed }
 
 priv const SYMLINK_TARGET_LIMIT: u64 = 4096
+priv const MAX_SYMLINK_HOPS: u64 = 16
 
-priv fn valid_symlink_target(target: str) -> bool
-    ensures { ok => !ok || (target.len() > 0 && target.len() <= SYMLINK_TARGET_LIMIT) }
+// Require relative, non-empty, NUL-free symlink targets that stay lexically
+// contained within the tree root when resolved from `parent_depth` levels deep.
+priv fn valid_symlink_target(target: str, parent_depth: u64) -> bool
+    ensures { ok => !ok || (target.len() > 0 && target.len() <= SYMLINK_TARGET_LIMIT && !target.starts_with("/")) }
 {
-    target.len() > 0 && target.len() <= SYMLINK_TARGET_LIMIT && !target.contains("\x00")
+    if target.len() == 0 || target.len() > SYMLINK_TARGET_LIMIT || target.contains("\x00") || target.starts_with("/") {
+        return false
+    }
+    let level: i64 = parent_depth.to_i64()
+    for part in target.split("/") {
+        if part == "" || part == "." { continue }
+        if part == ".." {
+            level -= 1
+            if level < 0 { return false }
+        } else {
+            level += 1
+        }
+    }
+    true
+}
+
+// Resolve a relative symlink target against a parent component list. Returns
+// .None if resolution ever escapes above the tree root.
+priv fn resolve_relative_components(parent: Vec<str>, target: str) -> Option<Vec<str>> {
+    if target.len() == 0 || target.len() > SYMLINK_TARGET_LIMIT || target.contains("\x00") || target.starts_with("/") {
+        return .None
+    }
+    let stack = parent.clone()
+    for part in target.split("/") {
+        if part == "" || part == "." { continue }
+        if part == ".." {
+            if stack.is_empty() { return .None }
+            let _ = try stack.pop()
+        } else {
+            stack.push(part.clone())
+        }
+    }
+    .Some(stack)
+}
+
+priv fn collect_symlinks(root: str, node: Node, prefix: Vec<str>, depth: u64, mut budget: VisitBudget, mut out: Vec<(Vec<str>, str)>)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    if depth > MAX_DEPTH || budget.nodes == 0 { fail Error.Limit }
+    budget.nodes -= 1
+    match node {
+        .File { .. } => {}
+        .Symlink { target } => {
+            let parent_depth = if prefix.len() > 0 { prefix.len() - 1 } else { 0 }
+            if !valid_symlink_target(target, parent_depth) { fail Error.Storage }
+            out.push((prefix.clone(), target.clone()))
+        }
+        .Directory { manifest } => {
+            let entries = members(root, manifest)?
+            for entry in entries {
+                let next = prefix.clone()
+                next.push(entry.name.clone())
+                collect_symlinks(root, entry.child, next, depth + 1, mut budget, mut out)?
+            }
+        }
+    }
+}
+
+// Verify every symlink chain in the manifest stays within the tree root and
+// contains no cycles (including through intermediate directory or file links).
+priv fn verify_tree_symlinks(root: str, node: Node)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let links: Vec<(Vec<str>, str)> = []
+    let budget = tree_budget()
+    collect_symlinks(root, node, [], 0, mut budget, mut links)?
+    for item in links {
+        let current = item.0.clone()
+        let hops: u64 = 0
+        let seen: Vec<Vec<str>> = [current.clone()]
+        let first_parent = if current.len() > 0 { current[..current.len() - 1].to_vec() } else { [] }
+        let resolved = resolve_relative_components(first_parent, item.1) ?? fail Error.Storage
+        loop {
+            // Check every prefix of `resolved` to see if it hits another symlink.
+            let matched: Option<(u64, str)> = .None
+            for pref_len in 1..resolved.len() + 1 {
+                let probe = resolved[..pref_len].to_vec()
+                if links.find_index(|link| link.0 == probe) is .Some(idx) {
+                    matched = .Some((pref_len, links[idx].1.clone()))
+                    break
+                }
+            }
+            let .Some((pref_len, next_target)) = matched else { break }
+            hops += 1
+            if hops > MAX_SYMLINK_HOPS { fail Error.Storage }
+            let link_path = resolved[..pref_len].to_vec()
+            if seen.any(|prior| prior == link_path) { fail Error.Storage }
+            seen.push(link_path.clone())
+            let parent = if pref_len > 1 { resolved[..pref_len - 1].to_vec() } else { [] }
+            let expanded = resolve_relative_components(parent, next_target) ?? fail Error.Storage
+            for tail_i in pref_len..resolved.len() {
+                expanded.push(resolved[tail_i].clone())
+            }
+            resolved = expanded
+        }
+    }
 }
 
 priv fn set_executable(path: str)
@@ -158,7 +258,7 @@ priv fn set_executable(path: str)
 {
     let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail Error.Storage
     defer std.sys.Fs.close_quiet(move fd)
-    let info = std.os.lstat(path) ?? fail Error.Storage
+    let info = fd.fstat() ?? fail Error.Storage
     if (std.sys.stat_mode(info) & 0o170000) != 0o100000 || std.sys.stat_nlink(info) != 1 {
         fail Error.Storage
     }
@@ -194,15 +294,17 @@ fn visit_tree(root: str, node: Node, path: str, mode: Visit, depth: u64, mut bud
                 if written is .Err(_) { fail Error.Storage }
             } else if mode == .Compare {
                 let info = std.os.lstat(path) ?? fail Error.Storage
+                let mode_bits = std.sys.stat_mode(info)
                 let expected_mode: u32 = if executable { 0o100100 } else { 0o100000 }
-                if (std.sys.stat_mode(info) & 0o170111) != expected_mode || std.sys.stat_nlink(info) != 1 ||
-                    std.sys.stat_size(info) != data.length.to_i64() { fail Error.Storage }
+                if (mode_bits & 0o177111) != expected_mode || (mode_bits & 0o000022) != 0 ||
+                    std.sys.stat_nlink(info) != 1 || std.sys.stat_size(info) != data.length.to_i64() { fail Error.Storage }
                 let live = std.sys.Fs.read(path) ?? fail Error.Storage
                 if object_ref(live[..]) != data { fail Error.Storage }
             }
         }
         .Symlink { target } => {
-            if !valid_symlink_target(target) || target.len() > budget.bytes { fail Error.Storage }
+            let parent_depth = if depth > 0 { depth - 1 } else { 0 }
+            if !valid_symlink_target(target, parent_depth) || target.len() > budget.bytes { fail Error.Storage }
             budget.bytes -= target.len()
             if mode == .Write {
                 std.sys.Fs.symlink(target, path) ?? fail Error.Storage
@@ -239,6 +341,7 @@ fn walk_tree(root: str, node: Node, path: str, mode: Visit)
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
+    verify_tree_symlinks(root, node)?
     let budget = tree_budget()
     visit_tree(root, node, path, mode, 0, mut budget, |_| true)?
 }

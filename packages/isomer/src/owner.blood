@@ -186,7 +186,7 @@ fn owner_client(root: str, json: str) -> str
     fails { Error }
 {
     if !valid_line(json) { fail Error.InvalidRequest }
-    if !(coordinator_root(root) ?? false) || !(private_database(root) ?? false) { fail Error.InvalidRequest }
+    if !(coordinator_root(root) ?? false) { fail Error.InvalidRequest }
     let frame = "$OWNER_PREFIX$json"
     if !valid_line(frame) { fail Error.Limit }
     let raw = std.os.self_path() ?? fail Error.Unavailable
@@ -238,7 +238,7 @@ priv fn owner_seed(path: str)
         if MVCC.execute(conn, c"BEGIN") != MVCC_OK { fail Error.Storage }
         if MVCC.execute(conn, c"CREATE TABLE format(id BLOB NOT NULL PRIMARY KEY, version BLOB NOT NULL)") != MVCC_OK { fail Error.Storage }
         if MVCC.execute(conn, c"CREATE TABLE request(id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0), action_digest TEXT NOT NULL CHECK(length(action_digest) = 64), outcome TEXT NOT NULL CHECK(length(outcome) > 0))") != MVCC_OK { fail Error.Storage }
-        if MVCC.execute(conn, c"CREATE TABLE build(snapshot BLOB NOT NULL PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','cancelled','committed','delivered')), product BLOB, receipt BLOB, claim BLOB, destination BLOB NOT NULL, CHECK(claim IS NULL OR (state='committed' AND receipt IS NULL AND typeof(claim)='blob' AND length(claim)=128)))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE build(snapshot BLOB NOT NULL PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','cancelled','committed','delivered')), product BLOB, receipt BLOB, claim BLOB, claim_request_id TEXT, claim_action_digest TEXT, destination BLOB NOT NULL, CHECK((claim IS NULL AND claim_request_id IS NULL AND claim_action_digest IS NULL) OR (state='committed' AND receipt IS NULL AND typeof(claim)='blob' AND length(claim)=128 AND length(claim_request_id) > 0 AND length(claim_action_digest) = 64)))") != MVCC_OK { fail Error.Storage }
         if MVCC.execute(conn, c"CREATE TABLE destination(name BLOB NOT NULL PRIMARY KEY, holder BLOB NOT NULL CHECK(length(holder)=64))") != MVCC_OK { fail Error.Storage }
         if MVCC.execute(conn, c"CREATE TABLE evaluation(key_digest TEXT NOT NULL PRIMARY KEY CHECK(length(key_digest)=64), version INTEGER NOT NULL CHECK(version > 0), value_kind TEXT NOT NULL CHECK(value_kind IN ('Bool','Int','Text','File','Directory','Symlink')), value_hash TEXT NOT NULL CHECK(length(value_hash)=64), value_bool INTEGER CHECK(value_bool IS NULL OR value_bool IN (0,1)), value_int INTEGER, value_text TEXT, value_digest TEXT, value_length INTEGER CHECK(value_length IS NULL OR value_length >= 0), value_executable INTEGER CHECK(value_executable IS NULL OR value_executable IN (0,1)), value_target_hex TEXT, policy_digest TEXT NOT NULL CHECK(length(policy_digest) > 0), producer_contract TEXT NOT NULL CHECK(length(producer_contract) > 0))") != MVCC_OK { fail Error.Storage }
         if MVCC.execute(conn, c"CREATE TABLE evaluation_manifest_entry(key_digest TEXT NOT NULL CHECK(length(key_digest)=64), position INTEGER NOT NULL CHECK(position >= 0), name TEXT NOT NULL CHECK(length(name) > 0), kind TEXT NOT NULL CHECK(kind IN ('Bool','Int','Text','File','Directory','Symlink')), digest TEXT NOT NULL CHECK(length(digest)=64), length INTEGER NOT NULL CHECK(length >= 0), executable INTEGER NOT NULL CHECK(executable IN (0,1)), PRIMARY KEY(key_digest, position))") != MVCC_OK { fail Error.Storage }
@@ -286,6 +286,19 @@ priv fn owner_clear_staging(root: str, staging: str)
     std.os.sync_dir(root) ?? fail Error.Storage
 }
 
+priv fn root_has_incompatible_state(root: str) -> bool
+    needs { std.sys.Fs }
+    fails { Error }
+{
+    let entries = std.sys.Fs.list(root) ?? fail Error.Storage
+    for entry in entries {
+        let lower = std.text.ascii_lower_str(entry.name)
+        if lower == "isomer.db" || lower.starts_with("isomer.db-") { return true }
+        if entry.name.starts_with("result-") || entry.name.starts_with("stage-") { return true }
+    }
+    false
+}
+
 // Stage the complete database in a private directory and publish it with one
 // rename. Recovery opens the existing pair read-write only under the owner lock.
 priv fn owner_open_store(mut owner: OwnerState)
@@ -302,6 +315,7 @@ priv fn owner_open_store(mut owner: OwnerState)
     let staging_present = std.sys.Fs.exists(staging) ?? fail Error.Storage
     if staging_present { owner_clear_staging(root, staging)? }
     if !store_present {
+        if root_has_incompatible_state(root)? { fail Error.Storage }
         std.sys.Fs.create_dir_mode(staging, 0o700) ?? fail Error.Storage
         if !(coordinator_root(staging) ?? false) { fail Error.Storage }
         owner_seed("$staging/$OWNER_FILE")?
@@ -336,7 +350,6 @@ priv fn owner_open_store(mut owner: OwnerState)
     owner.connection = conn
     owner.producer = producer
     owner.ready = true
-    owner_reconcile_startup(mut owner)?
 }
 
 priv fn owner_open(mut owner: OwnerState)
@@ -346,10 +359,18 @@ priv fn owner_open(mut owner: OwnerState)
     let epoch = fresh_nonce()?
     owner_open_store(mut owner)?
     owner.epoch = epoch
+    let reconciled = try owner_reconcile_startup(mut owner)
+    if reconciled is .Err(error) {
+        owner_close(mut owner)
+        owner.ready = false
+        fail error
+    }
 }
 
-// Reconcile interrupted deliveries and abandoned stage-* directories on startup
-// before serving any client request in the new epoch.
+// Reconcile interrupted deliveries, abandoned stage-* directories, and orphaned
+// pending destination claims on coordinator epoch startup. Never manufacture a
+// delivery receipt from an existing result-$id directory, and never let a single
+// unverifiable build brick the entire root.
 priv fn owner_reconcile_startup(mut owner: OwnerState)
     needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { Error }
@@ -365,54 +386,78 @@ priv fn owner_reconcile_startup(mut owner: OwnerState)
     }
     if removed_stage { std.os.sync_dir(owner.root) ?? fail Error.Storage }
 
-    // 2. Reconcile any committed builds that still carry an active delivery claim.
+    // 2. Release destination rows held by pending or already-delivered builds
+    //    from a previous epoch (grants are per-epoch; Renew/Submit re-acquires
+    //    for pending, and Deliver acquires atomically on redelivery).
+    let pending_params = sql_params()
+    let pending_rows = sql_query(
+        owner.connection,
+        c"SELECT COUNT(*) FROM destination WHERE holder IN (SELECT snapshot FROM build WHERE state IN ('pending','delivered'))",
+        mut pending_params,
+    )?
+    if pending_rows.rows == 1 && pending_rows.cols == 1 && pending_rows.next_int()? > 0 {
+        let start = try { owner_begin(mut owner)? } catch { _ => fail Error.Storage }
+        let released = MVCC.execute(
+            owner.connection,
+            c"DELETE FROM destination WHERE holder IN (SELECT snapshot FROM build WHERE state IN ('pending','delivered'))",
+        )
+        if released != MVCC_OK {
+            owner_rollback(mut owner, start)
+            fail Error.Storage
+        }
+        let commit = owner_commit(mut owner, start)
+        if commit != MVCC_OK { fail Error.Storage }
+    }
+
+    // 3. Reconcile any committed builds that still carry an active delivery claim.
+    //    Record the crashed request_id as "indeterminate" so replay never returns
+    //    "stale" and a different payload still triggers "mismatch". Clear the
+    //    claim so a missing result-$id can be redelivered cleanly, while any
+    //    existing result-$id stays untouched and reports "indeterminate".
     let params = sql_params()
     let rows = sql_query(
         owner.connection,
-        c"SELECT CAST(snapshot AS TEXT), CAST(claim AS TEXT), CAST(destination AS TEXT) FROM build WHERE state='committed' AND claim IS NOT NULL",
+        c"SELECT CAST(snapshot AS TEXT), CAST(claim AS TEXT), claim_request_id, claim_action_digest FROM build WHERE state='committed' AND claim IS NOT NULL",
         mut params,
     )?
-    if rows.cols != 3 { fail Error.Storage }
-    let claimed: Vec<(str, str, str)> = []
+    if rows.cols != 4 { fail Error.Storage }
+    let claimed: Vec<(str, str, str, str)> = []
     for _ in 0..rows.rows {
         let id = rows.next_text()?
         let claim = rows.next_text()?
-        let destination = rows.next_text()?
-        claimed.push((id, claim, destination))
+        let req_id = rows.next_text()?
+        let req_digest = rows.next_text()?
+        claimed.push((id, claim, req_id, req_digest))
     }
     if !rows.done() { fail Error.Storage }
 
-    for (id, claim, destination) in claimed {
-        let path = "${owner.root}/result-$id"
-        let prior = try std.sys.Fs.lstat(path)
-        if prior is .Err(error) {
-            if error.kind != .NotFound { fail Error.Storage }
-            // Crash happened before publish_tree renamed stage-$id -> result-$id.
-            // Clear the abandoned claim so the committed build can be delivered cleanly.
-            let start = try { owner_begin(mut owner)? } catch { _ => fail Error.Storage }
-            let cleared = owner_write_status(
-                owner.connection,
-                c"UPDATE build SET claim=NULL WHERE snapshot=?1 AND claim=?2 AND state='committed' AND receipt IS NULL",
-                id,
-                claim,
-            )
-            if cleared != MVCC_OK {
-                owner_rollback(mut owner, start)
-                fail Error.Storage
-            }
-            let commit = owner_commit(mut owner, start)
-            if commit != MVCC_OK { fail Error.Storage }
-            continue
+    for (id, claim, req_id, req_digest) in claimed {
+        let start = try { owner_begin(mut owner)? } catch { _ => fail Error.Storage }
+        let rec = sql_params()
+        rec.text(req_id)
+        rec.text(req_digest)
+        rec.text("indeterminate")
+        let recorded = sql_exec(
+            owner.connection,
+            c"INSERT OR IGNORE INTO request(id,action_digest,outcome) VALUES(?1,?2,?3)",
+            mut rec,
+        )
+        if recorded != MVCC_OK {
+            owner_rollback(mut owner, start)
+            fail Error.Storage
         }
-        // result-$id exists on disk: verify it matches the committed build + claim,
-        // and if so complete the interrupted delivery and release the destination.
-        let (node, verified_dest) = owner_verified_build(owner.root, owner.producer, owner.connection, id)?
-        let wrapper = object_ref(delivery_manifest(verified_dest, node))
-        if claim.len() == 128 && claim.ends_with(wrapper.digest) &&
-            (try confirm_tree(owner.root, id, Node.Directory { manifest: wrapper })) is .Ok(_)
-        {
-            let _ = try { owner_complete_delivery(mut owner, id, destination, claim, .None)? } catch { _ => fail Error.Storage }
+        let cleared = owner_write_status(
+            owner.connection,
+            c"UPDATE build SET claim=NULL,claim_request_id=NULL,claim_action_digest=NULL WHERE snapshot=?1 AND claim=?2 AND state='committed' AND receipt IS NULL",
+            id,
+            claim,
+        )
+        if cleared != MVCC_OK {
+            owner_rollback(mut owner, start)
+            fail Error.Storage
         }
+        let commit = owner_commit(mut owner, start)
+        if commit != MVCC_OK { fail Error.Storage }
     }
 }
 
@@ -430,15 +475,15 @@ priv fn owner_build_claim(conn: u64, id: str) -> Option<str>
 }
 
 // Atomically promote a claimed committed build to delivered, release its
-// destination lock, and optionally record the idempotent request outcome.
-priv fn owner_complete_delivery(mut owner: OwnerState, id: str, destination: str, claim: str, request: Option<(str, str)>) -> bool
+// destination lock, and record the idempotent request outcome.
+priv fn owner_complete_delivery(mut owner: OwnerState, id: str, destination: str, claim: str, request_id: str, digest: str) -> bool
     needs { MVCC, std.sys.Clock }
     fails { Error, OwnerFailure }
 {
     let tx = owner_begin(mut owner)?
     let confirmed = owner_write_status(
         owner.connection,
-        c"UPDATE build SET state='delivered',receipt=substr(?2,65),claim=NULL WHERE snapshot=?1 AND claim=?2 AND state='committed' AND receipt IS NULL",
+        c"UPDATE build SET state='delivered',receipt=substr(?2,65),claim=NULL,claim_request_id=NULL,claim_action_digest=NULL WHERE snapshot=?1 AND claim=?2 AND state='committed' AND receipt IS NULL",
         id,
         claim,
     )
@@ -447,17 +492,13 @@ priv fn owner_complete_delivery(mut owner: OwnerState, id: str, destination: str
         owner_map_status(confirmed, false)?
     }
     if MVCC.changes(owner.connection) != 1 {
-        if request is .Some((request_id, digest)) {
-            let recorded = owner_record_in_tx(owner.connection, request_id, digest, "indeterminate")
-            if recorded != MVCC_OK {
-                owner_rollback(mut owner, tx)
-                owner_map_status(recorded, false)?
-            }
-            let commit2 = owner_commit(mut owner, tx)
-            if commit2 != MVCC_OK { owner_map_status(commit2, true)? }
-        } else {
+        let recorded = owner_record_in_tx(owner.connection, request_id, digest, "indeterminate")
+        if recorded != MVCC_OK {
             owner_rollback(mut owner, tx)
+            owner_map_status(recorded, false)?
         }
+        let commit2 = owner_commit(mut owner, tx)
+        if commit2 != MVCC_OK { owner_map_status(commit2, true)? }
         return false
     }
     let dropped = owner_write_status(owner.connection, c"DELETE FROM destination WHERE name=?1 AND holder=?2", destination, id)
@@ -465,12 +506,10 @@ priv fn owner_complete_delivery(mut owner: OwnerState, id: str, destination: str
         owner_rollback(mut owner, tx)
         owner_map_status(dropped, false)?
     }
-    if request is .Some((request_id, digest)) {
-        let recorded = owner_record_in_tx(owner.connection, request_id, digest, "delivered")
-        if recorded != MVCC_OK {
-            owner_rollback(mut owner, tx)
-            owner_map_status(recorded, false)?
-        }
+    let recorded = owner_record_in_tx(owner.connection, request_id, digest, "delivered")
+    if recorded != MVCC_OK {
+        owner_rollback(mut owner, tx)
+        owner_map_status(recorded, false)?
     }
     let commit2 = owner_commit(mut owner, tx)
     if commit2 != MVCC_OK { owner_map_status(commit2, true)? }
@@ -743,10 +782,14 @@ priv fn owner_submit(mut owner: OwnerState, request_id: str, digest: str, base: 
         let holder: [u8; 64] = [0; 64]
         let read = MVCC.read(owner.connection, c"SELECT holder FROM destination WHERE name=?1", std.bytes.of_str(destination), mut holder[..])
         if read == MVCC_MISSING {
-            let inserted = owner_write(owner.connection, c"INSERT INTO destination(name,holder) VALUES(?1,?2)", destination, id)
-            if inserted != MVCC_OK {
-                owner_rollback(mut owner, start)
-                owner_map_status(inserted, false)?
+            // Do not re-lock destination on Submit/Renew of an already-delivered
+            // build (Deliver acquires destination atomically on redelivery).
+            if state != .Delivered {
+                let inserted = owner_write(owner.connection, c"INSERT INTO destination(name,holder) VALUES(?1,?2)", destination, id)
+                if inserted != MVCC_OK {
+                    owner_rollback(mut owner, start)
+                    owner_map_status(inserted, false)?
+                }
             }
         } else if read == MVCC_OK {
             let text = try { std.bytes.to_str(holder[..])? } catch {
@@ -903,17 +946,10 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
     }
     let prior = try std.sys.Fs.lstat(path)
     if prior is .Ok(_) {
-        if state == .Committed {
-            // Recover an interrupted delivery where publish_tree renamed
-            // stage-$id -> result-$id under an active claim before the DB
-            // commit to state='delivered' completed.
-            if owner_build_claim(owner.connection, id)? is .Some(active_claim) &&
-                active_claim.ends_with(wrapper.digest) &&
-                (try confirm_tree(owner.root, id, Node.Directory { manifest: wrapper.clone() })) is .Ok(_)
-            {
-                let done = owner_complete_delivery(mut owner, id, destination, active_claim, .Some((request_id.clone(), digest.clone())))?
-                return if done { "delivered" } else { "indeterminate" }
-            }
+        // Never manufacture a delivery receipt from a matching directory on disk
+        // when state is not already 'delivered' (store contract: a restored
+        // identical tree must report "indeterminate").
+        if state != .Delivered {
             return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
         }
         if (try walk_tree(owner.root, Node.Directory { manifest: wrapper.clone() }, path, .Compare)) is .Err(_) {
@@ -938,7 +974,31 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
     let _ = stage_object(owner.root, bytes) ?? fail Error.Storage
     let claim = "$nonce${wrapper.digest}"
     let start = owner_begin(mut owner)?
-    let claimed = owner_write_status(owner.connection, c"UPDATE build SET state='committed',receipt=NULL,claim=?2 WHERE snapshot=?1 AND (state='committed' OR (state='delivered' AND receipt=substr(?2,65))) AND EXISTS(SELECT 1 FROM destination d WHERE d.name=(SELECT destination FROM build WHERE snapshot=?1) AND d.holder=?1)", id, claim)
+    if state == .Delivered {
+        // Re-acquire destination atomically for redelivery if unheld.
+        let holder: [u8; 64] = [0; 64]
+        let held = MVCC.read(owner.connection, c"SELECT holder FROM destination WHERE name=?1", std.bytes.of_str(destination), mut holder[..])
+        if held == MVCC_MISSING {
+            let locked = owner_write(owner.connection, c"INSERT INTO destination(name,holder) VALUES(?1,?2)", destination, id)
+            if locked != MVCC_OK {
+                owner_rollback(mut owner, start)
+                owner_map_status(locked, false)?
+            }
+        } else if held != MVCC_OK {
+            owner_rollback(mut owner, start)
+            owner_map_status(held, false)?
+        }
+    }
+    let claim_params = sql_params()
+    claim_params.text(id)
+    claim_params.text(claim)
+    claim_params.text(request_id)
+    claim_params.text(digest)
+    let claimed = sql_exec(
+        owner.connection,
+        c"UPDATE build SET state='committed',receipt=NULL,claim=CAST(?2 AS BLOB),claim_request_id=?3,claim_action_digest=?4 WHERE snapshot=CAST(?1 AS BLOB) AND (state='committed' OR (state='delivered' AND receipt=CAST(substr(?2,65) AS BLOB))) AND EXISTS(SELECT 1 FROM destination d WHERE d.name=(SELECT destination FROM build WHERE snapshot=CAST(?1 AS BLOB)) AND d.holder=CAST(?1 AS BLOB))",
+        mut claim_params,
+    )
     if claimed != MVCC_OK {
         owner_rollback(mut owner, start)
         owner_map_status(claimed, false)?
@@ -960,7 +1020,7 @@ priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
     if (try confirm_tree(owner.root, id, tree)) is .Err(_) {
         return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
     }
-    let done = owner_complete_delivery(mut owner, id, destination, claim, .Some((request_id.clone(), digest.clone())))?
+    let done = owner_complete_delivery(mut owner, id, destination, claim, request_id, digest)?
     if done { "delivered" } else { "indeterminate" }
 }
 

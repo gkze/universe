@@ -73,11 +73,6 @@ highlight = "all"
 # entry as soon as cargo-deny reports it unused.
 skip = [
   { crate = "allocator-api2@0.2.21", reason = "Turso needs 0.4 while Oxc still uses 0.2" },
-  { crate = "bindgen@0.69.5", reason = "Turso SDK builds with 0.69 and OpenSSL with 0.72" },
-  { crate = "itertools@0.12.1", reason = "Turso SDK build uses bindgen 0.69" },
-  { crate = "rustc-hash@1.1.0", reason = "Turso SDK build uses bindgen 0.69" },
-  { crate = "rustix@0.38.44", reason = "Turso SDK bindgen uses which 4" },
-  { crate = "linux-raw-sys@0.4.15", reason = "rustix 0.38.44 (which 4 via bindgen 0.69 for the Turso SDK) pins 0.4 while rustix 1.1.6 (Turso core, tempfile, openpgp-card) uses 0.12" },
   { crate = "cpufeatures@0.2.17", reason = "Turso uses aes 0.8" },
   { crate = "rand_core@0.6.4", reason = "Turso uses crypto-common 0.1" },
   { crate = "getrandom@0.2.17", reason = "Turso uses rand_core 0.6" },

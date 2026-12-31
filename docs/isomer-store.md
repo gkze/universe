@@ -5,11 +5,11 @@ post-cutover lifecycle hardening remains open.**
 Milestone 1 recovery passed on `0.9.0-pre.10`: the 0.8.4 checkpoint
 failure in the [checkpoint experiment](isomer.md#storage-and-worker-experiments)
 is fixed by the pin, `TRUNCATING` is in the un-ignored `store_owner`
-`BARRIERS` matrix, and `coordinator.blood` routes live rule evaluation
-through `owner.blood` (`store/owner.db`). Post-cutover work remains open:
-kill-injection tests at every step of `owner_finish` and `owner_deliver`,
-crash recovery between `publish_tree` and the confirming update, and
-startup reconciliation of interrupted builds.
+`BARRIERS` matrix, and `coordinator.blood`, `projection.blood`,
+`artifact.blood`, and `work.blood` are unified on `owner.blood`
+(`store/owner.db`, `OWNER_FORMAT = 1`) with startup reconciliation,
+idempotent crash-claim recording, and `SIGKILL` lifecycle tests. Full
+power-loss durability remains unqualified.
 
 **Separate rollback risk.** A [partial restore](isomer.md#storage-and-worker-experiments)
 made an acknowledged request disappear in four disposable copies. The

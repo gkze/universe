@@ -143,7 +143,7 @@ test "verify.breaks: differential check catches a broken incremental evaluator" 
     verify.breaks("invert-answer", proof, verify.BreakOptions {}).assert_caught()
 }
 
-test "verify.property: object_ref and symlink target invariants hold across random inputs" {
+test "verify.property: object_ref and symlink containment invariants hold across random inputs" {
     let options = verify.TrialOptions { seed: 7, trials: 200, name: "artifact-and-symlink-invariants" }
     verify.property(options, |mut tape| {
         let data = tape.bytes(128)
@@ -152,10 +152,26 @@ test "verify.property: object_ref and symlink target invariants hold across rand
         if ref1 != ref2 || ref1.length != data.len() || !canonical_hex_32(ref1.digest) {
             return false
         }
-        let target = tape.ascii(64)
-        let ok = valid_symlink_target(target)
-        let expected = target.len() > 0 && target.len() <= SYMLINK_TARGET_LIMIT && !target.contains("\x00")
-        ok == expected
+        // Build random relative paths with `.`, `..`, and normal segments at depth 0..3.
+        let depth = std.draw.pick_tag(mut tape, 4, 0)
+        let segs = std.draw.pick_tag(mut tape, 6, 0) + 1
+        let parts: Vec<str> = []
+        for _ in 0..segs {
+            match std.draw.pick_tag(mut tape, 4, 0) {
+                0 => parts.push(".."),
+                1 => parts.push("."),
+                2 => parts.push("bin"),
+                _ => parts.push("tool"),
+            }
+        }
+        let rel = std.text.join(parts, "/")
+        // Absolute paths must always be rejected.
+        if valid_symlink_target("/$rel", depth) { return false }
+        // Relative containment must agree with resolve_relative_components.
+        let parent: Vec<str> = []
+        for _ in 0..depth { parent.push("d") }
+        let contained = resolve_relative_components(parent, rel) is .Some(_)
+        valid_symlink_target(rel, depth) == contained
     })
 }
 

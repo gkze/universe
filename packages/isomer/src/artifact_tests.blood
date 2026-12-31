@@ -331,9 +331,28 @@ test "tree publication preserves executable bits and symlinks and rejects tamper
         std.sys.Fs.remove("$written/current")?
         std.sys.write_text("$written/current", "not-a-link")?
         assert (try walk_tree(root, bundle, written, .Compare)) is .Err(.Storage)
-        // Invalid symlink targets fail Verify
-        for bad in ["", "has\x00nul", "x".repeat(4097)] {
+        // Invalid, absolute, or escaping symlink targets fail Verify
+        for bad in ["", "has\x00nul", "x".repeat(4097), "/etc/hosts", "../outside", "a/../../outside"] {
             assert (try walk_tree(root, Node.Symlink { target: bad.clone() }, "", .Verify)) is .Err(.Storage)
         }
+        // Self-cycle and 2-cycle symlinks fail Verify
+        let self_cycle_entries: Vec<Member> = [Member { name: "a", child: .Symlink { target: "a" } }]
+        let self_cycle = tree(.Stage { root: root.clone() }, mut self_cycle_entries)?
+        assert (try walk_tree(root, self_cycle, "", .Verify)) is .Err(.Storage)
+        let two_cycle_entries: Vec<Member> = [
+            Member { name: "a", child: .Symlink { target: "b" } },
+            Member { name: "b", child: .Symlink { target: "a" } },
+        ]
+        let two_cycle = tree(.Stage { root: root.clone() }, mut two_cycle_entries)?
+        assert (try walk_tree(root, two_cycle, "", .Verify)) is .Err(.Storage)
+        // Intermediate symlink chain escaping the tree root fails Verify
+        let inner_entries: Vec<Member> = [Member { name: "link", child: .Symlink { target: "../hop" } }]
+        let inner = tree(.Stage { root: root.clone() }, mut inner_entries)?
+        let esc_entries: Vec<Member> = [
+            Member { name: "dir", child: inner },
+            Member { name: "hop", child: .Symlink { target: "../outside" } },
+        ]
+        let esc = tree(.Stage { root: root.clone() }, mut esc_entries)?
+        assert (try walk_tree(root, esc, "", .Verify)) is .Err(.Storage)
     }
 }

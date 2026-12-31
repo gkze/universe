@@ -288,15 +288,25 @@ test "production owner crash-recovery matrix across finish and deliver steps" {
         owner_open(mut owner2)?
         assert owner_handle(mut owner2, owner_test_frame(OwnerRequest.Resume { id: id1.clone() })) == "pending"
         let (_, n1) = owner_test_ticket(owner_handle(mut owner2, owner_test_frame(OwnerRequest.Renew { request_id: "c1-ren", id: id1.clone(), base: base.clone(), proposal: prop1.clone() })))?
-        assert owner_handle(mut owner2, owner_test_frame(OwnerRequest.Finish { request_id: "c1-fin", id: id1.clone(), nonce: n1 })) == "committed"
+        assert owner_handle(mut owner2, owner_test_frame(OwnerRequest.Finish { request_id: "c1-fin", id: id1.clone(), nonce: n1.clone() })) == "committed"
 
         // Case 2: Crash during owner_deliver after claim COMMIT + partial stage-$id, before rename.
         let (node1, dest1) = owner_verified_build(root, owner2.producer, owner2.connection, id1)?
         let wrapper1 = object_ref(delivery_manifest(dest1, node1))
         let _ = stage_object(root, delivery_manifest(dest1, node1))?
         let claim1 = "${fresh_nonce()?}${wrapper1.digest}"
+        let claim1_digest = owner_action_digest(OwnerAction.Deliver { id: id1.clone(), nonce: n1.clone() })
         let tx_c2 = owner_begin(mut owner2)?
-        assert owner_write_status(owner2.connection, c"UPDATE build SET claim=?2 WHERE snapshot=?1 AND state='committed'", id1, claim1) == MVCC_OK
+        let p_c2 = sql_params()
+        p_c2.text(id1)
+        p_c2.text(claim1)
+        p_c2.text("c2-crashed-del")
+        p_c2.text(claim1_digest)
+        assert sql_exec(
+            owner2.connection,
+            c"UPDATE build SET claim=CAST(?2 AS BLOB),claim_request_id=?3,claim_action_digest=?4 WHERE snapshot=CAST(?1 AS BLOB) AND state='committed'",
+            mut p_c2,
+        ) == MVCC_OK
         assert owner_commit(mut owner2, tx_c2) == MVCC_OK
         // Leave an abandoned stage-$id directory on disk (simulating crash at .FileWritten/.Staged).
         std.sys.Fs.create_dir_mode("$root/stage-$id1", 0o700)?
@@ -307,19 +317,35 @@ test "production owner crash-recovery matrix across finish and deliver steps" {
         owner_open(mut owner3)?
         assert !std.sys.Fs.exists("$root/stage-$id1")?
         assert owner_build_claim(owner3.connection, id1)? is .None
+        // Replaying the crashed delivery request_id returns "indeterminate" (not "stale"),
+        // and reusing that request_id for a different action returns "mismatch".
+        assert owner_handle(mut owner3, owner_test_frame(OwnerRequest.Deliver { request_id: "c2-crashed-del", id: id1.clone(), nonce: n1.clone() })) == "indeterminate"
+        assert owner_handle(mut owner3, owner_test_frame(OwnerRequest.Cancel { request_id: "c2-crashed-del", id: id1.clone(), nonce: n1.clone() })) == "mismatch"
         let (_, n1_del) = owner_test_ticket(owner_handle(mut owner3, owner_test_frame(OwnerRequest.Renew { request_id: "c2-ren", id: id1.clone(), base: base.clone(), proposal: prop1.clone() })))?
         assert owner_handle(mut owner3, owner_test_frame(OwnerRequest.Deliver { request_id: "c2-del", id: id1.clone(), nonce: n1_del })) == "delivered"
 
         // Case 3: Crash during owner_deliver AFTER publish_tree rename to result-$id, BEFORE delivered COMMIT.
+        // Per store contract, a matching directory on disk under a non-delivered build must NEVER manufacture
+        // a delivery receipt; Resume and Deliver both report "indeterminate" and leave result-$id untouched.
         let prop3 = owner_test_proposal("deliver-rename-crash", "f3", "d3")
         let (id3, n3) = owner_test_ticket(owner_handle(mut owner3, owner_test_frame(OwnerRequest.Submit { request_id: "c3-sub", base: base.clone(), proposal: prop3.clone() })))?
-        assert owner_handle(mut owner3, owner_test_frame(OwnerRequest.Finish { request_id: "c3-fin", id: id3.clone(), nonce: n3 })) == "committed"
+        assert owner_handle(mut owner3, owner_test_frame(OwnerRequest.Finish { request_id: "c3-fin", id: id3.clone(), nonce: n3.clone() })) == "committed"
         let (node3, dest3) = owner_verified_build(root, owner3.producer, owner3.connection, id3)?
         let bytes3 = delivery_manifest(dest3, node3)
         let wrapper3 = stage_object(root, bytes3)?
         let claim3 = "${fresh_nonce()?}${wrapper3.digest}"
+        let claim3_digest = owner_action_digest(OwnerAction.Deliver { id: id3.clone(), nonce: n3.clone() })
         let tx_c3 = owner_begin(mut owner3)?
-        assert owner_write_status(owner3.connection, c"UPDATE build SET claim=?2 WHERE snapshot=?1 AND state='committed'", id3, claim3) == MVCC_OK
+        let p_c3 = sql_params()
+        p_c3.text(id3)
+        p_c3.text(claim3)
+        p_c3.text("c3-crashed-del")
+        p_c3.text(claim3_digest)
+        assert sql_exec(
+            owner3.connection,
+            c"UPDATE build SET claim=CAST(?2 AS BLOB),claim_request_id=?3,claim_action_digest=?4 WHERE snapshot=CAST(?1 AS BLOB) AND state='committed'",
+            mut p_c3,
+        ) == MVCC_OK
         assert owner_commit(mut owner3, tx_c3) == MVCC_OK
         publish_tree(root.clone(), id3.clone(), Node.Directory { manifest: wrapper3 }, |_| true)?
         // Crash before UPDATE build SET state='delivered'!
@@ -328,12 +354,50 @@ test "production owner crash-recovery matrix across finish and deliver steps" {
         let owner4 = owner_state(root)
         defer owner_close(mut owner4)
         owner_open(mut owner4)?
-        // Startup reconciliation promoted build to delivered and released destination d3.
-        assert owner_handle(mut owner4, owner_test_frame(OwnerRequest.Resume { id: id3.clone() })) == "delivered"
+        assert owner_handle(mut owner4, owner_test_frame(OwnerRequest.Resume { id: id3.clone() })) == "indeterminate"
+        assert owner_handle(mut owner4, owner_test_frame(OwnerRequest.Deliver { request_id: "c3-crashed-del", id: id3.clone(), nonce: n3 })) == "indeterminate"
         assert std.sys.Fs.read_text("$root/result-$id3/d3/f3")? == "deliver-rename-crash"
-        // A new build targeting the same destination d3 succeeds without conflict.
-        let prop4 = owner_test_proposal("after-recovery", "f4", "d3")
-        let sub4 = owner_handle(mut owner4, owner_test_frame(OwnerRequest.Submit { request_id: "c4-sub", base: base.clone(), proposal: prop4 }))
-        let _ = owner_test_ticket(sub4)?
+        let (_, n3_retry) = owner_test_ticket(owner_handle(mut owner4, owner_test_frame(OwnerRequest.Renew { request_id: "c3-ren", id: id3.clone(), base: base.clone(), proposal: prop3 })))?
+        assert owner_handle(mut owner4, owner_test_frame(OwnerRequest.Deliver { request_id: "c3-del-retry", id: id3.clone(), nonce: n3_retry })) == "indeterminate"
+    }
+}
+
+test "production owner refuses fresh init over legacy isomer.db or surviving result trees" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        for sentinel in ["isomer.db", "isomer.db-wal", "result-existing"] {
+            let root_dir = std.test.TempDir.new()?
+            defer std.test.TempDir.close_quiet(move root_dir)
+            let root = std.sys.Fs.resolve(root_dir.path())?
+            std.sys.write_text("$root/$sentinel", "prior-state")?
+            let owner = owner_state(root)
+            assert (try owner_open(mut owner)) is .Err(.Storage)
+            assert !owner.ready && owner.database == 0
+        }
+    }
+}
+
+test "production owner releases abandoned pending destination on restart and survives missing objects" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        let base_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move base_dir)
+        let base = std.sys.Fs.resolve(base_dir.path())?
+        let owner1 = owner_state(root)
+        owner_open(mut owner1)?
+        let prop_a = owner_test_proposal("abandoned-a", "a", "shared-dest")
+        let (id_a, _) = owner_test_ticket(owner_handle(mut owner1, owner_test_frame(OwnerRequest.Submit { request_id: "sub-a", base: base.clone(), proposal: prop_a })))?
+        // Delete snapshot object for id_a to verify startup does not brick the root on a damaged build.
+        std.sys.Fs.remove(object_path(root, ObjectRef { digest: id_a, length: 0 })?)?
+        owner_close(mut owner1)
+
+        let owner2 = owner_state(root)
+        defer owner_close(mut owner2)
+        owner_open(mut owner2)?
+        // A new snapshot targeting shared-dest now succeeds instead of deadlocking forever.
+        let prop_b = owner_test_proposal("fresh-b", "b", "shared-dest")
+        let sub_b = owner_handle(mut owner2, owner_test_frame(OwnerRequest.Submit { request_id: "sub-b", base, proposal: prop_b }))
+        let _ = owner_test_ticket(sub_b)?
     }
 }
