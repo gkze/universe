@@ -166,6 +166,15 @@ else
   autoload -Uz compinit && compinit -d "$XDG_CACHE_HOME/zsh/zcompdump"
 fi
 
+# Source fast-syntax-highlighting without forking `uname -a` (which hits
+# conda-coreutils' mise shim when no mise PATH cache was borrowed). The plugin
+# only checks whether the output matches `*darwin*`, which $OSTYPE already has.
+_universe_source_fsh() {
+  uname() { print -r -- "$OSTYPE"; }
+  source "$1"
+  unfunction uname
+}
+
 # _defer CMD [ARG...]: queue behind Sheldon's tasks (no per-task prompt
 # redraw), or run now if zsh-defer didn't load.
 if typeset -f zsh-defer >/dev/null; then
@@ -218,12 +227,25 @@ _universe_mise_init() {
   print -r -- '_universe_mise_hook_env || return 1'
   print -r -- "${script#*$marker}"
 }
+_universe_mise_env_fresh() {
+  [[ -r $_universe_mise_env ]] || return 1
+  local cfg=${MISE_CONFIG_DIR:-$XDG_CONFIG_HOME/mise} dep
+  for dep in "$_universe_mise_bin" "$cfg/mise.lock" "$cfg/config.toml" \
+    "$PWD/mise.toml" "$PWD/.mise.toml" "$PWD/mise.lock" "$PWD/mise.local.toml"; do
+    [[ -e $dep && $dep -nt $_universe_mise_env ]] && return 1
+  done
+  return 0
+}
 _universe_mise_hook_env() {
   local out
-  if [[ -r $_universe_mise_env ]]; then
+  if _universe_mise_env_fresh; then
     source "$_universe_mise_env"
-    _universe_mise_changed=$("$_universe_mise_bin" hook-env --shell-pid $$ -s zsh)
-    eval "$_universe_mise_changed"
+    # Verify asynchronously so ZLE never stalls (~260 ms) on a warm cache;
+    # any drift drops the cache for the next shell and precmd catches this one.
+    ({
+      out=$("$_universe_mise_bin" hook-env --shell-pid $$ -s zsh)
+      [[ -n $out ]] && rm -f "$_universe_mise_env"
+    } >/dev/null 2>&1) &|
     return 0
   fi
   out=$("$_universe_mise_bin" hook-env --shell-pid $$ -s zsh --force) || return
@@ -288,6 +310,7 @@ _universe_mise_path_borrow() {
 _universe_mise_path_return() {
   [[ -n $_universe_mise_path_lent ]] && PATH=$_universe_mise_path_lent
   unset _universe_mise_path_lent
+  [[ -n $REX_BIN_DIR ]] && path=(${path:#$REX_BIN_DIR})
 }
 
 # History search: Atuin (after fzf, so its Ctrl-R and Up bindings win, and
@@ -439,10 +462,11 @@ if _has starship; then
 fi
 unset _universe_flavor
 
-# Rex puts its own CLI first on PATH in terminals it opens; path_helper and
-# path.zsh push it back, so re-prepend it (per Rex's docs). Deferred mise
-# activation prepends its own paths, so this runs again at the end.
-[[ -n $REX_BIN_DIR ]] && path=("$REX_BIN_DIR" $path)
+# Rex puts its own versioned CLI dir on PATH in terminals it opens; keep it
+# out of PATH while hashing/activating mise so Rex updates don't churn the
+# mise-activate/mise-env caches, and prepend it right after borrowing PATH and
+# again once deferred activation finishes.
+[[ -n $REX_BIN_DIR ]] && path=(${path:#$REX_BIN_DIR})
 
 # Machine-local, uncommitted overrides
 [[ -f $ZDOTDIR/.zshrc.local ]] && source "$ZDOTDIR/.zshrc.local"
@@ -456,13 +480,14 @@ _universe_startup_done() {
     [[ -z $_universe_mise_borrowed && -z $__MISE_SESSION$__MISE_DIFF ]]; then
     zle && zle reset-prompt
   fi
-  unfunction _has _cached_source _defer _universe_mise_init _universe_mise_hook_env _universe_mise_cache_names _universe_mise_activate \
+  unfunction _has _cached_source _defer _universe_source_fsh _universe_mise_init _universe_mise_env_fresh _universe_mise_hook_env _universe_mise_cache_names _universe_mise_activate \
     _universe_mise_path_borrow _universe_mise_path_return _universe_atuin_init _universe_autosuggest_rebind _universe_regenerate _universe_ls_colors _universe_fsh_theme _universe_startup_done
   unset _universe_completions _universe_mise_key _universe_mise_env _universe_mise_borrowed _universe_mise_prompt_stale _universe_flavor_name
 }
 if typeset -f zsh-defer >/dev/null; then
   zsh-defer -mp _universe_startup_done
   _has mise && _universe_mise_path_borrow
+  [[ -n $REX_BIN_DIR ]] && path=("$REX_BIN_DIR" $path)
 else
   _universe_startup_done
 fi

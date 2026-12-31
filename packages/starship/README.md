@@ -5,7 +5,8 @@ flavor.
 
 ## What it provides
 
-- **Starship.**
+- **Starship.** The prompt omits cloud account and region indicators so
+  local credentials do not change the prompt between machines.
 - **Two configs**, rendered by [mise](https://mise.jdx.dev) from templates:
   [`latte.toml.tera`](files/starship/latte.toml.tera) and
   [`frappe.toml.tera`](files/starship/frappe.toml.tera) each join the shared

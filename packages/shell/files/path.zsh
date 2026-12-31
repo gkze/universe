@@ -5,10 +5,11 @@
 
 typeset -U path
 () {
+  local mise_data=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}
   # mise shims: the same directory `mise activate --shims` prepends, without
   # forking mise in every shell. Interactive shells replace them in .zshrc.
   local -a front=(
-    "${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims"
+    "$mise_data/shims"
     "$HOME/.local/bin"
     # pnpm's global bin directory (PNPM_HOME, packages/runtimes): pnpm fails
     # every `-g` command, Topgrade's pnpm step included, when it is not on
@@ -35,5 +36,13 @@ typeset -U path
   local -a rest=(${path:|front})
   rest=(${rest:|sys})
   rest=(${rest:|back})
+  # GUI apps like Zed probe an interactive login shell at startup and inject
+  # its activated ~10 KB PATH into new terminals without __MISE_SESSION or
+  # __MISE_DIFF. Drop those stale mise install paths when no mise session is
+  # active so shims (and interactive mise activate) own tool resolution and
+  # PATH stays short.
+  if [[ -z $__MISE_SESSION$__MISE_DIFF ]]; then
+    rest=(${rest:#$mise_data/(installs|command-wrappers)/*})
+  fi
   path=($front $rest $sys $back)
 }

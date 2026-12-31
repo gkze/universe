@@ -10,6 +10,14 @@ add_newline = false
 [line_break]
 disabled = true
 
-# Hidden: the active gcloud account and project add noise to every prompt.
+# Local cloud profiles can add a region and credential status even at home.
+[aws]
+disabled = true
+
 [gcloud]
+disabled = true
+
+# Hidden: `bun --version` takes ~265 milliseconds on every prompt in Bun
+# repositories (ad-hoc signed Mach-O verification on macOS).
+[bun]
 disabled = true

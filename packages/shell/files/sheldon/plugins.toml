@@ -10,6 +10,9 @@ shell = "zsh"
 
 [templates]
 defer = "{% for file in files %}zsh-defer -mp source \"{{ file }}\"\n{% endfor %}"
+# fast-syntax-highlighting runs `$(uname -a)` on load only to check for darwin;
+# before mise activates, that hits conda-coreutils' mise shim (~250-500 milliseconds).
+defer-fsh = "{% for file in files %}zsh-defer -mp _universe_source_fsh \"{{ file }}\"\n{% endfor %}"
 
 # Must load first: everything below queues through it. No releases; pinned to
 # the latest commit (2024-02-10).
@@ -80,4 +83,4 @@ inline = ": ${FAST_WORK_DIR:=$XDG_CACHE_HOME/fsh}"
 [plugins.fast-syntax-highlighting]
 github = "zdharma-continuum/fast-syntax-highlighting"
 rev = "5ecd353c81214f82bdeca5483fab6ccc5a2d5494"  # v1.56
-apply = ["defer"]
+apply = ["defer-fsh"]
