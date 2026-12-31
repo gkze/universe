@@ -130,7 +130,15 @@ impl ProfileKind {
                 Control::Descendants,
             ],
             Self::MacOSHost => &[Control::CleanEnvironment, Control::Descendants],
-            Self::LinuxNamespaces => &[Control::CleanEnvironment, Control::NoNetwork],
+            Self::LinuxNamespaces => &[
+                Control::ImmutableInputs,
+                Control::PrivateWrites,
+                Control::CleanEnvironment,
+                Control::ClosedDescriptors,
+                Control::NoNetwork,
+                Control::NoAmbientIpc,
+                Control::Descendants,
+            ],
             Self::LinuxLandlock | Self::WindowsStaged | Self::WindowsAppContainer => &[],
         };
         slice.iter().copied().collect()
@@ -693,7 +701,17 @@ const CLONE_NEWNET: c_int = 0x4000_0000;
 #[cfg(target_os = "linux")]
 const MS_RDONLY: std::ffi::c_ulong = 0x0001;
 #[cfg(target_os = "linux")]
+const MS_NOSUID: std::ffi::c_ulong = 0x0002;
+#[cfg(target_os = "linux")]
+const MS_NODEV: std::ffi::c_ulong = 0x0004;
+#[cfg(target_os = "linux")]
+const MS_NOEXEC: std::ffi::c_ulong = 0x0008;
+#[cfg(target_os = "linux")]
 const MS_REMOUNT: std::ffi::c_ulong = 0x0020;
+#[cfg(target_os = "linux")]
+const MS_NOATIME: std::ffi::c_ulong = 0x0400;
+#[cfg(target_os = "linux")]
+const MS_NODIRATIME: std::ffi::c_ulong = 0x0800;
 #[cfg(target_os = "linux")]
 const MS_BIND: std::ffi::c_ulong = 0x1000;
 #[cfg(target_os = "linux")]
@@ -701,7 +719,31 @@ const MS_REC: std::ffi::c_ulong = 0x4000;
 #[cfg(target_os = "linux")]
 const MS_PRIVATE: std::ffi::c_ulong = 0x0004_0000;
 #[cfg(target_os = "linux")]
+const MS_RELATIME: std::ffi::c_ulong = 0x0020_0000;
+#[cfg(target_os = "linux")]
 const MNT_DETACH: c_int = 2;
+
+#[cfg(target_os = "linux")]
+#[repr(C)]
+struct LinuxStatvfs {
+    f_bsize: std::ffi::c_ulong,
+    f_frsize: std::ffi::c_ulong,
+    f_blocks: u64,
+    f_bfree: u64,
+    f_bavail: u64,
+    f_files: u64,
+    f_ffree: u64,
+    f_favail: u64,
+    f_fsid: std::ffi::c_ulong,
+    f_flag: std::ffi::c_ulong,
+    f_namemax: std::ffi::c_ulong,
+    _spare: [c_int; 6],
+}
+
+#[cfg(target_os = "linux")]
+unsafe extern "C" {
+    fn statvfs(path: *const c_char, buf: *mut LinuxStatvfs) -> c_int;
+}
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const SYS_PIVOT_ROOT: std::ffi::c_long = 41;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -736,13 +778,23 @@ fn mirror_bind(src: &Path, newroot: &Path, readonly: bool) -> Result<(), Sandbox
     if readonly {
         let c_dst = CString::new(dst.as_os_str().as_encoded_bytes())
             .map_err(|err| SandboxError::InvalidPolicy(format!("NUL byte in mount path: {err}")))?;
-        // SAFETY: remount mirrored bind mount read-only.
+        // Preserve locked parent-namespace mount flags so unprivileged MS_REMOUNT succeeds.
+        // SAFETY: LinuxStatvfs is a plain C struct; zeroed before statvfs populates it.
+        let mut svfs: LinuxStatvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: c_dst is NUL-terminated and svfs is a valid out pointer.
+        let preserved = if unsafe { statvfs(c_dst.as_ptr(), &raw mut svfs) } == 0 {
+            svfs.f_flag
+                & (MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_NOATIME | MS_NODIRATIME | MS_RELATIME)
+        } else {
+            0
+        };
+        // SAFETY: remount mirrored bind mount read-only while preserving locked flags.
         if unsafe {
             mount(
                 std::ptr::null(),
                 c_dst.as_ptr(),
                 std::ptr::null(),
-                MS_BIND | MS_REMOUNT | MS_RDONLY | MS_REC,
+                MS_BIND | MS_REMOUNT | MS_RDONLY | preserved,
                 std::ptr::null(),
             )
         } != 0
@@ -902,47 +954,6 @@ pub fn apply_linux_namespaces_current_process(policy: &SandboxPolicy) -> Result<
     // Ensure child dies with SIGKILL if parent disappears.
     // SAFETY: prctl(PR_SET_PDEATHSIG, SIGKILL) is a standard Linux syscall.
     let _ = unsafe { prctl(PR_SET_PDEATHSIG, 9, 0, 0, 0) };
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn bind_mount_readonly(path: &Path) -> Result<(), SandboxError> {
-    let c_path = CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|err| SandboxError::InvalidPolicy(format!("NUL byte in mount path: {err}")))?;
-    // SAFETY: self-bind mount of an existing canonical path.
-    if unsafe {
-        mount(
-            c_path.as_ptr(),
-            c_path.as_ptr(),
-            std::ptr::null(),
-            MS_BIND | MS_REC,
-            std::ptr::null(),
-        )
-    } != 0
-    {
-        return Err(SandboxError::Io(format!(
-            "bind mount {} failed: {}",
-            path.display(),
-            io::Error::last_os_error()
-        )));
-    }
-    // SAFETY: remount the bind mount read-only.
-    if unsafe {
-        mount(
-            std::ptr::null(),
-            c_path.as_ptr(),
-            std::ptr::null(),
-            MS_BIND | MS_REMOUNT | MS_RDONLY | MS_REC,
-            std::ptr::null(),
-        )
-    } != 0
-    {
-        return Err(SandboxError::Io(format!(
-            "readonly remount {} failed: {}",
-            path.display(),
-            io::Error::last_os_error()
-        )));
-    }
     Ok(())
 }
 
@@ -2228,37 +2239,90 @@ mod tests {
         let root = PathBuf::from(root_str);
         let allowed_in = root.join("in");
         let work = root.join("work");
-        let vroot = root.join("vwork");
+        let hidden = root.join("hidden.txt");
 
         let mut policy = sample_policy(allowed_in.clone(), PathBuf::from("/usr/bin"), work.clone());
-        policy.filesystem.virtual_work_root = Some(vroot.clone());
         policy.ipc = IpcPolicy::Deny;
         let canonical = canonicalize_policy(&policy)?;
-        apply_linux_namespaces_current_process(&canonical)?;
 
-        // 1. UTS namespace set hostname to "localhost".
-        let hostname = fs::read_to_string("/proc/sys/kernel/hostname")?;
-        assert_eq!(hostname.trim(), "localhost");
+        // Rust's libtest runs each test on a worker thread even with --test-threads=1,
+        // and Linux unshare(CLONE_NEWUSER) returns EINVAL in a multi-threaded process.
+        // Fork once so the sandboxed child is strictly single-threaded, matching `isomer linux-ns-exec`.
+        // SAFETY: test-only fork to obtain a single-threaded process before unshare(CLONE_NEWUSER).
+        let child = unsafe { fork() };
+        assert!(child >= 0, "fork before unshare failed");
+        if child == 0 {
+            let run = || -> Result<(), Box<dyn std::error::Error>> {
+                apply_linux_namespaces_current_process(&canonical)?;
 
-        // 2. Allowed read-only input succeeds.
-        assert_eq!(fs::read_to_string(allowed_in.join("data.txt"))?, "allowed");
+                // 1. Undeclared host paths are unreachable after pivot_root + detach.
+                assert!(
+                    fs::read(&hidden).is_err(),
+                    "expected undeclared sibling file to be unreachable after pivot_root"
+                );
+                assert!(
+                    !Path::new("/etc/passwd").exists(),
+                    "expected /etc/passwd to be absent inside pivoted tmpfs root"
+                );
 
-        // 3. Writing to read-only bind mount fails with EROFS (30) or EACCES (13).
-        let ro_write = fs::write(allowed_in.join("data.txt"), b"tamper");
-        assert!(ro_write.is_err(), "expected read-only mount write to fail");
+                // 2. Allowed read-only input succeeds.
+                assert_eq!(fs::read_to_string(allowed_in.join("data.txt"))?, "allowed");
 
-        // 4. Writing via virtual_work_root succeeds and is visible in private work dir.
-        fs::write(vroot.join("out.txt"), b"written-in-vroot")?;
+                // 3. Writing to read-only bind mount fails with EROFS (30) or EACCES (13).
+                let ro_write = fs::write(allowed_in.join("data.txt"), b"tamper");
+                assert!(ro_write.is_err(), "expected read-only mount write to fail");
+
+                // 4. Writing inside private work dir succeeds.
+                fs::write(work.join("out.txt"), b"written-in-pivot-root")?;
+
+                // 5. Network connect fails inside isolated CLONE_NEWNET.
+                let net = std::net::TcpStream::connect("127.0.0.1:1");
+                assert!(
+                    net.is_err(),
+                    "expected network connect to fail in CLONE_NEWNET"
+                );
+
+                // 6. CLONE_NEWPID + fork enters a dedicated PID namespace as PID 1.
+                // SAFETY: unshare(CLONE_NEWPID) inside the user namespace.
+                assert_eq!(
+                    unsafe { unshare(CLONE_NEWPID) },
+                    0,
+                    "unshare CLONE_NEWPID failed"
+                );
+                // SAFETY: single-threaded child forks PID-1 grandchild.
+                let pid = unsafe { fork() };
+                assert!(pid >= 0, "fork after CLONE_NEWPID failed");
+                if pid == 0 {
+                    let my_pid = std::process::id();
+                    std::process::exit(if my_pid == 1 { 0 } else { 42 });
+                }
+                let mut status: c_int = 0;
+                // SAFETY: waitpid on direct child pid.
+                let waited = unsafe { waitpid(pid, &raw mut status, 0) };
+                assert_eq!(waited, pid);
+                assert_eq!(
+                    std::process::ExitStatus::from_raw(status).code(),
+                    Some(0),
+                    "expected child inside CLONE_NEWPID to observe PID 1"
+                );
+                Ok(())
+            };
+            match run() {
+                Ok(()) => std::process::exit(0),
+                Err(err) => {
+                    let _ = io::Write::write_all(&mut io::stderr(), format!("{err}\n").as_bytes());
+                    std::process::exit(101);
+                }
+            }
+        }
+        let mut status: c_int = 0;
+        // SAFETY: waitpid on forked single-threaded sandbox child.
+        let waited = unsafe { waitpid(child, &raw mut status, 0) };
+        assert_eq!(waited, child);
         assert_eq!(
-            fs::read_to_string(work.join("out.txt"))?,
-            "written-in-vroot"
-        );
-
-        // 5. Network connect fails inside isolated CLONE_NEWNET.
-        let net = std::net::TcpStream::connect("127.0.0.1:1");
-        assert!(
-            net.is_err(),
-            "expected network connect to fail in CLONE_NEWNET"
+            std::process::ExitStatus::from_raw(status).code(),
+            Some(0),
+            "single-threaded Linux namespace child failed"
         );
         Ok(())
     }
@@ -2270,11 +2334,10 @@ mod tests {
         let root = fs::canonicalize(dir.path())?;
         let allowed_in = root.join("in");
         let work = root.join("work");
-        let vroot = root.join("vwork");
         fs::create_dir_all(&allowed_in)?;
         fs::create_dir_all(&work)?;
-        fs::create_dir_all(&vroot)?;
         fs::write(allowed_in.join("data.txt"), b"allowed")?;
+        fs::write(root.join("hidden.txt"), b"secret")?;
 
         let exe = std::env::current_exe()?;
         let mut cmd = Command::new(exe);
@@ -2302,7 +2365,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(work.join("out.txt"))?,
-            "written-in-vroot"
+            "written-in-pivot-root"
         );
         Ok(())
     }

@@ -18,9 +18,10 @@ describe("Sandbox policy contract", () => {
     expect(winErr.reason).toBe("UnsupportedPlatform");
     const landlockErr = Effect.runSync(Effect.flip(probePolicy("linux-landlock", policy, "linux")));
     expect(landlockErr.reason).toBe("UnsupportedPlatform");
-    // LinuxNamespaces honestly offers only CleanEnvironment + NoNetwork until hostile Linux qualification passes.
-    const linuxErr = Effect.runSync(Effect.flip(probePolicy("linux-namespaces", policy, "linux")));
-    expect(linuxErr.reason).toBe("MissingControl");
+    // LinuxNamespaces is qualified on Linux 7.2.12 aarch64 (pivot_root + CLONE_NEWPID/NET/IPC).
+    const linuxOffer = Effect.runSync(probePolicy("linux-namespaces", policy, "linux"));
+    expect(linuxOffer.profile).toBe("linux-namespaces");
+    expect(linuxOffer.offered).toContain("NoAmbientIPC");
   });
 
   it("fails closed when a policy requires controls the backend cannot enforce", () => {

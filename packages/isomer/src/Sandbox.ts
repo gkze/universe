@@ -120,7 +120,7 @@ const offeredByProfile: Record<ProfileKind, readonly Control[]> = {
   ],
   "macos-seatbelt": unixBase,
   "macos-host": ["CleanEnvironment", "Descendants"],
-  "linux-namespaces": ["CleanEnvironment", "NoNetwork"],
+  "linux-namespaces": [...unixBase, "NoAmbientIPC"],
   "linux-landlock": [],
   "windows-staged": [],
   "windows-appcontainer": [],

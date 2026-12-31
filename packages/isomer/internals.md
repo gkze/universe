@@ -798,14 +798,20 @@ isomer and 3 blood-effect), including these 6.
 
 Production store cutover (`coordinator.blood`, `projection.blood`,
 `artifact.blood`, and `work.blood` unified on `owner.blood` /
-`store/owner.db`, `OWNER_FORMAT = 1`) is active, and the temporary
-TypeScript `NativeExec` stopgap has been removed (`Invoke` stays
-`Unavailable` in Blood until Milestone 2 implements Blood-owned `Sealed`
-execution). The self-build driver in
-[bootstrap.blood](src/bootstrap.blood) is a declared host-execution
-exception (runs `cargo` and `blood` directly via `Process.run_status` to
-bootstrap the engine before the engine exists). Live `$HOME` switchover
-and live `hk` replacement remain held for approval.
+`store/owner.db`, `OWNER_FORMAT = 1`) is active, and Blood-owned `Sealed`
+execution (`sealed.blood`, `isomer sealed-exec ROOT`) runs pinned tools
+and staged input closures inside macOS Seatbelt (`isomer_seatbelt_run`)
+with fail-closed output capture, executable/contained-symlink support,
+and `owner.blood` reuse (`Sealed.integration.ts` and
+`SealedTargets.integration.ts`). `LinuxNamespaces` is qualified on Linux
+7.2.12 aarch64 (`pivot_root`, `MS_RDONLY` bind mounts, `CLONE_NEWPID`,
+`CLONE_NEWNET`, `CLONE_NEWIPC`) for its 7 enforced controls. Unmet
+`RequiredTool` stays `Unavailable` (no ambient `PATH` fallback). The
+self-build driver in [bootstrap.blood](src/bootstrap.blood) is a declared
+host-execution exception (runs `cargo` and `blood` directly via
+`Process.run_status` to bootstrap the engine before the engine exists).
+Live `$HOME` switchover and live `hk` replacement remain held for
+approval.
 
 ### Glossary of recurring terms
 

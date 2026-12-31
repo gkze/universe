@@ -2375,22 +2375,22 @@ containers ran `rustc 1.101.0`.
 | x86-64 Linux | Rosetta-translated x86_64 GNU/Linux probe via OrbStack Docker on Argus; `rustc 1.101.0`                                                               | Translated probe only: `libisomer_turso.a` 100M, 23/23 Rust library tests and 8/8 runnable store owner tests passed (drain 134.1 ms, reopen 42.3 ms); native hardware qualification remains open                                                                                                                                                                                                                                                                                                                         |
 
 Open gaps remain ARM64 Linux Blood qualification (Blood 0.0.20 publishes a
-`linux-x64` release asset, with no `linux-arm64` release asset yet), live
-Linux kernel qualification of `linux-namespaces` (`pivot_root` +
-`CLONE_NEWPID` are implemented in `sandbox.rs`, but `LinuxNamespaces`
-offers only `CleanEnvironment` + `NoNetwork` and fails closed until
-hostile Linux tests pass), Linux Landlock and Windows backends, native
-Linux Bun/Effect end-to-end tests, native x86-64 Linux hardware
-qualification, the Linux `flock(2)` FFI path unexecuted on Linux, moving
-the `Invoke` runner into the Blood engine (`Sealed` execution), and the
-standalone binding-only warm 0.80× target. Cargo shadow prediction stays
-retired (an open plan deviation requiring user awareness), and power-loss
-durability remains unqualified. Production store cutover is active
-(`coordinator.blood`, `projection.blood`, `artifact.blood`, and
-`work.blood` are unified on `owner.blood` / `store/owner.db`,
-`OWNER_FORMAT = 1`, with executables, contained symlinks, startup
-reconciliation, and `SIGKILL` recovery), and the temporary TypeScript
-`NativeExec` stopgap has been removed so `Invoke` fails closed until
-Blood-owned `Sealed` execution lands. User approval gates that remain
-held back are live `$HOME` switchover and
-(4) live `hk` replacement.
+`linux-x64` release asset, with no `linux-arm64` release asset yet),
+Linux Landlock and Windows backends, native Linux Bun/Effect end-to-end
+tests, native x86-64 Linux hardware qualification, the Linux `flock(2)`
+FFI path unexecuted on Linux, wiring `Goals.invoke` declarations onto
+`sealed.blood`, and the standalone binding-only warm 0.80× target. Cargo
+shadow prediction stays retired (an open plan deviation requiring user
+awareness), and power-loss durability remains unqualified. Production
+store cutover is active (`coordinator.blood`, `projection.blood`,
+`artifact.blood`, and `work.blood` are unified on `owner.blood` /
+`store/owner.db`, `OWNER_FORMAT = 1`, with executables, contained
+symlinks, startup reconciliation, and `SIGKILL` recovery); Blood-owned
+`Sealed` execution (`sealed.blood`, `isomer sealed-exec`) is live on
+macOS Seatbelt with hostile isolation, early cut-off, and real fixture,
+Bun-package, and `mise`-territory config targets
+(`Sealed.integration.ts`, `SealedTargets.integration.ts`); and
+`LinuxNamespaces` (`pivot_root`, `MS_RDONLY` bind mounts, `CLONE_NEWPID`,
+`CLONE_NEWNET`, `CLONE_NEWIPC`) is qualified on Linux 7.2.12 aarch64 for
+its 7 enforced controls. User approval gates that remain held back are
+live `$HOME` switchover and (4) live `hk` replacement.

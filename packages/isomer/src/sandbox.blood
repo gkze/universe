@@ -135,7 +135,10 @@ priv fn profile_offered_controls(kind: ProfileKind) -> Vec<Control> {
             .NoNetwork, .Descendants,
         ]
         .MacOSHost => [.CleanEnvironment, .Descendants]
-        .LinuxNamespaces => [.CleanEnvironment, .NoNetwork]
+        .LinuxNamespaces => [
+            .ImmutableInputs, .PrivateWrites, .CleanEnvironment, .ClosedDescriptors,
+            .NoNetwork, .NoAmbientIPC, .Descendants,
+        ]
         .LinuxLandlock | .WindowsStaged | .WindowsAppContainer => []
     }
 }
