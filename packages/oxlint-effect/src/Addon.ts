@@ -1,11 +1,15 @@
-import { Effect, FileSystem, Option } from "effect";
+/**
+ * Collect the host's addon, loader and declarations as one output and
+ * check generated files before the recipe permits installation.
+ */
+import { Effect, FileSystem } from "effect";
 import { digest, signature } from "#NativeBuild";
 import { fingerprints, generated } from "#Inputs";
 import { BuildError } from "#Cargo";
 import type { Host } from "#Host";
 import type { Source } from "#Inputs";
 
-const read = Effect.fn("oxlint.output")(function* (source: Source, directory: string) {
+const readAddon = Effect.fn("oxlint.output")(function* (source: Source, directory: string) {
   const fs = yield* FileSystem.FileSystem;
   const names = (yield* fs.exists(directory)) ? yield* fs.readDirectory(directory) : [];
   const binaries = names.filter(
@@ -17,15 +21,17 @@ const read = Effect.fn("oxlint.output")(function* (source: Source, directory: st
     binaries.length !== 1 ||
     generated.some((name) => !names.includes(name))
   ) {
-    return Option.none();
+    return yield* new BuildError({
+      message: "Expected a single Node-API binary and generated interfaces",
+    });
   }
   const files = yield* fingerprints(directory, [...generated, binary]);
   const interfaces = signature(
     Object.fromEntries(Object.entries(files).filter(([name]) => name !== binary)),
   );
-  return Option.some({ binary, directory, files, interfaces, output: signature(files) });
+  return { binary, directory, files, interfaces };
 });
-export type Addon = Option.Option.Value<Effect.Success<ReturnType<typeof read>>>;
+export type Addon = Effect.Success<ReturnType<typeof readAddon>>;
 
 export const compile = Effect.fn("oxlint.buildAddon")(function* (
   source: Source,
@@ -36,14 +42,12 @@ export const compile = Effect.fn("oxlint.buildAddon")(function* (
   const temporary = yield* fs.makeTempDirectoryScoped({ directory: source.cache });
   const out = `${temporary}/out`;
   yield* fs.makeDirectory(out);
-  yield* host.compile(out, clean ? `${temporary}/target` : undefined);
-  const artifact = Option.getOrUndefined(yield* read(source, out));
-  if (artifact === undefined) {
-    return yield* new BuildError({
-      message: "Expected a single Node-API binary and generated interfaces",
-    });
+  const cargo = yield* host.compile(out, clean ? `${temporary}/target` : undefined);
+  const artifact = yield* readAddon(source, out);
+  if (clean && cargo.addonFresh) {
+    return yield* new BuildError({ message: "Clean Cargo target reused the addon" });
   }
-  return artifact;
+  return { ...artifact, cargo };
 });
 
 export const drift = Effect.fn("oxlint.drift")(function* (source: Source, artifact: Addon) {

@@ -3,8 +3,8 @@
  * owns the pinned registry and Git inputs. Only qualification starts with
  * an empty target directory.
  */
-import { Config, Effect, Option, Schema } from "effect";
-import { BuildError } from "#Cargo";
+import { BuildError, compilation } from "#Cargo";
+import { Config, Effect, FileSystem, Option, Schema } from "effect";
 import { ChildProcess } from "effect/process";
 import { Run } from "effected/commands/Run";
 import { bundle } from "#Bundle";
@@ -27,7 +27,7 @@ const run = Effect.fn("oxlint.run")(function* (
   }
   return result;
 });
-const settings = [
+export const settings = [
   "HOME",
   "TMPDIR",
   "PATH",
@@ -37,6 +37,7 @@ const settings = [
   "RUSTUP_HOME",
   "RUSTUP_TOOLCHAIN",
   "CARGO_BUILD_JOBS",
+  "CARGO_NET_OFFLINE",
   "RUSTFLAGS",
   "MACOSX_DEPLOYMENT_TARGET",
   "DEVELOPER_DIR",
@@ -62,6 +63,7 @@ const args = (out: string, target?: string) => [
   ...(target === undefined ? [] : ["--target-dir", target]),
   "--",
   "--locked",
+  "--message-format=json-render-diagnostics",
 ];
 const observed = Schema.NonEmptyArray(Schema.JsonObject);
 const report = Schema.fromJsonString(Schema.Tuple([observed, Schema.Tuple([]), observed]));
@@ -94,6 +96,8 @@ const diagnostics = Effect.fn("oxlint.diagnostics")(function* (
 
 export const host = Effect.fn("oxlint.host")(function* (cwd: string) {
   const env = yield* variables;
+  const fs = yield* FileSystem.FileSystem;
+  const root = yield* fs.realPath(cwd);
   const compile = Effect.fn("oxlint.compile")(function* (out: string, target?: string) {
     const buildEnv =
       target === undefined
@@ -103,8 +107,11 @@ export const host = Effect.fn("oxlint.host")(function* (cwd: string) {
             CARGO_TARGET_DIR: target,
             CARGO_BUILD_BUILD_DIR: target,
           };
-    yield* run(cwd, buildEnv, ["napi", ...args(out, target)]);
+    const result = yield* run(cwd, buildEnv, ["napi", ...args(out, target)]);
+    const clean = target === undefined ? undefined : yield* fs.realPath(target);
+    const cargo = yield* compilation(root, result.stdout, clean);
     yield* run(cwd, env, ["oxfmt", ...generated.map((name) => `${out}/${name}`)]);
+    return cargo;
   });
   return {
     compile,

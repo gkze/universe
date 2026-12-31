@@ -22,28 +22,32 @@ export const fingerprints = Effect.fn("oxlint.fingerprints")(function* (
   );
 });
 
+const names = [
+  ".cargo/config",
+  ".cargo/config.toml",
+  "rust-toolchain",
+  "rust-toolchain.toml",
+  ".editorconfig",
+  ".oxfmtrc.json",
+  ".oxfmtrc.jsonc",
+];
+export const configs = ["", "packages/", `${project}/`].flatMap((prefix) =>
+  names.map((name) => prefix + name),
+);
+export const manifests = [
+  "Cargo.toml",
+  "Cargo.lock",
+  `${project}/Cargo.toml`,
+  `${project}/build.rs`,
+];
+
 const nativeSources = Effect.fn("oxlint.nativeSources")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const files = yield* fs.readDirectory(`${root}/${project}/src`, { recursive: true });
-  const names = [
-    ".cargo/config",
-    ".cargo/config.toml",
-    "rust-toolchain",
-    "rust-toolchain.toml",
-    ".editorconfig",
-    ".oxfmtrc.json",
-    ".oxfmtrc.jsonc",
-  ];
-  const configs = yield* Effect.filter(
-    ["", "packages/", `${project}/`].flatMap((prefix) => names.map((name) => prefix + name)),
-    (name) => fs.exists(`${root}/${name}`),
-  );
+  const present = yield* Effect.filter(configs, (name) => fs.exists(`${root}/${name}`));
   return yield* fingerprints(root, [
-    ...configs,
-    "Cargo.toml",
-    "Cargo.lock",
-    `${project}/Cargo.toml`,
-    `${project}/build.rs`,
+    ...present,
+    ...manifests,
     ...files.filter((name) => name.endsWith(".rs")).map((name) => `${project}/src/${name}`),
   ]);
 });

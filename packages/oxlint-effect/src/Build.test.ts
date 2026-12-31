@@ -26,7 +26,7 @@ version = "1.0.0"
 source = "git+${git}?rev=${revision}#${revision}"
 `;
 const binary = "example.darwin-arm64.node";
-const packageJson = JSON.stringify({
+const manifest = {
   name: "example",
   type: "module",
   imports: { "#native": "./src/native.js" },
@@ -34,7 +34,8 @@ const packageJson = JSON.stringify({
   dependencies: { effect: "1.0.0" },
   devDependencies: { oxlint: "1.0.0" },
   napi: { binaryName: "example", targets: ["aarch64-apple-darwin"] },
-});
+};
+const packageJson = JSON.stringify(manifest);
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const root = yield* Testing.temporaryDirectory;
@@ -52,9 +53,22 @@ const fixture = Effect.gen(function* () {
     (file) => write(file, "original"),
   );
   const calls: string[] = [];
-  const options = { stale: false, binaryDrift: false, diagnostics: "ok", installed: "ok" };
+  const options = {
+    stale: false,
+    reused: false,
+    binaryDrift: false,
+    bundleDrift: false,
+    diagnostics: "ok",
+    installed: "ok",
+  };
   const tools: Host = {
-    bundle: (directory) => Effect.succeed(directory),
+    bundle: (directory) =>
+      fs
+        .writeFileString(
+          `${directory}/src/${options.bundleDrift ? "index.ts" : "chunk.js"}`,
+          "bundle",
+        )
+        .pipe(Effect.as(directory)),
     probe: () => Effect.succeed(digest(options.installed)),
     compile: (out, target) =>
       Effect.gen(function* () {
@@ -69,6 +83,7 @@ const fixture = Effect.gen(function* () {
             ? "different bytes"
             : yield* fs.readFileString(`${cwd}/src/native.rs`),
         );
+        return { addonFresh: options.reused, rebuilt: options.reused ? 0 : 1 };
       }).pipe(Effect.orDie),
     test: (path) =>
       Effect.gen(function* () {
@@ -128,6 +143,18 @@ describe("Oxlint Effect recipe", () => {
       expect(calls).toEqual(["build", "test"]);
     }),
   );
+  Testing.effect("a consumer can test its installation without replacing the workspace addon", () =>
+    Effect.gen(function* () {
+      const { fs, cwd, calls, run, write } = yield* fixture;
+      yield* write("src/native.rs", "candidate");
+      const result = yield* run({ materialize: (directory) => Effect.succeed(directory) });
+      expect(result.installedDiagnostics).toBe(result.comparison?.diagnostics);
+      expect(calls.splice(0)).toEqual(["build", "test", "clean", "test"]);
+      const failure = yield* Effect.flip(run({ materialize: () => Effect.fail("unavailable") }));
+      expect(failure.message).toContain("unavailable");
+      expect(yield* fs.readFileString(`${cwd}/src/${binary}`)).toBe("original");
+    }),
+  );
   Testing.effect("compares fresh generated interfaces and repeats both diagnostic probes", () =>
     Effect.gen(function* () {
       const { calls, run, options } = yield* fixture;
@@ -136,6 +163,13 @@ describe("Oxlint Effect recipe", () => {
       expect(calls.splice(0)).toEqual(["build", "test", "clean", "test"]);
       options.stale = true;
       expect((yield* Effect.flip(run("qualify")))._tag).toBe("OxlintBuildError");
+    }),
+  );
+  Testing.effect("a clean comparison must have compiled the addon", () =>
+    Effect.gen(function* () {
+      const { run, options } = yield* fixture;
+      options.reused = true;
+      expect((yield* Effect.flip(run("qualify"))).message).toContain("reused the addon");
     }),
   );
   Testing.effect("identical interfaces and diagnostics cannot excuse different addon bytes", () =>
@@ -155,6 +189,44 @@ describe("Oxlint Effect recipe", () => {
         yield* Effect.flip(resolve(packageJson, crate, wrong));
       }
       yield* Effect.flip(resolve(packageJson, crate.replace(revision, "main"), lock));
+    }),
+  );
+  Testing.effect("reject a wrapper changed during bundling", () =>
+    Effect.gen(function* () {
+      const { run, options } = yield* fixture;
+      options.bundleDrift = true;
+      expect((yield* Effect.flip(run("qualify"))).message).toContain("Bundled addon");
+    }),
+  );
+  Testing.effect("equal probes cannot hide changes to the installed package", () =>
+    Effect.gen(function* () {
+      const { run, fs, cwd } = yield* fixture;
+      const broken = JSON.stringify({ ...manifest, exports: { ".": "./missing.js" } });
+      const changes = [
+        (root: string) => fs.writeFileString(`${root}/package.json`, broken),
+        (root: string) => fs.remove(`${root}/src/native.d.ts`),
+        ...[binary, ...generated, "index.ts", "chunk.js", "extra.js"].map(
+          (name) => (root: string) => fs.writeFileString(`${root}/src/${name}`, "tampered"),
+        ),
+      ];
+      for (const change of changes) {
+        const materialize = (root: string) => change(root).pipe(Effect.as(root));
+        const failure = yield* Effect.flip(run({ materialize }));
+        expect(failure.message).toContain("Installed package differs");
+      }
+      expect(yield* fs.readFileString(`${cwd}/src/${binary}`)).toBe("original");
+    }),
+  );
+  Testing.effect("a link to identical bytes cannot replace an installed file", () =>
+    Effect.gen(function* () {
+      const { run, fs } = yield* fixture;
+      const materialize = Effect.fn(function* (root: string) {
+        const file = `${root}/src/Probe.ts`;
+        yield* fs.remove(file);
+        yield* fs.symlink("index.ts", file);
+        return root;
+      });
+      expect((yield* Effect.flip(run({ materialize }))).message).toContain("regular package file");
     }),
   );
   Testing.effect("a failed installed probe prevents installation", () =>

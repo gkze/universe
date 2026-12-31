@@ -37,6 +37,10 @@ following commands. They share one [native build](src/Build.ts).
   build in a fresh target directory and compares the complete native binary,
   generated interfaces and [diagnostic observations](src/Probe.ts). It runs
   the bundled package outside the checkout with automatic installs disabled.
+  Both installation checks compare the names and bytes of every regular
+  file, including the public manifest and generated JavaScript chunks,
+  before probing the installed diagnostics. The installer controls file
+  permissions.
   On macOS the [build script](build.rs) sets a stable dynamic library install
   name. For [release builds](../../Cargo.toml) without debug information,
   it also excludes object paths from the linker's debug records before
@@ -45,7 +49,15 @@ following commands. They share one [native build](src/Build.ts).
   including both fields.
 
 Each invocation runs the locked native build and diagnostics. Cargo owns
-compiler reuse. The first build needs the pinned registry and Git sources
+compiler reuse. The [event reader](src/Cargo.ts) requires one successful
+completion and one matching addon. `cargo.addonFresh` records whether Cargo
+reused that artifact. `cargo.rebuilt` counts all non-fresh compiler artifacts,
+including dependencies. These fields describe the candidate. Qualification
+reports its independent build separately under `comparison.cargo`.
+A wrapper edit must rebuild zero artifacts while still regenerating the
+package and running the diagnostics.
+
+The first build needs the pinned registry and Git sources
 in Cargo's cache or access to fetch them. Run the
 [fast tests](src/Build.test.ts) with
 `bun test ./packages/oxlint-effect/src/Build.test.ts`. For real compiler

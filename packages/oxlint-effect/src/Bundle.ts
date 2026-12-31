@@ -4,9 +4,40 @@
  * The probe exercises the same package entrypoint a consumer imports.
  */
 import { Effect, FileSystem } from "effect";
+import { fingerprints, generated } from "#Inputs";
 import { BuildError } from "#Cargo";
 import type { Source } from "#Inputs";
-import { generated } from "#Inputs";
+
+const layout = ["package.json", "src"];
+const sourceNames = Effect.fn("oxlint.sourceNames")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  if ((yield* fs.lstat(root)).type !== "Directory") {
+    return yield* new BuildError({ message: "Expected a package directory" });
+  }
+  const entries = yield* fs.readDirectory(root);
+  if (
+    entries.length !== layout.length ||
+    !layout.every((name) => entries.includes(name)) ||
+    (yield* fs.lstat(`${root}/src`)).type !== "Directory"
+  ) {
+    return yield* new BuildError({ message: "Expected a package manifest and source directory" });
+  }
+  return yield* fs.readDirectory(`${root}/src`);
+});
+
+// Include every emitted chunk. Installation may change permissions, but a
+// package must retain the same regular files, names, and bytes.
+export const bundleFiles = Effect.fn("oxlint.bundleFiles")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const names = yield* sourceNames(root);
+  const paths = ["package.json", ...names.map((name) => `src/${name}`)];
+  for (const path of paths) {
+    if ((yield* fs.lstat(`${root}/${path}`)).type !== "File") {
+      return yield* new BuildError({ message: `Expected a regular package file at ${path}` });
+    }
+  }
+  return yield* fingerprints(root, paths);
+});
 
 const bundleScripts = Effect.fn("oxlint.bundleScripts")(function* (stage: string, outdir: string) {
   const root = `${stage}/src`;
