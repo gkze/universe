@@ -57,6 +57,8 @@ path under `/private/var/db` can prompt for authorization. The
 before every use. Reconciliation never compiles or elevates a temporary
 executable. The release pin targets Apple silicon. Review source and build
 changes and reproduce the digest independently before updating the pin.
+Retain the linker's reproducible UUID. macOS can reject a privileged
+executable without an `LC_UUID` load command.
 
 The helper checks the opened mount after authentication, uses directory
 descriptors for marker operations and preserves existing permissions. It

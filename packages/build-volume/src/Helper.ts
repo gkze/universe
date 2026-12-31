@@ -4,7 +4,7 @@ import { ProbeError } from "#Schema";
 import { Run } from "effected/commands/Run";
 
 // Reviewed arm64 release. Never derive the trust anchor from the installation.
-export const digest = "37da9bb5f760c17fd2aea7e2c8a8f3184c6e921609ca808bc416fadd77f9bc1a";
+export const digest = "d19f408beec8dc0898e56c85a014f6b7132ee7d63954e1567d3ac9e83d03b3c2";
 const parents = ["/", "/private", "/private/var", "/private/var/db"] as const;
 export const installed = `/private/var/db/universe-build-volume-${digest}`;
 
@@ -61,8 +61,7 @@ export const buildCandidate = Effect.gen(function* () {
     "arm64-apple-macos14.0",
     "-Xlinker",
     "-reproducible",
-    "-Xlinker",
-    "-no_uuid",
+    // Keep the deterministic LC_UUID. macOS requires it for privileged execution.
     `${import.meta.dir}/Markers/Markers.swift`,
     "-o",
     binary,
