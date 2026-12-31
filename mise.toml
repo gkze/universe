@@ -13,6 +13,8 @@ lockfile_platforms = ["linux-x64", "macos-arm64"]
 experimental = true
 
 [env]
+# Reuse the selected Swift toolchain for every Blood header inspection.
+BLOOD_EFFECT_SWIFT_ROOT = { value = "{{ tools.swift.path }}", tools = true }
 # Oxlint names its backend override after the original implementation.
 # Resolve Oxc's Rust linter after mise selects tools, before PATH discovery.
 OXLINT_TSGOLINT_PATH = { value = "{% if os() == 'macos' %}{{ tools['cargo:tsrs_lint'].path }}/bin/tsrs-lint{% else %}{{ tools['npm:tsrs'].path }}/node_modules/.bin/tsrs-lint{% endif %}", tools = true }
@@ -22,12 +24,13 @@ HK_MISE = "1"
 KANI_HOME = "{{ env.XDG_DATA_HOME | default(value=env.HOME ~ '/.local/share') }}/kani"
 YAMLLINT_CONFIG_FILE = "{{ config_root }}/.config/yamllint.yaml"
 # Expose the current workspace package's exported executables (`package.json`
-# "bin") when `cwd` is inside that package. Expose `universe`
+# "bin") when `cwd` is inside that package. Expose `universe` and `isomer`
 # everywhere inside the repository. Symlinks are
 # generated into `.mise/bin/<workspace-dir>/` by `[deps.workspace-bins]`.
 _.path = [
   "{% set rel = cwd | trim_start(pat=config_root) | trim_start(pat='/') %}{% set parts = rel | split(pat='/') %}{% set cli_bin = config_root ~ '/.mise/bin/apps/cli-universe' %}{% if parts | length >= 2 and (parts[0] == 'packages' or parts[0] == 'apps') %}{% set pkg_bin = config_root ~ '/.mise/bin/' ~ parts[0] ~ '/' ~ parts[1] %}{% if pkg_bin is dir %}{{ pkg_bin }}{% else %}{{ cli_bin }}{% endif %}{% else %}{{ cli_bin }}{% endif %}",
   "{{ config_root }}/.mise/bin/apps/cli-universe",
+  "{{ config_root }}/.mise/bin/packages/isomer",
 ]
 
 # Local backend plugins used by this repository's tooling (also linked by
@@ -198,6 +201,9 @@ swiftlint = "latest"
 # server. KANI_HOME keeps Kani's toolchain bundle under XDG_DATA_HOME; Quint
 # runs with --backend=typescript in hk so it never creates ~/.quint.
 "cargo:kani-verifier" = "latest"
+# Isomer checks its executable reference and proofs with the same compiler.
+# Keep Lean's bundled clang and linker out of unrelated native builds.
+lean = { version = "4.37.1", filter_bins = ["lean", "lake"] }
 "npm:@informalsystems/quint" = "latest"
 "npm:@informalsystems/quint-language-server" = "latest"
 # Blood (https://blood-lang.org): compiler, linter, and language server
@@ -239,7 +245,10 @@ sources = [
   "packages/*/package.json",
   "apps/cli-universe/src/WorkspaceBins.ts",
 ]
-outputs = [".mise/bin/apps/cli-universe/universe"]
+outputs = [
+  ".mise/bin/apps/cli-universe/universe",
+  ".mise/bin/packages/isomer/isomer",
+]
 run = "bun run apps/cli-universe/src/Bin.ts sync-bins"
 
 # Keep the Git launcher independent of shell activation and provisioning.
@@ -302,20 +311,73 @@ run = "bun --no-install packages/oxlint-effect/src/Bin.ts build"
 
 [tasks."isomer:build"]
 description = "Build Isomer and independently verify the generated modules"
-run = "bun --no-install packages/isomer/src/Bin.ts build --fresh --check"
+run = "bun --no-install packages/isomer/src/Bin.ts build --project packages/isomer --fresh --check"
 
 [tasks."isomer:bindings"]
 description = "Build native prerequisites and incrementally regenerate Isomer's Effect bindings"
-run = "bun --no-install packages/isomer/src/Bin.ts build --metrics"
+run = "bun --no-install packages/isomer/src/Bin.ts build --project packages/isomer --metrics"
 
 [tasks."isomer:qualify"]
 description = "Compare warm Isomer products against isolated Cargo and Blood builds"
 run = "bun --no-install test --timeout 900000 ./packages/isomer/src/Build.integration.ts"
 
+[tasks."isomer:granularity"]
+description = "Compare Cargo artifact events and Swift primary compilations with clean builds"
+run = "bun --no-install test --timeout 300000 ./packages/isomer/src/Cargo.integration.ts ./packages/isomer/src/Swift.integration.ts"
+
+[tasks."isomer:link"]
+description = "Compare Swift links from verified Isomer archive receipts with clean executables"
+depends = ["isomer:build"]
+run = "bun --no-install test --timeout 300000 ./packages/isomer/src/SwiftLink.integration.ts"
+
+[tasks."isomer:warm"]
+description = "Measure warm binding or self-build costs against direct execution"
+depends = ["isomer:build"]
+run = "bun --no-install test --timeout 900000 ./packages/isomer/src/Warm.integration.ts"
+
+[tasks."isomer:transitions"]
+description = "Compare recurring edits and reverts against clean Isomer products"
+run = "bun --no-install test --timeout 2700000 ./packages/isomer/src/Transitions.integration.ts"
+
+[tasks."isomer:filter"]
+description = "Compare SwiftPM filter requests and omissions with clean profile builds"
+run = "bun --no-install test --timeout 1800000 ./packages/meerkat/src/Filter.integration.ts"
+
+[tasks."isomer:tcc"]
+description = "Compare private SwiftPM CLI and test builds using a prefilled ISOMER_SWIFT_CACHE"
+run = "bun --no-install test --timeout 1800000 ./packages/isomer/src/Privacy.integration.ts"
+
+[tasks."isomer:oxlint-effect"]
+description = "Check installed wrapper changes and Cargo freshness against clean builds"
+depends = ["isomer:build"]
+run = "bun --no-install test --timeout 4500000 ./apps/cli-universe/src/Isomer.integration.ts"
+
+[tasks."isomer:shadow"]
+description = "Reproduce the rejected Oxlint prediction, paired timings and clean comparisons"
+depends = ["isomer:build"]
+run = "bun --no-install test --timeout 4500000 ./apps/cli-universe/src/IsomerShadow.integration.ts"
+
+[tasks."isomer:generator"]
+description = "Check generated OpenAPI client and inventory installations across contract edits"
+depends = ["isomer:build"]
+run = [
+  "bun --no-install packages/openapi-blood/src/Bin.ts verify",
+  "bun --no-install test --timeout 900000 ./apps/cli-universe/src/IsomerGenerator.integration.ts",
+]
+
+[tasks."isomer:antfly"]
+description = "Check the installed SDK against the pinned ANTFLY_OPENAPI_SPEC and an offline consumer"
+depends = ["isomer:build"]
+run = "bun --no-install test --timeout 1800000 ./apps/cli-universe/src/IsomerAntfly.integration.ts"
+
 [tasks."isomer:integration"]
 description = "Exercise native Isomer owner election, coalescing and recovery"
 depends = ["isomer:build"]
 run = [
-  "bun --no-install packages/isomer/src/Bin.ts schema --check",
-  "bun --no-install test --timeout 30000 ./packages/isomer/src/Bindings.integration.ts ./packages/isomer/src/Coordinator.integration.ts ./packages/isomer/src/Goals.integration.ts ./packages/isomer/src/Native.integration.ts ./packages/isomer/src/Standalone.integration.ts",
+  "cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact blood_owner_probe_survives_owner_loss",
+  "cargo test --locked -p isomer-turso --test store_owner -- --ignored --exact production_owner_survives_owner_loss",
+  "bun --no-install packages/isomer/src/Bin.ts bindings --project packages/isomer --check",
+  "bun --no-install test ./packages/isomer/src/Boundary.test.ts ./packages/isomer/src/Platform.test.ts ./packages/isomer/src/Sandbox.test.ts ./packages/isomer/src/Scorecard.test.ts ./packages/isomer/src/Checks.test.ts ./packages/isomer/src/Remote.test.ts",
+  "bun --no-install test --timeout 30000 ./packages/isomer/src/Manifest.integration.ts ./packages/isomer/src/Project.integration.ts ./packages/isomer/src/SwiftDiscovery.integration.ts ./packages/meerkat/src/Isomer.integration.ts ./packages/isomer/src/UniverseManifests.integration.ts ./packages/isomer/src/Activation.integration.ts ./packages/isomer/src/Composition.integration.ts ./apps/cli-universe/src/IsomerComposition.integration.ts",
+  "bun --no-install test --timeout 30000 ./packages/isomer/src/Bindings.integration.ts ./packages/isomer/src/Generation.integration.ts ./packages/isomer/src/Coordinator.integration.ts ./packages/isomer/src/Owner.integration.ts ./packages/isomer/src/Reuse.integration.ts ./packages/isomer/src/Goals.integration.ts ./packages/isomer/src/Adapter.integration.ts ./packages/isomer/src/Domain.integration.ts ./packages/isomer/src/Native.integration.ts ./packages/isomer/src/Projection.integration.ts ./packages/isomer/src/Standalone.integration.ts ./packages/isomer/src/Recovery.integration.ts",
 ]

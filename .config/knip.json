@@ -6,6 +6,8 @@
   // dependencies each workspace declares itself). Every issue type is an
   // error, and so is a configuration hint. In patterns, a trailing "!" marks
   // production code.
+  "ignore": ["packages/*/Isomer.ts"],
+  "ignoreExportsUsedInFile": true,
   "rules": {
     "cycles": "error"
   },
@@ -14,6 +16,8 @@
       // Loaded by name from .oxlintrc.json "jsPlugins", which Knip doesn't
       // read.
       "ignoreDependencies": [
+        // Used by packages/*/Isomer.ts manifests in non-Node packages.
+        "@universe/isomer",
         "@universe/oxlint-plugin",
         "eslint-plugin-no-relative-import-paths",
         // The Git root has no runtime dependencies. Its source imports these from the host.
@@ -27,8 +31,12 @@
     },
     "apps/user-*/executor-app": { "entry": ["index.ts!", "*.test.ts"] },
     "apps/cli-universe": {
-      "entry": ["src/PushScan.ts!", "src/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+      "entry": ["src/PushScan.ts!", "src/IsomerDecision.ts", "src/**/*.{test,integration}.ts"],
+      "project": [
+        "src/**/*.ts!",
+        "!src/**/*.{test,integration}.ts!",
+        "!src/Isomer{Decision,Installation,Native,Oxlint,Timing}.ts!"
+      ]
     },
     // A package's "bin" (src/Bin.ts, what mise runs) and "exports" are
     // entries already; only its tests are listed.
@@ -39,15 +47,19 @@
     "packages/isomer": {
       // Blood's bootstrap bundles Declare for the embedded runtime.
       "entry": ["src/Declare.ts!", "src/**/*.{test,integration}.ts"],
-      "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"]
+      "project": [
+        "src/**/*.ts!",
+        "!src/**/*.{test,integration}.ts!",
+        "!src/{BuildMeasurement,BuildReference,StandaloneFixture}.ts!"
+      ]
     },
     "packages/macos-desktop": {
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },
     "packages/meerkat": {
-      "entry": ["src/**/*.test.ts"],
-      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+      "entry": ["src/**/*.{test,integration}.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"]
     },
     "packages/xcode": {
       "entry": ["src/**/*.test.ts"],
@@ -68,6 +80,14 @@
     "packages/catppuccin": {
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+    },
+    "packages/antfly": {
+      "entry": ["src/**/*.{test,integration}.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"]
+    },
+    "packages/openapi-blood": {
+      "entry": ["src/**/*.{test,integration}.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"]
     },
     "packages/oxlint-effect": {
       // Host launches Probe in Bun and Bundle compiles its standalone entry.

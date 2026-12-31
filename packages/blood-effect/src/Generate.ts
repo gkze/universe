@@ -2,7 +2,7 @@
  * Source generation runs only at build time. The emitted module opens its
  * shared library lazily when the consumer provides the generated layer.
  */
-import { Data, Effect, FileSystem, Path, Stream } from "effect";
+import { Config, Data, Effect, FileSystem, Option, Path, Stream } from "effect";
 import { AtomicFile } from "effected/files/AtomicFile";
 import { ChildProcess } from "effect/process";
 import { Run } from "effected/commands/Run";
@@ -11,15 +11,23 @@ export class InvalidExport extends Data.TaggedError("InvalidExport")<{
   readonly message: string;
 }> {}
 
-// The pinned Swift toolchain ships Clang. Freestanding mode only requires
-// its built-in headers for the integer types and size_t in the Blood ABI.
+// Freestanding mode still searches host frameworks and loads driver defaults.
+// Blood needs only Clang's built-ins and includes relative to the header.
 const inspect = Effect.fn("bloodEffect.inspect")(function* (header: string) {
   const path = yield* Path.Path;
-  const swift = yield* Run.text(
-    ChildProcess.make("mise", ["where", "swift"], { extendEnv: true, stdin: "ignore" }),
-  );
-  const clang = path.join(swift.trim(), "usr", "bin", "clang");
+  const selected = yield* Config.option(Config.String("BLOOD_EFFECT_SWIFT_ROOT"));
+  const swift = Option.isSome(selected)
+    ? selected.value
+    : yield* Run.text(
+        ChildProcess.make("mise", ["where", "swift"], { extendEnv: true, stdin: "ignore" }),
+      );
+  if (!path.isAbsolute(swift)) {
+    return yield* new InvalidExport({ message: "Expected an absolute Swift toolchain root" });
+  }
+  const clang = path.join(swift, "usr", "bin", "clang");
   const args = [
+    "--no-default-config",
+    "-nostdlibinc",
     "-x",
     "c",
     "-ffreestanding",
@@ -29,7 +37,9 @@ const inspect = Effect.fn("bloodEffect.inspect")(function* (header: string) {
     "-ast-dump=json",
     header,
   ];
-  return yield* Run.text(ChildProcess.make(clang, args, { stdin: "ignore" }), { trim: false });
+  // Omitting env inherits CPATH and SDKROOT even with extendEnv disabled.
+  const command = ChildProcess.make(clang, args, { env: { PATH: "" }, stdin: "ignore" });
+  return yield* Run.text(command, { trim: false });
 });
 
 const utf8 = new TextEncoder();

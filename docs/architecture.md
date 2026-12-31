@@ -376,11 +376,18 @@ builds each workspace with its own configuration and records branch counts.
 The [report schema](../packages/repository-policy/src/Evidence.ts) records
 the scope of each measurement.
 
+[Lean 4](https://lean-lang.org/) checks the [Isomer reference](../packages/isomer/src/Reuse.lean)
+on fast runs. The [compiler pin](../mise.toml) supplies the standard
+library and language server. Compiler warnings fail the check, including
+unfinished proofs. Guarded axiom reports detect changes in the seven
+theorems' dependencies. The [coordinator test](../packages/isomer/src/Coordinator.integration.ts)
+runs the same source to produce differential cases. See the
+[proof boundary](../packages/isomer/internals.md#evaluation-contract).
+
 [Quint](https://quint-lang.org) type-checks each model on fast runs.
-The slow [hk checks](../.config/hk.pkl) run the seeded tests. Each model
-checks finite cases, requires witnesses for important paths, rejects
-deliberately unsafe outcomes, and checks the initial state and every step in
-2,000 reproducible 20-step simulations.
+The slow [hk checks](../.config/hk.pkl) run the seeded tests. The models check
+finite cases and reject deliberately unsafe outcomes. Models with a
+simulation also check longer histories with reproducible seeds.
 
 - [Isomer evaluation](../packages/isomer/src/evaluation.qnt) compares reuse
   against fresh evaluation across conditional reads, changes of input and
@@ -388,6 +395,10 @@ deliberately unsafe outcomes, and checks the initial state and every step in
   and missing [execution evidence](isomer-design.md#qualification-before-accepting-a-worker).
   The [contract](../packages/isomer)
   describes the finite model and its assumptions.
+- [Computation](../packages/isomer/src/computation.qnt) compares two
+  interpreters and tests when changing request order is observable.
+  [Intent](../packages/isomer/src/intent.qnt) distinguishes lost replies,
+  duplicate attempts and distinct requests with identical payloads.
 - [Blob persistence](../packages/sequoia-secure-enclave/src/save_blob.qnt)
   checks every reachable state and verifies closure under all modeled steps,
   including crashes. It assumes one writer, an existing parent directory and

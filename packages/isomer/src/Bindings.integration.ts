@@ -4,11 +4,11 @@
  * source and input digest that consumers see in each generated module.
  */
 import * as Testing from "effected/bun/testing";
-import { Effect, FileSystem, Path, Schema } from "effect";
+import { Effect, FileSystem, Path } from "effect";
 import { direct, generate } from "@universe/blood-effect/Generate";
 import { ChildProcess } from "effect/process";
+import type { Emission } from "@universe/blood-effect/Generate";
 import { Run } from "effected/commands/Run";
-import { evaluate } from "#Client";
 import { expect } from "bun:test";
 import { frameLimit } from "#Frame";
 import { projections } from "#Projection";
@@ -24,7 +24,17 @@ const fixture = Effect.gen(function* () {
   const directory = yield* Testing.temporaryDirectory;
   const build = path.resolve(import.meta.dir, "../.build");
   const program = path.join(build, "current/blood-effect");
-  const emit = yield* projections(program, path.join(directory, "cache"));
+  const session = projections(path.join(build, "current"), path.join(directory, "cache")).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+  );
+  const emit = Effect.fn(function* (requests: readonly Emission[], expected?: number) {
+    const worker = yield* session;
+    const results = yield* worker.emit(requests);
+    if (expected !== undefined) {
+      expect(worker.workerEmissions()).toBe(expected);
+    }
+    return results;
+  }, Effect.scoped);
   const service = {
     header: path.join(build, "current/isomer.h"),
     library: path.join(build, "current/isomer.dylib"),
@@ -110,107 +120,59 @@ Testing.effect(
     }),
 );
 
-Testing.effect(
-  "concurrent demands execute once and a rejected projection never becomes a hit",
-  () =>
-    Effect.gen(function* () {
-      const { emit, schema } = yield* fixture;
-      const request = (input: string) => emit([{ command: ["schema"], input }]);
-      const replies = yield* Effect.all(
-        [request(schema.declarations), request(schema.declarations)],
-        { concurrency: 2 },
-      );
-      expect(replies.filter((item) => item[0]?.reused === true)).toHaveLength(1);
-      expect(replies[0][0]?.source).toBe(replies[1][0]?.source);
-      yield* Effect.flip(request("invalid"));
-      yield* Effect.flip(request("invalid"));
-      expect((yield* request(schema.declarations))[0]?.reused).toBe(true);
-    }),
-);
-
-const measurement = Schema.Struct({
-  kind: Schema.Literals(["service", "schema"]),
-  reused: Schema.Boolean,
-  written: Schema.Boolean,
-});
-const report = Schema.Struct({
-  mode: Schema.Literals(["bootstrap", "incremental", "fresh"]),
-  projections: Schema.Array(measurement),
-  elapsedNs: Schema.Int,
-});
-const metrics = Schema.decodeUnknownEffect(Schema.fromJsonString(report));
-
-const expectCoalesced = (results: readonly (typeof report.Type)[]): void => {
-  expect(results.map((item) => item.mode)).toEqual(["incremental", "incremental"]);
-  const misses = results.flatMap((item) => item.projections.filter((node) => !node.reused));
-  expect(misses.map((node) => node.kind).toSorted()).toEqual(["schema", "service"]);
-};
-
-const isolated = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const build = (yield* Path.Path).resolve(import.meta.dir, "../.build");
-  const cwd = yield* fs.makeTempDirectoryScoped({ directory: build });
-  yield* fs.copy(import.meta.dir, `${cwd}/src`);
-  yield* fs.copyFile(`${import.meta.dir}/../package.json`, `${cwd}/package.json`);
-  yield* fs.makeDirectory(`${cwd}/.build`);
-  yield* fs.symlink(`${build}/current`, `${cwd}/.build/current`);
-  const run = (...args: string[]) =>
-    Run.text(
-      ChildProcess.make(process.execPath, ["src/Bin.ts", "schema", "--metrics", ...args], {
-        cwd,
-        extendEnv: true,
-        stdin: "ignore",
-      }),
-    ).pipe(Effect.flatMap(metrics));
-  return { fs, cwd, run };
-});
-
-Testing.effect("a deferred bindings check captures its write and freshness policy once", () =>
+Testing.effect("concurrent misses coalesce and rejections stay cold", () =>
   Effect.gen(function* () {
-    let checks = 0;
-    const goal = {
-      target: "bindings" as const,
-      get check() {
-        checks += 1;
-        return true;
-      },
-      fresh: true,
-    };
-    const pending = evaluate(goal);
-    expect(checks).toBe(1);
-    goal.fresh = false;
-    expect((yield* pending).mode).toBe("fresh");
-    expect(checks).toBe(1);
+    const { emit, schema } = yield* fixture;
+    const request = (input: string) => emit([{ command: ["schema"], input }]);
+    const demand = request(schema.declarations);
+    const replies = yield* Effect.all([demand, demand], { concurrency: 2 });
+    expect(replies.filter((item) => item[0]?.reused === true)).toHaveLength(1);
+    expect(replies[0][0]?.source).toBe(replies[1][0]?.source);
+    yield* Effect.flip(request("invalid"));
+    yield* Effect.flip(request("invalid"));
+    expect((yield* demand)[0]?.reused).toBe(true);
   }),
 );
 
-Testing.effect("bootstraps absent or invalid seeds and coalesces across CLI restarts", () =>
+Testing.effect("a rejected request leaves later projections cold", () =>
   Effect.gen(function* () {
-    const { fs, cwd, run } = yield* isolated;
-    const seed = `${cwd}/src/Native.ts`;
-    yield* fs.remove(seed);
-    yield* fs.remove(`${cwd}/src/Schema.ts`);
-    expect((yield* run()).mode).toBe("bootstrap");
-    const results = yield* Effect.all([run("--check"), run("--check")], { concurrency: 2 });
-    expect((yield* run("--fresh", "--check")).mode).toBe("fresh");
-    yield* fs.writeFileString(seed, "invalid seed");
-    expect((yield* run()).mode).toBe("bootstrap");
-    expectCoalesced(results);
+    const { emit, schema } = yield* fixture;
+    const first = { command: ["schema"], input: schema.declarations } as const;
+    const last = { ...first, input: declaration("Later") };
+    yield* Effect.flip(emit([first, { ...first, input: "invalid" }, last]));
+    const results = yield* emit([first, last]);
+    expect(results.map(({ reused }) => reused)).toEqual([true, false]);
   }),
 );
 
-Testing.effect("Clang location changes cut off before emission but a new export invalidates", () =>
+const optionalExport = `#if __has_include("optional.h")
+#include "optional.h"
+#if ENABLED
+extern uint32_t another(void);
+#endif
+#endif`;
+
+const relocated = Effect.gen(function* () {
+  const work = yield* fixture;
+  const { directory, service, fs } = work;
+  const header = `${directory}/relocated.h`;
+  const source = yield* fs.readFileString(service.header);
+  yield* trial(work, service.library, "Answer");
+  yield* fs.writeFileString(header, `\n${source}\n${optionalExport}\n`);
+  const run = trial({ ...work, service: { ...service, header } }, service.library, "Answer");
+  return { fs, run, optional: `${directory}/optional.h` };
+});
+
+Testing.effect("Clang ignores relocation but follows optional includes that change exports", () =>
   Effect.gen(function* () {
-    const work = yield* fixture;
-    const { directory, service, fs } = work;
-    const header = `${directory}/relocated.h`;
-    const source = yield* fs.readFileString(service.header);
-    const moved = { ...work, service: { ...service, header } };
-    yield* trial(work, service.library, "Answer");
-    yield* fs.writeFileString(header, `\n${source}`);
-    expect(yield* trial(moved, service.library, "Answer")).toEqual([hit, hit]);
-    yield* fs.writeFileString(header, `${source}\nextern uint32_t another(void);\n`);
-    expect(yield* trial(moved, service.library, "Answer")).toEqual([miss, hit]);
+    const { fs, run, optional } = yield* relocated;
+    expect(yield* run).toEqual([hit, hit]);
+    yield* fs.writeFileString(optional, "#define ENABLED 1\n");
+    expect(yield* run).toEqual([miss, hit]);
+    yield* fs.writeFileString(optional, "#define ENABLED 0\n");
+    expect(yield* run).toEqual([restored, hit]);
+    yield* fs.remove(optional);
+    expect(yield* run).toEqual([hit, hit]);
   }),
 );
 
@@ -239,10 +201,11 @@ Testing.effect("one overlong request falls back directly without losing its sibl
   Effect.gen(function* () {
     const { schema, emit, program } = yield* fixture;
     const small = { command: ["schema"], input: schema.declarations } as const;
-    const large = { ...small, input: " ".repeat(yield* frameLimit) + small.input };
+    const frames = 3;
+    const large = { ...small, input: " ".repeat(frames * (yield* frameLimit)) + small.input };
     const [reference] = yield* direct(program)([large]);
     yield* emit([small]);
-    const results = yield* emit([large, small]);
+    const results = yield* emit([large, small], 0);
     expect(results[0]).toEqual(reference);
     expect(results[1]?.source).toBe(reference?.source);
     expect(results[1]?.reused).toBe(true);
@@ -263,7 +226,7 @@ Testing.effect("an oversized native reply is never stored and still matches dire
     const limit = yield* frameLimit;
     expect(input.length).toBeLessThan(limit);
     expect(reference[0]?.source.length).toBeGreaterThan(limit);
-    expect(yield* emit(requests)).toEqual([...reference]);
-    expect(yield* emit(requests)).toEqual([...reference]);
+    expect(yield* emit(requests, 1)).toEqual([...reference]);
+    expect(yield* emit(requests, 1)).toEqual([...reference]);
   }),
 );

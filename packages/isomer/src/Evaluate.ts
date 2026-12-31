@@ -1,6 +1,6 @@
 /**
- * Run a batch from Frame in a Bun worker. Borrow caller-owned buffers for
- * the generated Native calls and return replies or a fault before exit.
+ * Run a call from Frame in a Bun worker. Borrow caller-owned buffers for
+ * the generated Native call and return a reply or a fault before exit.
  */
 import { Effect, Schema } from "effect";
 import { Native, NativeLive } from "#Native";
@@ -23,10 +23,8 @@ const call = Effect.fn("Isomer.call")(function* (frame: typeof Frame.Type) {
   });
 });
 
-const evaluate = Schema.decodeUnknownEffect(Schema.Array(Frame), { onExcessProperty: "error" })(
-  workerData,
-).pipe(
-  Effect.flatMap((frames) => Effect.forEach(frames, call)),
+const evaluate = Schema.decodeUnknownEffect(Frame, { onExcessProperty: "error" })(workerData).pipe(
+  Effect.flatMap(call),
   Effect.provide(NativeLive),
 );
 

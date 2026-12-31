@@ -56,10 +56,34 @@ test "reuse stops at equal outputs and replaces stale branch evidence" {
     env.inputs[2].input = .Content { text: "red" }
     let switched = incremental(4, env, old)?
     assert switched.reused == 1 && switched.evaluation == evaluate(4, env)?
+    // Commit the equal answer with its new dependencies. The old branch
+    // can now fail without being read. A change on the new one must reach
+    // both consumers, even though the previous parent was a hit.
+    let current = Snapshot { rules: env.rules.clone(), records: switched.evaluation.records }
+    env.inputs[1].input = .Failed
+    assert incremental(4, env, current)?.reused == 4
     env.inputs[2].input = .Missing
+    let later = incremental(4, env, current)?
+    assert later.evaluation == evaluate(4, env)? && later.reused == 1
+    assert later.evaluation.answer
     assert incremental(4, env, old)?.reused == 0
     env.rules[2] = .Negate { child: 4 }
     assert (try incremental(4, env, old)) is .Err(.Cycle { goal: 4 })
+}
+
+test "a shared condition is demanded twice without becoming a cycle" {
+    let env = Environment {
+        rules: [.Flag { slot: 0 }, .Select { condition: 0, yes: 0, no: 1 }],
+        inputs: [Observation { input: .Flag { value: true } }],
+    }
+    let fresh = evaluate(1, env)?
+    assert fresh.records.len() == 3
+    let saved = Snapshot { rules: env.rules.clone(), records: fresh.records }
+    let warm = incremental(1, env, saved)?
+    assert warm.evaluation == evaluate(1, env)? && warm.reused == 3
+    env.inputs[0].input = .Flag { value: false }
+    assert (try incremental(1, env, saved)) is .Err(.Cycle { goal: 1 })
+    assert (try evaluate(1, env)) is .Err(.Cycle { goal: 1 })
 }
 
 priv fn success(text: str) -> Run
@@ -71,21 +95,23 @@ priv fn success(text: str) -> Run
 }
 
 test "failed and untracked requests leave a committed answer intact" {
-    provide { std.sys.Host, Turso, std.mem.Arena } {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
         let tmp = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move tmp)
-        let path = "${tmp.path()}/isomer.db"
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let owner = owner_state(root)
+        defer owner_close(mut owner)
         let input = r#"{"goal":0,"rules":[{"Present":{"slot":0}}],"inputs":[{"input":"Missing","tracked":true}]}"#
-        let cold = success(stored_reply(path, "one", input)?)?
+        let cold = success(owner_evaluate_rules(mut owner, "one", input))?
         assert cold.reused == 0 && !cold.evaluation.answer
-        assert handle_request(path, "one", input.replace("Missing", "Denied")) == failure(.Denied { slot: 0 })
-        assert handle_request(path, "one", "invalid") == failure(.InvalidRequest)
+        assert owner_evaluate_rules(mut owner, "one", input.replace("Missing", "Denied")) == failure(.Denied { slot: 0 })
+        assert owner_evaluate_rules(mut owner, "one", "invalid") == failure(.InvalidRequest)
         let other = input.replace("true", "false").replace("\"Missing\"", r#"{"Content":{"text":"blue"}}"#)
-        let volatile = success(stored_reply(path, "one", other)?)?
+        let volatile = success(owner_evaluate_rules(mut owner, "one", other))?
         assert volatile.evaluation.answer && !volatile.evaluation.tracked && volatile.reused == 0
-        let changed = success(stored_reply(path, "two", input)?)?
+        let changed = success(owner_evaluate_rules(mut owner, "two", input))?
         assert changed.reused == 0 && changed.evaluation == cold.evaluation
-        let warm = success(stored_reply(path, "one", input)?)?
+        let warm = success(owner_evaluate_rules(mut owner, "one", input))?
         assert warm.reused == 1 && warm.evaluation == cold.evaluation
     }
 }

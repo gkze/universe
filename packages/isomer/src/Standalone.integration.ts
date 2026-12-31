@@ -4,38 +4,25 @@
  * work across processes without the original input directory.
  */
 import * as Testing from "effected/bun/testing";
-import { Admission, Planned, Receipt } from "#Schema";
-import { Effect, FileSystem, Schema, Stream } from "effect";
-import { Files, action, materialize, plan, realize } from "#Goals";
+import { Effect, Schema } from "effect";
+import { Files, invoke, materialize } from "#Goals";
+import {
+  applied,
+  bytes,
+  isolated,
+  mac,
+  receipt,
+  transformer,
+  wasmModule,
+  workspace,
+} from "#StandaloneFixture";
+import { plan, realize } from "#Requests";
 import { ChildProcess } from "effect/process";
-import { Run } from "effected/commands/Run";
+import { Planned } from "#Schema";
 import { evaluate } from "#Client";
 import { expect } from "bun:test";
 
 const decode = Schema.decodeEffect(Schema.fromJsonString(Planned), { onExcessProperty: "error" });
-const bytes = new TextEncoder();
-const mac = { execution: "MacOSArm64", target: "MacOSArm64" } as const;
-
-const isolated = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const cwd = yield* Testing.temporaryDirectory;
-  const root = `${cwd}/state`;
-  const engine = `${cwd}/isomer`;
-  yield* fs.copyFile(`${import.meta.dir}/../.build/current/engine`, engine);
-  yield* fs.makeDirectory(root, { mode: 0o700 });
-  const command = (args: readonly string[], input: Uint8Array = new Uint8Array()) =>
-    Run.text(
-      ChildProcess.make(engine, args, {
-        cwd,
-        env: { PATH: "" },
-        extendEnv: false,
-        stdin: Stream.make(input),
-      }),
-    );
-  const run = (input: Uint8Array) => command(["text", root], input);
-  const object = (text: string) => `${root}/sha256-${Bun.SHA256.hash(text, "hex")}`;
-  return { fs, root, run, object, cwd, engine, command };
-});
 
 Testing.effect("a worker probe outside the sandbox must fail", () =>
   Effect.gen(function* () {
@@ -56,7 +43,7 @@ Testing.effect("the executable agrees with the client and reopens its file and t
       expect(yield* fs.readFileString(object(trace))).toBe(trace);
       expect(yield* request).toBe(trace);
     }
-    expect(yield* fs.exists(`${root}/isomer.db`)).toBe(true);
+    expect(yield* fs.exists(`${root}/store/owner.db`)).toBe(true);
   }),
 );
 
@@ -104,27 +91,46 @@ Testing.effect("cancelling before the end of input cannot publish a partial valu
   }),
 );
 
-const ticket = Schema.decodeEffect(Schema.fromJsonString(Admission));
-const receipt = Schema.decodeEffect(Schema.fromJsonString(Receipt));
-const queue = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Admission)));
-const workspace = Effect.gen(function* () {
-  const env = yield* isolated;
-  const sources = `${env.cwd}/inputs`;
-  yield* env.fs.makeDirectory(sources);
-  yield* env.fs.writeFileString(`${sources}/original`, "hello");
-  const execute = (mode: string, arg: string, input?: unknown) =>
-    env.command([mode, env.root, arg], bytes.encode(JSON.stringify(input)));
-  const pending = env.command(["pending", env.root]).pipe(Effect.flatMap(queue));
-  const submit = (proposal: unknown) =>
-    execute("submit", sources, proposal).pipe(Effect.flatMap(ticket));
-  const resume = (id: string) =>
-    execute("resume", id).pipe(Effect.flatMap(receipt), Effect.catchTag("SchemaError", Effect.die));
-  return { ...env, sources, execute, pending, submit, resume };
-});
-
-const literal = Files.text("literal");
-const tree = Files.tree({ nested: Files.tree({ source: Files.source("original") }), literal });
+const nested = Files.tree({ source: Files.source("original") });
+const tree = Files.tree({ nested, literal: Files.text("literal") });
 const bundle = plan(materialize(tree, "out"), mac);
+
+Testing.effect("unsupported Linux execution refuses admission before copying inputs", () =>
+  Effect.gen(function* () {
+    const { execute, fs, object, pending, sources } = yield* workspace;
+    for (const execution of ["LinuxARM64", "LinuxX86_64"] as const) {
+      const { proposal } = yield* evaluate(plan(materialize(tree, "out"), { ...mac, execution }));
+      const failure = yield* Effect.flip(execute("submit", sources, proposal));
+      expect(failure.stdout).toContain('"Unavailable"');
+      expect(yield* pending).toEqual([]);
+      expect(yield* fs.exists(object("hello"))).toBe(false);
+    }
+  }),
+);
+
+Testing.effect("each unqualified operation refuses admission before staging or enqueueing", () =>
+  Effect.gen(function* () {
+    const { execute, fs, object, pending, sources } = yield* workspace;
+    const candidates = [
+      Files.requiredTool("summarize"),
+      Files.tree({ nested, directory: Files.workspace(".") }),
+      invoke({
+        tool: Files.wasm("original"),
+        inputs: nested,
+        arguments: [],
+        result: "Directory",
+        targets: [],
+      }),
+    ];
+    for (const candidate of candidates) {
+      const { proposal } = yield* evaluate(plan(candidate, mac));
+      const failure = yield* Effect.flip(execute("submit", sources, proposal));
+      expect(failure.stdout).toContain('"Unavailable"');
+      expect(yield* pending).toEqual([]);
+      expect(yield* fs.exists(object("hello"))).toBe(false);
+    }
+  }),
+);
 
 const admitted = Effect.gen(function* () {
   const env = yield* workspace;
@@ -143,8 +149,7 @@ Testing.effect("admission pins the input closure and resumes after the source di
     expect(result.reused).toBe(false);
     expect(yield* pending).toEqual([]);
     expect(yield* fs.readFileString(`${result.destination}/nested/source`)).toBe("hello");
-    const repeat = yield* resume(job.id);
-    expect(repeat).toEqual({ ...result, reused: true });
+    expect(yield* resume(job.id)).toEqual({ ...result, reused: true });
   }),
 );
 
@@ -157,20 +162,19 @@ Testing.effect("a cached tree verifies the content of each leaf", () =>
   }),
 );
 
-Testing.effect(
-  "cancellation fences the admission and stale retries cannot cancel its successor",
-  () =>
-    Effect.gen(function* () {
-      const { submit, resume, execute, pending, proposal, job: first } = yield* admitted;
-      const cancel = execute("cancel", JSON.stringify(first));
-      yield* Effect.all([cancel, cancel]);
-      expect((yield* Effect.flip(resume(first.id))).stdout).toContain('"Cancelled"');
-      const second = yield* submit(proposal);
-      expect(second.generation).toBeGreaterThan(first.generation);
-      expect((yield* Effect.flip(cancel)).stdout).toContain('"InvalidRequest"');
-      expect(yield* pending).toEqual([second]);
-      expect((yield* resume(second.id)).reused).toBe(false);
-    }),
+Testing.effect("a stale cancellation cannot revoke a successor", () =>
+  Effect.gen(function* () {
+    const { submit, resume, execute, pending, proposal, job: first } = yield* admitted;
+    const cancel = execute("cancel", JSON.stringify(first));
+    yield* Effect.all([cancel, cancel]);
+    expect((yield* Effect.flip(resume(first.id))).stdout).toContain('"Cancelled"');
+    const second = yield* submit(proposal);
+    expect(second.generation).toBeGreaterThan(first.generation);
+    expect(second.nonce).not.toBe(first.nonce);
+    expect((yield* Effect.flip(cancel)).stdout).toContain('"InvalidRequest"');
+    expect(yield* pending).toEqual([second]);
+    expect((yield* resume(second.id)).reused).toBe(false);
+  }),
 );
 
 const conflicted = Effect.gen(function* () {
@@ -212,48 +216,39 @@ Testing.effect("a replay never overwrites a changed destination", () =>
   }),
 );
 
-Testing.effect(
-  "concurrent public goals share one execution and track source changes conservatively",
-  () =>
-    Effect.gen(function* () {
-      const { fs, root: state, sources } = yield* workspace;
-      const request = evaluate(realize(bundle, { state, sources }));
-      const results = yield* Effect.all([request, request], { concurrency: "unbounded" });
-      const [first, second] = results;
-      expect(second).toEqual({ ...first, reused: !first.reused });
-      yield* fs.writeFileString(`${sources}/original`, "changed");
-      expect((yield* request).id).not.toBe(first.id);
-      yield* fs.remove(`${sources}/original`);
-      yield* fs.symlink(`${state}/isomer.db`, `${sources}/original`);
-      expect(yield* Effect.flip(request)).toMatchObject({ error: "InvalidRequest" });
-    }),
-);
-
-// A one-page module exports memory and transform(i32) -> i32. It stores
-// the byte 0x41 at address zero and returns the supplied byte count.
-const header = "0061736d0100000001060160017f017f";
-const memory = "030201000503010001071602066d656d6f72790200097472616e73666f726d0000";
-const replace = "0a0e010c00410041c1003a000020000b";
-const transformer = Uint8Array.fromHex(header + memory + replace);
 const transform = { Transform: { tool: "tool", source: "original", destination: "dist" } };
 
-Testing.effect(
-  "the embedded Effect declaration and public goal agree on an isolated Wasm action",
-  () =>
-    Effect.gen(function* () {
-      const { fs, root: state, sources, execute } = yield* workspace;
-      yield* fs.writeFile(`${sources}/tool`, transformer);
-      const output = yield* receipt(yield* execute("transform", sources, transform));
-      expect(yield* fs.readFileString(`${output.destination}/output`)).toBe("Aello");
-      const goal = action({
-        executable: Files.wasm("tool"),
-        inputs: Files.tree({ input: Files.source("original") }),
-        arguments: ["input"],
-        output: "output",
-      });
-      const request = realize(plan(materialize(goal, "dist"), mac), { state, sources });
-      expect(yield* evaluate(request)).toEqual({ ...output, reused: true });
-    }),
+Testing.effect("embedded and client Wasm requests agree", () =>
+  Effect.gen(function* () {
+    const { fs, root: state, sources, execute } = yield* workspace;
+    yield* fs.writeFile(`${sources}/tool`, transformer);
+    const output = yield* receipt(yield* execute("transform", sources, transform));
+    expect(yield* fs.readFileString(`${output.destination}/output`)).toBe("Aello");
+    const goal = applied("original", "output");
+    const request = realize(plan(materialize(goal, "dist"), mac), { state, sources });
+    expect(yield* evaluate(request)).toEqual({ ...output, reused: true });
+  }),
+);
+
+const outputs = Files.tree({
+  first: applied("original", "one"),
+  second: applied("original", "two"),
+  third: applied("other", "three"),
+});
+const shared = plan(materialize(outputs, "dist"), mac);
+Testing.effect("shared Wasm work preserves each output and input", () =>
+  Effect.gen(function* () {
+    const { fs, root: state, sources } = yield* workspace;
+    yield* fs.writeFile(`${sources}/tool`, transformer);
+    yield* fs.writeFileString(`${sources}/other`, "world");
+    const request = evaluate(realize(shared, { state, sources }));
+    const result = yield* request;
+    expect(result.reused).toBe(false);
+    const read = (name: string) => fs.readFileString(`${result.destination}/${name}`);
+    const paths = ["first/one", "second/two", "third/three"];
+    expect(yield* Effect.forEach(paths, read)).toEqual(["Aello", "Aello", "Aorld"]);
+    expect(yield* request).toEqual({ ...result, reused: true });
+  }),
 );
 
 Testing.effect("refuse guest imports and unbounded execution", () =>
@@ -262,8 +257,7 @@ Testing.effect("refuse guest imports and unbounded execution", () =>
     const run = execute("transform", sources, transform);
     const imports = "020701016101620000";
     const spin = "0a0b01090003400c000b20000b";
-    for (const code of [header + imports + memory + replace, header + memory + spin]) {
-      const binary = Uint8Array.fromHex(code);
+    for (const binary of [wasmModule(imports), wasmModule("", spin)]) {
       expect(WebAssembly.validate(binary)).toBe(true);
       yield* fs.writeFile(`${sources}/tool`, binary);
       expect((yield* Effect.flip(run)).stdout).toContain('"InvalidRequest"');

@@ -33,6 +33,12 @@ following commands. They share one [native build](src/Build.ts).
 - `verify` compares both generated files with the working tree on every
   invocation. Only a match permits installing the binary.
   The [hk](https://hk.jdx.dev) [slow hook](../../.config/hk.pkl) runs this check.
+- `mise run isomer:oxlint-effect` runs the [consumer test](../../apps/cli-universe/src/Isomer.integration.ts).
+  A [private copy](src/BuildFixture.ts) starts with the tracked bindings.
+  The test gives [Isomer](../isomer) the bundle to install before and after
+  a wrapper edit. It verifies every file, replays both requests and imports
+  the public package to check the new export. Each state has a separate
+  clean build. The compiler runs on the host. The checkout stays untouched.
 - `qualify` also starts a clean [Cargo](https://doc.rust-lang.org/cargo/)
   build in a fresh target directory and compares the complete native binary,
   generated interfaces and [diagnostic observations](src/Probe.ts). It runs

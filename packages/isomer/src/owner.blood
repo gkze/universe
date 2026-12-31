@@ -1,0 +1,2067 @@
+// Own the production MVCC relational store for build, job, claim and delivery
+// requests. One coordinator process holds one persistent CheckpointGate and a
+// live owner epoch. Rule requests keep their original JSON framing and cohort
+// sharing; owner mutations always run individually.
+namespace isomer
+
+const OWNER_PREFIX: str = "@owner "
+priv const OWNER_DIR: str = "store"
+priv const OWNER_STAGING: str = "owner-staging"
+priv const OWNER_FILE: str = "owner.db"
+priv const OWNER_FORMAT: u8 = 1
+priv const OWNER_REQUEST_ID_LIMIT: u64 = 256
+
+@derive(std.Json)
+enum OwnerRequest {
+    Submit { request_id: str, base: str, proposal: Proposal },
+    Renew { request_id: str, id: str, base: str, proposal: Proposal },
+    Finish { request_id: str, id: str, nonce: str },
+    Cancel { request_id: str, id: str, nonce: str },
+    Deliver { request_id: str, id: str, nonce: str },
+    Resume { id: str },
+    Status {},
+    SharedEval { evaluator: str, source: str, branch: str, isolated: bool },
+}
+
+// The request_id is the idempotency key, not part of the operation payload.
+@derive(std.Json)
+enum OwnerAction {
+    Submit { base: str, proposal: Proposal },
+    Renew { id: str, base: str, proposal: Proposal },
+    Finish { id: str, nonce: str },
+    Cancel { id: str, nonce: str },
+    Deliver { id: str, nonce: str },
+}
+
+@derive(Copy, Eq)
+enum OwnerFailure { Conflict, Busy, Indeterminate }
+
+@derive(Copy, Eq)
+enum OwnerBuildState { Missing, Pending, Cancelled, Committed, Delivered }
+
+struct OwnerGrant { id: str, nonce: str, epoch: str }
+
+struct OwnerState {
+    root: str,
+    producer: str,
+    epoch: str,
+    gate: CheckpointGate,
+    database: u64,
+    connection: u64,
+    ready: bool,
+    failed: bool,
+    grants: Vec<OwnerGrant>,
+}
+
+struct RecordedRequest { digest: str, outcome: str }
+
+struct OwnerDelivery {
+    request_id: str,
+    digest: str,
+    id: str,
+    nonce: str,
+}
+
+@derive(std.Json)
+struct OwnerStatus {
+    epoch: str,
+    log_bytes: i64,
+    checkpoint_limit: i64,
+    gate_state: str,
+}
+
+@derive(std.Json)
+struct SharedMetrics {
+    value_hash: str,
+    reused: bool,
+    child_executions: u64,
+    parent_executions: u64,
+    fresh_equal: bool,
+}
+
+priv fn owner_state(root: str) -> OwnerState
+    ensures { s => !s.ready && !s.failed && s.database == 0 && s.connection == 0 }
+{
+    OwnerState {
+        root: root.clone(),
+        producer: "",
+        epoch: "",
+        gate: checkpoint_gate(1u64, 65536i64),
+        database: 0,
+        connection: 0,
+        ready: false,
+        failed: false,
+        grants: [],
+    }
+}
+
+// A latched owner cannot serve another epoch. Its process exits after flushing
+// current replies so the next client starts a fresh owner.
+priv fn owner_latched(owner: OwnerState) -> bool
+    needs { MVCC }
+{
+    if owner.failed || owner.gate.state == .Stopped { return true }
+    owner.ready && MVCC.log_bytes(owner.database) < 0
+}
+
+// Call the two value evaluators over one shared cache and compare the final
+// outcome with an independent fresh evaluation of the same world.
+priv fn reuse_metrics(outcome: SharedOutcome, fresh: SharedOutcome) -> SharedMetrics {
+    SharedMetrics {
+        value_hash: outcome.value_hash.clone(),
+        reused: outcome.reused,
+        child_executions: outcome.child_executions,
+        parent_executions: outcome.parent_executions,
+        fresh_equal: outcome.value == fresh.value && outcome.value_hash == fresh.value_hash,
+    }
+}
+
+fn shared_reuse(scenario: str) -> str
+    fails { Error }
+{
+    let host = owner_shared_scope(false)
+    let isolated = owner_shared_scope(true)
+    let cache = SharedCache { entries: [] }
+    let metrics = match scenario {
+        "cold" => {
+            let world = EvaluationWorld { source: "Hello" }
+            let outcome = evaluate_rule(mut cache, world, host)
+            let fresh_cache = SharedCache { entries: [] }
+            let fresh = evaluate_rule(mut fresh_cache, world, host)
+            reuse_metrics(outcome, fresh)
+        }
+        "cross-evaluator" => {
+            let world = EvaluationWorld { source: "Hello" }
+            let _ = evaluate_rule(mut cache, world, host)
+            let outcome = evaluate_transform(mut cache, world, host)
+            let fresh_cache = SharedCache { entries: [] }
+            let fresh = evaluate_transform(mut fresh_cache, world, host)
+            reuse_metrics(outcome, fresh)
+        }
+        "equal-output" => {
+            let world = EvaluationWorld { source: "Hello" }
+            let _ = evaluate_rule(mut cache, world, host)
+            world.source = "HELLO"
+            let outcome = evaluate_rule(mut cache, world, host)
+            let fresh_cache = SharedCache { entries: [] }
+            let fresh = evaluate_rule(mut fresh_cache, world, host)
+            reuse_metrics(outcome, fresh)
+        }
+        "branch-switch" => {
+            let world = EvaluationWorld { source: "Hello", branch: "left" }
+            let _ = evaluate_rule(mut cache, world, host)
+            world.branch = "right"
+            let outcome = evaluate_rule(mut cache, world, host)
+            let fresh_cache = SharedCache { entries: [] }
+            let fresh = evaluate_rule(mut fresh_cache, world, host)
+            reuse_metrics(outcome, fresh)
+        }
+        "revert" => {
+            let world = EvaluationWorld { source: "Hello", branch: "left" }
+            let _ = evaluate_rule(mut cache, world, host)
+            world.branch = "right"
+            let _ = evaluate_rule(mut cache, world, host)
+            world.branch = "left"
+            let outcome = evaluate_rule(mut cache, world, host)
+            let fresh_cache = SharedCache { entries: [] }
+            let fresh = evaluate_rule(mut fresh_cache, world, host)
+            reuse_metrics(outcome, fresh)
+        }
+        "policy-mismatch" => {
+            let world = EvaluationWorld { source: "Hello", branch: "left" }
+            let _ = evaluate_rule(mut cache, world, host)
+            let outcome = evaluate_rule(mut cache, world, isolated)
+            let fresh_cache = SharedCache { entries: [] }
+            let fresh = evaluate_rule(mut fresh_cache, world, isolated)
+            reuse_metrics(outcome, fresh)
+        }
+        _ => fail Error.InvalidRequest,
+    }
+    std.json.encode(metrics)
+}
+
+// Send one owner frame through the real coordinator's startup and election path.
+fn owner_client(root: str, json: str) -> str
+    needs { std.sys.Fs, std.os.Libc, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Net, std.sys.Process }
+    fails { Error }
+{
+    if !valid_line(json) { fail Error.InvalidRequest }
+    if !(coordinator_root(root) ?? false) || !(private_database(root) ?? false) { fail Error.InvalidRequest }
+    let frame = "$OWNER_PREFIX$json"
+    if !valid_line(frame) { fail Error.Limit }
+    let raw = std.os.self_path() ?? fail Error.Unavailable
+    let engine = std.sys.Fs.resolve(raw) ?? fail Error.Unavailable
+    let outcome = try { request_coordinator(root, frame, engine, false)? } catch {
+        _ => { fail Error.Unavailable }
+    }
+    outcome ?? fail Error.Unavailable
+}
+
+priv fn owner_error_line(error: Error) -> str {
+    match error {
+        Error.InvalidRequest | Error.Limit | Error.UnknownGoal { .. } | Error.UnknownInput { .. } |
+            Error.Denied { .. } | Error.Failed { .. } | Error.WrongKind { .. } | Error.Cycle { .. } => "invalid",
+        Error.Unavailable => "unavailable",
+        Error.Cancelled => "cancelled",
+        Error.Storage => "storage",
+    }
+}
+
+priv fn owner_close(mut owner: OwnerState)
+    needs { MVCC }
+{
+    if owner.connection != 0 {
+        let _ = MVCC.disconnect(owner.connection)
+        owner.connection = 0
+    }
+    if owner.database != 0 {
+        MVCC.close(owner.database)
+        owner.database = 0
+    }
+}
+
+priv fn owner_seed(path: str)
+    needs { MVCC, std.mem.Arena }
+    fails { Error }
+{
+    let name = std.ffi.CStr.from_bytes(path) ?? fail Error.Storage
+    let slot: [u64; 1] = [0u64]
+    if MVCC.open(name, 1u32, mut slot) != MVCC_OK || slot[0] == 0 { fail Error.Storage }
+    let db = slot[0]
+    let conn_slot: [u64; 1] = [0u64]
+    if MVCC.connect(db, mut conn_slot) != MVCC_OK || conn_slot[0] == 0 {
+        MVCC.close(db)
+        fail Error.Storage
+    }
+    let conn = conn_slot[0]
+    let _ready = try {
+        if MVCC.execute(conn, c"BEGIN") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE format(id BLOB NOT NULL PRIMARY KEY, version BLOB NOT NULL)") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE request(id TEXT NOT NULL PRIMARY KEY CHECK(length(id) > 0), action_digest TEXT NOT NULL CHECK(length(action_digest) = 64), outcome TEXT NOT NULL CHECK(length(outcome) > 0))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE build(snapshot BLOB NOT NULL PRIMARY KEY, state TEXT NOT NULL CHECK(state IN ('pending','cancelled','committed','delivered')), product BLOB, receipt BLOB, claim BLOB, destination BLOB NOT NULL, CHECK(claim IS NULL OR (state='committed' AND receipt IS NULL AND typeof(claim)='blob' AND length(claim)=128)))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE destination(name BLOB NOT NULL PRIMARY KEY, holder BLOB NOT NULL CHECK(length(holder)=64))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE evaluation(key_digest TEXT NOT NULL PRIMARY KEY CHECK(length(key_digest)=64), version INTEGER NOT NULL CHECK(version > 0), value_kind TEXT NOT NULL CHECK(value_kind IN ('Bool','Int','Text','File','Directory','Symlink')), value_hash TEXT NOT NULL CHECK(length(value_hash)=64), value_bool INTEGER CHECK(value_bool IS NULL OR value_bool IN (0,1)), value_int INTEGER, value_text TEXT, value_digest TEXT, value_length INTEGER CHECK(value_length IS NULL OR value_length >= 0), value_executable INTEGER CHECK(value_executable IS NULL OR value_executable IN (0,1)), value_target_hex TEXT, policy_digest TEXT NOT NULL CHECK(length(policy_digest) > 0), producer_contract TEXT NOT NULL CHECK(length(producer_contract) > 0))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE evaluation_manifest_entry(key_digest TEXT NOT NULL CHECK(length(key_digest)=64), position INTEGER NOT NULL CHECK(position >= 0), name TEXT NOT NULL CHECK(length(name) > 0), kind TEXT NOT NULL CHECK(kind IN ('Bool','Int','Text','File','Directory','Symlink')), digest TEXT NOT NULL CHECK(length(digest)=64), length INTEGER NOT NULL CHECK(length >= 0), executable INTEGER NOT NULL CHECK(executable IN (0,1)), PRIMARY KEY(key_digest, position))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE evaluation_trace(key_digest TEXT NOT NULL CHECK(length(key_digest)=64), position INTEGER NOT NULL CHECK(position >= 0), kind TEXT NOT NULL CHECK(kind IN ('Input','NegativeLookup','Membership','ToolSelection','EnvPresence','ChildValue')), authority TEXT NOT NULL, question TEXT NOT NULL, answer_digest TEXT NOT NULL CHECK(length(answer_digest) > 0), child_key TEXT, PRIMARY KEY(key_digest, position), CHECK((kind='ChildValue' AND child_key IS NOT NULL AND length(child_key) > 0) OR (kind!='ChildValue' AND child_key IS NULL)))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE rule_snapshot(generation TEXT NOT NULL CHECK(length(generation) > 0), goal INTEGER NOT NULL CHECK(goal >= 0), PRIMARY KEY(generation, goal))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE rule_definition(generation TEXT NOT NULL, goal INTEGER NOT NULL, rule_index INTEGER NOT NULL CHECK(rule_index >= 0), kind TEXT NOT NULL CHECK(kind IN ('Flag','Present','Negate','Select')), arg0 INTEGER NOT NULL CHECK(arg0 >= 0), arg1 INTEGER CHECK(arg1 IS NULL OR arg1 >= 0), arg2 INTEGER CHECK(arg2 IS NULL OR arg2 >= 0), PRIMARY KEY(generation, goal, rule_index))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE rule_record(generation TEXT NOT NULL, goal INTEGER NOT NULL, record_index INTEGER NOT NULL CHECK(record_index >= 0), node_goal INTEGER NOT NULL CHECK(node_goal >= 0), answer INTEGER NOT NULL CHECK(answer IN (0,1)), evidence_kind TEXT NOT NULL CHECK(evidence_kind IN ('Read','Negate','Select')), slot INTEGER, input_kind TEXT CHECK(input_kind IS NULL OR input_kind IN ('Flag','Missing','Content','Denied','Failed')), input_flag INTEGER CHECK(input_flag IS NULL OR input_flag IN (0,1)), input_text TEXT, input_tracked INTEGER CHECK(input_tracked IS NULL OR input_tracked IN (0,1)), child_index INTEGER, condition_index INTEGER, selected_index INTEGER, PRIMARY KEY(generation, goal, record_index))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE projection_cache(tool_digest TEXT NOT NULL CHECK(length(tool_digest)=64), request_json TEXT NOT NULL CHECK(length(request_json) > 0), source TEXT NOT NULL, PRIMARY KEY(tool_digest, request_json))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE artifact_slot(action TEXT NOT NULL PRIMARY KEY CHECK(length(action) > 0), attempt INTEGER NOT NULL CHECK(attempt > 0), state TEXT NOT NULL CHECK(state IN ('Queued','Running','Cancelled','Failed','Reconciling','Complete')), bytes_digest TEXT CHECK(bytes_digest IS NULL OR length(bytes_digest)=64), bytes_length INTEGER CHECK(bytes_length IS NULL OR bytes_length >= 0), executable INTEGER CHECK(executable IS NULL OR executable IN (0,1)), trace_digest TEXT CHECK(trace_digest IS NULL OR length(trace_digest)=64), trace_length INTEGER CHECK(trace_length IS NULL OR trace_length >= 0), CHECK((bytes_digest IS NULL AND bytes_length IS NULL AND executable IS NULL AND trace_digest IS NULL AND trace_length IS NULL) OR (bytes_digest IS NOT NULL AND bytes_length IS NOT NULL AND executable IS NOT NULL AND trace_digest IS NOT NULL AND trace_length IS NOT NULL)))") != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"CREATE TABLE work_journal(id TEXT NOT NULL PRIMARY KEY CHECK(length(id)=64), generation INTEGER NOT NULL CHECK(generation > 0), attempt INTEGER NOT NULL CHECK(attempt > 0), state TEXT NOT NULL CHECK(state IN ('Queued','Running','Cancelled','Failed','Reconciling','Complete')), nonce TEXT NOT NULL CHECK(length(nonce)=64), bytes_digest TEXT CHECK(bytes_digest IS NULL OR length(bytes_digest)=64), bytes_length INTEGER CHECK(bytes_length IS NULL OR bytes_length >= 0), executable INTEGER CHECK(executable IS NULL OR executable IN (0,1)), trace_digest TEXT CHECK(trace_digest IS NULL OR length(trace_digest)=64), trace_length INTEGER CHECK(trace_length IS NULL OR trace_length >= 0), CHECK((bytes_digest IS NULL AND bytes_length IS NULL AND executable IS NULL AND trace_digest IS NULL AND trace_length IS NULL) OR (bytes_digest IS NOT NULL AND bytes_length IS NOT NULL AND executable IS NOT NULL AND trace_digest IS NOT NULL AND trace_length IS NOT NULL)))") != MVCC_OK { fail Error.Storage }
+        let key: [u8; 1] = [1u8]
+        let version: [u8; 1] = [OWNER_FORMAT]
+        if MVCC.write(conn, c"INSERT INTO format VALUES(?1,?2)", key[..], version[..]) != MVCC_OK { fail Error.Storage }
+        if MVCC.execute(conn, c"COMMIT") != MVCC_OK { fail Error.Storage }
+        ()
+    } catch {
+        error => {
+            let _ = MVCC.execute(conn, c"ROLLBACK")
+            fail error
+        }
+    }
+    let disconnected = MVCC.disconnect(conn)
+    MVCC.close(db)
+    if disconnected != MVCC_OK { fail Error.Storage }
+}
+
+// Clean up an interrupted staging directory under the exclusive owner lock.
+// Verify directory ownership, permissions, and file types before unlinking.
+priv fn owner_clear_staging(root: str, staging: str)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    if !(coordinator_root(staging) ?? false) { fail Error.Storage }
+    let uid = std.os.current_euid() ?? fail Error.Storage
+    let entries = std.sys.Fs.list(staging) ?? fail Error.Storage
+    for entry in entries {
+        let leaf = "$staging/${entry.name}"
+        let node = std.os.lstat(leaf) ?? fail Error.Storage
+        if std.sys.stat_uid(node) != uid || (std.sys.stat_mode(node) & 0o170000) != 0o100000 || std.sys.stat_nlink(node) != 1 {
+            fail Error.Storage
+        }
+        std.sys.Fs.remove(leaf) ?? fail Error.Storage
+    }
+    std.sys.Fs.remove_tree(staging) ?? fail Error.Storage
+    std.os.sync_dir(root) ?? fail Error.Storage
+}
+
+// Stage the complete database in a private directory and publish it with one
+// rename. Recovery opens the existing pair read-write only under the owner lock.
+priv fn owner_open_store(mut owner: OwnerState)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    let root = owner.root.clone()
+    if !(coordinator_root(root) ?? false) { fail Error.Storage }
+    let producer = executable_id(std.os.self_path() ?? fail Error.Unavailable)?
+    let store = "$root/$OWNER_DIR"
+    let staging = "$root/$OWNER_STAGING"
+    let path = "$store/$OWNER_FILE"
+    let store_present = std.sys.Fs.exists(store) ?? fail Error.Storage
+    let staging_present = std.sys.Fs.exists(staging) ?? fail Error.Storage
+    if staging_present { owner_clear_staging(root, staging)? }
+    if !store_present {
+        std.sys.Fs.create_dir_mode(staging, 0o700) ?? fail Error.Storage
+        if !(coordinator_root(staging) ?? false) { fail Error.Storage }
+        owner_seed("$staging/$OWNER_FILE")?
+        std.os.sync_dir(staging) ?? fail Error.Storage
+        if std.sys.Fs.exists(store) ?? true { fail Error.Storage }
+        std.sys.Fs.rename(staging, store) ?? fail Error.Storage
+        std.os.sync_dir(root) ?? fail Error.Storage
+    } else {
+        if !(coordinator_root(store) ?? false) { fail Error.Storage }
+        if !(private_database_files(store, OWNER_FILE) ?? false) { fail Error.Storage }
+        std.os.sync_dir(root) ?? fail Error.Storage
+    }
+    let name = std.ffi.CStr.from_bytes(path) ?? fail Error.Storage
+    let slot: [u64; 1] = [0u64]
+    if MVCC.open(name, 0u32, mut slot) != MVCC_OK || slot[0] == 0 { fail Error.Storage }
+    let db = slot[0]
+    let conn_slot: [u64; 1] = [0u64]
+    if MVCC.connect(db, mut conn_slot) != MVCC_OK || conn_slot[0] == 0 {
+        MVCC.close(db)
+        fail Error.Storage
+    }
+    let conn = conn_slot[0]
+    let key: [u8; 1] = [1u8]
+    let version: [u8; 1] = [0u8]
+    if MVCC.read(conn, c"SELECT version FROM format WHERE id=?1", key[..], mut version[..]) != MVCC_OK ||
+        version[0] != OWNER_FORMAT {
+        let _ = MVCC.disconnect(conn)
+        MVCC.close(db)
+        fail Error.Storage
+    }
+    owner.database = db
+    owner.connection = conn
+    owner.producer = producer
+    owner.ready = true
+    owner_reconcile_startup(mut owner)?
+}
+
+priv fn owner_open(mut owner: OwnerState)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
+    fails { Error }
+{
+    let epoch = fresh_nonce()?
+    owner_open_store(mut owner)?
+    owner.epoch = epoch
+}
+
+// Reconcile interrupted deliveries and abandoned stage-* directories on startup
+// before serving any client request in the new epoch.
+priv fn owner_reconcile_startup(mut owner: OwnerState)
+    needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    // 1. Remove any abandoned stage-<hex64> directories left by a crashed publish_tree.
+    let entries = std.sys.Fs.list(owner.root) ?? fail Error.Storage
+    let removed_stage = false
+    for entry in entries {
+        if (try entry.name.strip_prefix("stage-")) is .Ok(suffix) && canonical_hex_32(suffix) {
+            clear_stage(owner.root, entry.name)?
+            removed_stage = true
+        }
+    }
+    if removed_stage { std.os.sync_dir(owner.root) ?? fail Error.Storage }
+
+    // 2. Reconcile any committed builds that still carry an active delivery claim.
+    let params = sql_params()
+    let rows = sql_query(
+        owner.connection,
+        c"SELECT CAST(snapshot AS TEXT), CAST(claim AS TEXT), CAST(destination AS TEXT) FROM build WHERE state='committed' AND claim IS NOT NULL",
+        mut params,
+    )?
+    if rows.cols != 3 { fail Error.Storage }
+    let claimed: Vec<(str, str, str)> = []
+    for _ in 0..rows.rows {
+        let id = rows.next_text()?
+        let claim = rows.next_text()?
+        let destination = rows.next_text()?
+        claimed.push((id, claim, destination))
+    }
+    if !rows.done() { fail Error.Storage }
+
+    for (id, claim, destination) in claimed {
+        let path = "${owner.root}/result-$id"
+        let prior = try std.sys.Fs.lstat(path)
+        if prior is .Err(error) {
+            if error.kind != .NotFound { fail Error.Storage }
+            // Crash happened before publish_tree renamed stage-$id -> result-$id.
+            // Clear the abandoned claim so the committed build can be delivered cleanly.
+            let start = try { owner_begin(mut owner)? } catch { _ => fail Error.Storage }
+            let cleared = owner_write_status(
+                owner.connection,
+                c"UPDATE build SET claim=NULL WHERE snapshot=?1 AND claim=?2 AND state='committed' AND receipt IS NULL",
+                id,
+                claim,
+            )
+            if cleared != MVCC_OK {
+                owner_rollback(mut owner, start)
+                fail Error.Storage
+            }
+            let commit = owner_commit(mut owner, start)
+            if commit != MVCC_OK { fail Error.Storage }
+            continue
+        }
+        // result-$id exists on disk: verify it matches the committed build + claim,
+        // and if so complete the interrupted delivery and release the destination.
+        let (node, verified_dest) = owner_verified_build(owner.root, owner.producer, owner.connection, id)?
+        let wrapper = object_ref(delivery_manifest(verified_dest, node))
+        if claim.len() == 128 && claim.ends_with(wrapper.digest) &&
+            (try confirm_tree(owner.root, id, Node.Directory { manifest: wrapper })) is .Ok(_)
+        {
+            let _ = try { owner_complete_delivery(mut owner, id, destination, claim, .None)? } catch { _ => fail Error.Storage }
+        }
+    }
+}
+
+priv fn owner_build_claim(conn: u64, id: str) -> Option<str>
+    needs { MVCC }
+    fails { Error }
+{
+    let claim: [u8; 128] = [0; 128]
+    let status = MVCC.read(conn, c"SELECT claim FROM build WHERE snapshot=?1 AND claim IS NOT NULL", std.bytes.of_str(id), mut claim[..])
+    if status == MVCC_MISSING { return .None }
+    if status != MVCC_OK { fail Error.Storage }
+    let text = std.bytes.to_str(claim[..]) ?? fail Error.Storage
+    if text.len() != 128 { fail Error.Storage }
+    .Some(text.clone())
+}
+
+// Atomically promote a claimed committed build to delivered, release its
+// destination lock, and optionally record the idempotent request outcome.
+priv fn owner_complete_delivery(mut owner: OwnerState, id: str, destination: str, claim: str, request: Option<(str, str)>) -> bool
+    needs { MVCC, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
+    let tx = owner_begin(mut owner)?
+    let confirmed = owner_write_status(
+        owner.connection,
+        c"UPDATE build SET state='delivered',receipt=substr(?2,65),claim=NULL WHERE snapshot=?1 AND claim=?2 AND state='committed' AND receipt IS NULL",
+        id,
+        claim,
+    )
+    if confirmed != MVCC_OK {
+        owner_rollback(mut owner, tx)
+        owner_map_status(confirmed, false)?
+    }
+    if MVCC.changes(owner.connection) != 1 {
+        if request is .Some((request_id, digest)) {
+            let recorded = owner_record_in_tx(owner.connection, request_id, digest, "indeterminate")
+            if recorded != MVCC_OK {
+                owner_rollback(mut owner, tx)
+                owner_map_status(recorded, false)?
+            }
+            let commit2 = owner_commit(mut owner, tx)
+            if commit2 != MVCC_OK { owner_map_status(commit2, true)? }
+        } else {
+            owner_rollback(mut owner, tx)
+        }
+        return false
+    }
+    let dropped = owner_write_status(owner.connection, c"DELETE FROM destination WHERE name=?1 AND holder=?2", destination, id)
+    if dropped != MVCC_OK {
+        owner_rollback(mut owner, tx)
+        owner_map_status(dropped, false)?
+    }
+    if request is .Some((request_id, digest)) {
+        let recorded = owner_record_in_tx(owner.connection, request_id, digest, "delivered")
+        if recorded != MVCC_OK {
+            owner_rollback(mut owner, tx)
+            owner_map_status(recorded, false)?
+        }
+    }
+    let commit2 = owner_commit(mut owner, tx)
+    if commit2 != MVCC_OK { owner_map_status(commit2, true)? }
+    true
+}
+
+priv fn owner_lookup_request(conn: u64, request_id: str) -> Option<RecordedRequest>
+    needs { MVCC }
+    fails { Error }
+{
+    let params = sql_params()
+    params.text(request_id)
+    let rows = sql_query(conn, c"SELECT action_digest, outcome FROM request WHERE id=?1", mut params)?
+    if rows.rows == 0 { return .None }
+    if rows.rows != 1 || rows.cols != 2 { fail Error.Storage }
+    let digest = rows.next_text()?
+    let outcome = rows.next_text()?
+    if digest.len() != 64 || !rows.done() { fail Error.Storage }
+    .Some(RecordedRequest { digest, outcome })
+}
+
+priv fn owner_action_digest(action: OwnerAction) -> str
+    ensures { d => d.len() == 64 }
+{
+    let encoded = std.json.encode(action)
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(encoded)))
+}
+
+priv fn owner_map_status(status: u32, committing: bool)
+    fails { Error, OwnerFailure }
+{
+    if status == MVCC_WRITE_CONFLICT || status == MVCC_BUSY_SNAPSHOT || status == MVCC_CONFLICT || status == MVCC_CONSTRAINT {
+        fail OwnerFailure.Conflict
+    }
+    if status == MVCC_BUSY && !committing { fail OwnerFailure.Busy }
+    if committing { fail OwnerFailure.Indeterminate }
+    fail Error.Storage
+}
+
+priv fn owner_begin(mut owner: OwnerState) -> i64
+    needs { MVCC, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
+    let deadline = std.sys.Clock.now() + EXPIRY_NS
+    let start = checkpoint_reserve(mut owner.gate, owner.database, owner.connection, deadline)?
+    let begin = MVCC.execute(owner.connection, c"BEGIN CONCURRENT")
+    if begin != MVCC_OK {
+        checkpoint_release(mut owner.gate, owner.database, start)
+        owner_map_status(begin, false)?
+    }
+    start
+}
+
+priv fn owner_rollback(mut owner: OwnerState, start: i64)
+    needs { MVCC }
+{
+    if MVCC.autocommit(owner.connection) == 0 {
+        let _ = MVCC.execute(owner.connection, c"ROLLBACK")
+    }
+    checkpoint_release(mut owner.gate, owner.database, start)
+}
+
+priv fn owner_commit(mut owner: OwnerState, start: i64) -> u32
+    needs { MVCC }
+{
+    let status = MVCC.execute(owner.connection, c"COMMIT")
+    if status == MVCC_OK && MVCC.autocommit(owner.connection) == 1 {
+        checkpoint_release(mut owner.gate, owner.database, start)
+        return MVCC_OK
+    }
+    let rolled: u32 = MVCC_OK
+    if MVCC.autocommit(owner.connection) == 0 {
+        rolled = MVCC.execute(owner.connection, c"ROLLBACK")
+    }
+    checkpoint_release(mut owner.gate, owner.database, start)
+    if status != MVCC_OK { return status }
+    if rolled != MVCC_OK { return MVCC_FATAL }
+    MVCC_FATAL
+}
+
+priv fn owner_write(conn: u64, sql: std.ffi.CStr, key: str, value: str) -> u32
+    needs { MVCC }
+{
+    let status = MVCC.write(conn, sql, std.bytes.of_str(key), std.bytes.of_str(value))
+    if status != MVCC_OK { return status }
+    if MVCC.changes(conn) != 1 { return MVCC_CONFLICT }
+    MVCC_OK
+}
+
+priv fn owner_write_status(conn: u64, sql: std.ffi.CStr, key: str, value: str) -> u32
+    needs { MVCC }
+{
+    MVCC.write(conn, sql, std.bytes.of_str(key), std.bytes.of_str(value))
+}
+
+priv fn owner_record_in_tx(conn: u64, request_id: str, digest: str, outcome: str) -> u32
+    needs { MVCC }
+{
+    if digest.len() != 64 || outcome.len() == 0 || outcome.len() > 65536 { return MVCC_INVALID }
+    let params = sql_params()
+    params.text(request_id)
+    params.text(digest)
+    params.text(outcome)
+    let status = sql_exec(conn, c"INSERT INTO request(id,action_digest,outcome) VALUES(?1,?2,?3)", mut params)
+    if status != MVCC_OK { return status }
+    if MVCC.changes(conn) != 1 { return MVCC_CONSTRAINT }
+    MVCC_OK
+}
+
+priv fn owner_record_outcome(mut owner: OwnerState, request_id: str, digest: str, outcome: str) -> str
+    needs { MVCC, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
+    if owner.gate.state == .Stopped { fail Error.Storage }
+    let start = owner_begin(mut owner)?
+    let recorded = owner_record_in_tx(owner.connection, request_id, digest, outcome)
+    if recorded != MVCC_OK {
+        owner_rollback(mut owner, start)
+        owner_map_status(recorded, false)?
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { owner_map_status(commit, true)? }
+    outcome.clone()
+}
+
+priv fn owner_build_state(conn: u64, id: str) -> OwnerBuildState
+    needs { MVCC }
+    fails { Error }
+{
+    if !canonical_hex_32(id) { fail Error.InvalidRequest }
+    let sql = c"SELECT CASE WHEN state='pending' AND product IS NULL AND receipt IS NULL AND claim IS NULL THEN x'01' WHEN state='cancelled' AND product IS NULL AND receipt IS NULL AND claim IS NULL THEN x'02' WHEN state='committed' AND product IS NOT NULL AND receipt IS NULL THEN x'03' WHEN state='delivered' AND product IS NOT NULL AND typeof(receipt)='blob' AND length(receipt)=64 THEN x'04' END FROM build WHERE snapshot=?1"
+    let state: [u8; 1] = [0u8]
+    let status = MVCC.read(conn, sql, std.bytes.of_str(id), mut state[..])
+    if status == MVCC_MISSING { return .Missing }
+    if status != MVCC_OK { fail Error.Storage }
+    match state[0] {
+        1 => .Pending,
+        2 => .Cancelled,
+        3 => .Committed,
+        4 => .Delivered,
+        _ => fail Error.Storage,
+    }
+}
+
+priv fn owner_has_grant(owner: OwnerState, id: str, nonce: str) -> bool {
+    owner.grants.find_index(|grant| grant.epoch == owner.epoch && grant.id == id && grant.nonce == nonce) is .Some(_)
+}
+
+priv fn owner_take_grant(mut owner: OwnerState, id: str, nonce: str) -> bool {
+    let index = owner.grants.find_index(|grant| grant.epoch == owner.epoch && grant.id == id && grant.nonce == nonce) ?? return false
+    let _ = owner.grants.swap_remove(index) ?? { return false }
+    true
+}
+
+// Finish and delivery share the same committed trace and object closure.
+priv fn owner_verified_build(root: str, producer: str, conn: u64, id: str) -> (Node, str)
+    needs { MVCC, std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let (job, trace) = load_job(root, id, producer)?
+    let steps = validate_job(job.proposal)?
+    let last = job.proposal.instructions.len() - 1
+    let .Materialize { destination } = job.proposal.instructions[last].clone() else { fail Error.Storage }
+    let bytes: [u8; 1024] = [0; 1024]
+    let size: [u64; 1] = [0u64]
+    let sql = c"SELECT product FROM build WHERE snapshot=?1"
+    if MVCC.read_bounded(conn, sql, std.bytes.of_str(id), mut bytes[..], mut size) != MVCC_OK { fail Error.Storage }
+    let text = std.bytes.to_str(bytes[..size[0]]) ?? fail Error.Storage
+    let file = std.json.decode<PublishedFile>(text) ?? fail Error.Storage
+    if file.trace != trace || std.json.encode(file) != text { fail Error.Storage }
+    let node = realize_tree(.Identify, job, steps, |_| { fail Error.Unavailable })?
+    let .Directory { manifest } = node else { fail Error.Storage }
+    if file.executable || file.bytes != manifest { fail Error.Storage }
+    walk_tree(root, node, "", .Verify)?
+    (node, destination)
+}
+
+priv fn owner_status(owner: OwnerState) -> str
+    needs { MVCC }
+    fails { Error }
+{
+    let bytes = MVCC.log_bytes(owner.database)
+    let limit = MVCC.checkpoint_threshold(owner.database)
+    if bytes < 0 || limit <= 0 { fail Error.Storage }
+    let gate_state = match owner.gate.state {
+        .Open => "open",
+        .Draining => "draining",
+        .Stopped => "stopped",
+    }
+    std.json.encode(OwnerStatus {
+        epoch: owner.epoch.clone(),
+        log_bytes: bytes,
+        checkpoint_limit: limit,
+        gate_state: gate_state.clone(),
+    })
+}
+
+priv fn owner_resume(owner: OwnerState, id: str) -> str
+    needs { MVCC, std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let state = owner_build_state(owner.connection, id)?
+    if state == .Missing { return "indeterminate" }
+    if state == .Pending { return "pending" }
+    if state == .Cancelled { return "cancelled" }
+    let (node, destination) = owner_verified_build(owner.root, owner.producer, owner.connection, id)?
+    let path = "${owner.root}/result-$id"
+    let bytes = delivery_manifest(destination, node)
+    let wrapper = object_ref(bytes)
+    if state == .Delivered {
+        let _ = verified_object(owner.root, wrapper) ?? fail Error.Storage
+        let receipt: [u8; 64] = [0; 64]
+        let lookup = c"SELECT receipt FROM build WHERE snapshot=?1"
+        if MVCC.read(owner.connection, lookup, std.bytes.of_str(id), mut receipt[..]) != MVCC_OK ||
+            receipt[..] != std.bytes.of_str(wrapper.digest) { fail Error.Storage }
+    }
+    let prior = try std.sys.Fs.lstat(path)
+    if prior is .Ok(_) {
+        if state != .Delivered { return "indeterminate" }
+        if (try walk_tree(owner.root, Node.Directory { manifest: wrapper }, path, .Compare)) is .Err(_) { return "indeterminate" }
+        return "delivered"
+    }
+    if prior is .Err(error) && error.kind != .NotFound { fail Error.Storage }
+    "indeterminate"
+}
+
+priv fn owner_submit(mut owner: OwnerState, request_id: str, digest: str, base: str, proposal: Proposal, expected: Option<str>) -> str
+    needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
+    if proposal.expected != .Receipt { fail Error.InvalidRequest }
+    if !canonical_hex_32(owner.producer) { fail Error.Unavailable }
+    let pin = owner.producer.clone()
+    if !valid_line(std.json.encode(OwnerRequest.Renew { request_id: request_id.clone(), id: pin.clone(), base: base.clone(), proposal: proposal.clone() })) ||
+        !valid_line(std.json.encode(OwnerRequest.Deliver { request_id: request_id.clone(), id: pin.clone(), nonce: pin.clone() })) {
+        fail Error.Limit
+    }
+    for op in proposal.instructions {
+        match op {
+            .Text { .. } | .Source { .. } | .Tree { .. } | .Materialize { .. } => {}
+            _ => fail Error.Unavailable
+        }
+    }
+    if proposal.instructions.len() == 0 { fail Error.InvalidRequest }
+    let last = proposal.instructions.len() - 1
+    let .Materialize { destination } = proposal.instructions[last].clone() else { fail Error.InvalidRequest }
+    let renewing = expected is .Some(_)
+    let snapshot = snapshot_inputs(owner.root, base, owner.producer, proposal, [])?
+    let id = snapshot.digest
+    if expected is .Some(pin) && pin != id { return "stale" }
+    let nonce = fresh_nonce()?
+    std.os.sync_dir(owner.root) ?? fail Error.Storage
+    let ticket = "$id/$nonce"
+    let start = owner_begin(mut owner)?
+    let state = try { owner_build_state(owner.connection, id)? } catch {
+        error => {
+            owner_rollback(mut owner, start)
+            fail error
+        }
+    }
+    let outcome = ""
+    let proceed = true
+    if state == .Missing && renewing {
+        outcome = "indeterminate"
+        proceed = false
+    } else if state == .Cancelled && renewing {
+        outcome = "cancelled"
+        proceed = false
+    } else {
+        let holder: [u8; 64] = [0; 64]
+        let read = MVCC.read(owner.connection, c"SELECT holder FROM destination WHERE name=?1", std.bytes.of_str(destination), mut holder[..])
+        if read == MVCC_MISSING {
+            let inserted = owner_write(owner.connection, c"INSERT INTO destination(name,holder) VALUES(?1,?2)", destination, id)
+            if inserted != MVCC_OK {
+                owner_rollback(mut owner, start)
+                owner_map_status(inserted, false)?
+            }
+        } else if read == MVCC_OK {
+            let text = try { std.bytes.to_str(holder[..])? } catch {
+                std.Malformed { .. } => {
+                    owner_rollback(mut owner, start)
+                    fail Error.Storage
+                }
+            }
+            if text != id {
+                outcome = "conflict"
+                proceed = false
+            }
+        } else {
+            owner_rollback(mut owner, start)
+            owner_map_status(read, false)?
+        }
+    }
+    if proceed {
+        let existing = owner.grants.find_index(|grant| grant.id == id)
+        if existing is .None && owner.grants.len() >= PEER_LIMIT {
+            owner_rollback(mut owner, start)
+            fail Error.Limit
+        }
+    }
+    if proceed && state == .Missing {
+        let inserted = owner_write(owner.connection, c"INSERT INTO build(snapshot,state,destination) VALUES(?1,'pending',?2)", id, destination)
+        if inserted != MVCC_OK {
+            owner_rollback(mut owner, start)
+            owner_map_status(inserted, false)?
+        }
+    } else if proceed && state == .Cancelled {
+        let reopened = owner_write(owner.connection, c"UPDATE build SET state='pending',product=NULL,receipt=NULL,claim=NULL,destination=?2 WHERE snapshot=?1 AND state='cancelled'", id, destination)
+        if reopened != MVCC_OK {
+            owner_rollback(mut owner, start)
+            owner_map_status(reopened, false)?
+        }
+    }
+    if proceed { outcome = ticket.clone() }
+    let recorded = owner_record_in_tx(owner.connection, request_id, digest, outcome)
+    if recorded != MVCC_OK {
+        owner_rollback(mut owner, start)
+        owner_map_status(recorded, false)?
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { owner_map_status(commit, true)? }
+    if outcome == ticket {
+        let index = owner.grants.find_index(|grant| grant.id == id)
+        if index is .Some(i) { let _ = owner.grants.swap_remove(i) ?? fail Error.Storage }
+        owner.grants.push(OwnerGrant { id: id.clone(), nonce: nonce.clone(), epoch: owner.epoch.clone() })
+    }
+    outcome
+}
+
+priv fn owner_cancel(mut owner: OwnerState, request_id: str, digest: str, id: str) -> str
+    needs { MVCC, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
+    let start = owner_begin(mut owner)?
+    let state = try { owner_build_state(owner.connection, id)? } catch {
+        error => {
+            owner_rollback(mut owner, start)
+            fail error
+        }
+    }
+    if state != .Pending {
+        owner_rollback(mut owner, start)
+        return "invalid"
+    }
+    let updated = owner_write(owner.connection, c"UPDATE build SET state=CAST(?2 AS TEXT) WHERE snapshot=?1 AND state='pending'", id, "cancelled")
+    if updated != MVCC_OK {
+        owner_rollback(mut owner, start)
+        owner_map_status(updated, false)?
+    }
+    let dropped = owner_write_status(owner.connection, c"DELETE FROM destination WHERE name=(SELECT destination FROM build WHERE snapshot=?1) AND holder=?2", id, id)
+    if dropped != MVCC_OK {
+        owner_rollback(mut owner, start)
+        owner_map_status(dropped, false)?
+    }
+    let recorded = owner_record_in_tx(owner.connection, request_id, digest, "cancelled")
+    if recorded != MVCC_OK {
+        owner_rollback(mut owner, start)
+        owner_map_status(recorded, false)?
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { owner_map_status(commit, true)? }
+    "cancelled"
+}
+
+priv fn owner_finish(mut owner: OwnerState, request_id: str, digest: str, id: str) -> str
+    needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
+    let state = owner_build_state(owner.connection, id)?
+    if state == .Committed || state == .Delivered {
+        let _ = owner_verified_build(owner.root, owner.producer, owner.connection, id)?
+        return owner_record_outcome(mut owner, request_id, digest, "committed")?
+    }
+    if state == .Missing || state == .Cancelled { return "invalid" }
+    let (job, trace) = load_job(owner.root, id, owner.producer)?
+    let steps = validate_job(job.proposal)?
+    let node = realize_tree(.Stage { root: owner.root.clone() }, job, steps, |_| { fail Error.Unavailable })?
+    let .Directory { manifest } = node else { fail Error.InvalidRequest }
+    walk_tree(owner.root, node, "", .Verify)?
+    std.os.sync_dir(owner.root) ?? fail Error.Storage
+    let file = PublishedFile { bytes: manifest.clone(), executable: false, trace }
+    let product = std.json.encode(file)
+    let start = owner_begin(mut owner)?
+    let status = owner_write_status(owner.connection, c"UPDATE build SET state='committed', product=?2 WHERE snapshot=?1 AND state='pending'", id, product)
+    if status != MVCC_OK {
+        owner_rollback(mut owner, start)
+        owner_map_status(status, false)?
+    }
+    let changed = MVCC.changes(owner.connection) == 1
+    if !changed {
+        let recorded = owner_record_in_tx(owner.connection, request_id, digest, "conflict")
+        if recorded != MVCC_OK {
+            owner_rollback(mut owner, start)
+            owner_map_status(recorded, false)?
+        }
+        let commit = owner_commit(mut owner, start)
+        if commit != MVCC_OK { owner_map_status(commit, true)? }
+        return "conflict"
+    }
+    let recorded = owner_record_in_tx(owner.connection, request_id, digest, "committed")
+    if recorded != MVCC_OK {
+        owner_rollback(mut owner, start)
+        owner_map_status(recorded, false)?
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { owner_map_status(commit, true)? }
+    "committed"
+}
+
+priv fn owner_deliver(mut owner: OwnerState, delivery: OwnerDelivery) -> str
+    needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
+    let id = delivery.id
+    let request_id = delivery.request_id
+    let digest = delivery.digest
+    let nonce = delivery.nonce
+    let state = owner_build_state(owner.connection, id)?
+    if state != .Committed && state != .Delivered { return "invalid" }
+    let (node, destination) = owner_verified_build(owner.root, owner.producer, owner.connection, id)?
+    let path = "${owner.root}/result-$id"
+    let bytes = delivery_manifest(destination, node)
+    let wrapper = object_ref(bytes)
+    if state == .Delivered {
+        let _ = verified_object(owner.root, wrapper) ?? fail Error.Storage
+        let receipt: [u8; 64] = [0; 64]
+        let lookup = c"SELECT receipt FROM build WHERE snapshot=?1"
+        if MVCC.read(owner.connection, lookup, std.bytes.of_str(id), mut receipt[..]) != MVCC_OK ||
+            receipt[..] != std.bytes.of_str(wrapper.digest) { fail Error.Storage }
+    }
+    let prior = try std.sys.Fs.lstat(path)
+    if prior is .Ok(_) {
+        if state == .Committed {
+            // Recover an interrupted delivery where publish_tree renamed
+            // stage-$id -> result-$id under an active claim before the DB
+            // commit to state='delivered' completed.
+            if owner_build_claim(owner.connection, id)? is .Some(active_claim) &&
+                active_claim.ends_with(wrapper.digest) &&
+                (try confirm_tree(owner.root, id, Node.Directory { manifest: wrapper.clone() })) is .Ok(_)
+            {
+                let done = owner_complete_delivery(mut owner, id, destination, active_claim, .Some((request_id.clone(), digest.clone())))?
+                return if done { "delivered" } else { "indeterminate" }
+            }
+            return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
+        }
+        if (try walk_tree(owner.root, Node.Directory { manifest: wrapper.clone() }, path, .Compare)) is .Err(_) {
+            return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
+        }
+        let tx_done = owner_begin(mut owner)?
+        let dropped_done = owner_write_status(owner.connection, c"DELETE FROM destination WHERE name=?1 AND holder=?2", destination, id)
+        if dropped_done != MVCC_OK {
+            owner_rollback(mut owner, tx_done)
+            owner_map_status(dropped_done, false)?
+        }
+        let recorded_done = owner_record_in_tx(owner.connection, request_id, digest, "delivered")
+        if recorded_done != MVCC_OK {
+            owner_rollback(mut owner, tx_done)
+            owner_map_status(recorded_done, false)?
+        }
+        let commit_done = owner_commit(mut owner, tx_done)
+        if commit_done != MVCC_OK { owner_map_status(commit_done, true)? }
+        return "delivered"
+    }
+    if prior is .Err(error) && error.kind != .NotFound { fail Error.Storage }
+    let _ = stage_object(owner.root, bytes) ?? fail Error.Storage
+    let claim = "$nonce${wrapper.digest}"
+    let start = owner_begin(mut owner)?
+    let claimed = owner_write_status(owner.connection, c"UPDATE build SET state='committed',receipt=NULL,claim=?2 WHERE snapshot=?1 AND (state='committed' OR (state='delivered' AND receipt=substr(?2,65))) AND EXISTS(SELECT 1 FROM destination d WHERE d.name=(SELECT destination FROM build WHERE snapshot=?1) AND d.holder=?1)", id, claim)
+    if claimed != MVCC_OK {
+        owner_rollback(mut owner, start)
+        owner_map_status(claimed, false)?
+    }
+    if MVCC.changes(owner.connection) != 1 {
+        let recorded = owner_record_in_tx(owner.connection, request_id, digest, "conflict")
+        if recorded != MVCC_OK {
+            owner_rollback(mut owner, start)
+            owner_map_status(recorded, false)?
+        }
+        let commit = owner_commit(mut owner, start)
+        if commit != MVCC_OK { owner_map_status(commit, true)? }
+        return "conflict"
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { owner_map_status(commit, true)? }
+    let tree = Node.Directory { manifest: wrapper }
+    publish_tree(owner.root.clone(), id.clone(), tree.clone(), |_| true)?
+    if (try confirm_tree(owner.root, id, tree)) is .Err(_) {
+        return owner_record_outcome(mut owner, request_id, digest, "indeterminate")?
+    }
+    let done = owner_complete_delivery(mut owner, id, destination, claim, .Some((request_id.clone(), digest.clone())))?
+    if done { "delivered" } else { "indeterminate" }
+}
+
+priv fn owner_host_platform() -> Platform {
+    if std.os.macos() { return .MacOSARM64 }
+    if std.os.linux() {
+        return match std.os.host_arch_raw() {
+            .Some(.Aarch64) => .LinuxARM64,
+            .Some(.X86_64) => .LinuxX86_64,
+            .None => .MacOSARM64,
+        }
+    }
+    .MacOSARM64
+}
+
+priv fn owner_shared_scope(isolated: bool) -> EvaluationScope {
+    let platform = owner_host_platform()
+    if isolated {
+        EvaluationScope {
+            policy_digest: ISOLATED_POLICY.clone(),
+            producer_contract: ISOLATED_PRODUCER.clone(),
+            authority: "isolated",
+            execution_platform: platform,
+            target_platform: platform,
+        }
+    } else {
+        EvaluationScope {
+            policy_digest: HOST_POLICY.clone(),
+            producer_contract: HOST_PRODUCER.clone(),
+            authority: "host",
+            execution_platform: platform,
+            target_platform: platform,
+        }
+    }
+}
+
+// Load the canonical child and parent records for one scope with keyed reads.
+// Each record is validated before it can enter the shared cache.
+priv fn value_kind_name(kind: ValueKind) -> str {
+    match kind {
+        .Bool => "Bool",
+        .Int => "Int",
+        .Text => "Text",
+        .File => "File",
+        .Directory => "Directory",
+        .Symlink => "Symlink",
+    }
+}
+
+priv fn parse_value_kind(text: str) -> ValueKind
+    fails { Error }
+{
+    match text {
+        "Bool" => .Bool,
+        "Int" => .Int,
+        "Text" => .Text,
+        "File" => .File,
+        "Directory" => .Directory,
+        "Symlink" => .Symlink,
+        _ => fail Error.Storage,
+    }
+}
+
+priv fn obs_kind_name(kind: ObservationKind) -> str {
+    match kind {
+        .Input => "Input",
+        .NegativeLookup => "NegativeLookup",
+        .Membership => "Membership",
+        .ToolSelection => "ToolSelection",
+        .EnvPresence => "EnvPresence",
+        .ChildValue => "ChildValue",
+    }
+}
+
+priv fn parse_obs_kind(text: str) -> ObservationKind
+    fails { Error }
+{
+    match text {
+        "Input" => .Input,
+        "NegativeLookup" => .NegativeLookup,
+        "Membership" => .Membership,
+        "ToolSelection" => .ToolSelection,
+        "EnvPresence" => .EnvPresence,
+        "ChildValue" => .ChildValue,
+        _ => fail Error.Storage,
+    }
+}
+
+priv fn owner_load_manifest_entries(conn: u64, key: str) -> Vec<ManifestEntry>
+    needs { MVCC }
+    fails { Error }
+{
+    let params = sql_params()
+    params.text(key)
+    let rows = sql_query(
+        conn,
+        c"SELECT position, name, kind, digest, length, executable FROM evaluation_manifest_entry WHERE key_digest=?1 ORDER BY position ASC",
+        mut params,
+    )?
+    if rows.cols != 6 { fail Error.Storage }
+    let entries: Vec<ManifestEntry> = []
+    for i in 0..rows.rows {
+        let pos = rows.next_int()?
+        if pos < 0 || pos.to_u64() != i { fail Error.Storage }
+        let name = rows.next_text()?
+        let kind = parse_value_kind(rows.next_text()?)?
+        let digest = rows.next_text()?
+        let len = rows.next_int()?
+        if len < 0 { fail Error.Storage }
+        let executable = rows.next_bool()?
+        entries.push(ManifestEntry { name, kind, digest, length: len.to_u64(), executable })
+    }
+    if !rows.done() { fail Error.Storage }
+    entries
+}
+
+priv fn owner_load_trace_entries(conn: u64, key: str) -> Vec<TraceEntry>
+    needs { MVCC }
+    fails { Error }
+{
+    let params = sql_params()
+    params.text(key)
+    let rows = sql_query(
+        conn,
+        c"SELECT position, kind, authority, question, answer_digest, child_key FROM evaluation_trace WHERE key_digest=?1 ORDER BY position ASC",
+        mut params,
+    )?
+    if rows.cols != 6 { fail Error.Storage }
+    let trace: Vec<TraceEntry> = []
+    for i in 0..rows.rows {
+        let pos = rows.next_int()?
+        if pos < 0 || pos.to_u64() != i { fail Error.Storage }
+        let kind = parse_obs_kind(rows.next_text()?)?
+        let authority = rows.next_text()?
+        let question = rows.next_text()?
+        let answer_digest = rows.next_text()?
+        let child_key = rows.next_opt_text()?
+        trace.push(TraceEntry { position: i, kind, authority, question, answer_digest, child_key })
+    }
+    if !rows.done() { fail Error.Storage }
+    trace
+}
+
+priv fn owner_load_shared_cache(conn: u64, keys: Vec<str>) -> Vec<PublishedEvaluation>
+    needs { MVCC }
+    fails { Error }
+{
+    let entries: Vec<PublishedEvaluation> = []
+    for key in keys {
+        let params = sql_params()
+        params.text(key)
+        let rows = sql_query(
+            conn,
+            c"SELECT version, value_kind, value_hash, value_bool, value_int, value_text, value_digest, value_length, value_executable, value_target_hex, policy_digest, producer_contract FROM evaluation WHERE key_digest=?1",
+            mut params,
+        )?
+        if rows.rows == 0 { continue }
+        if rows.rows != 1 || rows.cols != 12 { fail Error.Storage }
+        let version = rows.next_int()?
+        if version <= 0 { fail Error.Storage }
+        let kind = parse_value_kind(rows.next_text()?)?
+        let value_hash = rows.next_text()?
+        let val_bool = rows.next_opt_int()?
+        let val_int = rows.next_opt_int()?
+        let val_text = rows.next_opt_text()?
+        let val_digest = rows.next_opt_text()?
+        let val_length = rows.next_opt_int()?
+        let val_exec = rows.next_opt_int()?
+        let val_target = rows.next_opt_text()?
+        let policy_digest = rows.next_text()?
+        let producer_contract = rows.next_text()?
+        if !rows.done() { fail Error.Storage }
+        let value = match kind {
+            .Bool => {
+                let .Some(b) = val_bool else { fail Error.Storage }
+                if b != 0 && b != 1 { fail Error.Storage }
+                Value.Bool { value: b == 1 }
+            }
+            .Int => {
+                let .Some(n) = val_int else { fail Error.Storage }
+                Value.Int { value: n }
+            }
+            .Text => {
+                let .Some(s) = val_text else { fail Error.Storage }
+                Value.Text { value: s }
+            }
+            .File => {
+                let .Some(d) = val_digest else { fail Error.Storage }
+                let .Some(l) = val_length else { fail Error.Storage }
+                let .Some(x) = val_exec else { fail Error.Storage }
+                if l < 0 || (x != 0 && x != 1) { fail Error.Storage }
+                Value.File { digest: d, length: l.to_u64(), executable: x == 1 }
+            }
+            .Directory => {
+                let .Some(d) = val_digest else { fail Error.Storage }
+                let .Some(l) = val_length else { fail Error.Storage }
+                if l < 0 { fail Error.Storage }
+                let manifest = owner_load_manifest_entries(conn, key)?
+                Value.Directory { digest: d, length: l.to_u64(), entries: manifest }
+            }
+            .Symlink => {
+                let .Some(t) = val_target else { fail Error.Storage }
+                let .Some(l) = val_length else { fail Error.Storage }
+                if l < 0 { fail Error.Storage }
+                Value.Symlink { target_hex: t, length: l.to_u64() }
+            }
+        }
+        let trace = owner_load_trace_entries(conn, key)?
+        let entry = PublishedEvaluation {
+            version: version.to_u32(),
+            key_digest: key.clone(),
+            value,
+            value_hash,
+            trace,
+            policy_digest,
+            producer_contract,
+        }
+        if !valid_published(entry) { fail Error.Storage }
+        entries.push(entry)
+    }
+    entries
+}
+
+priv fn value_kind_of(value: Value) -> str {
+    match value {
+        .Bool { .. } => "Bool",
+        .Int { .. } => "Int",
+        .Text { .. } => "Text",
+        .File { .. } => "File",
+        .Directory { .. } => "Directory",
+        .Symlink { .. } => "Symlink",
+    }
+}
+
+priv fn owner_save_shared_entry(conn: u64, entry: PublishedEvaluation) -> u32
+    needs { MVCC }
+{
+    let del_m = sql_params()
+    del_m.text(entry.key_digest)
+    let s1 = sql_exec(conn, c"DELETE FROM evaluation_manifest_entry WHERE key_digest=?1", mut del_m)
+    if s1 != MVCC_OK { return s1 }
+    let del_t = sql_params()
+    del_t.text(entry.key_digest)
+    let s2 = sql_exec(conn, c"DELETE FROM evaluation_trace WHERE key_digest=?1", mut del_t)
+    if s2 != MVCC_OK { return s2 }
+
+    let p = sql_params()
+    p.text(entry.key_digest)
+    p.int(entry.version.to_i64())
+    p.text(value_kind_of(entry.value))
+    p.text(entry.value_hash)
+    match entry.value {
+        .Bool { value } => { p.bool_int(value); p.null(); p.null(); p.null(); p.null(); p.null(); p.null() }
+        .Int { value } => { p.null(); p.int(value); p.null(); p.null(); p.null(); p.null(); p.null() }
+        .Text { value } => { p.null(); p.null(); p.text(value); p.null(); p.null(); p.null(); p.null() }
+        .File { digest, length, executable } => {
+            p.null(); p.null(); p.null(); p.text(digest); p.int(length.to_i64()); p.bool_int(executable); p.null()
+        }
+        .Directory { digest, length, .. } => {
+            p.null(); p.null(); p.null(); p.text(digest); p.int(length.to_i64()); p.null(); p.null()
+        }
+        .Symlink { target_hex, length } => {
+            p.null(); p.null(); p.null(); p.null(); p.int(length.to_i64()); p.null(); p.text(target_hex)
+        }
+    }
+    p.text(entry.policy_digest)
+    p.text(entry.producer_contract)
+    let s3 = sql_exec(
+        conn,
+        c"INSERT OR REPLACE INTO evaluation(key_digest,version,value_kind,value_hash,value_bool,value_int,value_text,value_digest,value_length,value_executable,value_target_hex,policy_digest,producer_contract) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        mut p,
+    )
+    if s3 != MVCC_OK { return s3 }
+    if MVCC.changes(conn) != 1 { return MVCC_FATAL }
+
+    if entry.value is .Directory { entries: manifest, .. } {
+        for i in 0..manifest.len() {
+            let item = manifest[i]
+            let mp = sql_params()
+            mp.text(entry.key_digest)
+            mp.int(i.to_i64())
+            mp.text(item.name)
+            mp.text(value_kind_name(item.kind))
+            mp.text(item.digest)
+            mp.int(item.length.to_i64())
+            mp.bool_int(item.executable)
+            let ms = sql_exec(
+                conn,
+                c"INSERT INTO evaluation_manifest_entry(key_digest,position,name,kind,digest,length,executable) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                mut mp,
+            )
+            if ms != MVCC_OK { return ms }
+        }
+    }
+
+    for item in entry.trace {
+        let tp = sql_params()
+        tp.text(entry.key_digest)
+        tp.int(item.position.to_i64())
+        tp.text(obs_kind_name(item.kind))
+        tp.text(item.authority)
+        tp.text(item.question)
+        tp.text(item.answer_digest)
+        tp.opt_text(item.child_key)
+        let ts = sql_exec(
+            conn,
+            c"INSERT INTO evaluation_trace(key_digest,position,kind,authority,question,answer_digest,child_key) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            mut tp,
+        )
+        if ts != MVCC_OK { return ts }
+    }
+    MVCC_OK
+}
+
+// Evaluate through the persistent shared cache under one writer reservation.
+// Records are read before evaluation and dirty entries publish atomically.
+priv fn owner_shared_eval(mut owner: OwnerState, evaluator: str, source: str, branch: str, isolated: bool) -> str
+    needs { MVCC, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
+    if owner.gate.state == .Stopped { return "storage" }
+    if evaluator != "rule" && evaluator != "transform" { fail Error.InvalidRequest }
+    let scope = owner_shared_scope(isolated)
+    let left_key = node_key_digest(shared_child_key("left", scope))
+    let right_key = node_key_digest(shared_child_key("right", scope))
+    let rule_key = node_key_digest(rule_parent_key(scope, left_key, right_key))
+    let transform_key = node_key_digest(transform_parent_key(scope, left_key))
+    let keys: Vec<str> = [left_key, right_key, rule_key, transform_key]
+    let loaded = owner_load_shared_cache(owner.connection, keys)?
+    let cache = SharedCache { entries: loaded.clone() }
+    let world = EvaluationWorld { source: source.clone(), branch: branch.clone() }
+    let outcome = if evaluator == "rule" {
+        evaluate_rule(mut cache, world, scope)
+    } else {
+        evaluate_transform(mut cache, world, scope)
+    }
+    let fresh_cache = SharedCache { entries: [] }
+    let fresh = if evaluator == "rule" {
+        evaluate_rule(mut fresh_cache, world, scope)
+    } else {
+        evaluate_transform(mut fresh_cache, world, scope)
+    }
+    let metrics = reuse_metrics(outcome, fresh)
+    if !metrics.fresh_equal { fail Error.Storage }
+    let dirty: Vec<PublishedEvaluation> = []
+    for entry in cache.entries {
+        let index = loaded.find_index(|previous| previous.key_digest == entry.key_digest)
+        let changed = match index {
+            .Some(i) => loaded[i] != entry,
+            .None => true,
+        }
+        if changed { dirty.push(entry.clone()) }
+    }
+    if dirty.len() > 0 {
+        let start = owner_begin(mut owner)?
+        for entry in dirty {
+            let saved = owner_save_shared_entry(owner.connection, entry)
+            if saved != MVCC_OK {
+                owner_rollback(mut owner, start)
+                owner_map_status(saved, false)?
+            }
+        }
+        let commit = owner_commit(mut owner, start)
+        if commit != MVCC_OK { owner_map_status(commit, true)? }
+    }
+    std.json.encode(metrics)
+}
+
+priv fn owner_mutate(mut owner: OwnerState, request_id: str, action: OwnerAction) -> str
+    needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
+    if request_id.len() == 0 || request_id.len() > OWNER_REQUEST_ID_LIMIT ||
+        request_id.contains("\x00") || request_id.contains("\n") || request_id.contains("\r") {
+        fail Error.InvalidRequest
+    }
+    let digest = owner_action_digest(action)
+    match owner_lookup_request(owner.connection, request_id)? {
+        .Some(recorded) => {
+            if recorded.digest != digest { return "mismatch" }
+            return recorded.outcome.clone()
+        }
+        .None => {}
+    }
+    if owner.gate.state == .Stopped { return "storage" }
+    match action {
+        .Submit { base, proposal } => owner_submit(mut owner, request_id, digest, base, proposal, .None)?,
+        .Renew { id, base, proposal } => {
+            if !canonical_hex_32(id) { fail Error.InvalidRequest }
+            owner_submit(mut owner, request_id, digest, base, proposal, .Some(id.clone()))?
+        }
+        .Finish { id, nonce } => {
+            if !owner_has_grant(owner, id, nonce) { return "stale" }
+            let result = try { owner_finish(mut owner, request_id, digest, id)? } catch {
+                Error.InvalidRequest => "invalid",
+                error => fail error,
+            }
+            let final_reply = if result == "invalid" {
+                owner_record_outcome(mut owner, request_id, digest, "invalid")?
+            } else {
+                result
+            }
+            let _ = owner_take_grant(mut owner, id, nonce)
+            final_reply
+        }
+        .Cancel { id, nonce } => {
+            if !owner_has_grant(owner, id, nonce) { return "stale" }
+            let result = try { owner_cancel(mut owner, request_id, digest, id)? } catch {
+                Error.InvalidRequest => "invalid",
+                error => fail error,
+            }
+            let final_reply = if result == "invalid" {
+                owner_record_outcome(mut owner, request_id, digest, "invalid")?
+            } else {
+                result
+            }
+            let _ = owner_take_grant(mut owner, id, nonce)
+            final_reply
+        }
+        .Deliver { id, nonce } => {
+            if !owner_has_grant(owner, id, nonce) { return "stale" }
+            let result = try {
+                owner_deliver(mut owner, OwnerDelivery {
+                    request_id: request_id.clone(),
+                    digest: digest.clone(),
+                    id: id.clone(),
+                    nonce: nonce.clone(),
+                })?
+            } catch {
+                Error.InvalidRequest => "invalid",
+                error => fail error,
+            }
+            let final_reply = if result == "invalid" {
+                owner_record_outcome(mut owner, request_id, digest, "invalid")?
+            } else {
+                result
+            }
+            let _ = owner_take_grant(mut owner, id, nonce)
+            final_reply
+        }
+    }
+}
+
+priv fn owner_dispatch(mut owner: OwnerState, json: str) -> str
+    needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
+    fails { Error, OwnerFailure }
+{
+    let request = std.json.decode<OwnerRequest>(json) ?? fail Error.InvalidRequest
+    match request {
+        .Resume { id } => owner_resume(owner, id)?,
+        .Status {} => owner_status(owner)?,
+        .SharedEval { evaluator, source, branch, isolated } => owner_shared_eval(mut owner, evaluator, source, branch, isolated)?,
+        .Submit { request_id, base, proposal } => owner_mutate(mut owner, request_id, OwnerAction.Submit { base, proposal })?,
+        .Renew { request_id, id, base, proposal } => owner_mutate(mut owner, request_id, OwnerAction.Renew { id, base, proposal })?,
+        .Finish { request_id, id, nonce } => owner_mutate(mut owner, request_id, OwnerAction.Finish { id, nonce })?,
+        .Cancel { request_id, id, nonce } => owner_mutate(mut owner, request_id, OwnerAction.Cancel { id, nonce })?,
+        .Deliver { request_id, id, nonce } => owner_mutate(mut owner, request_id, OwnerAction.Deliver { id, nonce })?,
+    }
+}
+
+priv fn owner_load_rule_snapshot(conn: u64, generation: str, goal: u64) -> Snapshot
+    needs { MVCC }
+    fails { Error }
+{
+    let hp = sql_params()
+    hp.text(generation)
+    hp.int(goal.to_i64())
+    let head = sql_query(conn, c"SELECT goal FROM rule_snapshot WHERE generation=?1 AND goal=?2", mut hp)?
+    if head.rows == 0 { return Snapshot { rules: [], records: [] } }
+    if head.rows != 1 || head.cols != 1 { fail Error.Storage }
+
+    let rp = sql_params()
+    rp.text(generation)
+    rp.int(goal.to_i64())
+    let rrows = sql_query(
+        conn,
+        c"SELECT rule_index, kind, arg0, arg1, arg2 FROM rule_definition WHERE generation=?1 AND goal=?2 ORDER BY rule_index ASC",
+        mut rp,
+    )?
+    if rrows.cols != 5 { fail Error.Storage }
+    let rules: Vec<Rule> = []
+    for i in 0..rrows.rows {
+        let idx = rrows.next_int()?
+        if idx < 0 || idx.to_u64() != i { fail Error.Storage }
+        let kind = rrows.next_text()?
+        let arg0 = rrows.next_int()?
+        let arg1 = rrows.next_opt_int()?
+        let arg2 = rrows.next_opt_int()?
+        if arg0 < 0 { fail Error.Storage }
+        let rule = match kind {
+            "Flag" => Rule.Flag { slot: arg0.to_u64() },
+            "Present" => Rule.Present { slot: arg0.to_u64() },
+            "Negate" => Rule.Negate { child: arg0.to_u64() },
+            "Select" => {
+                let .Some(yes) = arg1 else { fail Error.Storage }
+                let .Some(no) = arg2 else { fail Error.Storage }
+                if yes < 0 || no < 0 { fail Error.Storage }
+                Rule.Select { condition: arg0.to_u64(), yes: yes.to_u64(), no: no.to_u64() }
+            }
+            _ => fail Error.Storage,
+        }
+        rules.push(rule)
+    }
+    if !rrows.done() { fail Error.Storage }
+
+    let recp = sql_params()
+    recp.text(generation)
+    recp.int(goal.to_i64())
+    let recrows = sql_query(
+        conn,
+        c"SELECT record_index, node_goal, answer, evidence_kind, slot, input_kind, input_flag, input_text, input_tracked, child_index, condition_index, selected_index FROM rule_record WHERE generation=?1 AND goal=?2 ORDER BY record_index ASC",
+        mut recp,
+    )?
+    if recrows.cols != 12 { fail Error.Storage }
+    let records: Vec<Record> = []
+    for i in 0..recrows.rows {
+        let idx = recrows.next_int()?
+        if idx < 0 || idx.to_u64() != i { fail Error.Storage }
+        let node_goal = recrows.next_int()?
+        if node_goal < 0 { fail Error.Storage }
+        let answer = recrows.next_bool()?
+        let ekind = recrows.next_text()?
+        let slot = recrows.next_opt_int()?
+        let ikind = recrows.next_opt_text()?
+        let iflag = recrows.next_opt_int()?
+        let itext = recrows.next_opt_text()?
+        let itracked = recrows.next_opt_int()?
+        let child_idx = recrows.next_opt_int()?
+        let cond_idx = recrows.next_opt_int()?
+        let sel_idx = recrows.next_opt_int()?
+        let evidence = match ekind {
+            "Read" => {
+                let .Some(s) = slot else { fail Error.Storage }
+                let .Some(ik) = ikind else { fail Error.Storage }
+                let .Some(tr) = itracked else { fail Error.Storage }
+                if s < 0 || (tr != 0 && tr != 1) { fail Error.Storage }
+                let input = match ik {
+                    "Flag" => {
+                        let .Some(fv) = iflag else { fail Error.Storage }
+                        if fv != 0 && fv != 1 { fail Error.Storage }
+                        Input.Flag { value: fv == 1 }
+                    }
+                    "Missing" => Input.Missing,
+                    "Content" => {
+                        let .Some(ct) = itext else { fail Error.Storage }
+                        Input.Content { text: ct }
+                    }
+                    "Denied" => Input.Denied,
+                    "Failed" => Input.Failed,
+                    _ => fail Error.Storage,
+                }
+                Evidence.Read { slot: s.to_u64(), input, tracked: tr == 1 }
+            }
+            "Negate" => {
+                let .Some(c) = child_idx else { fail Error.Storage }
+                if c < 0 { fail Error.Storage }
+                Evidence.Negate { child: c.to_u64() }
+            }
+            "Select" => {
+                let .Some(cond) = cond_idx else { fail Error.Storage }
+                let .Some(sel) = sel_idx else { fail Error.Storage }
+                if cond < 0 || sel < 0 { fail Error.Storage }
+                Evidence.Select { condition: cond.to_u64(), selected: sel.to_u64() }
+            }
+            _ => fail Error.Storage,
+        }
+        records.push(Record { goal: node_goal.to_u64(), answer, evidence })
+    }
+    if !recrows.done() { fail Error.Storage }
+    Snapshot { rules, records }
+}
+
+priv fn owner_save_rule_snapshot(conn: u64, generation: str, goal: u64, snap: Snapshot) -> u32
+    needs { MVCC }
+{
+    let d1 = sql_params()
+    d1.text(generation); d1.int(goal.to_i64())
+    let s1 = sql_exec(conn, c"DELETE FROM rule_definition WHERE generation=?1 AND goal=?2", mut d1)
+    if s1 != MVCC_OK { return s1 }
+    let d2 = sql_params()
+    d2.text(generation); d2.int(goal.to_i64())
+    let s2 = sql_exec(conn, c"DELETE FROM rule_record WHERE generation=?1 AND goal=?2", mut d2)
+    if s2 != MVCC_OK { return s2 }
+    let hp = sql_params()
+    hp.text(generation); hp.int(goal.to_i64())
+    let s3 = sql_exec(conn, c"INSERT OR REPLACE INTO rule_snapshot(generation,goal) VALUES(?1,?2)", mut hp)
+    if s3 != MVCC_OK { return s3 }
+
+    for i in 0..snap.rules.len() {
+        let p = sql_params()
+        p.text(generation)
+        p.int(goal.to_i64())
+        p.int(i.to_i64())
+        match snap.rules[i] {
+            .Flag { slot } => { p.text("Flag"); p.int(slot.to_i64()); p.null(); p.null() }
+            .Present { slot } => { p.text("Present"); p.int(slot.to_i64()); p.null(); p.null() }
+            .Negate { child } => { p.text("Negate"); p.int(child.to_i64()); p.null(); p.null() }
+            .Select { condition, yes, no } => {
+                p.text("Select"); p.int(condition.to_i64()); p.int(yes.to_i64()); p.int(no.to_i64())
+            }
+        }
+        let rs = sql_exec(
+            conn,
+            c"INSERT INTO rule_definition(generation,goal,rule_index,kind,arg0,arg1,arg2) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            mut p,
+        )
+        if rs != MVCC_OK { return rs }
+    }
+
+    for i in 0..snap.records.len() {
+        let rec = snap.records[i]
+        let p = sql_params()
+        p.text(generation)
+        p.int(goal.to_i64())
+        p.int(i.to_i64())
+        p.int(rec.goal.to_i64())
+        p.bool_int(rec.answer)
+        match rec.evidence {
+            .Read { slot, input, tracked } => {
+                p.text("Read")
+                p.int(slot.to_i64())
+                match input {
+                    .Flag { value } => { p.text("Flag"); p.bool_int(value); p.null() }
+                    .Missing => { p.text("Missing"); p.null(); p.null() }
+                    .Content { text } => { p.text("Content"); p.null(); p.text(text) }
+                    .Denied => { p.text("Denied"); p.null(); p.null() }
+                    .Failed => { p.text("Failed"); p.null(); p.null() }
+                }
+                p.bool_int(tracked)
+                p.null(); p.null(); p.null()
+            }
+            .Negate { child } => {
+                p.text("Negate")
+                p.null(); p.null(); p.null(); p.null(); p.null()
+                p.int(child.to_i64()); p.null(); p.null()
+            }
+            .Select { condition, selected } => {
+                p.text("Select")
+                p.null(); p.null(); p.null(); p.null(); p.null()
+                p.null(); p.int(condition.to_i64()); p.int(selected.to_i64())
+            }
+        }
+        let rs = sql_exec(
+            conn,
+            c"INSERT INTO rule_record(generation,goal,record_index,node_goal,answer,evidence_kind,slot,input_kind,input_flag,input_text,input_tracked,child_index,condition_index,selected_index) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            mut p,
+        )
+        if rs != MVCC_OK { return rs }
+    }
+    MVCC_OK
+}
+
+fn owner_evaluate_rules(mut owner: OwnerState, generation: str, payload: str) -> str
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
+{
+    if !owner.ready {
+        if owner.failed { return failure(Error.Storage) }
+        let open_err = try {
+            owner_open(mut owner)?
+            ""
+        } catch {
+            error => {
+                owner.failed = true
+                failure(error)
+            }
+        }
+        if open_err != "" { return open_err }
+    }
+    if !owner.ready || owner.gate.state == .Stopped { return failure(Error.Storage) }
+    try {
+        let request = decode_request(payload)?
+        if request.inputs.any(|item| !item.tracked) { return fresh_reply(request)? }
+        let goal = request.goal
+        let old = owner_load_rule_snapshot(owner.connection, generation, goal)?
+        let env = Environment { rules: request.rules.clone(), inputs: request.inputs.clone() }
+        let run = incremental(goal, env, old)?
+        let answer = response(run)?
+        let next = Snapshot { rules: env.rules, records: run.evaluation.records }
+        // Only write and fsync when the normalized snapshot actually changed.
+        if next.rules != old.rules || next.records != old.records {
+            let start = owner_begin(mut owner)?
+            let wrote = owner_save_rule_snapshot(owner.connection, generation, goal, next)
+            if wrote != MVCC_OK {
+                owner_rollback(mut owner, start)
+                owner_map_status(wrote, false)?
+            }
+            let commit = owner_commit(mut owner, start)
+            if commit != MVCC_OK { owner_map_status(commit, true)? }
+        }
+        answer
+    } catch {
+        OwnerFailure.Conflict | OwnerFailure.Busy | OwnerFailure.Indeterminate => failure(Error.Storage),
+        error => failure(error),
+    }
+}
+
+fn owner_handle(mut owner: OwnerState, json: str) -> str
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
+{
+    if !owner.ready {
+        if owner.failed { return "storage" }
+        let open_reply = try {
+            owner_open(mut owner)?
+            ""
+        } catch {
+            error => {
+                owner.failed = true
+                owner_error_line(error)
+            }
+        }
+        if open_reply != "" { return open_reply }
+    }
+    if !owner.ready { return "storage" }
+    try {
+        owner_dispatch(mut owner, json)?
+    } catch {
+        Error.InvalidRequest | Error.Limit | Error.UnknownGoal { .. } | Error.UnknownInput { .. } |
+            Error.Denied { .. } | Error.Failed { .. } | Error.WrongKind { .. } | Error.Cycle { .. } => "invalid",
+        Error.Unavailable => "unavailable",
+        Error.Cancelled => "cancelled",
+        Error.Storage => "storage",
+        OwnerFailure.Conflict => "conflict",
+        OwnerFailure.Busy => "busy",
+        OwnerFailure.Indeterminate => "indeterminate",
+    }
+}
+
+// Shared relational persistence for projection_cache, artifact_slot, and
+// work_journal on the single crash-qualified store/owner.db per root.
+priv fn attempt_state_name(state: AttemptState) -> str {
+    match state {
+        .Queued => "Queued",
+        .Running => "Running",
+        .Cancelled => "Cancelled",
+        .Failed => "Failed",
+        .Reconciling => "Reconciling",
+        .Complete => "Complete",
+    }
+}
+
+priv fn parse_attempt_state(text: str) -> AttemptState
+    fails { Error }
+{
+    match text {
+        "Queued" => .Queued,
+        "Running" => .Running,
+        "Cancelled" => .Cancelled,
+        "Failed" => .Failed,
+        "Reconciling" => .Reconciling,
+        "Complete" => .Complete,
+        _ => fail Error.Storage,
+    }
+}
+
+priv fn bind_opt_published(mut params: SqlParams, file: Option<PublishedFile>) {
+    match file {
+        .Some(value) => {
+            params.text(value.bytes.digest)
+            params.int(value.bytes.length.to_i64())
+            params.bool_int(value.executable)
+            params.text(value.trace.digest)
+            params.int(value.trace.length.to_i64())
+        }
+        .None => {
+            params.null()
+            params.null()
+            params.null()
+            params.null()
+            params.null()
+        }
+    }
+}
+
+priv fn read_opt_published(mut rows: SqlRows) -> Option<PublishedFile>
+    fails { Error }
+{
+    let bd = rows.next_opt_text()?
+    let bl = rows.next_opt_int()?
+    let ex = rows.next_opt_int()?
+    let td = rows.next_opt_text()?
+    let tl = rows.next_opt_int()?
+    if bd is .None && bl is .None && ex is .None && td is .None && tl is .None {
+        return .None
+    }
+    let .Some(bytes_digest) = bd else { fail Error.Storage }
+    let .Some(bytes_length) = bl else { fail Error.Storage }
+    let .Some(executable) = ex else { fail Error.Storage }
+    let .Some(trace_digest) = td else { fail Error.Storage }
+    let .Some(trace_length) = tl else { fail Error.Storage }
+    if !canonical_hex_32(bytes_digest) || bytes_length < 0 || (executable != 0 && executable != 1) ||
+        !canonical_hex_32(trace_digest) || trace_length < 0 {
+        fail Error.Storage
+    }
+    .Some(PublishedFile {
+        bytes: ObjectRef { digest: bytes_digest, length: bytes_length.to_u64() },
+        executable: executable == 1,
+        trace: ObjectRef { digest: trace_digest, length: trace_length.to_u64() },
+    })
+}
+
+fn owner_projection_get(root: str, tool: str, request_json: str) -> Option<str>
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let params = sql_params()
+    params.text(tool)
+    params.text(request_json)
+    let rows = sql_query(owner.connection, c"SELECT source FROM projection_cache WHERE tool_digest=?1 AND request_json=?2", mut params)?
+    if rows.rows == 0 { return .None }
+    if rows.rows != 1 || rows.cols != 1 { fail Error.Storage }
+    let source = rows.next_text()?
+    if !rows.done() { fail Error.Storage }
+    .Some(source)
+}
+
+struct ProjectionEntry { tool: str, request_json: str, source: str }
+
+fn owner_projection_put(root: str, entry: ProjectionEntry)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let start = try { owner_begin(mut owner)? } catch {
+        OwnerFailure.Conflict | OwnerFailure.Busy | OwnerFailure.Indeterminate => fail Error.Storage
+        error => fail error
+    }
+    let params = sql_params()
+    params.text(entry.tool)
+    params.text(entry.request_json)
+    params.text(entry.source)
+    let status = sql_exec(owner.connection, c"INSERT OR REPLACE INTO projection_cache(tool_digest,request_json,source) VALUES(?1,?2,?3)", mut params)
+    if status != MVCC_OK {
+        owner_rollback(mut owner, start)
+        fail Error.Storage
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { fail Error.Storage }
+}
+
+priv fn owner_read_slot_row(conn: u64, action: str) -> Option<Slot>
+    needs { MVCC }
+    fails { Error }
+{
+    let params = sql_params()
+    params.text(action)
+    let rows = sql_query(
+        conn,
+        c"SELECT attempt, state, bytes_digest, bytes_length, executable, trace_digest, trace_length FROM artifact_slot WHERE action=?1",
+        mut params,
+    )?
+    if rows.rows == 0 { return .None }
+    if rows.rows != 1 || rows.cols != 7 { fail Error.Storage }
+    let attempt = rows.next_int()?
+    if attempt <= 0 { fail Error.Storage }
+    let state = parse_attempt_state(rows.next_text()?)?
+    let previous = read_opt_published(mut rows)?
+    if !rows.done() { fail Error.Storage }
+    .Some(Slot { attempt: attempt.to_u64(), state, previous })
+}
+
+priv fn owner_write_slot_row(conn: u64, action: str, slot: Slot) -> u32
+    needs { MVCC }
+{
+    let params = sql_params()
+    params.text(action)
+    params.int(slot.attempt.to_i64())
+    params.text(attempt_state_name(slot.state))
+    bind_opt_published(mut params, slot.previous)
+    sql_exec(
+        conn,
+        c"INSERT OR REPLACE INTO artifact_slot(action,attempt,state,bytes_digest,bytes_length,executable,trace_digest,trace_length) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        mut params,
+    )
+}
+
+fn owner_slot_get(root: str, action: str) -> Option<Slot>
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { StoreError }
+{
+    let owner = owner_state(root)
+    owner_open_store(mut owner) ?? fail StoreError.InvalidData
+    defer owner_close(mut owner)
+    owner_read_slot_row(owner.connection, action) ?? fail StoreError.InvalidData
+}
+
+fn owner_slot_claim(root: str, action: str) -> u64
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { StoreError }
+{
+    let owner = owner_state(root)
+    owner_open_store(mut owner) ?? fail StoreError.InvalidData
+    defer owner_close(mut owner)
+    let start = try { owner_begin(mut owner)? } catch { _ => fail StoreError.InvalidData }
+    let current = try { owner_read_slot_row(owner.connection, action)? } catch {
+        _ => {
+            owner_rollback(mut owner, start)
+            fail StoreError.InvalidData
+        }
+    }
+    let slot = current ?? Slot { attempt: 0, state: .Cancelled, previous: .None }
+    if slot.attempt >= 9223372036854775807u64 {
+        owner_rollback(mut owner, start)
+        fail StoreError.InvalidData
+    }
+    slot.attempt += 1
+    slot.state = .Running
+    let wrote = owner_write_slot_row(owner.connection, action, slot)
+    if wrote != MVCC_OK {
+        owner_rollback(mut owner, start)
+        fail StoreError.Database { status: wrote }
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { fail StoreError.Database { status: commit } }
+    slot.attempt
+}
+
+fn owner_slot_finish(root: str, action: str, attempt: u64, file: Option<PublishedFile>)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { StoreError }
+{
+    if file is .Some(value) { verify_file(root, value)? }
+    let owner = owner_state(root)
+    owner_open_store(mut owner) ?? fail StoreError.InvalidData
+    defer owner_close(mut owner)
+    let start = try { owner_begin(mut owner)? } catch { _ => fail StoreError.InvalidData }
+    let current = try { owner_read_slot_row(owner.connection, action)? } catch {
+        _ => {
+            owner_rollback(mut owner, start)
+            fail StoreError.InvalidData
+        }
+    }
+    let .Some(slot) = current else {
+        owner_rollback(mut owner, start)
+        fail StoreError.InvalidInput
+    }
+    if slot.attempt != attempt || slot.state != .Running {
+        owner_rollback(mut owner, start)
+        fail StoreError.InvalidInput
+    }
+    if file is .Some(_) {
+        slot.previous = file.clone()
+        slot.state = .Complete
+    } else {
+        slot.state = .Cancelled
+    }
+    let wrote = owner_write_slot_row(owner.connection, action, slot)
+    if wrote != MVCC_OK {
+        owner_rollback(mut owner, start)
+        fail StoreError.Database { status: wrote }
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { fail StoreError.Database { status: commit } }
+}
+
+priv fn owner_decode_journal_row(mut rows: SqlRows) -> Journal
+    fails { Error }
+{
+    let generation = rows.next_int()?
+    let attempt = rows.next_int()?
+    let state = parse_attempt_state(rows.next_text()?)?
+    let nonce = rows.next_text()?
+    let previous = read_opt_published(mut rows)?
+    if generation <= 0 || attempt <= 0 || !canonical_hex_32(nonce) { fail Error.Storage }
+    Journal {
+        generation: generation.to_u64(),
+        slot: Slot { attempt: attempt.to_u64(), state, previous },
+        nonce,
+    }
+}
+
+priv fn owner_write_journal_row(conn: u64, id: str, journal: Journal) -> u32
+    needs { MVCC }
+{
+    let params = sql_params()
+    params.text(id)
+    params.int(journal.generation.to_i64())
+    params.int(journal.slot.attempt.to_i64())
+    params.text(attempt_state_name(journal.slot.state))
+    params.text(journal.nonce)
+    bind_opt_published(mut params, journal.slot.previous)
+    sql_exec(
+        conn,
+        c"INSERT OR REPLACE INTO work_journal(id,generation,attempt,state,nonce,bytes_digest,bytes_length,executable,trace_digest,trace_length) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        mut params,
+    )
+}
+
+fn owner_journal_get(root: str, id: str) -> Option<Journal>
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    if !canonical_hex_32(id) { fail Error.InvalidRequest }
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let params = sql_params()
+    params.text(id)
+    let rows = sql_query(
+        owner.connection,
+        c"SELECT generation, attempt, state, nonce, bytes_digest, bytes_length, executable, trace_digest, trace_length FROM work_journal WHERE id=?1",
+        mut params,
+    )?
+    if rows.rows == 0 { return .None }
+    if rows.rows != 1 || rows.cols != 9 { fail Error.Storage }
+    let journal = owner_decode_journal_row(mut rows)?
+    if !rows.done() { fail Error.Storage }
+    .Some(journal)
+}
+
+fn owner_journal_put(root: str, id: str, journal: Journal)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    if !canonical_hex_32(id) || journal.generation == 0 || journal.slot.attempt == 0 || !canonical_hex_32(journal.nonce) {
+        fail Error.InvalidRequest
+    }
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let start = try { owner_begin(mut owner)? } catch {
+        OwnerFailure.Conflict | OwnerFailure.Busy | OwnerFailure.Indeterminate => fail Error.Storage
+        error => fail error
+    }
+    let wrote = owner_write_journal_row(owner.connection, id, journal)
+    if wrote != MVCC_OK {
+        owner_rollback(mut owner, start)
+        fail Error.Storage
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { fail Error.Storage }
+}
+
+priv fn owner_query_pending_journals(conn: u64) -> Vec<(str, Journal)>
+    needs { MVCC }
+    fails { Error }
+{
+    let params = sql_params()
+    let rows = sql_query(
+        conn,
+        c"SELECT id, generation, attempt, state, nonce, bytes_digest, bytes_length, executable, trace_digest, trace_length FROM work_journal WHERE state IN ('Queued','Running','Reconciling') ORDER BY id ASC",
+        mut params,
+    )?
+    if rows.cols != 10 { fail Error.Storage }
+    let jobs: Vec<(str, Journal)> = []
+    for _ in 0..rows.rows {
+        let id = rows.next_text()?
+        if !canonical_hex_32(id) { fail Error.Storage }
+        let journal = owner_decode_journal_row(mut rows)?
+        jobs.push((id, journal))
+    }
+    if !rows.done() { fail Error.Storage }
+    jobs
+}
+
+fn owner_journal_pending(root: str) -> Vec<(str, Journal)>
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    owner_query_pending_journals(owner.connection)?
+}
+
+fn owner_journal_rekey(root: str)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
+    fails { Error }
+{
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let start = try { owner_begin(mut owner)? } catch {
+        OwnerFailure.Conflict | OwnerFailure.Busy | OwnerFailure.Indeterminate => fail Error.Storage
+        error => fail error
+    }
+    let jobs = try { owner_query_pending_journals(owner.connection)? } catch {
+        error => {
+            owner_rollback(mut owner, start)
+            fail error
+        }
+    }
+    for (id, saved) in jobs {
+        let journal = saved.clone()
+        let next_nonce = try { fresh_nonce()? } catch {
+            error => {
+                owner_rollback(mut owner, start)
+                fail error
+            }
+        }
+        journal.nonce = next_nonce
+        let wrote = owner_write_journal_row(owner.connection, id, journal)
+        if wrote != MVCC_OK {
+            owner_rollback(mut owner, start)
+            fail Error.Storage
+        }
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { fail Error.Storage }
+}

@@ -16,5 +16,8 @@
     "@universe/openapi-blood": "workspace:*",
     "effect": "4.2.1",
     "effected": "catalog:"
+  },
+  "devDependencies": {
+    "@universe/isomer": "workspace:*"
   }
 }

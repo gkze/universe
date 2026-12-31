@@ -19,17 +19,126 @@ struct SandboxRequest {
     phase: SandboxPhase,
 }
 
-// One strict policy for now. Both phases need the same isolation.
-@derive(Copy, Eq, Show)
+// Controls enforceable by an execution backend. Backends report only controls
+// they actually enforce on the host kernel; probe fails closed if any control
+// required by a policy is missing.
+@derive(Copy, Eq, Show, std.Json)
 enum Control {
     ImmutableInputs, PrivateWrites, CleanEnvironment, ClosedDescriptors,
     NoNetwork, NoAmbientIPC, ControlledClock, ControlledEntropy, Descendants, DependencyTrace,
+    PathVirtualization, MemoryLimit, ProcessLimit,
 }
 
 const REQUIRED_CONTROLS: Vec<Control> = [
     .ImmutableInputs, .PrivateWrites, .CleanEnvironment, .ClosedDescriptors,
     .NoNetwork, .NoAmbientIPC, .ControlledClock, .ControlledEntropy, .Descendants, .DependencyTrace,
 ]
+
+@derive(Copy, Eq, Show, std.Json)
+enum ProfileKind {
+    WasmPure, MacOSSeatbelt, MacOSHost, LinuxNamespaces, LinuxLandlock, WindowsStaged, WindowsAppContainer,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+enum NetworkPolicy { Deny, IsolatedLoopback, HostLoopback, Allow }
+
+@derive(Eq, Show, std.Json)
+enum IpcPolicy { Deny, OsMinimum, AllowNamed { names: Vec<str> } }
+
+@derive(Eq, Show, std.Json)
+struct EnvVar { key: str, value: str }
+
+@derive(Eq, Show, std.Json)
+struct FilesystemPolicy {
+    read_only: Vec<str>,
+    executable: Vec<str>,
+    read_write: Vec<str>,
+    virtual_work_root: Option<str>,
+}
+
+@derive(Eq, Show, std.Json)
+struct EnvironmentPolicy {
+    clear: bool,
+    vars: Vec<EnvVar>,
+    close_extra_fds: bool,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+struct ResourceLimits {
+    timeout_ms: u64,
+    memory_bytes: Option<u64>,
+    max_procs: Option<u32>,
+}
+
+@derive(Eq, Show, std.Json)
+struct SandboxPolicy {
+    filesystem: FilesystemPolicy,
+    environment: EnvironmentPolicy,
+    network: NetworkPolicy,
+    ipc: IpcPolicy,
+    limits: ResourceLimits,
+    required_controls: Vec<Control>,
+}
+
+priv fn push_unique_control(mut list: Vec<Control>, control: Control) {
+    if !list.any(|item| item == control) { list.push(control) }
+}
+
+// Derive the complete control set implied by every field of a policy so no
+// backend can silently ignore a requested constraint.
+priv fn policy_required_controls(policy: SandboxPolicy) -> Vec<Control> {
+    let controls: Vec<Control> = []
+    for item in policy.required_controls { push_unique_control(mut controls, item) }
+    if !policy.filesystem.read_only.is_empty() || !policy.filesystem.executable.is_empty() {
+        push_unique_control(mut controls, .ImmutableInputs)
+    }
+    if !policy.filesystem.read_write.is_empty() {
+        push_unique_control(mut controls, .PrivateWrites)
+    }
+    if policy.filesystem.virtual_work_root is .Some(_) {
+        push_unique_control(mut controls, .PathVirtualization)
+    }
+    if policy.environment.clear {
+        push_unique_control(mut controls, .CleanEnvironment)
+    }
+    if policy.environment.close_extra_fds {
+        push_unique_control(mut controls, .ClosedDescriptors)
+    }
+    match policy.network {
+        .Deny => { push_unique_control(mut controls, .NoNetwork) }
+        .IsolatedLoopback => {
+            push_unique_control(mut controls, .NoNetwork)
+            push_unique_control(mut controls, .NoAmbientIPC)
+        }
+        _ => {}
+    }
+    if policy.ipc is .Deny {
+        push_unique_control(mut controls, .NoAmbientIPC)
+    }
+    if policy.limits.memory_bytes is .Some(_) {
+        push_unique_control(mut controls, .MemoryLimit)
+    }
+    if policy.limits.max_procs is .Some(_) {
+        push_unique_control(mut controls, .ProcessLimit)
+    }
+    push_unique_control(mut controls, .Descendants)
+    controls
+}
+
+// Honest kernel controls enforceable by each profile kind.
+// Unimplemented profiles offer no controls so probe always fails closed.
+priv fn profile_offered_controls(kind: ProfileKind) -> Vec<Control> {
+    match kind {
+        .WasmPure => REQUIRED_CONTROLS.clone()
+        .MacOSSeatbelt => [
+            .ImmutableInputs, .PrivateWrites, .CleanEnvironment, .ClosedDescriptors,
+            .NoNetwork, .Descendants,
+        ]
+        .MacOSHost => [.CleanEnvironment, .Descendants]
+        .LinuxNamespaces => [.CleanEnvironment, .NoNetwork]
+        .LinuxLandlock | .WindowsStaged | .WindowsAppContainer => []
+    }
+}
 
 // Identifies the backend build, worker image and effective policy. A change
 // requires fresh qualification. A probe alone cannot qualify a profile.
@@ -39,7 +148,7 @@ struct SandboxProfile { fingerprint: str, platforms: Platforms }
 struct SandboxOffer { profile: SandboxProfile, controls: Vec<Control> }
 
 @derive(Eq)
-struct SandboxTicket { request: SandboxRequest, profile: SandboxProfile, generation: u64, attempt: u64 }
+struct SandboxTicket { request: SandboxRequest, profile: SandboxProfile, admission: Admission }
 
 // A trusted owner binds qualification evidence to this specific attempt.
 // Deliberately a different type from the backend's self-reported offer.
@@ -57,6 +166,13 @@ enum SandboxError {
     Cancelled, Exited { status: i32 }, CleanupFailed, InvalidReport,
 }
 
+// Direct C ABI bridge to platform sandbox launchers inside sandbox.rs.
+pub extern service SeatbeltHost {
+    fn apply(sbpl: [u8]) -> i32 = "isomer_seatbelt_apply";
+    fn exec_framed(payload: [u8]) -> i32 = "isomer_seatbelt_exec";
+    fn exec_linux_ns(payload: [u8]) -> i32 = "isomer_linux_ns_exec";
+}
+
 // Launch is serialized with durable revocation by the single journal owner.
 service Sandbox {
     fn probe(request: SandboxRequest) -> SandboxOffer
@@ -69,34 +185,44 @@ service Sandbox {
         fails { SandboxError }
 }
 
-priv fn require_controls(controls: Vec<Control>)
+priv fn require_controls_for(required: Vec<Control>, controls: Vec<Control>)
     fails { SandboxError }
 {
-    for control in REQUIRED_CONTROLS {
+    for control in required {
         if !controls.any(|item| item == control) { fail SandboxError.Missing { control } }
     }
 }
 
 // The owner supplies a current independent qualification for this workload.
 // The owner retains the ticket so it can cancel while this call is in flight.
-priv fn run_sandbox(qualified: SandboxQualification) -> SandboxCandidate
+priv fn run_sandbox_with_controls(qualified: SandboxQualification, required: Vec<Control>) -> SandboxCandidate
     needs { Sandbox }
     fails { SandboxError }
 {
     let request = qualified.ticket.request
     let profile = qualified.ticket.profile
-    if qualified.ticket.generation == 0 || qualified.ticket.attempt == 0 || request.manifest.is_empty() { fail SandboxError.InvalidRequest }
+    let admission = qualified.ticket.admission
+    if admission.generation == 0 || admission.attempt == 0 || !canonical_hex_32(admission.nonce) || request.manifest.is_empty() {
+        fail SandboxError.InvalidRequest
+    }
     if profile.fingerprint.is_empty() || profile.platforms != request.platforms {
         fail SandboxError.Unqualified
     }
-    require_controls(qualified.verified)?
+    require_controls_for(required, qualified.verified)?
     let live = Sandbox.probe(request)?
     if live.profile != profile { fail SandboxError.Unqualified }
-    require_controls(live.controls)?
+    require_controls_for(required, live.controls)?
     let report = Sandbox.run(qualified.ticket)?
     if report.ticket != qualified.ticket || report.candidate.outputs.is_empty() || report.candidate.trace.is_empty() {
         fail SandboxError.InvalidReport
     }
-    require_controls(report.enforced)?
+    require_controls_for(required, report.enforced)?
     report.candidate.clone()
+}
+
+priv fn run_sandbox(qualified: SandboxQualification) -> SandboxCandidate
+    needs { Sandbox }
+    fails { SandboxError }
+{
+    run_sandbox_with_controls(qualified, REQUIRED_CONTROLS.clone())?
 }

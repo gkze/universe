@@ -46,18 +46,38 @@ test "only the qualified top-level test batch escapes the production inventory" 
 }
 
 test "Cargo must identify each consumed artifact once and finish successfully" {
-    let emitter = r#"{"reason":"compiler-artifact","filenames":["out/blood-effect"],"fresh":true}"#
-    let turso = r#"{"reason":"compiler-artifact","filenames":["out/libisomer_turso.a"],"fresh":false}"#
+    let emitter = r#"{"reason":"compiler-artifact","target":{"name":"root"},"filenames":["out/blood-effect"],"fresh":true}"#
+    let turso = r#"{"reason":"compiler-artifact","target":{"name":"root"},"filenames":["out/libisomer_turso.a"],"fresh":false}"#
     let done = r#"{"reason":"build-finished","success":true}"#
     let pair = "$turso\n$emitter"
     let stream = "$pair\n$done"
-    let result = artifacts(stream, "out")?
+    let rebuilt: u64 = 0
+    let result = artifacts(stream, "out", mut rebuilt)?
+    assert rebuilt == 1
     assert result.0 && !result.1
-    let wrong: Option<(bool, bool)> = try artifacts(stream, "elsewhere")
+    let wrong: Option<(bool, bool)> = try artifacts(stream, "elsewhere", mut rebuilt)
     assert wrong is .None
     for invalid in [pair, "$emitter\n$done", "$turso\n$done", "$emitter\n$stream", "$stream\n$done", "bad\n$stream"] {
-        let rejected: Option<(bool, bool)> = try artifacts(invalid, "out")
+        let rejected: Option<(bool, bool)> = try artifacts(invalid, "out", mut rebuilt)
         assert rejected is .None
+    }
+}
+
+test "only a current ticket with a vacant proposal path can start a build" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let ticket = "${dir.path()}/request"
+        let link = "${dir.path()}/next"
+        std.sys.write_text(ticket, link)?
+        validate_proposal(ticket, link)?
+        assert (try validate_proposal(ticket, "$link-old")) is .Err(_)
+        std.sys.Fs.symlink("missing", link)?
+        assert (try validate_proposal(ticket, link)) is .Err(std.sys.IoError { kind: .Invalid, .. })
+        std.sys.Fs.remove(link)?
+        std.sys.write_text(link, "existing")?
+        assert (try validate_proposal(ticket, link)) is .Err(std.sys.IoError { kind: .Invalid, .. })
+        assert std.sys.Fs.read_text(link)? == "existing"
     }
 }
 
@@ -70,5 +90,91 @@ test "an inactive slot cannot point at the active generation" {
         prepare_slot("$root/a")?
         std.sys.Fs.symlink("a", "$root/b")?
         assert (try prepare_slot("$root/b")) is .Err(std.sys.IoError { kind: .Invalid, .. })
+    }
+}
+
+test "a missing active product is repairable but an alias into the candidate is not" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        std.sys.Fs.make_dir_all("$root/a")?
+        std.sys.Fs.symlink("a", "$root/current")?
+        validate_slots(root, ["engine"])?
+        std.sys.Fs.symlink("../candidate/engine", "$root/a/engine")?
+        assert (try validate_slots(root, ["engine"])) is .Err(std.sys.IoError { kind: .Invalid, .. })
+    }
+}
+
+test "the same output cannot certify a different generator or command" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let file = "$root/service"
+        std.sys.write_text(file, "unchanged")?
+        let unit = Product { args: ["imports", "isomer", "Host"], outputs: [file.clone()] }
+        let certified = proof("emitter", unit)?
+        assert certified != proof("new emitter", unit)?
+        unit.args.push("another method")
+        assert certified != proof("emitter", unit)?
+        std.sys.Fs.remove(file)?
+        assert (try proof("emitter", unit)) is .Err(std.sys.IoError { kind: .NotFound, .. })
+    }
+}
+
+test "each saved group needs its own proof and restoration cannot publish a partial receipt" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let stage = "$root/candidate"
+        let slot = "$root/b"
+        let link = "$root/next"
+        let store = "$BUILD/compiler/first"
+        let receipt = "$stage/receipt"
+        let units = [
+            Product { args: ["library"], outputs: ["$stage/header", "$stage/library"] },
+            Product { args: ["engine"], outputs: ["$stage/engine"] },
+        ]
+        prepare_slot(stage)?
+        prepare_slot(slot)?
+        for name in ["header", "library", "engine"] {
+            std.sys.write_text("$stage/$name", name)?
+            copy_product("$stage/$name", "$slot/$name", "$link.$name")?
+        }
+        let original = [proof(store, unit)? for unit in units]
+        std.sys.Fs.write_atomic(receipt, std.json.encode(original))?
+        remember(store, stage, slot)?
+        std.sys.Fs.remove(receipt)?
+        std.sys.Fs.remove("$stage/library")?
+        std.sys.Fs.symlink("../b/header", "$stage/library")?
+        assert recover("$BUILD/compiler/other", units[0], 0, stage, [slot.clone()], link) == ""
+        assert recover(store, units[0], 0, stage, [slot.clone()], link) == original[0]
+        assert std.sys.Fs.read_text("$slot/header")? == "header"
+        assert std.sys.Fs.read_text("$stage/library")? == "library"
+        assert recover(store, units[1], 1, stage, [slot.clone()], link) == original[1]
+
+        std.sys.write_text("$slot/engine", "wrong")?
+        assert recover(store, units[1], 1, stage, [slot.clone()], link) == original[1]
+        std.sys.Fs.remove("$stage/engine")?
+        assert recover(store, units[1], 1, stage, [slot.clone()], link) == ""
+        std.sys.Fs.remove("$slot/engine")?
+        std.sys.write_text("$root/sentinel", "engine")?
+        std.sys.Fs.symlink("../sentinel", "$slot/engine")?
+        assert recover(store, units[1], 1, stage, [slot.clone()], link) == ""
+        assert recover(store, units[0], 0, stage, [slot.clone()], link) == original[0]
+        std.sys.Fs.remove("$slot/engine")?
+        std.sys.write_text("$slot/engine", "engine")?
+        units[1].args.push("modified")
+        assert recover(store, units[1], 1, stage, [slot.clone()], link) == ""
+        assert units[1].args.pop()? == "modified"
+        assert recover(store, units[1], 1, stage, [slot.clone()], link) == original[1]
+        std.sys.Fs.remove("$stage/library")?
+        std.sys.Fs.remove("$slot/library")?
+        assert recover(store, units[0], 0, stage, [slot.clone()], link) == ""
+        std.sys.write_text("$slot.receipt", "broken")?
+        assert recover(store, units[1], 1, stage, [slot.clone()], link) == ""
+        assert !std.sys.Fs.exists(receipt)?
     }
 }

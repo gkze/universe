@@ -1,9 +1,9 @@
-// Exercise artifact publication against temporary files and the Turso store.
+// Exercise artifact publication against temporary files and the MVCC relational store.
 // Check the recovery and ownership guarantees that the work journal relies on.
 namespace isomer
 
 priv fn restore_file(root: str, action: str) -> PublishedFile
-    needs { Turso, std.mem.Arena, std.sys.Fs, std.os.Libc }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { StoreError }
 {
     let slot = read_slot(root, action)? ?? fail StoreError.InvalidInput
@@ -11,10 +11,10 @@ priv fn restore_file(root: str, action: str) -> PublishedFile
 }
 
 test "a staged binary survives reopen without exposing an abandoned or cancelled result" {
-    provide { std.sys.Host, std.os.Libc, Turso, std.mem.Arena } {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
-        let root = dir.path()
+        let root = std.sys.Fs.resolve(dir.path())?
         let key = "qualified-profile/action"
         let first = claim_slot(root, key)?
         let binary: Vec<u8> = [0, 255, 128, 10]
@@ -42,8 +42,145 @@ test "a staged binary survives reopen without exposing an abandoned or cancelled
     }
 }
 
+test "one tree attempt executes each closed transform once and names every output" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = dir.path()
+        let actions = [("a", "x", "first"), ("a", "y", "other"), ("a", "x", "again"), ("b", "x", "last")]
+        let instructions: Vec<Instruction> = []
+        let inputs: Vec<ObjectRef> = []
+        for (tool, input, name) in actions {
+            instructions.push(.Wasm { path: tool.clone() })
+            inputs.push(stage_object(root, tool)?)
+            instructions.push(.Text { content: input.clone() })
+            instructions.push(.Tree { names: ["input"] })
+            instructions.push(.Action { arguments: ["input"], output: name.clone() })
+        }
+        instructions.push(.Tree { names: ["one", "two", "three", "four"] })
+        let platforms = Platforms { execution: .MacOSARM64, target: .MacOSARM64 }
+        let proposal = Proposal { platforms, instructions, expected: .Directory }
+        let job = SnapshotV1 { producer: "fixture", proposal, inputs }
+        let steps = plan(job.proposal)?
+        // An interrupted attempt must lose its successful prefix. A new
+        // attempt after success must also dispatch independently.
+        for attempt in ["failed", "retry", "next"] {
+            let log = "$root/$attempt"
+            std.sys.write_text(log, "")?
+            let result = try realize_tree(.Stage { root: root.clone() }, job, steps, |spec| {
+                let program = verified_object(root, spec.program) ?? fail Error.Storage
+                let input = verified_object(root, spec.input) ?? fail Error.Storage
+                let tool = std.bytes.to_str(program[..]) ?? fail Error.Storage
+                let text = std.bytes.to_str(input[..]) ?? fail Error.Storage
+                let value = "$tool$text"
+                let calls = std.sys.Fs.read_text(log) ?? fail Error.Storage
+                std.sys.write_text(log, "$calls$value") ?? fail Error.Storage
+                if attempt == "failed" && value == "ay" { fail Error.Unavailable }
+                stage_object(root, value) ?? fail Error.Storage
+            })
+            if attempt == "failed" {
+                assert result is .Err(Error.Unavailable)
+                assert std.sys.Fs.read_text(log)? == "axay"
+                continue
+            }
+            let .Ok(node) = result else { fail Error.Unavailable }
+            assert std.sys.Fs.read_text(log)? == "axaybx"
+            let out = "$root/$attempt-tree"
+            walk_tree(root, node, out, .Write)?
+            for (path, expected) in [("one/first", "ax"), ("two/other", "ay"), ("three/again", "ax"), ("four/last", "bx")] {
+                assert std.sys.Fs.read_text("$out/$path")? == expected
+            }
+        }
+    }
+}
+
+priv layer MissingEntropy: std.sys.Random {
+    fn bytes(_n: u64) -> Vec<u8>
+        fails { std.os.Errno }
+    {
+        fail std.os.Errno { code: std.os.EIO }
+    }
+}
+
+test "a repeated attempt number cannot revive a cancellation or its stop marker" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let id = object_ref("retry").digest
+        let running = admit_job(root, id)?
+        let queued = ticket_of(id, running)
+        start_attempt(mut running)?
+        assert ticket_of(id, running) == queued
+        let interrupted = running.clone()
+        start_attempt(mut running)?
+        let lost = ticket_of(id, running)
+        assert lost.nonce != queued.nonce
+        save_journal(root, id, running)?
+        let _ = revoke(root, lost)?
+
+        // Retry the same interrupted attempt from a restored journal.
+        start_attempt(mut interrupted)?
+        let next = ticket_of(id, interrupted)
+        assert next.generation == lost.generation && next.attempt == lost.attempt
+        assert next.nonce != lost.nonce
+        save_journal(root, id, interrupted)?
+        assert (try revoke(root, lost)) is .Err(.InvalidRequest)
+        assert std.sys.Fs.exists(stop_path(root, lost))?
+        assert !std.sys.Fs.exists(stop_path(root, next))?
+        assert pending_jobs(root)? == [next]
+    }
+}
+
+test "failure to draw entropy cannot admit, supersede or rekey work" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let id = object_ref("existing").digest
+        let journal = admit_job(root, id)?
+        start_attempt(mut journal)?
+        save_journal(root, id, journal)?
+        let ticket = ticket_of(id, journal)
+        provide { MissingEntropy } {
+            assert (try admit_job(root, object_ref("new").digest)) is .Err(.Unavailable)
+            assert (try start_attempt(mut journal)) is .Err(.Unavailable)
+            assert ticket_of(id, journal) == ticket
+            assert (try rekey_jobs(root)) is .Err(.Unavailable)
+            assert pending_jobs(root)? == [ticket.clone()]
+        }
+        journal.nonce = "../bad"
+        assert (try save_journal(root, id, journal)) is .Err(.InvalidRequest)
+        assert pending_jobs(root)? == [ticket]
+    }
+}
+
+test "a journal without a valid nonce is rejected by relational constraints" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let owner = owner_state(root)
+        defer owner_close(mut owner)
+        owner_open(mut owner)?
+        let id = object_ref("original").digest
+        let params = sql_params()
+        params.text(id)
+        params.int(1)
+        params.int(1)
+        params.text("Queued")
+        params.text("short")
+        assert sql_exec(
+            owner.connection,
+            c"INSERT INTO work_journal(id,generation,attempt,state,nonce) VALUES(?1,?2,?3,?4,?5)",
+            mut params,
+        ) == MVCC_CONSTRAINT
+        assert owner_query_pending_journals(owner.connection)?.is_empty()
+    }
+}
+
 test "a revoked admission cannot launch after its stop marker is lost" {
-    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, Turso, std.mem.Arena } {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, MVCC, std.mem.Arena } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
         let root = std.sys.Fs.resolve(dir.path())?
@@ -64,10 +201,10 @@ test "a revoked admission cannot launch after its stop marker is lost" {
 }
 
 test "missing, aliased or corrupt objects cannot be published or restored" {
-    provide { std.sys.Host, std.os.Libc, Turso, std.mem.Arena } {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
         let dir = std.test.TempDir.new()?
         defer std.test.TempDir.close_quiet(move dir)
-        let root = dir.path()
+        let root = std.sys.Fs.resolve(dir.path())?
         let key = "profile/action"
         let attempt = claim_slot(root, key)?
         let file = PublishedFile { bytes: stage_object(root, "object")?, executable: false, trace: stage_object(root, "trace")? }
@@ -87,5 +224,116 @@ test "missing, aliased or corrupt objects cannot be published or restored" {
         assert (try stage_object(root, "trace")) is .Err(.InvalidData)
         assert std.sys.Fs.read_text("$root/other")? == "trace"
         assert (try object_path(root, ObjectRef { digest: "../other", length: 5 })) is .Err(.InvalidData)
+    }
+}
+
+test "admission rechecks distinct paths even when their previous bytes matched" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let base = tmp.path()
+        let paths: Vec<str> = ["first", "first", "last"]
+        let inputs: Vec<ObjectRef> = [object_ref("old"), object_ref("old"), object_ref("old")]
+        std.sys.write_text("$base/first", "old")?
+        std.sys.write_text("$base/last", "old")?
+        validate_capture(base, [], paths, inputs)?
+        std.sys.write_text("$base/last", "new")?
+        assert (try validate_capture(base, [], paths, inputs)) is .Err(.InvalidRequest)
+        std.sys.Fs.remove("$base/last")?
+        assert (try validate_capture(base, [], paths, inputs)) is .Err(.InvalidRequest)
+    }
+}
+
+test "shared objects still consume one path and one byte charge per occurrence" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let data = stage_object(root, "abc")?
+        let file = Node.File { data, executable: false }
+        let entries: Vec<Member> = [Member { name: "one", child: file.clone() }, Member { name: "two", child: file.clone() }]
+        let shared = tree(.Stage { root: root.clone() }, mut entries)?
+        let exact = VisitBudget { nodes: 3, bytes: 6 }
+        visit_tree(root, shared, "", .Verify, 0, mut exact, |_| true)?
+        assert exact.nodes == 0 && exact.bytes == 0
+        let paths = VisitBudget { nodes: 2, bytes: 6 }
+        assert (try visit_tree(root, shared, "", .Verify, 0, mut paths, |_| true)) is .Err(.Limit)
+        let bytes = VisitBudget { nodes: 3, bytes: 5 }
+        assert (try visit_tree(root, shared, "", .Verify, 0, mut bytes, |_| true)) is .Err(.Storage)
+    }
+}
+
+test "reconciliation requires a successful parent directory sync" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = tmp.path()
+        let id = "reconcile"
+        let node = Node.File { data: stage_object(root, "payload")?, executable: false }
+        assert materialize(root, id, "out", node)? == "$root/result-$id/out"
+        assert std.sys.Fs.read_text("$root/result-$id/out")? == "payload"
+        let guard = std.os.DirFd.open_dir(root)?
+        defer std.os.DirFd.close_quiet(move guard)
+        std.os.fchmod(std.os.DirFd.raw_fd(guard), 0o111)?
+        let retried = try materialize(root, id, "out", node)
+        std.os.fchmod(std.os.DirFd.raw_fd(guard), 0o700)?
+        assert retried is .Err(.Storage)
+        assert std.sys.Fs.read_text("$root/result-$id/out")? == "payload"
+    }
+}
+
+test "tree publication preserves executable bits and symlinks and rejects tampering" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let plain = stage_object(root, "plain-data")?
+        let tool = stage_object(root, "#!/bin/sh\necho hi\n")?
+        let bin_entries: Vec<Member> = [
+            Member { name: "tool", child: .File { data: tool.clone(), executable: true } },
+            Member { name: "alias", child: .Symlink { target: "tool" } },
+        ]
+        let bin = tree(.Stage { root: root.clone() }, mut bin_entries)?
+        let root_entries: Vec<Member> = [
+            Member { name: "bin", child: bin },
+            Member { name: "README", child: .File { data: plain, executable: false } },
+            Member { name: "current", child: .Symlink { target: "bin/tool" } },
+        ]
+        let bundle = tree(.Stage { root: root.clone() }, mut root_entries)?
+        walk_tree(root, bundle, "", .Verify)?
+        // Write and compare round-trip
+        let written = "$root/written"
+        walk_tree(root, bundle, written, .Write)?
+        walk_tree(root, bundle, written, .Compare)?
+        let tool_stat = std.os.lstat("$written/bin/tool")?
+        assert (std.sys.stat_mode(tool_stat) & 0o170111) == 0o100100
+        let plain_stat = std.os.lstat("$written/README")?
+        assert (std.sys.stat_mode(plain_stat) & 0o170111) == 0o100000
+        assert std.sys.Fs.read_link("$written/bin/alias")? == "tool"
+        assert std.sys.Fs.read_link("$written/current")? == "bin/tool"
+        // Expand and compare round-trip
+        let expanded = "$root/expanded"
+        walk_tree(root, bundle, expanded, .Expand)?
+        walk_tree(root, bundle, expanded, .Compare)?
+        // Flipping executable bit fails Compare
+        let tool_fd = std.sys.Fs.open("$written/bin/tool", .ReadNonBlockNoFollow)?
+        let fchmod_res = try std.os.fchmod(tool_fd.borrow().raw_fd(), 0o600)
+        std.sys.Fs.close(move tool_fd)?
+        fchmod_res?
+        assert (try walk_tree(root, bundle, written, .Compare)) is .Err(.Storage)
+        set_executable("$written/bin/tool")?
+        walk_tree(root, bundle, written, .Compare)?
+        // Tampering with symlink target fails Compare
+        std.sys.Fs.remove("$written/current")?
+        std.sys.Fs.symlink("bin/other", "$written/current")?
+        assert (try walk_tree(root, bundle, written, .Compare)) is .Err(.Storage)
+        // Replacing symlink with regular file fails Compare
+        std.sys.Fs.remove("$written/current")?
+        std.sys.write_text("$written/current", "not-a-link")?
+        assert (try walk_tree(root, bundle, written, .Compare)) is .Err(.Storage)
+        // Invalid symlink targets fail Verify
+        for bad in ["", "has\x00nul", "x".repeat(4097)] {
+            assert (try walk_tree(root, Node.Symlink { target: bad.clone() }, "", .Verify)) is .Err(.Storage)
+        }
     }
 }

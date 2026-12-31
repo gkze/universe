@@ -43,14 +43,44 @@ test "coordinator refuses noncanonical paths and foreign endpoints" {
     }
 }
 
+test "coordinator accepts a stale socket but refuses links to one" {
+    provide { std.sys.Host, std.os.Libc } {
+        // Keep the bind path within sockaddr_un on macOS. The coordinator
+        // inspects only the resulting entry under the canonical root.
+        let dir = std.test.TempDir.with_prefix("c")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let socket = "$root/coordinator.sock"
+        let short = "${dir.path()}/s"
+        let listener = std.sys.Unix.listen(short, 1)?
+        std.sys.Net.close_quiet(move listener)
+        std.sys.Fs.rename(short, socket)?
+        assert coordinator_root(root)?
+        std.sys.Fs.rename(socket, "$root/stale")?
+        for leaf in ["coordinator.sock", "startup.lock", "coordinator.lock", "execution.lock"] {
+            std.sys.Fs.symlink("$root/stale", "$root/$leaf")?
+            assert !coordinator_root(root)?
+            std.sys.Fs.remove("$root/$leaf")?
+        }
+        assert std.sys.Fs.exists("$root/stale")?
+    }
+}
+
 test "database and sidecar symlinks refuse ownership before opening storage" {
     provide { std.sys.Host, std.os.Libc } {
-        for name in ["isomer.db", "isomer.db-wal", "isomer.db-shm", "ISOMER.DB-mvcc", "isomer.db-future"] {
+        let link_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move link_dir)
+        let link_root = std.sys.Fs.resolve(link_dir.path())?
+        assert private_database(link_root)?
+        std.sys.Fs.symlink("missing", "$link_root/$OWNER_DIR")?
+        assert !private_database(link_root)?
+        for name in [OWNER_FILE, "${OWNER_FILE}-wal", "${OWNER_FILE}-shm", "OWNER.DB-log", "${OWNER_FILE}-future"] {
             let dir = std.test.TempDir.new()?
             defer std.test.TempDir.close_quiet(move dir)
             let root = std.sys.Fs.resolve(dir.path())?
+            std.sys.Fs.create_dir_mode("$root/$OWNER_DIR", 0o700)?
             assert private_database(root)?
-            std.sys.Fs.symlink("missing", "$root/$name")?
+            std.sys.Fs.symlink("missing", "$root/$OWNER_DIR/$name")?
             assert !private_database(root)?
         }
     }

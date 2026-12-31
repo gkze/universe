@@ -1,0 +1,515 @@
+// Exercise canonical node keys, tagged values, ordered trace validation and
+// cross-evaluator reuse. Every scenario compares shared reuse with a fresh
+// independent evaluation of the same world.
+namespace isomer
+
+priv fn host_scope() -> EvaluationScope {
+    EvaluationScope {
+        policy_digest: HOST_POLICY.clone(),
+        producer_contract: HOST_PRODUCER.clone(),
+        authority: "host",
+        execution_platform: .MacOSARM64,
+        target_platform: .MacOSARM64,
+    }
+}
+
+priv fn isolated_scope() -> EvaluationScope {
+    EvaluationScope {
+        policy_digest: ISOLATED_POLICY.clone(),
+        producer_contract: ISOLATED_PRODUCER.clone(),
+        authority: "isolated",
+        execution_platform: .MacOSARM64,
+        target_platform: .MacOSARM64,
+    }
+}
+
+priv fn fresh_rule(world: EvaluationWorld, scope: EvaluationScope) -> SharedOutcome {
+    let cache = SharedCache { entries: [] }
+    evaluate_rule(mut cache, world, scope)
+}
+
+priv fn fresh_transform(world: EvaluationWorld, scope: EvaluationScope) -> SharedOutcome {
+    let cache = SharedCache { entries: [] }
+    evaluate_transform(mut cache, world, scope)
+}
+
+priv fn digest_text(text: str) -> str {
+    value_digest(Value.Text { value: text.clone() })
+}
+
+priv fn sample_key() -> NodeKey {
+    NodeKey {
+        version: NODE_KEY_VERSION,
+        operation: "compile",
+        semantics_version: 1,
+        arguments: [present_argument("a"), absent_argument()],
+        output_kind: .File,
+        children: ["child-a", "child-b"],
+        execution_platform: .MacOSARM64,
+        target_platform: .MacOSARM64,
+        policy_digest: HOST_POLICY.clone(),
+        producer_contract: HOST_PRODUCER.clone(),
+    }
+}
+
+priv fn validates(
+    entry: PublishedEvaluation,
+    world: EvaluationWorld,
+    policy: str,
+    producer: str,
+    authority: str,
+    child_key: str,
+    child_hash: str,
+) -> bool {
+    validate_trace(entry, policy, producer, |kind, asked, question| {
+        observe_world_with_child(world, authority, child_key, child_hash, kind, asked, question)
+    })
+}
+
+test "node keys are canonical, versioned and field sensitive" {
+    let base = node_key_digest(sample_key())
+    assert base == node_key_digest(sample_key())
+    assert base.len() == 64
+    assert argument_of(.Some("value")) == present_argument("value")
+    assert argument_of(.None) == absent_argument()
+    assert present_argument("") != absent_argument()
+    let variants: Vec<NodeKey> = [
+        sample_key(),
+        NodeKey { version: 2, ..sample_key() },
+        NodeKey { operation: "compile-again", ..sample_key() },
+        NodeKey { semantics_version: 2, ..sample_key() },
+        NodeKey { arguments: [absent_argument(), present_argument("a")], ..sample_key() },
+        NodeKey { arguments: [present_argument("a")], ..sample_key() },
+        NodeKey { arguments: [present_argument("a"), present_argument("")], ..sample_key() },
+        NodeKey { arguments: [present_argument(""), absent_argument()], ..sample_key() },
+        NodeKey { arguments: [], ..sample_key() },
+        NodeKey { output_kind: .Directory, ..sample_key() },
+        NodeKey { children: ["child-b", "child-a"], ..sample_key() },
+        NodeKey { children: ["child-a"], ..sample_key() },
+        NodeKey { execution_platform: .LinuxARM64, ..sample_key() },
+        NodeKey { target_platform: .LinuxARM64, ..sample_key() },
+        NodeKey { policy_digest: ISOLATED_POLICY.clone(), ..sample_key() },
+        NodeKey { producer_contract: ISOLATED_PRODUCER.clone(), ..sample_key() },
+        NodeKey { operation: "ab", arguments: [present_argument("c")], children: [], ..sample_key() },
+        NodeKey { operation: "a", arguments: [present_argument("bc")], children: [], ..sample_key() },
+    ]
+    let seen: Vec<str> = []
+    for variant in variants {
+        let digest = node_key_digest(variant)
+        assert digest.len() == 64
+        assert !seen.any(|previous| previous == digest)
+        seen.push(digest)
+    }
+    // Argument order is significant even with the same elements.
+    let ordered = NodeKey { arguments: [present_argument("a"), present_argument("b")], ..sample_key() }
+    let reversed = NodeKey { arguments: [present_argument("b"), present_argument("a")], ..sample_key() }
+    assert node_key_digest(ordered) != node_key_digest(reversed)
+}
+
+test "tagged value digests include kind payload and executable flag and validate manifests" {
+    let file_a = ManifestEntry {
+        name: "a",
+        kind: .File,
+        digest: digest_text("a"),
+        length: 2,
+        executable: false,
+    }
+    let file_a_exec = ManifestEntry { executable: true, ..file_a.clone() }
+    let dir_b = ManifestEntry {
+        name: "b",
+        kind: .Directory,
+        digest: digest_text("b"),
+        length: 0,
+        executable: false,
+    }
+    let sorted = Value.Directory {
+        digest: digest_text("dir"),
+        length: 12,
+        entries: [file_a.clone(), dir_b.clone()],
+    }
+    let sorted_exec = Value.Directory {
+        digest: digest_text("dir"),
+        length: 12,
+        entries: [file_a_exec, dir_b.clone()],
+    }
+    let unsorted = Value.Directory {
+        digest: digest_text("dir"),
+        length: 12,
+        entries: [dir_b.clone(), file_a.clone()],
+    }
+    assert validate_value(sorted) && validate_value(sorted_exec)
+    assert !validate_value(unsorted)
+    assert value_digest(sorted) != value_digest(unsorted)
+    assert value_digest(sorted) != value_digest(sorted_exec)
+    assert !validate_value(Value.Directory {
+        digest: digest_text("dir"),
+        length: 12,
+        entries: [file_a.clone(), file_a.clone()],
+    })
+    assert !validate_value(Value.Directory {
+        digest: digest_text("dir"),
+        length: 0,
+        entries: [ManifestEntry {
+            name: "x",
+            kind: .Bool,
+            digest: digest_text("x"),
+            length: 1,
+            executable: false,
+        }],
+    })
+    assert !validate_value(Value.Directory {
+        digest: digest_text("dir"),
+        length: 0,
+        entries: [ManifestEntry {
+            name: "x",
+            kind: .Directory,
+            digest: digest_text("x"),
+            length: 0,
+            executable: true,
+        }],
+    })
+    assert !validate_value(Value.Directory {
+        digest: digest_text("dir"),
+        length: 0,
+        entries: [ManifestEntry {
+            name: "x",
+            kind: .File,
+            digest: "",
+            length: 0,
+            executable: false,
+        }],
+    })
+    assert validate_value(Value.Bool { value: true })
+    assert validate_value(Value.Int { value: -5 })
+    assert validate_value(Value.Text { value: "text" })
+    assert validate_value(Value.File { digest: digest_text("payload"), length: 7, executable: false })
+    assert validate_value(Value.File { digest: digest_text("payload"), length: 7, executable: true })
+    assert !validate_value(Value.File { digest: "", length: 0, executable: false })
+    assert !validate_value(Value.File { digest: "zz", length: 0, executable: false })
+    assert validate_value(Value.Symlink { target_hex: "00ff", length: 2 })
+    assert !validate_value(Value.Symlink { target_hex: "00ff", length: 3 })
+    assert !validate_value(Value.Symlink { target_hex: "0", length: 0 })
+    assert !validate_value(Value.Symlink { target_hex: "", length: 0 })
+    let samples: Vec<Value> = [
+        Value.Bool { value: true },
+        Value.Bool { value: false },
+        Value.Int { value: 0 },
+        Value.Int { value: -1 },
+        Value.Int { value: 1 },
+        Value.Text { value: "" },
+        Value.Text { value: "a" },
+        Value.File { digest: digest_text("payload"), length: 7, executable: false },
+        Value.File { digest: digest_text("payload"), length: 7, executable: true },
+        Value.File { digest: digest_text("payload"), length: 8, executable: false },
+        Value.File { digest: digest_text("other"), length: 7, executable: false },
+        Value.Symlink { target_hex: "612f62", length: 3 },
+        Value.Symlink { target_hex: "612f63", length: 3 },
+        sorted.clone(),
+        unsorted.clone(),
+    ]
+    let seen: Vec<str> = []
+    for sample in samples {
+        let digest = value_digest(sample)
+        assert digest.len() == 64
+        assert !seen.any(|previous| previous == digest)
+        seen.push(digest)
+    }
+    let as_bool = Value.Bool { value: true }
+    assert as_bool is .Bool { value: true }
+    assert sorted is .Directory { .. }
+}
+
+test "validate_trace checks policy producer authority order and child evidence" {
+    let scope = host_scope()
+    let world = EvaluationWorld { source: "AbC", branch: "left" }
+    let cache = SharedCache { entries: [] }
+    let outcome = evaluate_rule(mut cache, world, scope)
+    assert outcome.child_executions == 1 && outcome.parent_executions == 1
+    let left_digest = node_key_digest(shared_child_key("left", scope))
+    let right_digest = node_key_digest(shared_child_key("right", scope))
+    let parent_digest = node_key_digest(rule_parent_key(scope, left_digest, right_digest))
+    let entry = cache_lookup(cache, parent_digest) ?? fail std.NotFound {}
+    assert valid_published(entry)
+    assert entry.version == RECORD_VERSION
+    assert entry.policy_digest == HOST_POLICY && entry.producer_contract == HOST_PRODUCER
+    let child_key = entry.trace[1].child_key.clone() ?? fail std.NotFound {}
+    let child_hash = entry.trace[1].answer_digest.clone()
+    assert validates(entry, world, HOST_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
+    assert !validates(entry, world, ISOLATED_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
+    assert !validates(entry, world, HOST_POLICY, ISOLATED_PRODUCER, scope.authority, child_key, child_hash)
+    assert !validates(entry, world, HOST_POLICY, HOST_PRODUCER, "isolated", child_key, child_hash)
+    assert !validate_trace(entry, HOST_POLICY, HOST_PRODUCER, |_, _, _| .None)
+    assert !validate_trace(entry, HOST_POLICY, HOST_PRODUCER, |kind, asked, question| {
+        if kind == .Membership { .Some(observation_digest("wrong")) }
+        else { observe_world_with_child(world, scope.authority, child_key, child_hash, kind, asked, question) }
+    })
+    let bad_answer_trace = entry.trace.clone()
+    bad_answer_trace[0].answer_digest = observation_digest("wrong")
+    let bad_answer = PublishedEvaluation { trace: bad_answer_trace, ..entry.clone() }
+    assert !validates(bad_answer, world, HOST_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
+    let swapped_trace = entry.trace.clone()
+    swapped_trace[0].position = 1
+    swapped_trace[1].position = 0
+    let bad_order = PublishedEvaluation { trace: swapped_trace, ..entry.clone() }
+    assert !validates(bad_order, world, HOST_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
+    assert !valid_published(bad_order)
+    let missing_key_trace = entry.trace.clone()
+    missing_key_trace[1].child_key = .None
+    let missing_key = PublishedEvaluation { trace: missing_key_trace, ..entry.clone() }
+    assert !validates(missing_key, world, HOST_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
+    let stray_key_trace = entry.trace.clone()
+    stray_key_trace[0].child_key = .Some(child_key.clone())
+    let stray_key = PublishedEvaluation { trace: stray_key_trace, ..entry.clone() }
+    assert !validates(stray_key, world, HOST_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
+    let bad_value_item = Value.File { digest: "zz", length: 1, executable: false }
+    let bad_value = PublishedEvaluation {
+        value: bad_value_item.clone(),
+        value_hash: value_digest(bad_value_item),
+        ..entry.clone()
+    }
+    assert !validates(bad_value, world, HOST_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
+    let bad_hash = PublishedEvaluation {
+        value_hash: observation_digest("wrong"),
+        ..entry.clone()
+    }
+    assert !validates(bad_hash, world, HOST_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
+    let bad_version = PublishedEvaluation { version: 2, ..entry.clone() }
+    assert !validates(bad_version, world, HOST_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
+}
+
+test "shared cache publishes atomically and round-trips through JSON" {
+    let scope = host_scope()
+    let world = EvaluationWorld { source: "AbC", branch: "left" }
+    let cache = SharedCache { entries: [] }
+    let outcome = evaluate_rule(mut cache, world, scope)
+    assert outcome.child_executions == 1 && outcome.parent_executions == 1
+    let left_digest = node_key_digest(shared_child_key("left", scope))
+    let right_digest = node_key_digest(shared_child_key("right", scope))
+    let parent_digest = node_key_digest(rule_parent_key(scope, left_digest, right_digest))
+    let entry = cache_lookup(cache, parent_digest) ?? fail std.NotFound {}
+    let target = SharedCache { entries: [] }
+    assert cache_publish(mut target, entry)
+    assert target.entries.len() == 1
+    assert cache_publish(mut target, entry)
+    assert target.entries.len() == 1
+    let invalid = PublishedEvaluation {
+        value_hash: observation_digest("wrong"),
+        ..entry.clone()
+    }
+    assert !cache_publish(mut target, invalid)
+    assert target.entries.len() == 1
+    let replacement_value = Value.Bool { value: true }
+    let replacement = PublishedEvaluation {
+        value: replacement_value.clone(),
+        value_hash: value_digest(replacement_value),
+        ..entry.clone()
+    }
+    assert cache_publish(mut target, replacement)
+    assert target.entries.len() == 1
+    let stored = cache_lookup(target, parent_digest) ?? fail std.NotFound {}
+    assert stored.value == replacement.value
+    assert stored.value_hash == replacement.value_hash
+    assert stored.trace == replacement.trace
+    let encoded = encode_cache(target)
+    let restored = decode_cache(encoded)?
+    assert restored == target
+    assert cache_lookup(restored, parent_digest) is .Some(_)
+    assert (try decode_cache("not json")) is .Err(_)
+}
+
+test "cold run publishes child and parent and second evaluator reuses shared child" {
+    let scope = host_scope()
+    let world = EvaluationWorld { source: "Hello" }
+    let cache = SharedCache { entries: [] }
+    let cold = evaluate_rule(mut cache, world, scope)
+    assert !cold.reused && cold.child_executions == 1 && cold.parent_executions == 1
+    assert cold.value is .Text { .. }
+    let child_contents = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("left:hello")))
+    assert cold.value == Value.Text { value: "rule:${child_contents}:10:regular" }
+    assert cold.value_hash == value_digest(cold.value)
+    assert cache.entries.len() == 2
+    let left_digest = node_key_digest(shared_child_key("left", scope))
+    let right_digest = node_key_digest(shared_child_key("right", scope))
+    let parent_digest = node_key_digest(rule_parent_key(scope, left_digest, right_digest))
+    let child_entry = cache_lookup(cache, left_digest) ?? fail std.NotFound {}
+    assert validate_value(child_entry.value)
+    assert child_entry.value is .File { executable: false, .. }
+    assert cache_lookup(cache, parent_digest) is .Some(_)
+    let fresh = fresh_rule(world, scope)
+    assert fresh.value == cold.value && fresh.value_hash == cold.value_hash
+    assert fresh.child_executions == 1 && fresh.parent_executions == 1
+    let transform = evaluate_transform(mut cache, world, scope)
+    assert !transform.reused && transform.child_executions == 0 && transform.parent_executions == 1
+    assert transform.value is .Text { .. }
+    assert transform.value_hash == value_digest(transform.value)
+    assert transform.value_hash != cold.value_hash
+    assert transform.trace[0].kind == .ToolSelection
+    assert transform.trace[1].kind == .ChildValue
+    assert transform.trace[1].question == left_digest
+    assert cache.entries.len() == 3
+    let transform_warm = evaluate_transform(mut cache, world, scope)
+    assert transform_warm.reused && transform_warm.child_executions == 0 && transform_warm.parent_executions == 0
+    assert transform_warm.value == transform.value && transform_warm.trace == transform.trace
+    let rule_warm = evaluate_rule(mut cache, world, scope)
+    assert rule_warm.reused && rule_warm.child_executions == 0 && rule_warm.parent_executions == 0
+    assert rule_warm.value == cold.value && rule_warm.trace == cold.trace
+    let fresh_transform = fresh_transform(world, scope)
+    assert fresh_transform.value == transform.value && fresh_transform.value_hash == transform.value_hash
+}
+
+test "equal child output cuts off the parent with zero parent executions" {
+    let scope = host_scope()
+    let world = EvaluationWorld { source: "Hello" }
+    let cache = SharedCache { entries: [] }
+    let cold = evaluate_rule(mut cache, world, scope)
+    assert cold.child_executions == 1 && cold.parent_executions == 1
+    let left_digest = node_key_digest(shared_child_key("left", scope))
+    let child_before = cache_lookup(cache, left_digest) ?? fail std.NotFound {}
+    world.source = "HELLO"
+    let cutoff = evaluate_rule(mut cache, world, scope)
+    assert cutoff.reused && cutoff.child_executions == 1 && cutoff.parent_executions == 0
+    assert cutoff.value == cold.value && cutoff.value_hash == cold.value_hash
+    assert cutoff.trace == cold.trace
+    let child_after = cache_lookup(cache, left_digest) ?? fail std.NotFound {}
+    assert child_after.value_hash == child_before.value_hash
+    assert child_after.trace != child_before.trace
+    assert child_after.trace[0].answer_digest == observation_digest("HELLO")
+    let fresh = fresh_rule(world, scope)
+    assert fresh.value == cutoff.value && fresh.value_hash == cutoff.value_hash
+    let transform_cold = evaluate_transform(mut cache, world, scope)
+    assert !transform_cold.reused && transform_cold.child_executions == 0 && transform_cold.parent_executions == 1
+    world.source = "hello"
+    let transform_cutoff = evaluate_transform(mut cache, world, scope)
+    assert transform_cutoff.reused && transform_cutoff.child_executions == 1 && transform_cutoff.parent_executions == 0
+    assert transform_cutoff.value == transform_cold.value
+    let fresh_transform = fresh_transform(world, scope)
+    assert fresh_transform.value == transform_cutoff.value
+}
+
+test "branch switch replaces the parent trace suffix and revert restores reuse" {
+    let scope = host_scope()
+    let world = EvaluationWorld { source: "Hello", branch: "left" }
+    let cache = SharedCache { entries: [] }
+    let cold = evaluate_rule(mut cache, world, scope)
+    assert cold.child_executions == 1 && cold.parent_executions == 1
+    let left_digest = node_key_digest(shared_child_key("left", scope))
+    let right_digest = node_key_digest(shared_child_key("right", scope))
+    let parent_digest = node_key_digest(rule_parent_key(scope, left_digest, right_digest))
+    let before = cache_lookup(cache, parent_digest) ?? fail std.NotFound {}
+    assert before.trace.len() == 2
+    assert before.trace[1].question == left_digest
+    world.branch = "right"
+    let switched = evaluate_rule(mut cache, world, scope)
+    assert !switched.reused && switched.child_executions == 1 && switched.parent_executions == 1
+    assert switched.trace.len() == 2
+    assert switched.trace[0].kind == .Membership
+    assert switched.trace[0].answer_digest == observation_digest("right")
+    assert switched.trace[1].kind == .ChildValue
+    assert switched.trace[1].question == right_digest
+    assert switched.value != cold.value && switched.value_hash != cold.value_hash
+    let switched_child = switched.trace[1].child_key.clone() ?? fail std.NotFound {}
+    assert switched_child == right_digest
+    for entry in switched.trace { assert entry.question != left_digest }
+    let after = cache_lookup(cache, parent_digest) ?? fail std.NotFound {}
+    assert after.trace == switched.trace
+    assert after.trace[1].question == right_digest
+    assert after.trace[1].question != left_digest
+    assert cache.entries.len() == 3
+    let fresh_switched = fresh_rule(world, scope)
+    assert fresh_switched.value == switched.value && fresh_switched.value_hash == switched.value_hash
+    let right_warm = evaluate_rule(mut cache, world, scope)
+    assert right_warm.reused && right_warm.child_executions == 0 && right_warm.parent_executions == 0
+    world.branch = "left"
+    let reverted = evaluate_rule(mut cache, world, scope)
+    assert !reverted.reused && reverted.child_executions == 0 && reverted.parent_executions == 1
+    assert reverted.value == cold.value && reverted.value_hash == cold.value_hash
+    assert reverted.trace[0].answer_digest == observation_digest("left")
+    assert reverted.trace[1].question == left_digest
+    let reverted_child = reverted.trace[1].child_key.clone() ?? fail std.NotFound {}
+    assert reverted_child == left_digest
+    for entry in reverted.trace { assert entry.question != right_digest }
+    let fresh_reverted = fresh_rule(world, scope)
+    assert fresh_reverted.value == reverted.value && fresh_reverted.value_hash == reverted.value_hash
+    let left_warm = evaluate_rule(mut cache, world, scope)
+    assert left_warm.reused && left_warm.child_executions == 0 && left_warm.parent_executions == 0
+    assert left_warm.trace == reverted.trace
+    assert cache_lookup(cache, parent_digest) is .Some(_)
+}
+
+test "stricter policy or different authority refuses trusted host result" {
+    let host = host_scope()
+    let isolated = isolated_scope()
+    let world = EvaluationWorld { source: "Hello", branch: "left" }
+    let cache = SharedCache { entries: [] }
+    let trusted = evaluate_rule(mut cache, world, host)
+    assert trusted.child_executions == 1 && trusted.parent_executions == 1
+    let host_child_digest = node_key_digest(shared_child_key("left", host))
+    let host_child = cache_lookup(cache, host_child_digest) ?? fail std.NotFound {}
+    let host_right_digest = node_key_digest(shared_child_key("right", host))
+    let host_parent_digest = node_key_digest(rule_parent_key(host, host_child_digest, host_right_digest))
+    assert cache_lookup(cache, host_parent_digest) is .Some(_)
+    assert validates(host_child, world, HOST_POLICY, HOST_PRODUCER, host.authority, "", "")
+    assert !validates(host_child, world, ISOLATED_POLICY, HOST_PRODUCER, host.authority, "", "")
+    assert !validates(host_child, world, HOST_POLICY, ISOLATED_PRODUCER, host.authority, "", "")
+    assert !validates(host_child, world, HOST_POLICY, HOST_PRODUCER, "isolated", "", "")
+    let strict = evaluate_rule(mut cache, world, isolated)
+    assert !strict.reused && strict.child_executions == 1 && strict.parent_executions == 1
+    assert strict.value == trusted.value && strict.value_hash == trusted.value_hash
+    assert cache_lookup(cache, host_parent_digest) is .Some(_)
+    assert cache.entries.len() == 4
+    let mixed_cache = SharedCache { entries: [] }
+    let first = evaluate_rule(mut mixed_cache, world, host)
+    assert first.child_executions == 1 && first.parent_executions == 1
+    let other_authority = EvaluationScope { authority: "isolated", ..host.clone() }
+    let second = evaluate_rule(mut mixed_cache, world, other_authority)
+    assert !second.reused && second.child_executions == 1 && second.parent_executions == 1
+    assert mixed_cache.entries.len() == 2
+    let mixed_child_digest = node_key_digest(shared_child_key("left", other_authority))
+    let mixed_child = cache_lookup(mixed_cache, mixed_child_digest) ?? fail std.NotFound {}
+    assert mixed_child.trace[0].authority == "isolated"
+    assert !validates(mixed_child, world, HOST_POLICY, HOST_PRODUCER, host.authority, "", "")
+}
+
+test "negative lookup and executable flag changes force downstream recomputation" {
+    let scope = host_scope()
+    let world = EvaluationWorld { source: "Hello", branch: "left" }
+    let cache = SharedCache { entries: [] }
+    let cold_rule = evaluate_rule(mut cache, world, scope)
+    let cold_transform = evaluate_transform(mut cache, world, scope)
+    assert cold_rule.child_executions == 1 && cold_rule.parent_executions == 1
+    assert cold_transform.child_executions == 0 && cold_transform.parent_executions == 1
+    let left_digest = node_key_digest(shared_child_key("left", scope))
+    let child_before = cache_lookup(cache, left_digest) ?? fail std.NotFound {}
+    assert child_before.trace[1].kind == .NegativeLookup
+    assert child_before.trace[1].answer_digest == observation_digest("absent")
+    world.executable = true
+    let transform_exec = evaluate_transform(mut cache, world, scope)
+    assert !transform_exec.reused && transform_exec.child_executions == 1 && transform_exec.parent_executions == 1
+    let rule_exec = evaluate_rule(mut cache, world, scope)
+    assert !rule_exec.reused && rule_exec.child_executions == 0 && rule_exec.parent_executions == 1
+    assert rule_exec.value is .Text { .. }
+    let exec_contents = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str("left:hello")))
+    assert rule_exec.value == Value.Text { value: "rule:${exec_contents}:10:executable" }
+    assert rule_exec.value != cold_rule.value
+    assert rule_exec.value_hash != cold_rule.value_hash
+    let child_after_exec = cache_lookup(cache, left_digest) ?? fail std.NotFound {}
+    assert child_after_exec.value_hash != child_before.value_hash
+    if child_after_exec.value is .File { executable, .. } { assert executable } else { assert false }
+    let regular_digest = value_digest(Value.File { digest: digest_text("payload"), length: 7, executable: false })
+    let executable_digest = value_digest(Value.File { digest: digest_text("payload"), length: 7, executable: true })
+    assert regular_digest != executable_digest
+    world.override_value = .Some("Pin")
+    let transform_override = evaluate_transform(mut cache, world, scope)
+    assert !transform_override.reused && transform_override.child_executions == 1 && transform_override.parent_executions == 1
+    let child_after_override = cache_lookup(cache, left_digest) ?? fail std.NotFound {}
+    assert child_after_override.trace[1].answer_digest == observation_digest("present:Pin")
+    assert child_after_override.value_hash != child_after_exec.value_hash
+    let rule_override = evaluate_rule(mut cache, world, scope)
+    assert !rule_override.reused && rule_override.child_executions == 0 && rule_override.parent_executions == 1
+    let fresh = fresh_rule(world, scope)
+    assert rule_override.value == fresh.value && rule_override.value_hash == fresh.value_hash
+    let fresh_transform = fresh_transform(world, scope)
+    assert transform_override.value == fresh_transform.value
+    assert transform_override.value_hash == fresh_transform.value_hash
+    assert !validate_trace(child_after_override, HOST_POLICY, HOST_PRODUCER, |_, _, _| .None)
+}

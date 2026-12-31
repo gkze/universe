@@ -22,6 +22,7 @@ local mise_installs = vim.fs.joinpath(
 -- Extensionless config files whose names don't say what they are (Zed's
 -- file_types).
 vim.filetype.add({
+    extension = { lean = "lean" },
     pattern = {
         [".*/files/git/config"] = "gitconfig",
         [".*/files/git/profiles/.*"] = "gitconfig",
@@ -54,6 +55,12 @@ vim.lsp.config("agnix", {
     cmd = { "agnix-lsp" },
     filetypes = { "markdown" },
     root_markers = { ".git", "SKILL.md", "AGENTS.md", "CLAUDE.md" },
+})
+-- Standalone proofs use the compiler and standard library pinned by mise.
+vim.lsp.config("lean", {
+    cmd = { "lean", "--server", "-DwarningAsError=true" },
+    filetypes = { "lean" },
+    root_markers = { "mise.toml" },
 })
 -- Quint language server for formal state-machine specifications (*.qnt).
 vim.lsp.config("quint", {
@@ -112,6 +119,7 @@ vim.lsp.enable({
     "emmylua_ls",
     "harper_ls",
     "jsonls", -- schema from each file's $schema, as v8r
+    "lean",
     "oxfmt",
     "oxlint",
     "quint",

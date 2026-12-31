@@ -1,20 +1,19 @@
 /**
- * Dispatch the goals exposed to CLI and library callers. Keep Build available
- * on a clean checkout and load Rules with its native dependencies on demand.
+ * Evaluate rules and artifact requests from the library or CLI. Defer
+ * native services until evaluation so the CLI can load before generation.
  */
-import { Data, Effect } from "effect";
-import type { PlanGoal, RealizeGoal } from "#Declaration";
-import type { BuildGoal } from "#Build";
+import { Data, Effect, Result } from "effect";
+import type { PlanRequest, RealizeRequest } from "#Declaration";
 import type { Request } from "#Protocol";
-import { buildGoal } from "#Build";
+import { realize } from "#Requests";
 
-export type RulesGoal = {
+export type RulesRequest = {
   readonly target: "rules";
   readonly request: Request;
   readonly root?: string;
 };
 
-export type Goal = RulesGoal | BuildGoal | PlanGoal | RealizeGoal;
+export type EvaluationRequest = RulesRequest | PlanRequest | RealizeRequest;
 
 class LoadError extends Data.TaggedError("LoadError")<{ readonly cause: unknown }> {}
 
@@ -25,63 +24,63 @@ const load = Effect.tryPromise({
   catch: (cause) => new LoadError({ cause }),
 });
 
-const evaluateRules = Effect.fn("Isomer.evaluateRules")(function* (goal: RulesGoal) {
+export const projectTree = Effect.fn("Isomer.projectTree")(function* (state: string, tree: string) {
+  const { project } = yield* load;
+  return yield* project(state, tree);
+});
+
+const evaluateRules = Effect.fn("Isomer.evaluateRules")(function* (request: RulesRequest) {
   const { rules } = yield* load;
-  return yield* rules(goal.request, goal.root);
+  return yield* rules(request.request, request.root);
 });
 
-const evaluatePlan = Effect.fn("Isomer.evaluatePlan")(function* (goal: PlanGoal) {
+const evaluatePlan = Effect.fn("Isomer.evaluatePlan")(function* (request: PlanRequest) {
   const { inspect } = yield* load;
-  return yield* inspect(goal);
+  return yield* inspect(request);
 });
 
-const evaluateArtifact = Effect.fn("Isomer.evaluateArtifact")(function* (goal: RealizeGoal) {
+const evaluateRealize = Effect.fn("Isomer.evaluateRealize")(function* (request: RealizeRequest) {
   const { execute } = yield* load;
-  return yield* execute(goal);
+  return yield* execute(request);
 });
 
-class InvalidGoal extends Data.TaggedError("InvalidGoal") {}
+class InvalidRequest extends Data.TaggedError("InvalidRequest") {}
 
 type Checked<Call> = Effect.Effect<
   Effect.Success<Call>,
-  Effect.Error<Call> | InvalidGoal,
+  Effect.Error<Call> | InvalidRequest,
   Effect.Services<Call>
 >;
 
 type Evaluation = Checked<
-  ReturnType<
-    typeof evaluateRules | typeof evaluatePlan | typeof evaluateArtifact | typeof buildGoal
-  >
+  ReturnType<typeof evaluateRules | typeof evaluatePlan | typeof evaluateRealize>
 >;
 
-const artifactRequest = ({ target, plan, state, sources }: RealizeGoal) =>
-  plan?.target === "plan" && typeof state === "string" && typeof sources === "string"
-    ? evaluateArtifact({ target, plan, state, sources })
-    : Effect.fail(new InvalidGoal());
+const realizeRequest = (request: RealizeRequest) => {
+  const captured = Result.try(() => realize(request.plan, request));
+  if (Result.isFailure(captured)) {
+    return Effect.fail(new InvalidRequest());
+  }
+  const { plan, state, sources } = captured.success;
+  return plan?.target === "plan" && typeof state === "string" && typeof sources === "string"
+    ? evaluateRealize(captured.success)
+    : Effect.fail(new InvalidRequest());
+};
 
-// Capture authority before returning a deferred effect to a mutable caller.
-const buildRequest = (target: BuildGoal["target"], { check, fresh }: BuildGoal) =>
-  typeof check === "boolean" && typeof fresh === "boolean"
-    ? buildGoal({ target, check, fresh })
-    : Effect.fail(new InvalidGoal());
-
-export function evaluate(goal: RealizeGoal): Checked<ReturnType<typeof evaluateArtifact>>;
-export function evaluate(goal: PlanGoal): ReturnType<typeof evaluatePlan>;
-export function evaluate(goal: RulesGoal): ReturnType<typeof evaluateRules>;
-export function evaluate(goal: BuildGoal): Checked<ReturnType<typeof buildGoal>>;
-export function evaluate(goal: Goal): Evaluation;
-export function evaluate(goal: Goal): Evaluation {
-  const { target } = goal;
+export function evaluate(request: RealizeRequest): Checked<ReturnType<typeof evaluateRealize>>;
+export function evaluate(request: PlanRequest): ReturnType<typeof evaluatePlan>;
+export function evaluate(request: RulesRequest): ReturnType<typeof evaluateRules>;
+export function evaluate(request: EvaluationRequest): Evaluation;
+export function evaluate(request: EvaluationRequest): Evaluation {
+  const { target } = request;
   if (target === "realize") {
-    return artifactRequest(goal);
+    return realizeRequest(request);
   }
   if (target === "plan") {
-    return evaluatePlan(goal);
+    return evaluatePlan(request);
   }
   if (target === "rules") {
-    return evaluateRules(goal);
+    return evaluateRules(request);
   }
-  return target === "build" || target === "bindings"
-    ? buildRequest(target, goal)
-    : Effect.fail(new InvalidGoal());
+  return Effect.fail(new InvalidRequest());
 }

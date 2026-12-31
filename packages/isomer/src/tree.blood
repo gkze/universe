@@ -3,10 +3,14 @@
 // owner publishes or materializes a result.
 namespace isomer
 
-// V1 admits only plain data files and directories. Every edge commits
-// to the child's kind, mode and content reference, including empty trees.
+// TreeV1 commits to each child's kind and content reference, plus the
+// executable flag for files and target path for symlinks.
 @derive(std.Json)
-enum Node { File { data: ObjectRef, executable: bool }, Directory { manifest: ObjectRef } }
+enum Node {
+    File { data: ObjectRef, executable: bool },
+    Symlink { target: str },
+    Directory { manifest: ObjectRef },
+}
 
 @derive(std.Json)
 struct Member { name: str, child: Node }
@@ -14,12 +18,35 @@ struct Member { name: str, child: Node }
 @derive(std.Json)
 enum Manifest { TreeV1 { entries: Vec<Member> } }
 
-fn tree(root: str, mut entries: Vec<Member>) -> Node
+// Reconstruct the same canonical bytes on replay without staging an object.
+priv fn manifest_bytes(entries: Vec<Member>) -> str {
+    std.json.encode(Manifest.TreeV1 { entries: entries.clone() })
+}
+
+priv fn delivery_manifest(destination: str, node: Node) -> str {
+    manifest_bytes([Member { name: destination.clone(), child: node.clone() }])
+}
+
+// Recompute a pure plan's expected root without repairing missing objects
+// during recovery. Only a new build may stage bytes under a store root.
+enum TreeObjects { Stage { root: str }, Identify }
+
+priv fn tree_object(objects: TreeObjects, bytes: [u8]) -> ObjectRef
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    match objects {
+        .Stage { root } => stage_object(root, bytes) ?? fail Error.Storage
+        .Identify => object_ref(bytes)
+    }
+}
+
+fn tree(objects: TreeObjects, mut entries: Vec<Member>) -> Node
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
     entries.sort_by(|a, b| a.name.cmp(b.name))
-    let manifest = stage_object(root, std.json.encode(Manifest.TreeV1 { entries: entries.clone() })) ?? fail Error.Storage
+    let manifest = tree_object(objects, manifest_bytes(entries))?
     .Directory { manifest }
 }
 
@@ -45,17 +72,23 @@ fn members(root: str, manifest: ObjectRef) -> Vec<Member>
     entries.clone()
 }
 
-fn realize_tree(root: str, job: SnapshotV1, steps: Vec<Step>, admission: Admission) -> Node
-    needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.os.Libc, Turso, std.mem.Arena }
-    fails { Error }
+// The dispatch block uses the caller's worker and journal services.
+@inline
+fn realize_tree(objects: TreeObjects, job: SnapshotV1, steps: Vec<Step>, perform: |Transform| -> ObjectRef fails E) -> Node
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error, E }
 {
     let values: Vec<Node> = []
+    // One admitted attempt fixes the worker, policy and platforms. The
+    // guest sees only program and input bytes. Each caller names its own
+    // result below. Drop all sharing on failure, cancellation or return.
+    let completed: Vec<(Transform, ObjectRef)> = []
     let cursor: u64 = 0
     for i in 0..steps.len() {
         let deps = steps[i].dependencies
         let op = job.proposal.instructions[i]
         let node: Node = match op {
-            .Text { content } => .File { data: stage_object(root, content) ?? fail Error.Storage, executable: false },
+            .Text { content } => .File { data: tree_object(objects, content)?, executable: false },
             .Source { .. } => {
                 if cursor >= job.inputs.len() { fail Error.Storage }
                 cursor += 1
@@ -68,15 +101,22 @@ fn realize_tree(root: str, job: SnapshotV1, steps: Vec<Step>, admission: Admissi
             }
             .Tree { names } => {
                 let entries = [Member { name: names[j].clone(), child: values[deps[j]].clone() } for j in 0..names.len()]
-                tree(root, mut entries)?
+                tree(objects, mut entries)?
             }
             .Action { output, .. } => {
+                if objects is .Identify { fail Error.Unavailable }
                 let .File { data: program, .. } = values[deps[0]] else { fail Error.InvalidRequest }
                 let .File { data: input, .. } = values[steps[deps[1]].dependencies[0]] else { fail Error.InvalidRequest }
                 let spec = Transform { program: program.clone(), input: input.clone() }
-                let data = transform(root, job, spec, admission)?
+                let data = if completed.find_index(|item| item.0 == spec) is .Some(index) {
+                    completed[index].1.clone()
+                } else {
+                    let result = perform(spec)?
+                    completed.push((spec.clone(), result.clone()))
+                    result
+                }
                 let entries: Vec<Member> = [Member { name: output.clone(), child: .File { data, executable: false } }]
-                tree(root, mut entries)?
+                tree(objects, mut entries)?
             }
             .Materialize { .. } => values[deps[0]].clone(),
             _ => { fail Error.Unavailable }
@@ -88,14 +128,46 @@ fn realize_tree(root: str, job: SnapshotV1, steps: Vec<Step>, admission: Admissi
 }
 
 @derive(Copy, Eq)
-enum Visit { Verify, Write, Compare }
+enum Visit { Verify, Write, Expand, Compare }
 
 @derive(Copy)
 struct VisitBudget { nodes: u64, bytes: u64 }
 
+priv fn tree_budget() -> VisitBudget
+    ensures { b => b.nodes > 0 && b.bytes > 0 }
+{
+    VisitBudget { nodes: MAX_STEPS * 2, bytes: OBJECT_LIMIT * 2 }
+}
+
+// Observe only durable writes and publication. Tests can stop the writer
+// at these boundaries without a control channel in the standalone engine.
+@derive(Copy)
+enum Publication { FileWritten, Staged, Renamed }
+
+priv const SYMLINK_TARGET_LIMIT: u64 = 4096
+
+priv fn valid_symlink_target(target: str) -> bool
+    ensures { ok => !ok || (target.len() > 0 && target.len() <= SYMLINK_TARGET_LIMIT) }
+{
+    target.len() > 0 && target.len() <= SYMLINK_TARGET_LIMIT && !target.contains("\x00")
+}
+
+priv fn set_executable(path: str)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.os.lstat(path) ?? fail Error.Storage
+    if (std.sys.stat_mode(info) & 0o170000) != 0o100000 || std.sys.stat_nlink(info) != 1 {
+        fail Error.Storage
+    }
+    std.os.fchmod(fd.borrow().raw_fd(), 0o700) ?? fail Error.Storage
+}
+
 // Verification, staging and comparison must walk precisely the same closure.
 // Only write beneath a fresh, exclusively owned directory.
-fn visit_tree(root: str, node: Node, path: str, mode: Visit, depth: u64, mut budget: VisitBudget)
+fn visit_tree(root: str, node: Node, path: str, mode: Visit, depth: u64, mut budget: VisitBudget, proceed: |Publication| -> bool)
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
@@ -103,22 +175,50 @@ fn visit_tree(root: str, node: Node, path: str, mode: Visit, depth: u64, mut bud
     budget.nodes -= 1
     match node {
         .File { data, executable } => {
-            if executable || data.length > budget.bytes { fail Error.Storage }
+            if data.length > budget.bytes { fail Error.Storage }
             budget.bytes -= data.length
             let bytes = verified_object(root, data) ?? fail Error.Storage
             if mode == .Write {
                 std.sys.Fs.write_durable(path, bytes[..], .Stable) ?? fail Error.Storage
+                if executable { set_executable(path)? }
+                if !proceed(.FileWritten) { fail Error.Storage }
+            } else if mode == .Expand {
+                // No journal or result refers to this private copy. Close
+                // each new file and compare the full tree before reading it.
+                let fd = std.sys.Fs.open(path, .CreateNew) ?? fail Error.Storage
+                let written = try {
+                    std.sys.Fs.write_all(fd, bytes[..])?
+                    if executable { std.os.fchmod(fd.borrow().raw_fd(), 0o700) ?? fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+                }
+                std.sys.Fs.close(move fd) ?? fail Error.Storage
+                if written is .Err(_) { fail Error.Storage }
             } else if mode == .Compare {
                 let info = std.os.lstat(path) ?? fail Error.Storage
-                if (std.sys.stat_mode(info) & 0o170111) != 0o100000 || std.sys.stat_nlink(info) != 1 ||
+                let expected_mode: u32 = if executable { 0o100100 } else { 0o100000 }
+                if (std.sys.stat_mode(info) & 0o170111) != expected_mode || std.sys.stat_nlink(info) != 1 ||
                     std.sys.stat_size(info) != data.length.to_i64() { fail Error.Storage }
                 let live = std.sys.Fs.read(path) ?? fail Error.Storage
                 if object_ref(live[..]) != data { fail Error.Storage }
             }
         }
+        .Symlink { target } => {
+            if !valid_symlink_target(target) || target.len() > budget.bytes { fail Error.Storage }
+            budget.bytes -= target.len()
+            if mode == .Write {
+                std.sys.Fs.symlink(target, path) ?? fail Error.Storage
+                if !proceed(.FileWritten) { fail Error.Storage }
+            } else if mode == .Expand {
+                std.sys.Fs.symlink(target, path) ?? fail Error.Storage
+            } else if mode == .Compare {
+                let info = std.os.lstat(path) ?? fail Error.Storage
+                if (std.sys.stat_mode(info) & 0o170000) != 0o120000 || std.sys.stat_nlink(info) != 1 { fail Error.Storage }
+                let actual = std.sys.Fs.read_link(path) ?? fail Error.Storage
+                if actual != target { fail Error.Storage }
+            }
+        }
         .Directory { manifest } => {
             let entries = members(root, manifest)?
-            if mode == .Write {
+            if mode == .Write || mode == .Expand {
                 std.sys.Fs.create_dir_mode(path, 0o700) ?? fail Error.Storage
             } else if mode == .Compare {
                 if (std.sys.Fs.lstat(path) ?? fail Error.Storage).kind != .Dir { fail Error.Storage }
@@ -128,7 +228,7 @@ fn visit_tree(root: str, node: Node, path: str, mode: Visit, depth: u64, mut bud
                 if listing.invalid.len() != 0 || names != [item.name.clone() for item in entries] { fail Error.Storage }
             }
             for entry in entries {
-                visit_tree(root, entry.child, "$path/${entry.name}", mode, depth + 1, mut budget)?
+                visit_tree(root, entry.child, "$path/${entry.name}", mode, depth + 1, mut budget, proceed)?
             }
             if mode == .Write { std.os.sync_dir(path) ?? fail Error.Storage }
         }
@@ -139,8 +239,8 @@ fn walk_tree(root: str, node: Node, path: str, mode: Visit)
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
-    let budget = VisitBudget { nodes: MAX_STEPS * 2, bytes: OBJECT_LIMIT * 2 }
-    visit_tree(root, node, path, mode, 0, mut budget)?
+    let budget = tree_budget()
+    visit_tree(root, node, path, mode, 0, mut budget, |_| true)?
 }
 
 fn clear_stage(root: str, leaf: str)
@@ -159,32 +259,55 @@ fn clear_stage(root: str, leaf: str)
     dir.remove_tree_at_bytes(leaf) ?? fail Error.Storage
 }
 
+// Publication requires exclusive ownership of this destination. Never
+// infer a successful rename from a matching directory that appeared while
+// staging. A failure here precedes publication, including a failed rename.
+fn publish_tree(root: str, id: str, wrapper: Node, proceed: |Publication| -> bool)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let path = "$root/result-$id"
+    let leaf = "stage-$id"
+    let temp = "$root/$leaf"
+    clear_stage(root, leaf)?
+    try {
+        let budget = tree_budget()
+        visit_tree(root, wrapper, temp, .Write, 0, mut budget, proceed)?
+        walk_tree(root, wrapper, temp, .Compare)?
+        if !proceed(.Staged) { fail Error.Storage }
+        let prior = try std.sys.Fs.lstat(path)
+        let .Err(error) = prior else { fail Error.Storage }
+        if error.kind != .NotFound { fail Error.Storage }
+        std.sys.Fs.rename(temp, path) ?? fail Error.Storage
+    } catch {
+        error => {
+            clear_stage(root, leaf)?
+            fail error
+        }
+    }
+}
+
+// Callers with separate delivery receipts treat failures here as uncertain.
+fn confirm_tree(root: str, id: str, wrapper: Node)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    std.os.sync_dir(root) ?? fail Error.Storage
+    walk_tree(root, wrapper, "$root/result-$id", .Compare)?
+}
+
 fn materialize(root: str, id: str, destination: str, node: Node) -> str
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
     let path = "$root/result-$id"
-    let entry = Member { name: destination.clone(), child: node.clone() }
-    let entries: Vec<Member> = [entry]
-    let wrapper = tree(root, mut entries)?
+    let manifest = stage_object(root, delivery_manifest(destination, node)) ?? fail Error.Storage
+    let wrapper = Node.Directory { manifest }
     let prior = try std.sys.Fs.lstat(path)
     if prior is .Err(error) {
         if error.kind != .NotFound { fail Error.Storage }
-        let leaf = "stage-$id"
-        let temp = "$root/$leaf"
-        clear_stage(root, leaf)?
-        try {
-            walk_tree(root, wrapper, temp, .Write)?
-            walk_tree(root, wrapper, temp, .Compare)?
-            std.sys.Fs.rename(temp, path) ?? fail Error.Storage
-            std.os.sync_dir(root) ?? fail Error.Storage
-        } catch {
-            error => {
-                clear_stage(root, leaf)?
-                fail error
-            }
-        }
+        publish_tree(root, id, wrapper, |_| true)?
     }
-    walk_tree(root, wrapper, path, .Compare)?
+    confirm_tree(root, id, wrapper)?
     "$path/$destination"
 }

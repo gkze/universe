@@ -13,13 +13,25 @@ heading so existing links still work.
   - [Blood across the repository (2026-12-23)](#blood-across-the-repository-2026-12-23)
   - [No scripts directories (2026-12-17)](#no-scripts-directories-2026-12-17)
 - [Builds and verification](#builds-and-verification)
+  - [Choose ownership per operation (2026-12-29)](#choose-ownership-per-operation-2026-12-29)
+  - [Rotate pending tickets after restoring a build journal (2026-12-29)](#rotate-pending-tickets-after-restoring-a-build-journal-2026-12-29)
+  - [Keep build recipes with their projects (2026-12-29)](#keep-build-recipes-with-their-projects-2026-12-29)
+  - [Validate project reads before admission (2026-12-29)](#validate-project-reads-before-admission-2026-12-29)
+  - [Prove the reference and test the implementation separately (2026-12-29)](#prove-the-reference-and-test-the-implementation-separately-2026-12-29)
   - [Specify evaluation before storage (2026-12-28)](#specify-evaluation-before-storage-2026-12-28)
   - [Separate declaration, scheduling and reuse (2026-12-28)](#separate-declaration-scheduling-and-reuse-2026-12-28)
   - [Keep sandbox selection inside the worker (2026-12-28)](#keep-sandbox-selection-inside-the-worker-2026-12-28)
+  - [Per-platform native sandbox backends behind one honest policy (2026-12-30)](#per-platform-native-sandbox-backends-behind-one-honest-policy-2026-12-30)
   - [Store artifact bytes separately from execution state (2026-12-28)](#store-artifact-bytes-separately-from-execution-state-2026-12-28)
+  - [Separate artifact identity from filesystem projection (2026-12-29)](#separate-artifact-identity-from-filesystem-projection-2026-12-29)
+  - [Give each store root one database owner (2026-12-29)](#give-each-store-root-one-database-owner-2026-12-29)
+  - [Make the owner the sole MVCC checkpoint trigger on Turso 0.9.0-pre.10 (2026-12-30)](#make-the-owner-the-sole-mvcc-checkpoint-trigger-on-turso-090-pre10-2026-12-30)
+  - [Declare repository consumers, checks, transfer fencing and disposable device composition in Isomer (2026-12-30)](#declare-repository-consumers-checks-transfer-fencing-and-disposable-device-composition-in-isomer-2026-12-30)
+  - [Cargo decides native package freshness (2026-12-29)](#cargo-decides-native-package-freshness-2026-12-29)
   - [Ship one executable per host (2026-12-28)](#ship-one-executable-per-host-2026-12-28)
   - [Bootstrap from an empty seed (2026-12-28)](#bootstrap-from-an-empty-seed-2026-12-28)
   - [Verify native reuse before omitting compiler calls (2026-12-28)](#verify-native-reuse-before-omitting-compiler-calls-2026-12-28)
+  - [Choose the smallest supported build operation (2026-12-29)](#choose-the-smallest-supported-build-operation-2026-12-29)
   - [Run owner tests directly (2026-12-22)](#run-owner-tests-directly-2026-12-22)
   - [Share the Blood grammar (2026-12-24)](#share-the-blood-grammar-2026-12-24)
   - [Generate Effect services from Blood (2026-12-23)](#generate-effect-services-from-blood-2026-12-23)
@@ -290,6 +302,109 @@ marks the executable part.
 Package manifests define build inputs. The [hooks](../.config/hk.pkl)
 select checks for changed files and run the full suites before a push.
 
+### Choose ownership per operation (2026-12-29)
+
+Require a [domain recipe](isomer-domains.md) to compose existing operations
+unless it demonstrates a new, general obligation. Dedicated product and
+bundle instructions hid the tool, workspace and bundler. Express those
+dependencies in the [plan](../packages/isomer/src/plan.blood) and keep
+[execution authority](../packages/isomer/src/snapshot.blood) separate.
+The [candidate algebra](isomer-algebra.md) gives tests for this decision.
+
+Keep [Isomer](../packages/isomer) declarations meaningful as responsibility
+moves from a native provider to a library or deeper construction. A single
+project-wide switch would force a caller to replace its resolver just to
+build a generator. Instead [qualify each substitution](isomer-design.md#choose-ownership-independently)
+against the same consumer and version changes in meaning. Keep native
+locks with their resolvers. Reserve [portable pins](isomer-design.md#portable-resolution)
+for external inputs Isomer resolves. Operational history cannot replace them.
+
+For a named goal, accept a trusted [project tree](../packages/isomer/internals.md#load-a-declaration)
+as authority before initial selection. A checkout can change and revert
+during observation. A verified directory supplies one coherent input
+without trusting checkout timestamps. Keep installed tools and execution
+grants separate from this choice.
+
+### Rotate pending tickets after restoring a build journal (2026-12-29)
+
+Bind each [admission and retry](../packages/isomer/src/work.blood) to a
+fresh nonce as well as its generation and attempt. Numeric counters can
+repeat after local storage loss. Keep tickets valid over an intact restart
+so clients can still cancel pending work. An exact rollback restores every
+local witness, including the nonce. Require [offline rotation](../packages/isomer/internals.md#evaluation-boundary)
+of all pending tickets together before accepting clients after a restore.
+This keeps ordinary execution local without requiring a separate service
+to track the latest database generation.
+
+**Partly superseded for the [MVCC owner](isomer-store.md).**
+Keep snapshot IDs stable for inspection. Require a fresh ticket after every
+owner restart, including an apparently intact restart. A client can reconnect
+automatically and resubmit its current inputs. It must check that the new
+ticket names the intended snapshot before cancelling or finishing work.
+Never renew authority from an old ticket or a queued row alone. The
+[restore experiment](isomer.md#storage-and-worker-experiments) explains
+why a local generation counter cannot guarantee detection.
+
+Keep a committed value separate from permission to deliver it. Resume can
+verify a receipt and the complete destination. If either is missing, leave
+the effect indeterminate. Only a fresh request for materialization can
+create missing output. An explicit build asking for that destination can
+supply the request. Refuse to replace conflicting contents. This preserves
+intentional deletions across background recovery.
+
+### Keep build recipes with their projects (2026-12-29)
+
+Put named artifact declarations in a project-root `Isomer.ts`.
+[Meerkat](../packages/meerkat/Isomer.ts) selects its own executable
+product and app target. [Isomer](../packages/isomer) supplies the
+[constructors](../packages/isomer/src/Goals.ts) and
+[native discovery](../packages/isomer/src/SwiftDiscovery.ts). Generating handles
+from the native manifest preserves both namespaces without maintaining a
+parallel dependency graph. Keep discovery explicit because evaluating a
+[SwiftPM](https://www.swift.org/documentation/package-manager/) manifest
+runs code. [Planning and execution](isomer-design.md#project-manifests)
+have separate authority.
+
+Select exports through [`eval`](../packages/isomer/src/Cli.ts). Importing
+an unrestricted project module would let inspection run arbitrary code.
+The [interpreter](../packages/isomer/src/Interpret.ts) accepts only pure
+declarations and records the [observed modules](../packages/isomer/src/Manifest.ts).
+This limits library composition. The [self-build](../packages/isomer/Isomer.ts)
+uses the same selection path but retains a trusted native bootstrap so
+generation works before the generated modules exist. Keep that authority
+at the [CLI boundary](../packages/isomer/src/Cli.ts) so a caller of the
+[generic client](../packages/isomer/src/Client.ts) cannot request an
+implicit build. The [migration criteria](isomer-domains.md#bootstrap-adapters-and-projects)
+also apply to discovery.
+
+### Validate project reads before admission (2026-12-29)
+
+An [inspected declaration](../packages/isomer/src/Manifest.ts) can
+select a source that the [worker](../packages/isomer/src/work.blood)
+opens later. Passing only the plan allowed the previous selector to
+produce a receipt after its helper changed. Carry the observed paths,
+digests and missing configuration through the [generated protocol](../packages/isomer/src/protocol.blood).
+[Check them](../packages/isomer/src/snapshot.blood) before copying sources
+and again before admission. Recheck the captured bytes separately.
+A matching receipt cannot discharge these checks.
+
+Keep the precondition separate from durable execution identity. Once
+admitted, the plan and its input objects suffice for replay without
+granting access to the original directory. The [model](../packages/isomer/src/evaluation.qnt)
+shows how alternating changes can fool rereads. Require stable inputs
+until a provider supplies an immutable revision or equivalent evidence.
+See the [qualification questions](isomer-design.md#questions-before-widening-reuse).
+
+### Prove the reference and test the implementation separately (2026-12-29)
+
+Use [Lean 4](https://lean-lang.org/) to prove general properties of a
+small [executable reference](../packages/isomer/src/Reuse.lean). Generate
+examples from that same definition for the [coordinator test](../packages/isomer/src/Coordinator.integration.ts).
+A finite sample cannot establish the theorem. A theorem about the model
+cannot certify the native evaluator, recovery protocol or performance.
+Keep [operational models](architecture.md#formal-verification) and
+[independent comparisons](isomer.md#acceptance-gates-across-steps) alongside it.
+
 ### Specify evaluation before storage (2026-12-28)
 
 [Isomer](../packages/isomer) uses fresh evaluation as the reference for
@@ -366,16 +481,214 @@ publication authority. The [draft contract](isomer-design.md#replacing-a-sandbox
 requires [worker qualification](isomer.md#storage-and-worker-experiments)
 before enabling any backend.
 
+### Per-platform native sandbox backends behind one honest policy (2026-12-30)
+
+Compile one typed, platform-neutral `SandboxPolicy` in
+[sandbox.blood](../packages/isomer/src/sandbox.blood) and
+[sandbox.rs](../packages/isomer/src/sandbox.rs) to the strongest native
+primitive on each host operating system rather than chasing a
+lowest-common-denominator wrapper:
+
+- **macOS (`macos-seatbelt`, plus opt-in `macos-host`):** Bind directly to
+  `libSystem`'s `sandbox_init` C ABI inside a single-threaded re-exec
+  entrypoint (`isomer seatbelt-exec`), generating deny-by-default SBPL from
+  canonicalized paths with closed extra descriptors, scrubbed environment,
+  minimal deterministic `PATH`, APFS `clonefile` copy-on-write staging for
+  Blood/SwiftPM caches, and wall-clock timeout teardown. Reserve `macos-host`
+  (distinct profile fingerprint) for host-entitled steps such as `codesign`.
+- **Linux (`linux-namespaces`, with `linux-landlock` planned):** Rootless
+  user, mount, PID, UTS, network and IPC namespaces are implemented in
+  [sandbox.rs](../packages/isomer/src/sandbox.rs) (`isomer_linux_ns_exec` /
+  `isomer linux-ns-exec`); until `pivot_root` rootfs isolation and live
+  Linux qualification land, `linux-namespaces` honestly offers only
+  `CleanEnvironment` and `NoNetwork` (and `linux-landlock` offers no
+  controls), so `probe` fails closed.
+- **Windows (`windows-staged`, `windows-appcontainer` planned):** Offer no
+  controls until implemented so `probe` fails closed.
+- **Portable (`wasm-pure`):** Retain [worker.rs](../packages/isomer/src/worker.rs)
+  for zero-authority pure transforms.
+
+Every policy field maps 1-to-1 to a verifiable kernel control and fails
+closed at `probe` when unsupported on the host: `virtual_work_root`
+requires `PathVirtualization`, `IsolatedLoopback` is distinct from
+`HostLoopback`, `ipc: Deny` is distinct from macOS `OsMinimum`, and
+`memory_bytes` / `max_procs` require `MemoryLimit` / `ProcessLimit` rather
+than pretending macOS `setrlimit` enforces per-sandbox caps.
+
 ### Store artifact bytes separately from execution state (2026-12-28)
 
 Use [content-addressed files and a local Turso journal](isomer-design.md#durable-artifacts-and-execution).
-The [current database interface](../packages/isomer/src/store.blood) is
-bounded to text records smaller than the native archive. Keep large binary
+The [relational MVCC owner](../packages/isomer/src/owner.blood) stores
+typed metadata rows rather than large binary objects. Keep large binary
 objects outside it and commit their references, evidence and attempt state
 together. A filesystem-only catalog would also have to implement that
 transaction. Keep existing caches intact during [qualification](../packages/isomer/src/artifact_tests.blood).
 Recovery must distinguish replayable work from effects that need live
 reconciliation.
+
+### Separate artifact identity from filesystem projection (2026-12-29)
+
+Every property a consumer can observe must follow from the artifact and
+a declared policy, or the operation must account for it separately before
+reuse. Include the policy in the key of the operation that applies it.
+Store a property per entry only when it can vary independently of all
+other recorded data and policy.
+
+- A file identifies its bytes by digest and length and carries one
+  executable flag. Files with different flags share the same byte object.
+  Their identities differ, including in receipts for standalone files.
+- A directory names a versioned canonical manifest of sorted names,
+  kinds and child identities. [TreeV1](../packages/isomer/src/tree.blood)
+  already records the flag. Changing it changes every ancestor manifest.
+  Preserve the encoding and digests of unchanged trees.
+- A symbolic link records the exact target bytes. Preserve the link
+  without following it. A read through it must also account for intermediate
+  links, the resolved target and the projection in force.
+
+An executable is a file whose format and platform a consumer can check.
+A tool describes invocation with a file, runner, execution platform and
+dependency closure. A [WebAssembly](https://webassembly.org/) runner can
+consume a file without execute permission. A receipt records evidence
+about an operation. Separate these roles from stored kinds when replacing
+the [current result type](../packages/isomer/src/plan.blood).
+
+Map relative path, kind and executable flag to filesystem metadata under
+a versioned projection. Set it explicitly and verify the complete result.
+For example, the [SDK writer](../packages/antfly/src/SdkModes.ts) derives
+permissions from layout and mount policy. A private delivery can require
+`0600` without changing artifact identity. Keep ownership, timestamps and
+other permission bits out of portable file identity. Revisit per-entry
+modes only if an actual input needs independent variation that policy,
+archive bytes and delivery cannot express.
+
+The [qualification plan](isomer-design.md#qualifying-filesystem-projections)
+keeps the defaults open. Until the relevant checks pass, keep refusing
+executable tree members and links.
+
+### Give each store root one database owner (2026-12-29)
+
+**Partly superseded** by the
+[checkpoint trigger decision][owner-checkpoint-trigger].
+
+Use [one owner process](isomer-store.md) per private root in the next
+store revision. The [pinned Turso core](https://docs.rs/crate/turso_core/0.8.4/source/database.rs#2063)
+rejects the multiprocess WAL option with MVCC. Independent opens still
+require coordination to avoid data loss. Route all clients through the
+owner and give concurrent writers independent connections. Use
+`BEGIN CONCURRENT` and make operations that protect the same invariant
+write a common row. Snapshot isolation alone permits write skew. All
+persistent metadata now lives in [owner.blood](../packages/isomer/src/owner.blood)
+(`store/owner.db`, `OWNER_FORMAT = 1`); the legacy `turso_sdk_kit` KV
+adapter (`store.blood` / `isomer.db`) has been retired.
+
+[owner-checkpoint-trigger]: #make-the-owner-the-sole-mvcc-checkpoint-trigger-on-turso-090-pre10-2026-12-30
+
+<!-- rumdl-disable-next-line MD063 -->
+### Make the owner the sole MVCC checkpoint trigger on Turso 0.9.0-pre.10 (2026-12-30)
+
+The 0.8.4 core failed to reopen an acknowledged store whose owner crashed
+between logical log truncation and sync.
+[Turso PR #9770](https://github.com/tursodatabase/turso/pull/9770) fixes that
+checkpoint path in 0.9.0-pre.10, now the [pinned core](../Cargo.lock).
+Keep automatic checkpoints disabled
+(`PRAGMA mvcc_checkpoint_threshold = -1`) because core swallows checkpoint
+errors: the owner is the sole trigger with an Isomer-owned limit of
+4,120,000 bytes and a latched gate. Never infer completion from a zero
+logical offset; require `PRAGMA wal_checkpoint(TRUNCATE)` to report non-busy
+with equal, nonnegative frame counts and verify that `.db-log` and `.db-wal`
+both remain single-link, zero-length regular files. Reject `PRAGMA`,
+`ATTACH`, `DETACH` and `VACUUM` at parse time before `prepare()`, and poison
+the database handle on any fatal I/O error so calls fail closed until close
+and reopen. On Apple platforms, wrap platform I/O in `FullFsyncIO` so
+open-time recovery promotes `Fsync` to `FullFsync`. Use `store/owner.db`
+in fresh roots (no backward-compat `-v2` suffix while unreleased). The
+single staticlib links `turso_core` 0.9.0-pre.10 directly through
+[mvcc.rs](../packages/isomer/src/mvcc.rs), and
+[owner.blood](../packages/isomer/src/owner.blood) owns all persistent
+tables (`format`, `request`, `build`, `destination`, `evaluation`,
+`evaluation_manifest_entry`, `evaluation_trace`, `rule_snapshot`,
+`rule_definition`, `rule_record`, `projection_cache`, `artifact_slot`,
+`work_journal`), retiring the legacy `turso_sdk_kit` KV store (`store.blood` /
+`isomer.db`). Also adds [value.blood](../packages/isomer/src/value.blood) and
+[Platform.ts](../packages/isomer/src/Platform.ts). The full contract is in
+the [store contract](isomer-store.md).
+
+<!-- The decision heading names all four components; keep the full title. -->
+<!-- rumdl-disable-next-line MD063 MD013 -->
+### Declare repository consumers, checks, transfer fencing and disposable device composition in Isomer (2026-12-30)
+
+Keep progressive ownership: Isomer declares repository consumers across all
+27 `packages/*/Isomer.ts` manifests (including
+[isomer](../packages/isomer/Isomer.ts),
+[oxlint-effect](../packages/oxlint-effect/Isomer.ts),
+[meerkat](../packages/meerkat/Isomer.ts),
+[macos-tcc](../packages/macos-tcc/Isomer.ts),
+[openapi-blood](../packages/openapi-blood/Isomer.ts) and
+[antfly](../packages/antfly/Isomer.ts)) plus
+[apps/cli-universe/Isomer.ts](../apps/cli-universe/Isomer.ts), and executes
+native `Invoke` declarations inside `macos-seatbelt` when invoked with
+`--state`.
+[UniverseManifests.integration.ts](../packages/isomer/src/UniverseManifests.integration.ts)
+(covering all 27 `packages/*/Isomer.ts` manifests) and
+[meerkat/Isomer.integration.ts](../packages/meerkat/src/Isomer.integration.ts)
+verify deterministic loading, evidence and planning; compilation and
+membership stay with
+[SwiftPM](https://www.swift.org/documentation/package-manager/),
+[Cargo](https://doc.rust-lang.org/cargo/), `napi`,
+[Blood](https://blood-lang.org), [Bun](https://bun.sh) and Meerkat's bundler.
+Step 2 also persists the canonical `SharedCache` and rule snapshots in
+`store/owner.db`'s normalized BCNF tables (`OWNER_FORMAT = 1`:
+`request`, `evaluation`, `evaluation_manifest_entry`, `evaluation_trace`,
+`rule_snapshot`, `rule_definition`, `rule_record` via `SharedEval`);
+production store cutover (`coordinator.blood` -> `owner.blood`) and
+delegated native execution are approved and active, while live `$HOME`
+switchover and live `hk` replacement remain held for approval.
+
+[Checks.ts](../packages/isomer/src/Checks.ts) declares the repository
+check catalog and maps changed files to gates, omitting a check only with
+complete passing evidence matching content-derived input, tool and config
+digests (never path-only hashes). Unknown files and global configuration
+widen to every check, and missing, stale or malformed evidence forces the
+affected checks to run. The catalog is conformance-checked against
+[`.config/hk.pkl`](../.config/hk.pkl) step names, and reconciliation with the
+independent full gate fails closed on a missed check or wrong skip.
+Replacing live [hk](../.config/hk.pkl) checks waits for approval.
+
+[Remote.ts](../packages/isomer/src/Remote.ts) selects compatible workers,
+fences stale owner epochs, verifies transfer keys, lengths and SHA-256
+digests, deduplicates cohorts only when epochs and requirements match, and
+scores shared execution including transport against local execution. Live
+cross-host scheduling remains open.
+
+[Activation.ts](../packages/isomer/src/Activation.ts) and
+[Composition.ts](../packages/isomer/src/Composition.ts) verify
+transactional generation install, rollback, recovery, collection, drift
+refusal and order-independent device composition only in disposable
+destinations, through 5 person-neutral fixture tests in
+[Composition.integration.ts](../packages/isomer/src/Composition.integration.ts)
+and 3 real-device tests in
+[IsomerComposition.integration.ts](../apps/cli-universe/src/IsomerComposition.integration.ts).
+`materializeDevicePlan` propagates executable bits, confines
+package-relative sources, and fails closed by default on unsupported mise
+dotfile modes (external `~/` sources, `mode = "template"`, `merge = true`) —
+or reports them explicitly under `skipUnsupported` — rather than fabricating
+placeholder content. Unmanaged user data is preserved; live mise parity for
+templates and merge, and live `$HOME` switchover, wait for approval.
+Native `Invoke` execution currently runs in `Open` (always-run,
+non-caching) input-closure mode inside `macos-seatbelt` as a stopgap until
+the Blood engine owns `Sealed` staging and publication.
+
+### Cargo decides native package freshness (2026-12-29)
+
+Retire the [package prediction](isomer.md#external-package-installation)
+as a candidate for skipping [Cargo](https://doc.rust-lang.org/cargo/).
+An input outside the selected directory changed the binary without
+changing the prediction. Checking the selected inputs also exceeded
+the CPU budget on both hosts. Keep the experiment reproducible.
+Compare verified outputs after the native build to decide whether
+downstream work is necessary. A new unit needs authoritative input
+evidence, independent clean comparisons and its own cost measurement
+before considering delegation.
 
 ### Ship one executable per host (2026-12-28)
 
@@ -412,6 +725,9 @@ also checks the engine identity on every shared reply.
 
 ### Verify native reuse before omitting compiler calls (2026-12-28)
 
+**Partly superseded** by [separate output proofs](#choose-the-smallest-supported-build-operation-2026-12-29).
+The shared input inventory remains necessary.
+
 Use a [local receipt](../packages/isomer/internals.md#when-blood-runs) for
 the two Blood builds together. The module map omits linker inputs. A
 successful workspace check alone cannot establish the identity of a
@@ -447,6 +763,29 @@ caller dies and associate the new output with the old input key. Keep the
 [clean rebuild](../packages/isomer/src/Build.integration.ts) independent
 of this decision and measure actual avoided invocations and cost separately.
 
+### Choose the smallest supported build operation (2026-12-29)
+
+Track the [smallest observable change](isomer-incrementality.md) and select
+the smallest operation the tool can execute correctly. Choose separately for
+each dependency whether to consume a verified product, delegate to a driver
+or construct it from source. Widen to the enclosing authorized operation
+when evidence is incomplete. Keep native membership and dynamic scheduling
+with the owning tool until an independent control justifies replacing them.
+
+The [bootstrap](../packages/isomer/src/bootstrap.blood) validates Rust
+imports per service. Blood emits a header and library together and builds
+the engine separately. Verify those output groups independently against
+the same production inputs. Losing the engine alone gives no reason to
+rebuild a verified library. Changing a production source still invalidates
+both current proofs. Publish the two proofs together so a failed attempt
+cannot authorize a partial result.
+
+Limit [native restoration](../packages/isomer/internals.md#when-blood-runs)
+to the existing two generation slots. An exact revert can recover both
+products without retaining another compiler database. Require the saved
+proofs to match at the compiler's output paths. Never reuse the old Rust
+emitter or treat a slot hit as authorization to skip checking the bindings.
+
 ### Run owner tests directly (2026-12-22)
 
 [hk](https://hk.jdx.dev) selects files. [Repository policy](../packages/repository-policy)
@@ -479,6 +818,14 @@ For the reverse direction, [derive Blood imports](../packages/blood-effect/src/i
 from selected Rust exports. Keep the pointer roles the ABI cannot express
 in the [bootstrap](../packages/isomer/src/bootstrap.blood). Record the
 source, input digest and regeneration command on generated Isomer files.
+
+**Tool selection (2026-12-29).** Pass the Swift installation that
+[mise selected](../mise.toml) to the [header reader](../packages/blood-effect/src/Generate.ts).
+Repeating the lookup in every process cost more than parsing the header
+in the [bindings comparison](isomer.md#step-1). Keep the same selection
+for direct and cached generation. A caller without a selection still asks
+mise. An unusable selected installation fails generation. Switching to
+an arbitrary Clang on the caller's search path could change the declarations.
 
 For existing compiler headers, [ABI generation](../packages/blood-effect/src/abi.rs)
 uses Clang declarations and the exact C names exposed by Bun. A per-function
@@ -1617,8 +1964,8 @@ Smaller tool, configuration, and platform decisions, grouped by area.
       setting itself is device-global, like every other one.
 - One updater per tool: mise (2026-11-24). Tools mise installs don't update
   themselves, and [Topgrade](https://github.com/topgrade-rs/topgrade) skips the
-  steps that would upgrade them from outside mise (`claude_code`,
-  `cursor_agent`, `node` in [`packages/cli-tools`](../packages/cli-tools)).
+  steps that would upgrade them from outside mise (the `[misc] disable` list
+  in [`packages/cli-tools`](../packages/cli-tools)).
   Self-updaters are turned off where a tool has a switch (Topgrade, Claude
   Code, Cursor Agent, Grok, Antigravity) or pointed at mise (Pi). An upgrade
   outside mise skips the lock

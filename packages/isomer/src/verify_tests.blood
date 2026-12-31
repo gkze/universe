@@ -1,0 +1,178 @@
+// Property and differential verification of Isomer's core Blood invariants
+// using Blood's built-in `pkg/verify` (`verify.compare`, `verify.property`,
+// `verify.breaks`) and `std.Tape`.
+namespace isomer
+
+priv struct IncrementalCase {
+    goal: u64,
+    env: Environment,
+    old: Snapshot,
+}
+
+impl std.Show for IncrementalCase {
+    fn show(c: IncrementalCase, mut s: str) {
+        s.push("IncrementalCase(goal=${c.goal}, rules=${std.json.encode(c.env.rules)}, inputs=${std.json.encode(c.env.inputs)})")
+    }
+}
+
+priv fn draw_input(mut tape: std.Tape) -> Input {
+    match std.draw.pick_tag(mut tape, 5, 0) {
+        0 => .Flag { value: std.draw.pick_tag(mut tape, 2, 0) == 1 },
+        1 => .Missing,
+        2 => .Content { text: tape.ascii(8) },
+        3 => .Denied,
+        _ => .Failed,
+    }
+}
+
+priv fn draw_env(mut tape: std.Tape) -> Environment {
+    let slot_count = std.draw.pick_tag(mut tape, 4, 0) + 1
+    let inputs: Vec<Observation> = []
+    for _ in 0..slot_count {
+        inputs.push(Observation { input: draw_input(mut tape), tracked: true })
+    }
+    // Build an acyclic rule DAG where each node references only earlier nodes.
+    let rule_count = std.draw.pick_tag(mut tape, 6, 0) + 1
+    let rules: Vec<Rule> = []
+    for i in 0..rule_count {
+        let rule = if i == 0 {
+            let slot = std.draw.pick_tag(mut tape, slot_count, 0)
+            if std.draw.pick_tag(mut tape, 2, 0) == 0 { Rule.Flag { slot } } else { Rule.Present { slot } }
+        } else {
+            match std.draw.pick_tag(mut tape, 4, 0) {
+                0 => Rule.Flag { slot: std.draw.pick_tag(mut tape, slot_count, 0) },
+                1 => Rule.Present { slot: std.draw.pick_tag(mut tape, slot_count, 0) },
+                2 => Rule.Negate { child: std.draw.pick_tag(mut tape, i, 0) },
+                _ => Rule.Select {
+                    condition: std.draw.pick_tag(mut tape, i, 0),
+                    yes: std.draw.pick_tag(mut tape, i, 0),
+                    no: std.draw.pick_tag(mut tape, i, 0),
+                },
+            }
+        }
+        rules.push(rule)
+    }
+    Environment { rules, inputs }
+}
+
+priv fn draw_incremental_case(mut tape: std.Tape) -> IncrementalCase {
+    let prior_env = draw_env(mut tape)
+    let goal = prior_env.rules.len() - 1
+    let prior_res = try evaluate(goal, prior_env)
+    let old = match prior_res {
+        .Ok(ev) => {
+            let records = ev.records.clone()
+            // Optionally perturb one cached answer to ensure stale/inconsistent
+            // snapshots can never corrupt incremental evaluation.
+            if !records.is_empty() && std.draw.pick_tag(mut tape, 3, 0) == 0 {
+                let idx = std.draw.pick_tag(mut tape, records.len(), 0)
+                records[idx].answer = !records[idx].answer
+            }
+            Snapshot { rules: prior_env.rules.clone(), records }
+        }
+        .Err(_) => Snapshot { rules: [], records: [] },
+    }
+    // Either mutate inputs on the same rule graph or draw a fresh rule graph.
+    let env = if std.draw.pick_tag(mut tape, 2, 0) == 0 {
+        let mutated = prior_env.clone()
+        if !mutated.inputs.is_empty() {
+            let idx = std.draw.pick_tag(mut tape, mutated.inputs.len(), 0)
+            mutated.inputs[idx] = Observation { input: draw_input(mut tape), tracked: true }
+        }
+        mutated
+    } else {
+        draw_env(mut tape)
+    }
+    let next_goal = env.rules.len() - 1
+    IncrementalCase { goal: next_goal, env, old }
+}
+
+@derive(Eq)
+priv enum EvalResult {
+    Ok { evaluation: Evaluation },
+    Err { error: Error },
+}
+
+impl std.Show for EvalResult {
+    fn show(r: EvalResult, mut s: str) {
+        match r {
+            .Ok { evaluation } => s.push("Ok(${std.json.encode(evaluation)})"),
+            .Err { error } => s.push("Err(${std.json.encode(error)})"),
+        }
+    }
+}
+
+priv fn eval_fresh(c: IncrementalCase) -> EvalResult {
+    let res = try evaluate(c.goal, c.env)
+    match res {
+        .Ok(evaluation) => .Ok { evaluation },
+        .Err(error) => .Err { error },
+    }
+}
+
+priv fn eval_incremental(c: IncrementalCase) -> EvalResult {
+    let res = try incremental(c.goal, c.env, c.old)
+    match res {
+        .Ok(run) => .Ok { evaluation: run.evaluation },
+        .Err(error) => .Err { error },
+    }
+}
+
+test "verify.compare: incremental rule evaluation always matches fresh evaluation" {
+    let options = verify.TrialOptions { seed: 42, trials: 200, name: "incremental-vs-fresh" }
+    verify.compare(options, |mut tape| draw_incremental_case(mut tape), |c| eval_incremental(c), |c| eval_fresh(c))
+}
+
+test "verify.breaks: differential check catches a broken incremental evaluator" {
+    let options = verify.TrialOptions { seed: 42, trials: 50, name: "mutant-inverted-answer" }
+    let proof = verify.check_compare(
+        options,
+        |mut tape| draw_incremental_case(mut tape),
+        |c| {
+            match eval_incremental(c) {
+                .Ok { evaluation } => {
+                    let broken = evaluation.clone()
+                    broken.answer = !broken.answer
+                    EvalResult.Ok { evaluation: broken }
+                }
+                other => other,
+            }
+        },
+        |c| eval_fresh(c),
+    )
+    verify.breaks("invert-answer", proof, verify.BreakOptions {}).assert_caught()
+}
+
+test "verify.property: object_ref and symlink target invariants hold across random inputs" {
+    let options = verify.TrialOptions { seed: 7, trials: 200, name: "artifact-and-symlink-invariants" }
+    verify.property(options, |mut tape| {
+        let data = tape.bytes(128)
+        let ref1 = object_ref(data[..])
+        let ref2 = object_ref(data[..])
+        if ref1 != ref2 || ref1.length != data.len() || !canonical_hex_32(ref1.digest) {
+            return false
+        }
+        let target = tape.ascii(64)
+        let ok = valid_symlink_target(target)
+        let expected = target.len() > 0 && target.len() <= SYMLINK_TARGET_LIMIT && !target.contains("\x00")
+        ok == expected
+    })
+}
+
+test "verify.property: SqlParams header count and length remain consistent" {
+    let options = verify.TrialOptions { seed: 99, trials: 100, name: "sql-params-framing" }
+    verify.property(options, |mut tape| {
+        let p = sql_params()
+        let count = std.draw.pick_tag(mut tape, 8, 0)
+        for _ in 0..count {
+            match std.draw.pick_tag(mut tape, 3, 0) {
+                0 => p.null(),
+                1 => p.int(std.draw.signed_i64(mut tape)),
+                _ => p.text(tape.ascii(16)),
+            }
+        }
+        let encoded = p.finish()
+        let .Ok(decoded_count) = (try sql_read_u32_be(encoded, 0)) else { return false }
+        decoded_count == count && encoded.len() >= 4 + count
+    })
+}

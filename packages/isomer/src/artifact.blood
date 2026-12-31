@@ -1,12 +1,19 @@
 // Keep immutable objects and execution state separate. The text publisher,
 // snapshot reader and tree walker share these digest and verification rules.
-// The work owner commits references through the Turso store.
+// The work owner commits references through the MVCC relational owner store.
 namespace isomer
 
 // Store one replayable action with a single immutable binary output
 // and one trace. Run only in an exclusively owned, private directory.
-// Production rule and projection databases retain their existing formats.
 priv const OBJECT_LIMIT: u64 = 67108864
+
+@derive(Copy, Eq, Show)
+pub enum StoreError {
+    InvalidInput,
+    InvalidData,
+    MVCCUnavailable,
+    Database { status: u32 },
+}
 
 @derive(Eq, std.Json)
 struct ObjectRef { digest: str, length: u64 }
@@ -20,17 +27,22 @@ enum AttemptState { Queued, Running, Cancelled, Failed, Reconciling, Complete }
 @derive(Eq, std.Json)
 struct Slot { attempt: u64, state: AttemptState, previous: Option<PublishedFile> }
 
-priv fn object_ref(bytes: [u8]) -> ObjectRef {
+priv fn object_ref(bytes: [u8]) -> ObjectRef
+    ensures { r => r.digest.len() == 64 && r.length == bytes.len() }
+{
     ObjectRef { digest: std.enc.hex_32(std.crypto.sha256(bytes)), length: bytes.len() }
+}
+
+fn canonical_hex_32(value: str) -> bool {
+    let raw: [u8; 32] = [0; 32]
+    value.len() == 64 && (try std.enc.hex_decode(value, mut raw)) is .Ok(_) && std.enc.hex_32(raw) == value
 }
 
 priv fn object_path(root: str, id: ObjectRef) -> str
     fails { StoreError }
+    ensures { p => p.starts_with(root) }
 {
-    let raw: [u8; 32] = [0; 32]
-    if id.digest.len() != 64 || (try std.enc.hex_decode(id.digest, mut raw)) is .Err(_) || std.enc.hex_32(raw) != id.digest {
-        fail StoreError.InvalidData
-    }
+    if !canonical_hex_32(id.digest) { fail StoreError.InvalidData }
     "$root/sha256-${id.digest}"
 }
 
@@ -68,26 +80,19 @@ priv fn stage_object(root: str, bytes: [u8]) -> ObjectRef
     id
 }
 
-// Reopen Turso for every read and transition under the owner lock.
+// Reopen the relational MVCC owner store for every read and transition under the owner lock.
 priv fn read_slot(root: str, action: str) -> Option<Slot>
-    needs { Turso, std.mem.Arena }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { StoreError }
 {
-    let text = store_get("$root/isomer.db", "job/v1/$action")? ?? return .None
-    let slot = std.json.decode<Slot>(text) ?? fail StoreError.InvalidData
-    .Some(slot)
+    owner_slot_get(root, action)?
 }
 
 priv fn claim_slot(root: str, action: str) -> u64
-    needs { Turso, std.mem.Arena }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { StoreError }
 {
-    let slot = read_slot(root, action)? ?? Slot { attempt: 0, state: .Cancelled, previous: .None }
-    if slot.attempt == 18446744073709551615u64 { fail StoreError.InvalidData }
-    slot.attempt += 1
-    slot.state = .Running
-    store_publish("$root/isomer.db", "job/v1/$action", std.json.encode(slot))?
-    slot.attempt
+    owner_slot_claim(root, action)?
 }
 
 priv fn verify_file(root: str, file: PublishedFile)
@@ -101,17 +106,10 @@ priv fn verify_file(root: str, file: PublishedFile)
 // The same owner lock must span the reread, closure check and transaction.
 // A terminal attempt can never commit again, including after cancellation.
 priv fn finish_slot(root: str, action: str, attempt: u64, file: Option<PublishedFile>)
-    needs { Turso, std.mem.Arena, std.sys.Fs, std.os.Libc }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { StoreError }
 {
-    let slot = read_slot(root, action)? ?? fail StoreError.InvalidInput
-    if slot.attempt != attempt || slot.state != .Running { fail StoreError.InvalidInput }
-    if file is .Some(value) {
-        verify_file(root, value)?
-        slot.previous = file.clone()
-        slot.state = .Complete
-    } else { slot.state = .Cancelled }
-    store_publish("$root/isomer.db", "job/v1/$action", std.json.encode(slot))?
+    owner_slot_finish(root, action, attempt, file)?
 }
 
 fn verified_result(root: str, slot: Slot) -> PublishedFile

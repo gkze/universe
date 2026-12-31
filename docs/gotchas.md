@@ -33,6 +33,7 @@ they determine whether a workaround still applies.
   - [Missing or incorrect completions](#missing-or-incorrect-completions)
   - [Slow startup and input delays](#slow-startup-and-input-delays)
   - [Unexpected expansion and environment values](#unexpected-expansion-and-environment-values)
+- [Isomer](#isomer)
 - [Blood and Antfly](#blood-and-antfly)
   - [Missing rows and rejected writes](#missing-rows-and-rejected-writes)
   - [Compiler and command line surprises](#compiler-and-command-line-surprises)
@@ -1002,6 +1003,29 @@ away from the configured link source.
   quits. Claude Code then re-exports that `PATH` before every command, after
   `.zshenv` has run. Sessions from an app that predates a `PATH` change find no
   mise tools: restart the app.
+
+## Isomer
+
+Two conditions can change the results of [Isomer](../packages/isomer)
+qualification on ARM64 macOS.
+
+- **A rebuild activates unchanged bytes or misses a Blood cache hit.**
+  Compare permissions on the emitter and archive as well as their hashes.
+  Switching the creation mask between `077` and `022` can leave a mix of
+  old and new modes. The [bootstrap](../packages/isomer/src/bootstrap.blood)
+  records modes and [Cargo](https://doc.rust-lang.org/cargo/) may keep
+  existing outputs across `--fresh`. Use one mask from the first build
+  through the [independent comparison](../packages/isomer/internals.md#cargo-and-overlapping-requests).
+- **The owner test times out waiting for the second frame.** On
+  [Blood](https://blood-lang.org) 0.0.20 we saw the owner accept a socket
+  and the client send its frame and close its write half, without the
+  owner reporting a complete read. An isolated listener completed 512
+  blocking and 512 polled reads on each of two Macs with varied write
+  and half-close delays. The underlying cause remains open.
+  Keep the [probe](../packages/isomer/tests/owner_probe.blood) on the
+  coordinator's nonblocking path with a deadline. If it recurs, capture
+  the last [controller](../packages/isomer/tests/store_owner.rs) marker
+  and compare blocking and polled reads with the same half-close timing.
 
 ## Blood and Antfly
 

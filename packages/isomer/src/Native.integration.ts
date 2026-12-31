@@ -73,10 +73,10 @@ Testing.effect("unknown routes and malformed headers cannot write a reply", () =
     const api = yield* Native;
     const output = new Uint8Array(yield* api.isomer_frame_limit()).fill(1);
     const payload = new Uint8Array();
-    const invalidUtf8 = 255;
+    const invalidUTF8 = 255;
     for (const route of [
       new TextEncoder().encode('"Unknown"'),
-      Uint8Array.of(invalidUtf8),
+      Uint8Array.of(invalidUTF8),
       new Uint8Array(output.length),
     ]) {
       expect(yield* api.isomer_call({ route, payload, output })).toBe(0);
@@ -87,7 +87,7 @@ Testing.effect("unknown routes and malformed headers cannot write a reply", () =
 
 const runIsolated = (cwd: string) => (payload: Uint8Array) =>
   Run.text(
-    ChildProcess.make(process.execPath, ["src/Bin.ts", "evaluate"], {
+    ChildProcess.make(process.execPath, ["src/Bin.ts", "--stdin"], {
       cwd,
       env: { PATH: "" },
       extendEnv: false,
@@ -116,8 +116,8 @@ Testing.effect("the CLI evaluates with only the library and fails without it", (
     const payload = new TextEncoder().encode(yield* encodeRequest(request));
     const reply = yield* decodeReply(yield* run(payload));
     expect(reply).toEqual({ Success: yield* evaluate({ target: "rules", request }) });
-    const invalidUtf8 = 255;
-    const invalid = yield* decodeReply(yield* run(Uint8Array.of(invalidUtf8)));
+    const invalidUTF8 = 255;
+    const invalid = yield* decodeReply(yield* run(Uint8Array.of(invalidUTF8)));
     expect(invalid).toEqual({ Failure: { error: "InvalidRequest" } });
     yield* fs.remove(library);
     const failure = yield* Effect.flip(run(payload));

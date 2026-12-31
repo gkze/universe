@@ -5,7 +5,7 @@ namespace isomer
 
 // Platform families constrain tool selection. They never identify a toolchain.
 @derive(Copy, Eq, std.Json, bloodeffect.Schema)
-enum Platform { MacOSArm64, LinuxArm64, LinuxX86_64 }
+enum Platform { MacOSARM64, LinuxARM64, LinuxX86_64 }
 
 @derive(Copy, Eq, std.Json, bloodeffect.Schema)
 struct Platforms { execution: Platform, target: Platform }
@@ -22,9 +22,10 @@ enum Instruction {
     Source { path: str },
     Tool { path: str, platform: Platform },
     Wasm { path: str },
-    SwiftProduct { package: str, product: str },
+    Workspace { path: str },
+    RequiredTool { name: str },
+    Invoke { arguments: Vec<str>, result: ArtifactKind, targets: Vec<Platform> },
     Action { arguments: Vec<str>, output: str },
-    MacApplication,
     Materialize { destination: str },
 }
 
@@ -84,7 +85,7 @@ priv fn directory(names: Vec<str>, steps: Vec<Step>, mut stack: Vec<u64>) -> Ste
         if !component(name) { fail Error.InvalidRequest }
         aliases.push(std.text.ascii_lower_str(name))
         let child = stack[start + i]
-        if steps[child].kind != .File && steps[child].kind != .Directory { fail Error.InvalidRequest }
+        if steps[child].kind != .File && steps[child].kind != .Directory && steps[child].kind != .Executable { fail Error.InvalidRequest }
         dependencies.push(child)
         if steps[child].identity is .Content { sha256 } { entries.push("$name:$sha256") }
     }
@@ -109,6 +110,14 @@ priv fn take_child(kind: ArtifactKind, steps: Vec<Step>, mut stack: Vec<u64>) ->
     index
 }
 
+priv fn isolated(kind: ArtifactKind, steps: Vec<Step>, mut stack: Vec<u64>) -> Step
+    fails { Error }
+{
+    let inputs = take_child(.Directory, steps, mut stack)?
+    let tool = take_child(.Tool, steps, mut stack)?
+    pending(kind, .Isolate, [tool, inputs])
+}
+
 priv fn lower(op: Instruction, platforms: Platforms, steps: Vec<Step>, mut stack: Vec<u64>) -> Step
     fails { Error }
 {
@@ -127,21 +136,25 @@ priv fn lower(op: Instruction, platforms: Platforms, steps: Vec<Step>, mut stack
             if !relative(path) { fail Error.InvalidRequest }
             pending(.Tool, .Observe, [])
         }
-        .SwiftProduct { package, product } => {
-            if !relative(package) || !component(product) { fail Error.InvalidRequest }
-            pending(.Executable, .Isolate, [])
+        .Workspace { path } => {
+            if path != "." && !relative(path) { fail Error.InvalidRequest }
+            pending(.Directory, .Observe, [])
+        }
+        .RequiredTool { name } => {
+            if !component(name) { fail Error.InvalidRequest }
+            pending(.Tool, .Observe, [])
+        }
+        .Invoke { arguments, result, targets } => {
+            // A native selector names a result, not an output path. Resolution
+            // still owes tool identity, input discovery and an output witness.
+            if result != .Directory && result != .Executable { fail Error.InvalidRequest }
+            if arguments.any(|arg| arg == "" || arg.contains("\x00")) { fail Error.InvalidRequest }
+            if targets.len() > 0 && !targets.any(|target| target == platforms.target) { fail Error.InvalidRequest }
+            isolated(result, steps, mut stack)?
         }
         .Action { arguments, output } => {
             if !component(output) || arguments.any(|arg| arg.contains("\x00")) { fail Error.InvalidRequest }
-            let inputs = take_child(.Directory, steps, mut stack)?
-            let tool = take_child(.Tool, steps, mut stack)?
-            pending(.Directory, .Isolate, [tool, inputs])
-        }
-        .MacApplication => {
-            if platforms.target != .MacOSArm64 { fail Error.InvalidRequest }
-            let assets = take_child(.Directory, steps, mut stack)?
-            let binary = take_child(.Executable, steps, mut stack)?
-            pending(.Directory, .Isolate, [binary, assets])
+            isolated(.Directory, steps, mut stack)?
         }
         .Materialize { destination } => {
             if !relative(destination) { fail Error.InvalidRequest }

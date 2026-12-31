@@ -5,11 +5,11 @@ Package {
     version: "0.1.0"
     src: "src"
     entry: "isomer.main"
-    caps: [.Fs, .Env, .Stdio, .Clock, .Net, .Process]
-    test_caps: [.Fs, .Env, .Stdio, .Clock, .Net, .Process]
-    deps: [Dep { name: "bloodeffect" }]
+    caps: [.Fs, .Env, .Stdio, .Clock, .Net, .Process, .Random]
+    test_caps: [.Fs, .Env, .Stdio, .Clock, .Net, .Process, .Random]
+    deps: [Dep { name: "bloodeffect" }, Dep { name: "verify", source: .Blood }]
     ffi: Ffi {
-        symbols: ["turso_*", "isomer_declare", "isomer_column", "isomer_transform", "isomer_frame_limit", "isomer_call"]
+        symbols: ["isomer_mvcc_*", "isomer_seatbelt_*", "isomer_linux_ns_*", "isomer_declare", "isomer_transform", "isomer_frame_limit", "isomer_call"]
         common: Link { libs: ["isomer_turso"], lib_dirs: [".build/isomer"] }
         macos: Link { frameworks: ["CoreFoundation"] }
     }

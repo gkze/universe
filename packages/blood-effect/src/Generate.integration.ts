@@ -2,7 +2,7 @@
  * Exercise both the compiler header and the shared image from the same build.
  */
 import * as Testing from "effected/bun/testing";
-import { Effect, FileSystem, Path } from "effect";
+import { Config, Effect, FileSystem, Path } from "effect";
 import { ChildProcess } from "effect/process";
 import { Run } from "effected/commands/Run";
 import { expect } from "bun:test";
@@ -104,5 +104,62 @@ Testing.effect("type-checks and runs the generated service against its Blood lib
     const error = yield* Effect.flip(generate({ modules: [stale], check: true }));
     expect(error.message).toContain("Stale Blood service");
     expect(yield* trial.fs.readFileString(options.output)).toBe(original);
+  }),
+);
+
+// Give a real compiler its own defaults and built-ins. Never change the
+// selected installation or the test runner's environment.
+const compiler = Effect.fn(function* ({ fs, path, cwd }: Fixture) {
+  const installed = path.join(yield* Config.String("BLOOD_EFFECT_SWIFT_ROOT"), "usr/bin/clang");
+  const resources = yield* Run.text(
+    ChildProcess.make(installed, ["--no-default-config", "-print-resource-dir"], {
+      env: { PATH: "" },
+      stdin: "ignore",
+    }),
+  );
+  const root = path.join(cwd, "toolchain");
+  const bin = path.join(root, "usr/bin");
+  const clang = path.join(bin, "clang");
+  const include = path.join(root, "usr/lib/clang", path.basename(resources), "include");
+  yield* fs.makeDirectory(bin, { recursive: true });
+  yield* fs.copyFile(installed, clang);
+  yield* fs.copy(path.join(resources, "include"), include);
+  return { root, clang, bin, include };
+});
+
+const ambient = Effect.fn(function* (trial: Fixture) {
+  const { fs, cwd, path } = trial;
+  const { root, clang, bin, include } = yield* compiler(trial);
+  yield* fs.writeFileString(path.join(bin, "clang.cfg"), "-include ambient-missing.h\n");
+  const observed = yield* Run.collect(
+    ChildProcess.make(clang, ["-x", "c", "-fsyntax-only", "/dev/null"], {
+      env: { PATH: "" },
+      stdin: "ignore",
+    }),
+  );
+  expect(observed.stderr).toContain("ambient-missing.h");
+  const poison = path.join(cwd, "ambient");
+  yield* fs.makeDirectory(poison);
+  yield* fs.writeFileString(path.join(poison, "stdint.h"), "#error ambient include\n");
+  return { include, env: { CPATH: poison, BLOOD_EFFECT_SWIFT_ROOT: root } };
+});
+
+Testing.effect("ignore ambient Clang configuration and observe selected built-ins", () =>
+  Effect.gen(function* () {
+    const trial = yield* fixture;
+    const { header, library, output } = yield* build(trial);
+    const { include, env } = yield* ambient(trial);
+    const args = [trial.path.join(trial.root, "src/Bin.ts"), header, library, output, "--check"];
+    const check = ChildProcess.make(process.execPath, args, {
+      env,
+      extendEnv: true,
+      stdin: "ignore",
+    });
+    yield* Run.text(check);
+    // Move the directory entry itself. A copied header could be a symlink.
+    yield* trial.fs.rename(include, `${include}.held`);
+    expect(yield* Run.exitCode(check)).not.toBe(0);
+    yield* trial.fs.rename(`${include}.held`, include);
+    yield* Run.text(check);
   }),
 );

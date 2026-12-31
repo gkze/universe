@@ -1,0 +1,38 @@
+// Share one disposable job schema and transition between the Blood race and
+// the process-kill controller. Only the test executable includes this module.
+namespace isomer
+
+fn mvcc_test_seed_job(handle: u64)
+    needs { MVCC }
+{
+    assert MVCC.execute(handle, c"CREATE TABLE job(snapshot TEXT NOT NULL PRIMARY KEY, revision INTEGER NOT NULL, attempt INTEGER NOT NULL, nonce INTEGER NOT NULL, state TEXT NOT NULL)") == MVCC_OK
+    assert MVCC.execute(handle, c"INSERT INTO job(snapshot, revision, attempt, nonce, state) VALUES ('snap', 1, 1, 7, 'live')") == MVCC_OK
+}
+
+// Read the live job row through an active snapshot. A snapshot opened before
+// the winner commits must still observe the pre-commit row.
+fn mvcc_test_live_read(connection: u64)
+    needs { MVCC }
+{
+    let state: [u8; 4] = [0; 4]
+    let sql = c"SELECT CAST(state AS BLOB) FROM job WHERE snapshot = CAST(?1 AS TEXT) AND revision = 1 AND attempt = 1 AND nonce = 7"
+    assert MVCC.read(connection, sql, std.bytes.of_str("snap"), mut state[..]) == MVCC_OK
+    assert state[..] == std.bytes.of_str("live")
+}
+
+// Live and stale callers use one conditional write that matches only a live
+// job at the supplied revision and nonce. Only its winner may set the terminal
+// state in the same transaction.
+fn mvcc_test_finish(connection: u64, cancel: bool, revision: str, nonce: str) -> u32
+    needs { MVCC }
+{
+    let sql = if cancel {
+        c"UPDATE job SET state = 'cancelled', revision = revision + 1, nonce = 9 WHERE snapshot = 'snap' AND attempt = 1 AND revision = CAST(?1 AS INTEGER) AND nonce = CAST(?2 AS INTEGER) AND state = 'live'"
+    } else {
+        c"UPDATE job SET state = 'completed', revision = revision + 1, nonce = 9 WHERE snapshot = 'snap' AND attempt = 1 AND revision = CAST(?1 AS INTEGER) AND nonce = CAST(?2 AS INTEGER) AND state = 'live'"
+    }
+    let status = MVCC.write(connection, sql, std.bytes.of_str(revision), std.bytes.of_str(nonce))
+    if status != MVCC_OK || MVCC.changes(connection) == 0 { return status }
+    assert MVCC.changes(connection) == 1
+    status
+}

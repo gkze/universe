@@ -2,6 +2,7 @@
  * Exercise real coordinator processes through the development client. Verify
  * that concurrent callers share an owner and recover after interruption.
  */
+import * as Arr from "effect/Array";
 import * as Testing from "effected/bun/testing";
 import { Data, Deferred, Effect, Exit, Fiber, FileSystem, Path, Schedule, Schema } from "effect";
 import { claim, tryClaim } from "#Generation";
@@ -25,6 +26,38 @@ const request = {
   inputs: [{ input: { Flag: { value: true } }, tracked: true }],
 };
 const opposite = { ...request, goal: 1, rules: [flag, { Negate: { child: 0 } }] };
+
+const readOnly = 0o400;
+const readWrite = 0o600;
+
+Testing.effect("readers lock a read-only owner and exclude writers until release", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* Testing.temporaryDirectory;
+    const owner = `${root}/owner`;
+    yield* fs.writeFileString(owner, "");
+    yield* fs.chmod(owner, readOnly);
+    const writer = tryClaim(root, "exclusive");
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* tryClaim(root, "shared");
+        yield* tryClaim(root, "shared");
+        yield* fs.chmod(owner, readWrite);
+        expect(yield* Effect.flip(writer)).toMatchObject({ cause: { code: "EAGAIN" } });
+      }),
+    );
+    yield* writer;
+  }).pipe(Effect.scoped),
+);
+
+Testing.effect("a directory cannot stand in for the shared owner file", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* Testing.temporaryDirectory;
+    yield* fs.makeDirectory(`${root}/owner`);
+    expect((yield* Effect.flip(tryClaim(root, "shared"))).message).toContain("regular file");
+  }).pipe(Effect.scoped),
+);
 
 const fixture = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -179,4 +212,56 @@ Testing.effect(
       // The cancelled reader must also release ownership after native exit.
       yield* claim(`${import.meta.dir}/../.build`, "exclusive");
     }).pipe(Effect.timeout("15 seconds"), Effect.scoped),
+);
+
+const selected = (left: boolean, value?: string) =>
+  ({
+    goal: 4,
+    rules: [
+      flag,
+      { Present: { slot: 1 } },
+      { Present: { slot: 2 } },
+      { Select: { condition: 0, yes: 1, no: 2 } },
+      { Negate: { child: 3 } },
+    ],
+    inputs: [
+      { input: { Flag: { value: left } }, tracked: true },
+      { input: left ? { Content: { text: "red" } } : "Denied", tracked: true },
+      { input: value === undefined ? "Missing" : { Content: { text: value } }, tracked: true },
+    ],
+  }) as const;
+
+// Decode the model's test vectors independently of Blood's generated protocol.
+const sample = Schema.Struct({
+  left: Schema.Boolean,
+  file: Schema.NullOr(Schema.String),
+  trace: Schema.NonEmptyArray(Schema.Tuple([Schema.Int, Schema.Boolean])),
+  hits: Schema.Int,
+});
+const samples = Schema.decodeEffect(Schema.fromJsonString(Schema.NonEmptyArray(sample)), {
+  onExcessProperty: "error",
+});
+const oracle = ChildProcess.make("lean", [
+  "-j1",
+  "-DwarningAsError=true",
+  "--run",
+  `${import.meta.dir}/Reuse.lean`,
+]);
+
+// The server must install a new trace even when the selected presence
+// stays true. Only the final negation can reuse across the branch change.
+Testing.effect("the stored trace follows current demand after an equal branch switch", () =>
+  Effect.gen(function* () {
+    const root = yield* Testing.temporaryDirectory;
+    const changes = yield* samples(yield* Run.text(oracle));
+    for (const { left, file, trace, hits } of changes) {
+      const input = selected(left, file ?? undefined);
+      const fresh = yield* evaluate({ target: "rules", request: input });
+      const actual = yield* evaluate({ target: "rules", request: input, root });
+      const observed = fresh.evaluation.records.map(({ goal, answer }) => [goal, answer] as const);
+      expect(observed).toEqual([...trace]);
+      expect(fresh.evaluation.answer).toBe(Arr.lastNonEmpty(trace)[1]);
+      expect(actual).toEqual({ evaluation: fresh.evaluation, reused: hits });
+    }
+  }),
 );

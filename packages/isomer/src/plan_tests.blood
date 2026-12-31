@@ -4,7 +4,7 @@ namespace isomer
 
 priv fn prototype(instructions: Vec<Instruction>, expected: ArtifactKind) -> Proposal {
     Proposal {
-        platforms: Platforms { execution: .LinuxX86_64, target: .MacOSArm64 },
+        platforms: Platforms { execution: .LinuxX86_64, target: .MacOSARM64 },
         instructions: instructions.clone(),
         expected,
     }
@@ -17,7 +17,7 @@ test "reject malformed graphs independently of the Effect constructors" {
     let tool = Instruction.Tool { path: "bin/generator", platform: .LinuxX86_64 }
     let cases: Vec<Proposal> = [
         prototype([], .File),
-        prototype([.Tool { path: "bin/generator", platform: .MacOSArm64 }], .Tool),
+        prototype([.Tool { path: "bin/generator", platform: .MacOSARM64 }], .Tool),
         prototype([file.clone(), file.clone()], .File),
         prototype([file.clone()], .Directory),
         prototype([.Tree { names: ["missing"] }], .Directory),
@@ -26,7 +26,7 @@ test "reject malformed graphs independently of the Effect constructors" {
         prototype([file.clone(), .Tree { names: ["dir/file"] }], .Directory),
         prototype([tool.clone(), .Tree { names: ["alias"] }], .Directory),
         prototype([file.clone(), empty.clone(), action.clone()], .Directory),
-        prototype([.SwiftProduct { package: "pkg", product: "app" }, empty.clone(), action.clone()], .Directory),
+        prototype([tool.clone(), empty.clone(), .Invoke { arguments: [], result: .Executable, targets: [] }, empty.clone(), action.clone()], .Directory),
         prototype([tool.clone(), empty.clone(), .Action { arguments: ["a\x00b"], output: "out" }], .Directory),
         prototype([tool.clone(), empty.clone(), .Action { arguments: [], output: ".." }], .Directory),
         prototype([empty.clone(), .Materialize { destination: "../outside" }], .Receipt),
@@ -38,6 +38,33 @@ test "reject malformed graphs independently of the Effect constructors" {
     for path in ["", ".", "dir/..", "dir//file", "/absolute", "trailing/", "a\x00b", "a\\b"] {
         let result = try plan(prototype([.Source { path: path.clone() }], .File))
         assert result is .Err(Error.InvalidRequest)
+    }
+}
+
+test "unresolved invocations require named tools, valid selectors and compatible targets" {
+    let tool = Instruction.RequiredTool { name: "compiler" }
+    let root = Instruction.Workspace { path: "." }
+    let run = Instruction.Invoke { arguments: ["build", "Example App"], result: .Executable, targets: [.MacOSARM64] }
+    let steps = plan(prototype([tool.clone(), root.clone(), run], .Executable))?
+    assert steps[0].requirement == .Observe && steps[1].requirement == .Observe
+    assert steps[2].requirement == .Isolate && steps[2].dependencies == [0, 1]
+    for path in ["", "..", "./pkg", "dir/.", "dir/..", "/absolute"] {
+        let request = prototype([.Workspace { path: path.clone() }], .Directory)
+        assert (try plan(request)) is .Err(Error.InvalidRequest)
+    }
+    for name in ["", "x/y", "..", "a\\b", "a\x00b"] {
+        assert (try plan(prototype([.RequiredTool { name: name.clone() }], .Tool))) is .Err(Error.InvalidRequest)
+    }
+    let invalid = Instruction.Invoke { arguments: [], result: .Tool, targets: [] }
+    assert (try plan(prototype([tool.clone(), root.clone(), invalid], .Tool))) is .Err(Error.InvalidRequest)
+    for op in [
+        Instruction.Invoke { arguments: [""], result: .Directory, targets: [] },
+        .Invoke { arguments: ["a\x00b"], result: .Directory, targets: [] },
+
+        .Invoke { arguments: [], result: .Directory, targets: [.LinuxARM64] },
+    ] {
+        let request = prototype([tool.clone(), root.clone(), op.clone()], .Directory)
+        assert (try plan(request)) is .Err(Error.InvalidRequest)
     }
 }
 

@@ -1,0 +1,132 @@
+// The store owner checks the pinned MVCC log before admitting more work.
+// After draining active transactions it may need an explicit checkpoint.
+// The generated service reports the core's threshold, offset and result.
+namespace isomer
+
+@derive(Copy, Eq, Show)
+priv enum Gate {
+    Open,
+    Draining,
+    Stopped,
+}
+
+@derive(Copy)
+priv struct CheckpointGate {
+    state: Gate = .Open,
+    active: u64 = 0,
+    reserved: i64 = 0,
+    max_writers: u64 = 1,
+    budget_per_writer: i64 = 65536,
+}
+
+priv type PositiveWriters = u64 where self > 0
+
+priv fn checkpoint_gate(max_writers: PositiveWriters, budget_per_writer: i64) -> CheckpointGate
+    requires budget_per_writer > 0
+    ensures { g => g.state == .Open && g.active == 0 && g.reserved == 0 }
+{
+    CheckpointGate { max_writers, budget_per_writer }
+}
+
+priv fn checkpoint_pressure(database: u64) -> (i64, i64)
+    needs { MVCC }
+    fails { Error }
+    ensures { p => p.0 >= 0 && p.1 > 0 }
+{
+    let limit = MVCC.checkpoint_threshold(database)
+    let bytes = MVCC.log_bytes(database)
+    if limit <= 0 || bytes < 0 { fail Error.Storage }
+    (bytes, limit)
+}
+
+priv fn checkpoint_due(database: u64) -> bool
+    needs { MVCC }
+    fails { Error }
+{
+    let (bytes, limit) = checkpoint_pressure(database)?
+    bytes >= limit
+}
+
+// A final writer may have reclaimed the log already. An abort or a reader
+// finishing cannot do so. Keep admissions closed on contention or failure.
+// Automatic checkpoints stay disabled, so even a zero offset needs an
+// explicit checkpoint to prove the WAL and logical log are empty.
+priv fn checkpoint_drained(database: u64, writer: u64)
+    needs { MVCC }
+    fails { Error }
+{
+    if MVCC.autocommit(writer) != 1 { fail Error.Storage }
+    let _ = checkpoint_pressure(database)?
+    let status = MVCC.checkpoint(writer)
+    if status == MVCC_BUSY { fail Error.Unavailable }
+    if status != MVCC_OK || MVCC.log_bytes(database) != 0 { fail Error.Storage }
+}
+
+// Admission reserves one persistent writer budget before BEGIN. A gate that
+// drained once reopens only after a verified checkpoint. Any expiry,
+// contention or failure latches it closed until a fresh owner epoch.
+// evaluation.qnt models the same transitions: pressure includes reserved
+// budgets, a busy drain closes admission, and an oversized release latches.
+priv fn checkpoint_reserve(mut gate: CheckpointGate, database: u64, writer: u64, deadline: u64) -> i64
+    needs { MVCC, std.sys.Clock }
+    fails { Error }
+{
+    if gate.state == .Stopped { fail Error.Storage }
+    if std.sys.Clock.now() >= deadline {
+        gate.state = .Stopped
+        fail Error.Unavailable
+    }
+    let (bytes, limit) = checkpoint_pressure(database) ?? {
+        gate.state = .Stopped
+        fail Error.Storage
+    }
+    let hard_cap = limit + (gate.max_writers.to_i64() * gate.budget_per_writer)
+    if bytes >= limit || (bytes + gate.reserved + gate.budget_per_writer) > hard_cap {
+        gate.state = .Draining
+        if gate.active > 0 {
+            gate.state = .Stopped
+            fail Error.Unavailable
+        }
+        try {
+            checkpoint_drained(database, writer)?
+        } catch {
+            error => {
+                gate.state = .Stopped
+                fail error
+            }
+        }
+        if std.sys.Clock.now() >= deadline {
+            gate.state = .Stopped
+            fail Error.Unavailable
+        }
+        gate.state = .Open
+    }
+    if gate.active >= gate.max_writers {
+        gate.state = .Stopped
+        fail Error.Unavailable
+    }
+    let start_offset = MVCC.log_bytes(database)
+    if start_offset < 0 {
+        gate.state = .Stopped
+        fail Error.Storage
+    }
+    gate.active += 1
+    gate.reserved += gate.budget_per_writer
+    start_offset
+}
+
+// Release after COMMIT or ROLLBACK. A transaction whose log delta exceeds
+// its reserved budget cannot silently breach the bound; latch the gate.
+priv fn checkpoint_release(mut gate: CheckpointGate, database: u64, start_offset: i64)
+    needs { MVCC }
+{
+    if gate.active > 0 {
+        gate.active -= 1
+        gate.reserved -= gate.budget_per_writer
+        if gate.reserved < 0 { gate.reserved = 0 }
+    }
+    let after = MVCC.log_bytes(database)
+    if after < 0 || (after > start_offset && after - start_offset > gate.budget_per_writer) {
+        gate.state = .Stopped
+    }
+}

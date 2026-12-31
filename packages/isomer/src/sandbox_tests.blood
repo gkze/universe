@@ -1,12 +1,13 @@
-// Exercise the sandbox contract with interchangeable synthetic layers.
-// Check that the caller refuses missing controls and stale worker reports.
+// Exercise the sandbox contract with synthetic layers and the Wasm worker.
+// Check enforcement, report identity and the journal fence before launch.
 namespace isomer
 
 // Synthetic layers only. Neither assigns capabilities to a real technology.
 priv fn approved(platforms: Platforms, phase: SandboxPhase, profile: str) -> SandboxQualification {
     let request = SandboxRequest { manifest: "action", platforms, format: .Native, phase }
     let worker = SandboxProfile { fingerprint: profile.clone(), platforms }
-    SandboxQualification { ticket: SandboxTicket { request, profile: worker, generation: 1, attempt: 1 }, verified: REQUIRED_CONTROLS.clone() }
+    let admission = Admission { id: object_ref("action").digest, generation: 1, attempt: 1, nonce: object_ref("fixture").digest }
+    SandboxQualification { ticket: SandboxTicket { request, profile: worker, admission }, verified: REQUIRED_CONTROLS.clone() }
 }
 
 priv fn completed(ticket: SandboxTicket) -> SandboxReport {
@@ -57,7 +58,7 @@ priv fn offered(ticket: SandboxTicket) -> SandboxOffer {
 }
 
 test "change the sandbox layer without changing the action or its target" {
-    let families: Vec<Platform> = [.MacOSArm64, .LinuxArm64, .LinuxX86_64]
+    let families: Vec<Platform> = [.MacOSARM64, .LinuxARM64, .LinuxX86_64]
     let phases: Vec<SandboxPhase> = [.Discover, .Execute]
     for execution in families {
         for target in families {
@@ -77,7 +78,7 @@ test "change the sandbox layer without changing the action or its target" {
 }
 
 test "each control must be independently verified, available and enforced" {
-    let pair = Platforms { execution: .LinuxArm64, target: .LinuxX86_64 }
+    let pair = Platforms { execution: .LinuxARM64, target: .LinuxX86_64 }
     let full = approved(pair, .Execute, "worker")
     for missing in REQUIRED_CONTROLS {
         let partial = [c for c in REQUIRED_CONTROLS if c != missing]
@@ -103,20 +104,22 @@ test "each control must be independently verified, available and enforced" {
 }
 
 test "reject a substituted attempt, action, phase, format, platform, profile or missing evidence" {
-    let pair = Platforms { execution: .MacOSArm64, target: .LinuxArm64 }
+    let pair = Platforms { execution: .MacOSARM64, target: .LinuxARM64 }
     let full = approved(pair, .Discover, "worker")
-    for i in 0..10 {
+    for i in 0..12 {
         let reply = completed(full.ticket)
         match i {
-            0 => { reply.ticket.attempt = 2 }
+            0 => { reply.ticket.admission.attempt = 2 }
             1 => { reply.ticket.request.manifest = "other" }
             2 => { reply.ticket.request.phase = .Execute }
             3 => { reply.ticket.request.format = .Wasm }
-            4 => { reply.ticket.request.platforms.execution = .LinuxArm64 }
+            4 => { reply.ticket.request.platforms.execution = .LinuxARM64 }
             5 => { reply.ticket.request.platforms.target = .LinuxX86_64 }
             6 => { reply.ticket.profile.fingerprint = "other" }
             7 => { reply.candidate.trace = "" }
-            8 => { reply.ticket.generation = 2 }
+            8 => { reply.ticket.admission.generation = 2 }
+            9 => { reply.ticket.admission.nonce = object_ref("other").digest }
+            10 => { reply.ticket.admission.id = object_ref("other").digest }
             _ => { reply.candidate.outputs = "" }
         }
         provide { WorkerFixture(offered(full.ticket), .Some(reply)) } {
@@ -126,24 +129,123 @@ test "reject a substituted attempt, action, phase, format, platform, profile or 
 }
 
 test "cancellation fences only that attempt and unsupported programs never fall back" {
-    let pair = Platforms { execution: .MacOSArm64, target: .MacOSArm64 }
+    let pair = Platforms { execution: .MacOSARM64, target: .MacOSARM64 }
     let job = approved(pair, .Execute, "local")
     provide { LocalFixture } {
         Sandbox.cancel(job.ticket)?
         Sandbox.cancel(job.ticket)?
         assert (try run_sandbox(job)) is .Err(.Cancelled)
-        job.ticket.generation = 0
+        job.ticket.admission.generation = 0
         assert (try run_sandbox(job)) is .Err(.InvalidRequest)
-        job.ticket.generation = 2
+        job.ticket.admission.generation = 2
         assert run_sandbox(job)?.outputs == "tree"
-        job.ticket.generation = 1
-        job.ticket.attempt = 2
+        job.ticket.admission.generation = 1
+        job.ticket.admission.attempt = 2
         assert run_sandbox(job)?.outputs == "tree"
         job.ticket.request.format = .Wasm
         assert (try run_sandbox(job)) is .Err(.Unavailable)
-        job.ticket.profile.platforms.target = .LinuxArm64
+        job.ticket.profile.platforms.target = .LinuxARM64
         assert (try run_sandbox(job)) is .Err(.Unqualified)
         job.ticket.request.manifest = ""
         assert (try run_sandbox(job)) is .Err(.InvalidRequest)
     }
+}
+
+test "Wasm cancellation fences launch even if the stop marker is lost" {
+    provide { std.sys.Host, std.sys.ProcSys, std.os.Libc, MVCC, std.mem.Arena } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let id = object_ref("worker").digest
+        let journal = admit_job(root, id)?
+        journal.slot.state = .Running
+        save_journal(root, id, journal)?
+        let admission = ticket_of(id, journal)
+        let pair = Platforms { execution: .MacOSARM64, target: .LinuxARM64 }
+        let ticket = approved(pair, .Execute, "worker").ticket
+        ticket.admission = admission.clone()
+        ticket.request.format = .Wasm
+        let transfer = Transfer { program: "", input: "" }
+        let stop = stop_path(root, admission)
+        let stale = ticket.clone()
+        stale.admission.nonce = object_ref("stale").digest
+        provide { WasmWorker("/does/not/exist", transfer, root, admission, stale) } {
+            Sandbox.cancel(stale)?
+            assert (try Sandbox.run(stale)) is .Err(.Unqualified)
+        }
+        provide { WasmWorker("/does/not/exist", transfer, root, admission, ticket) } {
+            let other = ticket.clone()
+            other.admission.attempt += 1
+            Sandbox.cancel(other)?
+            assert !std.sys.Fs.exists(stop)?
+            let current = load_journal(root, id)? ?? fail Error.Storage
+            assert current.slot.state == .Running
+            // A failed signal must leave the durable fence in place.
+            std.sys.Fs.make_dir_all(stop)?
+            assert (try Sandbox.cancel(ticket)) is .Err(.CleanupFailed)
+            let cancelled = load_journal(root, id)? ?? fail Error.Storage
+            assert cancelled.slot.state == .Cancelled
+            std.sys.Fs.remove_tree(stop)?
+            Sandbox.cancel(ticket)?
+            Sandbox.cancel(ticket)?
+            std.sys.Fs.remove(stop)?
+            assert (try Sandbox.run(ticket)) is .Err(.Cancelled)
+            let next = admit_job(root, id)?
+            assert next.generation > admission.generation
+            Sandbox.cancel(ticket)?
+            let pending = pending_jobs(root)?
+            assert pending == [ticket_of(id, next)]
+        }
+    }
+}
+
+priv fn base_native_policy() -> SandboxPolicy {
+    SandboxPolicy {
+        filesystem: FilesystemPolicy {
+            read_only: ["/System", "/usr/lib"],
+            executable: ["/usr/bin"],
+            read_write: ["/tmp/work"],
+            virtual_work_root: .None,
+        },
+        environment: EnvironmentPolicy {
+            clear: true,
+            vars: [EnvVar { key: "SOURCE_DATE_EPOCH", value: "0" }],
+            close_extra_fds: true,
+        },
+        network: .Deny,
+        ipc: .OsMinimum,
+        limits: ResourceLimits { timeout_ms: 30000, memory_bytes: .None, max_procs: .None },
+        required_controls: [],
+    }
+}
+
+test "honest policy requirements fail closed on unsupported OS controls" {
+    let seatbelt = profile_offered_controls(.MacOSSeatbelt)
+    let linux = profile_offered_controls(.LinuxNamespaces)
+    let win_staged = profile_offered_controls(.WindowsStaged)
+
+    let native_ok = base_native_policy()
+    require_controls_for(policy_required_controls(native_ok), seatbelt)?
+    assert (try require_controls_for(policy_required_controls(native_ok), linux)) is .Err(.Missing { control: .ImmutableInputs })
+    assert (try require_controls_for(policy_required_controls(native_ok), win_staged)) is .Err(.Missing { control: .ImmutableInputs })
+
+    let virtual_root = base_native_policy()
+    virtual_root.filesystem.virtual_work_root = .Some("/work")
+    assert (try require_controls_for(policy_required_controls(virtual_root), seatbelt)) is .Err(.Missing { control: .PathVirtualization })
+
+    let isolated_lo = base_native_policy()
+    isolated_lo.network = .IsolatedLoopback
+    assert (try require_controls_for(policy_required_controls(isolated_lo), seatbelt)) is .Err(.Missing { control: .NoAmbientIPC })
+
+    let strict_ipc = base_native_policy()
+    strict_ipc.ipc = .Deny
+    assert (try require_controls_for(policy_required_controls(strict_ipc), seatbelt)) is .Err(.Missing { control: .NoAmbientIPC })
+
+    let mem_cap = base_native_policy()
+    mem_cap.limits.memory_bytes = .Some(268435456)
+    assert (try require_controls_for(policy_required_controls(mem_cap), seatbelt)) is .Err(.Missing { control: .MemoryLimit })
+
+    let proc_cap = base_native_policy()
+    proc_cap.limits.max_procs = .Some(16)
+    assert (try require_controls_for(policy_required_controls(proc_cap), seatbelt)) is .Err(.Missing { control: .ProcessLimit })
 }

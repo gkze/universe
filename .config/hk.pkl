@@ -64,7 +64,9 @@ local contracts =
     ),
     Pair("mise-sparkle/lib/sparkle_trust", "mise-sparkle/**"),
     Pair("mise-sparkle/lib/publication", "mise-sparkle/**"),
+    Pair("isomer/src/computation", "isomer/**"),
     Pair("isomer/src/evaluation", "isomer/**"),
+    Pair("isomer/src/intent", "isomer/**"),
     Pair("meerkat/src/invocation", "meerkat/**"),
   )
 
@@ -707,6 +709,13 @@ steps {
     glob =
       List(
         "packages/{blood-effect,isomer,oxlint-effect}/**",
+        "packages/meerkat/{Isomer.ts,LICENSE,Package.swift,package.json,tsconfig.json}",
+        "packages/meerkat/src/{Isomer.integration,SwiftExecutables}.ts",
+        "packages/*/Isomer.ts",
+        "apps/cli-universe/src/IsomerComposition.integration.ts",
+        "apps/device-*/**",
+        "apps/user-*/**",
+        "packages/*/mise.toml",
         ".oxlintrc.json",
         "package.lock",
         "Cargo.toml",
@@ -734,6 +743,12 @@ steps {
     profiles = List("slow")
     depends = "blood-check"
     check = "BLOOD_NO_VERDICT_CACHE=1 blood test"
+  }
+  // Lean checks proofs, lints declarations and verifies the axiom reports.
+  // Use editorconfig for layout. The compiler has no source formatter.
+  ["lean"] {
+    glob = "**/*.lean"
+    check = #"printf '%s\0' {{files}} | xargs -0 -n 1 lean -j1 -DwarningAsError=true"#
   }
   // Quint (*.qnt): formal state-machine specifications. No Quint formatter
   // exists; editorconfig checks style, quint typecheck checks syntax and types

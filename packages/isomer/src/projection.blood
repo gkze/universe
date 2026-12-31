@@ -1,7 +1,12 @@
-// Cache deterministic emitter results for the native projection route.
+// Cache deterministic emitter results for the engine’s projection command.
 // Bind the exact request and executable digest to a stored result. Bindings
 // still validates returned source before publishing it.
 namespace isomer
+
+// Tell the client when to use direct emission before it sends a large
+// request. The engine still enforces the bound on every incoming line.
+@derive(std.Json, bloodeffect.Schema)
+struct ProjectionSession { declarations: str, limit: u64 }
 
 // Only deterministic stdin-to-stdout projections belong here. The host
 // supplies the trusted, immutable executable, never the request or a peer.
@@ -16,7 +21,12 @@ enum Projected {
     Success { source: str, reused: bool },
     Failure { error: Error },
     Rejected { diagnostic: str },
+    EmissionLimit,
 }
+
+// Sequence numbers belong to this exchange only, never to the cache key.
+@derive(std.Json, bloodeffect.Schema)
+struct ProjectionFrame { index: u64, reply: Projected }
 
 priv fn run_projection(program: str, request: Projection) -> Projected
     needs { std.sys.Process }
@@ -49,8 +59,8 @@ fn executable_id(program: str) -> str
 // The cache holds intermediate values, never permission to publish a file.
 // Exact inputs in the key allow restoration after a revert. A private lock
 // spans lookup through commit so a second process can consume the first result.
-fn project(root: str, program: str, request: Projection) -> str
-    needs { std.sys.Fs, std.sys.Process, std.os.Libc, Turso, std.mem.Arena }
+priv fn project(root: str, program: str, request: Projection, index: u64) -> str
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, MVCC, std.mem.Arena }
     fails { Error }
 {
     if !program.starts_with("/") || program.contains("\x00") || request.arguments.any(|arg| arg.contains("\x00")) {
@@ -61,30 +71,78 @@ fn project(root: str, program: str, request: Projection) -> str
     defer std.sys.Fs.close_quiet(move lock)
     std.sys.Fs.lock(lock, .Exclusive) ?? fail Error.Storage
     if !(private_database(root) ?? false) { fail Error.Storage }
-    let path = "$root/isomer.db"
     let tool = executable_id(program)?
-    let key = "projection/$tool/${std.json.encode(request)}"
-    resolve(path, key, |previous| {
-        if previous is .Some(source) {
-            return Resolution { answer: std.json.encode(Projected.Success { source: source.clone(), reused: true }), record: .None }
-        }
-        let answer = run_projection(program, request)?
-        let record: Option<str> = .None
-        if answer is .Success { source, .. } {
-            if executable_id(program)? != tool { fail Error.Unavailable }
-            record = .Some(source.clone())
-        }
-        Resolution { answer: std.json.encode(answer), record }
-    })?
+    let request_json = std.json.encode(request)
+    if owner_projection_get(root, tool, request_json)? is .Some(source) {
+        let reply = Projected.Success { source: source.clone(), reused: true }
+        let encoded = std.json.encode(ProjectionFrame { index, reply })
+        if encoded.len() >= FRAME_LIMIT { fail Error.Limit }
+        return encoded
+    }
+    let answer = run_projection(program, request)?
+    let record: Option<str> = .None
+    if answer is .Success { source, .. } {
+        if executable_id(program)? != tool { fail Error.Unavailable }
+        record = .Some(source.clone())
+    }
+    // A large reply needs a second, direct launch. Distinguish it from
+    // a large request or cached reply, neither of which ran the tool.
+    let encoded = std.json.encode(ProjectionFrame { index, reply: answer })
+    if encoded.len() >= FRAME_LIMIT {
+        let limit = ProjectionFrame { index, reply: .EmissionLimit }
+        return std.json.encode(limit)
+    }
+    if record is .Some(source) {
+        owner_projection_put(root, ProjectionEntry { tool, request_json, source })?
+    }
+    encoded
 }
 
-fn projection_request(payload: [u8], directory: str, executable: str) -> str
-    needs { std.sys.Fs, std.sys.Process, std.os.Libc, Turso, std.mem.Arena }
+priv fn projection_request(directory: str, executable: str, line: [u8], index: u64) -> str
+    needs { std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, MVCC, std.mem.Arena }
     fails { Error }
 {
-    if payload.len() >= FRAME_LIMIT { fail Error.Limit }
-    let text = std.text.from_utf8_slice(payload) ?? fail Error.InvalidRequest
+    let text = std.text.from_utf8_slice(line) ?? fail Error.InvalidRequest
     let request = std.json.decode<Projection>(text) ?? fail Error.InvalidRequest
     if directory.contains("\x00") { fail Error.InvalidRequest }
-    project(directory, executable, request)?
+    project(directory, executable, request, index)?
+}
+
+// Serve one generation request. The client needs the declarations before
+// it can describe the schema projection. Each later line is an independent
+// demand. Never hold the store lock while waiting for the next one.
+fn project_bindings(directory: str, executable: str)
+    needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.os.Libc, std.sys.Clock, MVCC, std.mem.Arena }
+    fails { std.sys.IoError }
+{
+    let session = ProjectionSession { declarations: std.json.encode(schemas()), limit: FRAME_LIMIT }
+    std.sys.Stdio.write_out("${std.json.encode(session)}\n")?
+    let pending = std.bytes.Bytes.new()
+    let oversized = false
+    let index: u64 = 0
+    loop {
+        let count = std.sys.Stdio.read_in(mut pending)?
+        if count == 0 {
+            if oversized || pending.len() != 0 { fail std.sys.IoError { kind: .Invalid, path: "projection" } }
+            // A final blank line distinguishes a complete stream from EOF
+            // just after a syntactically valid but unterminated reply.
+            std.sys.Stdio.write_out("\n")?
+            return
+        }
+        while std.bytes.find_byte_opt(pending.view_of(), '\n') is .Some(end) {
+            let reply = try {
+                if oversized || end >= FRAME_LIMIT { fail Error.Limit }
+                projection_request(directory, executable, pending.view_range(0, end), index)?
+            } catch { error => std.json.encode(ProjectionFrame { index, reply: .Failure { error } }) }
+            pending.consume(end + 1)
+            oversized = false
+            std.sys.Stdio.write_out("$reply\n")?
+            index += 1
+        }
+        // Drain just the overlong line, preserving the next frame.
+        if pending.len() >= FRAME_LIMIT {
+            pending.clear()
+            oversized = true
+        }
+    }
 }

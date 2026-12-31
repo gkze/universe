@@ -1,20 +1,25 @@
 /**
- * Compose typed artifacts and execution requests for Client and the embedded
- * declaration program. Declaration records the graph without performing I/O.
+ * Compose inert, typed artifacts for project libraries and the embedded
+ * declaration program. Requests selects an evaluation policy separately.
  */
-import type { Environment, Kind, PlanGoal, RealizeGoal } from "#Declaration";
 import { Declaration } from "#Declaration";
+import type { Environment } from "#Declaration";
 
-export type Artifact<Output extends Kind> = Declaration<Output>;
-type Tree = Artifact<"Directory">;
+export type { Declaration } from "#Declaration";
+type Tree = Declaration<"Directory">;
 
 export const Files = {
-  text: (content: string): Artifact<"File"> => new Declaration("File", { Text: { content } }),
-  source: (path: string): Artifact<"File"> => new Declaration("File", { Source: { path } }),
-  wasm: (path: string): Artifact<"Tool"> => new Declaration("Tool", { Wasm: { path } }),
-  tool: (path: string, platform: Environment["execution"]): Artifact<"Tool"> =>
+  text: (content: string): Declaration<"File"> => new Declaration("File", { Text: { content } }),
+  source: (path: string): Declaration<"File"> => new Declaration("File", { Source: { path } }),
+  workspace: (path: string): Tree => new Declaration("Directory", { Workspace: { path } }),
+  requiredTool: (name: string): Declaration<"Tool"> =>
+    new Declaration("Tool", { RequiredTool: { name } }),
+  wasm: (path: string): Declaration<"Tool"> => new Declaration("Tool", { Wasm: { path } }),
+  tool: (path: string, platform: Environment["execution"]): Declaration<"Tool"> =>
     new Declaration("Tool", { Tool: { path, platform } }),
-  tree: (entries: Readonly<Record<string, Artifact<"File" | "Directory">>>): Tree => {
+  tree: (
+    entries: Readonly<Record<string, Declaration<"File" | "Directory" | "Executable">>>,
+  ): Tree => {
     const children = Object.entries(entries);
     return new Declaration(
       "Directory",
@@ -24,22 +29,23 @@ export const Files = {
   },
 };
 
-export const Swift = {
-  package: (path: string): { readonly product: (name: string) => Artifact<"Executable"> } => ({
-    product: (product: string) =>
-      new Declaration("Executable", { SwiftProduct: { package: path, product } }),
-  }),
-};
-
-export const MacOS = {
-  application: (app: {
-    readonly executable: Artifact<"Executable">;
-    readonly resources: Tree;
-  }): Tree => new Declaration("Directory", "MacApplication", [app.executable, app.resources]),
-};
+// A native invocation describes a requested result without presuming the
+// tool's location, selection rules, or authority to resolve either.
+export const invoke = <Output extends "Executable" | "Directory">(spec: {
+  readonly tool: Declaration<"Tool">;
+  readonly inputs: Tree;
+  readonly arguments: readonly string[];
+  readonly result: Output;
+  readonly targets: readonly Environment["target"][];
+}): Declaration<Output> =>
+  new Declaration(
+    spec.result,
+    { Invoke: { arguments: [...spec.arguments], result: spec.result, targets: [...spec.targets] } },
+    [spec.tool, spec.inputs],
+  );
 
 export const action = (spec: {
-  readonly executable: Artifact<"Tool">;
+  readonly executable: Declaration<"Tool">;
   readonly arguments: readonly string[];
   readonly inputs: Tree;
   readonly output: string;
@@ -50,20 +56,5 @@ export const action = (spec: {
     [spec.executable, spec.inputs],
   );
 
-export const materialize = (tree: Tree, destination: string): Artifact<"Receipt"> =>
+export const materialize = (tree: Tree, destination: string): Declaration<"Receipt"> =>
   new Declaration("Receipt", { Materialize: { destination } }, [tree]);
-
-export const plan = (artifact: Artifact<Kind>, platforms: Environment): PlanGoal =>
-  Object.freeze({ target: "plan", artifact, platforms: Object.freeze({ ...platforms }) });
-
-// Snapshot only the declared paths. Materializations stay beneath the private state root.
-export const realize = (
-  goal: PlanGoal,
-  workspace: { readonly state: string; readonly sources: string },
-): RealizeGoal =>
-  Object.freeze({
-    target: "realize",
-    plan: goal,
-    state: workspace.state,
-    sources: workspace.sources,
-  });

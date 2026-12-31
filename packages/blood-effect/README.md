@@ -24,12 +24,36 @@ The PascalCase filename supplies the service name. Choose a name that leaves
 the generated module's imports, globals and slice types unshadowed.
 The generator uses [Clang](https://clang.llvm.org/) from the [Swift](https://www.swift.org/)
 toolchain pinned in [mise.toml](../../mise.toml) to read the declarations.
+
+At activation, [mise](https://mise.jdx.dev) supplies its selected installation
+as `BLOOD_EFFECT_SWIFT_ROOT`. Run the command through `mise exec` after
+changing the pin so an old shell cannot select a stale toolchain. Outside
+an activated environment, the default configuration treats an unset or
+empty variable as missing and asks `mise where swift`. An explicit selection
+must be absolute. If its Clang fails, generation stops. Every service request
+still parses the header before looking up an emission.
+
+Use the compiler's built-in headers and quoted includes relative to the
+input header. The [reader](src/Generate.ts) starts Clang with an empty
+`PATH`, no inherited environment, `--no-default-config` and `-nostdlibinc`.
+An ambient `CPATH`, a neighboring `clang.cfg` or host framework search
+can otherwise change which declarations reach the generator. This narrows
+implicit search. Explicit paths in trusted headers still reach the host.
+The [consumer test](src/Generate.integration.ts) checks a private compiler
+copy, an injected configuration and removal of the selected built-ins.
+
+If mise warns that it cannot read the [lockfile](../../mise.lock), use
+a compatible version before comparing builds. An older release can select
+a different compiler even when `mise where swift` matches the active root.
+Check the reported version against the pin.
+
 [The service emitter](src/service.rs) builds a [TypeScript](https://www.typescriptlang.org/)
 syntax tree with [Oxc](https://oxc.rs). Its [shared builder](src/ast.rs)
 owns the syntax nodes for one module.
 [The in-memory check](src/TypeScript.ts) runs [Oxfmt](https://oxc.rs/docs/guide/usage/formatter)
 and then [oxlint-effect](../oxlint-effect) on the formatted source at its
-destination filename. Both use library APIs. The native linter reads the
+destination filename. [Isomer's SwiftPM projection](../isomer/src/SwiftDiscovery.ts)
+uses the same checker. Both tools use library APIs. The native linter reads the
 [repository rules](../../.oxlintrc.json). A diagnostic blocks publication of
 the whole batch. Use distinct destinations in existing directories.
 The generator resolves parent directory links before checking for duplicate
@@ -132,3 +156,16 @@ is lending a slice, passing a handle or receiving an output. The emitter
 checks the signature against these roles and reads the integer representation
 of a fieldless status enum from the pinned SDK. An ambiguous export, missing
 annotation or unsupported representation stops generation before linking.
+Use `word_out` for a single mutable `u64` output such as the length of
+a bounded read. The `out` role requires a pointer to a pointer.
+The emitter rejects conditional compilation on a selected function,
+its parameters, its status enum or any variant. An inner condition applies
+only to declarations from that source file.
+
+Add `constants=Status prefix=DB_` to the selection to expose the numeric
+values of a Rust `Status` enum in the same namespace as the service.
+For example, `WriteConflict = 1` becomes `DB_WRITE_CONFLICT` with value
+`1`. Supply one unconditional, fieldless `#[repr(u32)]` enum with explicit
+unsuffixed decimal literals. The emitter rejects duplicate values and
+names that collide after [heck](https://docs.rs/heck/) converts them to
+upper snake case. The consumer decides which errors permit a retry.

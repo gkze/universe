@@ -12,6 +12,20 @@ struct SnapshotV1 {
     inputs: Vec<ObjectRef>,
 }
 
+// Declaration evidence is an admission precondition. The immutable job
+// persists only the selected proposal and captured execution inputs.
+@derive(std.Json, bloodeffect.Schema)
+enum ProjectRead {
+    File { path: str, digest: str },
+    Absent { path: str },
+}
+
+@derive(std.Json, bloodeffect.Schema)
+struct CheckedProposal {
+    proposal: Proposal,
+    reads: Vec<ProjectRead>,
+}
+
 const MAX_STEPS: u64 = 256
 const MAX_DEPTH: u64 = 32
 
@@ -19,7 +33,7 @@ fn validate_job(proposal: Proposal) -> Vec<Step>
     fails { Error }
 {
     if !std.os.macos() || std.os.host_arch_raw() != .Some(.Aarch64) ||
-        proposal.platforms.execution != .MacOSArm64 { fail Error.Unavailable }
+        proposal.platforms.execution != .MacOSARM64 { fail Error.Unavailable }
     if proposal.instructions.len() > MAX_STEPS { fail Error.Limit }
     let steps = plan(proposal)?
     let depths: Vec<u64> = []
@@ -50,7 +64,7 @@ fn validate_job(proposal: Proposal) -> Vec<Step>
     steps
 }
 
-fn read_source(base: std.os.DirFd, path: str, limit: u64) -> Vec<u8>
+fn source_file(base: std.os.DirFd, path: str) -> Option<std.os.Fd>
     needs { std.os.Libc }
     fails { Error }
 {
@@ -65,7 +79,23 @@ fn read_source(base: std.os.DirFd, path: str, limit: u64) -> Vec<u8>
     defer std.os.DirFd.close_quiet(move dir)
     let name = parts[parts.len() - 1]
     let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
-    let fd = dir.open_at_bytes(name, flags, 0) ?? fail Error.InvalidRequest
+    let opened = try dir.open_at_bytes(name, flags, 0)
+    let fd = match move opened {
+        .Ok(file) => move file,
+        .Err(error) => {
+            if error.code == std.os.ENOENT { return .None }
+            fail Error.InvalidRequest
+        }
+    }
+    .Some(move fd)
+}
+
+fn read_source(base: std.os.DirFd, path: str, limit: u64) -> Vec<u8>
+    needs { std.os.Libc }
+    fails { Error }
+{
+    let opened = source_file(base, path)?
+    let .Some(fd) = move opened else { fail Error.InvalidRequest }
     defer std.os.close_quiet(move fd)
     let info = fd.fstat() ?? fail Error.Storage
     if (std.sys.stat_mode(info) & 0o170000) != 0o100000 || std.sys.stat_nlink(info) != 1 { fail Error.InvalidRequest }
@@ -82,7 +112,53 @@ fn read_source(base: std.os.DirFd, path: str, limit: u64) -> Vec<u8>
     bytes[..n].to_vec()
 }
 
-fn snapshot_inputs(root: str, base: str, producer: str, proposal: Proposal) -> ObjectRef
+// Check the declaration before staging selected sources and again with
+// the captured inputs. A stale selection cannot authorize a fresh copy.
+fn validate_project(dir: std.os.DirFd, reads: Vec<ProjectRead>)
+    needs { std.os.Libc }
+    fails { Error }
+{
+    let remaining: u64 = 131072
+    for item in reads {
+        match item {
+            .File { path, digest } => {
+                let bytes = read_source(dir, path, remaining)?
+                if object_ref(bytes[..]).digest != digest { fail Error.InvalidRequest }
+                remaining -= bytes.len()
+            }
+            .Absent { path } => {
+                let opened = source_file(dir, path)?
+                match move opened {
+                    .Some(fd) => {
+                        std.os.close_quiet(move fd)
+                        fail Error.InvalidRequest
+                    }
+                    .None => {}
+                }
+            }
+        }
+    }
+}
+
+// Reopen the named root after capture. A changed selector, newly shadowed
+// alias or replaced input invalidates admission even on a would-be hit.
+// This detects persistent drift, not ABA changes between the two passes.
+fn validate_capture(base: str, reads: Vec<ProjectRead>, paths: Vec<str>, inputs: Vec<ObjectRef>)
+    needs { std.os.Libc, std.sys.Fs }
+    fails { Error }
+{
+    if (std.sys.Fs.resolve(base) ?? "") != base { fail Error.InvalidRequest }
+    let dir = std.os.DirFd.open_dir_nofollow(base) ?? fail Error.InvalidRequest
+    defer std.os.DirFd.close_quiet(move dir)
+    validate_project(dir, reads)?
+    for i in 0..paths.len() {
+        if paths.find_index(|path| path == paths[i]) != .Some(i) { continue }
+        let bytes = read_source(dir, paths[i], inputs[i].length)?
+        if object_ref(bytes[..]) != inputs[i] { fail Error.InvalidRequest }
+    }
+}
+
+fn snapshot_inputs(root: str, base: str, producer: str, proposal: Proposal, reads: Vec<ProjectRead>) -> ObjectRef
     needs { std.os.Libc, std.sys.Fs }
     fails { Error }
 {
@@ -91,6 +167,7 @@ fn snapshot_inputs(root: str, base: str, producer: str, proposal: Proposal) -> O
         root.starts_with("$base/") || base.starts_with("$root/") { fail Error.InvalidRequest }
     let dir = std.os.DirFd.open_dir_nofollow(base) ?? fail Error.InvalidRequest
     defer std.os.DirFd.close_quiet(move dir)
+    validate_project(dir, reads)?
     let inputs: Vec<ObjectRef> = []
     let paths: Vec<str> = []
     let remaining: u64 = OBJECT_LIMIT
@@ -117,6 +194,7 @@ fn snapshot_inputs(root: str, base: str, producer: str, proposal: Proposal) -> O
         inputs.push(move object)
         paths.push(path)
     }
+    validate_capture(base, reads, paths, inputs)?
     let request = SnapshotV1 { producer: producer.clone(), proposal: proposal.clone(), inputs }
     stage_object(root, std.json.encode(request)) ?? fail Error.Storage
 }

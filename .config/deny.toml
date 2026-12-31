@@ -2,10 +2,14 @@
 # "cargo-deny"). Every check is at its strictest; each exception names why.
 
 [graph]
-# The only target the workspace crates are built for: oxlint-effect's module
-# (package.json "napi.targets"), sequoia-secure-enclave (Apple silicon Secure
-# Enclave), and zed-efm (workspace member; Zed compiles it to wasm32-wasip2).
-targets = ["aarch64-apple-darwin"]
+# Apple silicon (oxlint-effect's module per package.json "napi.targets",
+# sequoia-secure-enclave's Secure Enclave, and zed-efm, whose workspace build
+# Zed compiles to wasm32-wasip2) plus Linux ARM64 & x86-64 for isomer-turso.
+targets = [
+  "aarch64-apple-darwin",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-unknown-linux-gnu"
+]
 all-features = true
 
 [advisories]
@@ -73,18 +77,20 @@ skip = [
   { crate = "itertools@0.12.1", reason = "Turso SDK build uses bindgen 0.69" },
   { crate = "rustc-hash@1.1.0", reason = "Turso SDK build uses bindgen 0.69" },
   { crate = "rustix@0.38.44", reason = "Turso SDK bindgen uses which 4" },
+  { crate = "linux-raw-sys@0.4.15", reason = "rustix 0.38.44 (which 4 via bindgen 0.69 for the Turso SDK) pins 0.4 while rustix 1.1.6 (Turso core, tempfile, openpgp-card) uses 0.12" },
   { crate = "cpufeatures@0.2.17", reason = "Turso uses aes 0.8" },
   { crate = "rand_core@0.6.4", reason = "Turso uses crypto-common 0.1" },
   { crate = "getrandom@0.2.17", reason = "Turso uses rand_core 0.6" },
   { crate = "rand@0.9.5", reason = "Turso uses rand 0.9 and twox-hash needs 0.10" },
   { crate = "rand_core@0.9.5", reason = "Turso uses rand 0.9 and twox-hash needs 0.10" },
   { crate = "getrandom@0.3.4", reason = "Turso uses rand 0.9 and twox-hash needs 0.10" },
-  { crate = "num-bigint@0.4.8", reason = "Turso uses bigdecimal 0.4" },
+  { crate = "num-bigint@0.4.8", reason = "Turso's anodized uses num-bigint 0.4 while Oxc uses 0.5" },
   { crate = "unicode-width@0.1.14", reason = "Turso uses miette which still needs 0.1" },
   { crate = "foldhash@0.1.5", reason = "Oxc's tree also needs foldhash 0.2" },
   { crate = "hashbrown@0.14.5", reason = "Oxc's tree spans four hashbrown majors" },
   { crate = "hashbrown@0.15.5", reason = "Oxc's tree spans four hashbrown majors" },
   { crate = "hashbrown@0.16.1", reason = "Oxc's tree spans four hashbrown majors" },
+  { crate = "wasmparser@0.227.1", reason = "zed_extension_api 0.7 (wit-bindgen 0.41) uses wasmparser 0.227 while wasmi 1.1 uses 0.239" },
   { crate = "syn@2.0.119", reason = "proc macros in Oxc's tree are split across syn 2 and 3" },
   { crate = "crypto-common@0.1.7", reason = "Sequoia's argon2 and blake2 are still on the digest 0.10 stack" },
   { crate = "digest@0.10.7", reason = "Sequoia's argon2 and blake2 are still on the digest 0.10 stack" },

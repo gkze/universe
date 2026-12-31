@@ -1,5 +1,5 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": { "rootDir": "." },
-  "include": ["src/**/*.ts"]
+  "include": ["Isomer.ts", "src/**/*.ts"]
 }

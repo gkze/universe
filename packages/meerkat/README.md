@@ -6,6 +6,16 @@ TypeScript rules (`meerkatd`, `meerkat`, and `Meerkat.app`), ported from
 [Cargo](https://doc.rust-lang.org/cargo/) and
 [SwiftPM](https://www.swift.org/documentation/package-manager/). macOS only.
 
+[Isomer.ts](Isomer.ts) exports `cli`, `appExecutable` and `license` for
+[Isomer](../isomer). The [integration test](src/Isomer.integration.ts)
+checks the [generated handles](src/SwiftExecutables.ts) against
+[Package.swift](Package.swift) and delivers a copy of the [license](LICENSE)
+into private state. After changing executable names, run
+`bun --no-install packages/isomer/src/Bin.ts swift packages/meerkat`
+from the repository root. Append `--check` to detect drift without writing.
+Use the existing [build command](src/Build.ts) to produce the app.
+Planning the CLI grants no authority to build or install it.
+
 ## What it provides
 
 - **`meerkatd` daemon** ([`Sources/meerkatd`](Sources/meerkatd),

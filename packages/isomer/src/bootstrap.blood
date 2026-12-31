@@ -8,12 +8,17 @@ const BUILD: str = "packages/isomer/.build"
 // The audited manifests select packages/*/src, one local archive and
 // the system framework. A new source root or FFI search path needs review
 // before it can authorize omission. Other layouts still build directly.
-const LAYOUT: str = "b6a7862552e0813019d9dddc3a6b4b925b6afa7ce44d4dbba228a3919eb3e3d6"
+const LAYOUT: str = "02b03c040593d50c50ab687762a7a5bc51a746162d9f80e38b5da5edbf83a887"
 // Executable qualified against the default test batch on macOS arm64.
 const TEST_BATCH_COMPILER: str = "40abda3d5caecf111f5f0d1917ef623d84f7a951be7afb3427709fbb148144b1"
 const STAGE: str = "$BUILD/candidate"
 const RECEIPT: str = "$STAGE/receipt"
+const IMPORTS: str = "$STAGE/imports"
 const COMPLETION: str = "$BUILD/cargo-completed"
+
+priv fn shared_library_name() -> str {
+    if std.os.macos() { "isomer.dylib" } else { "isomer.so" }
+}
 
 struct Plan {
     compiler: str,
@@ -23,15 +28,34 @@ struct Plan {
     excluded: u64,
 }
 
+// Count tools started for this request, including work done on an otherwise
+// warm build. Platform discovery and subprocesses of those tools are outside
+// the build actions measured here.
 @derive(Copy, std.Json)
+struct Launches {
+    bundle: u64 = 0,
+    cargo_build: u64 = 0,
+    cargo_clean: u64 = 0,
+    imports: u64 = 0,
+    blood_fetch: u64 = 0,
+    blood_build: u64 = 0,
+}
+
+@derive(std.Json)
 struct Metrics {
+    launches: Launches,
+    cargo_rebuilt: u64,
     cargo_ns: u64,
     cargo_shared: bool,
     emitter_fresh: bool,
     turso_fresh: bool,
     discovery_ns: u64,
     excluded_tests: u64,
-    blood_reused: bool,
+    imports_ns: u64,
+    imports_reused: Vec<str>,
+    library_reused: bool,
+    engine_reused: bool,
+    blood_restored: bool,
 }
 
 fn query(program: str, args: Vec<str>) -> str
@@ -114,9 +138,16 @@ fn plan() -> Plan
     fails { std.sys.IoError }
 {
     let compiler = std.sys.which("blood", .BinaryOnly) ?? fail std.sys.IoError { kind: .Invalid, path: "blood" }
-    let developer = query("/usr/bin/xcode-select", ["-p"])?
-    let sdk = query("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-build-version"])?
-    let environment: Vec<str> = ["PATH=/usr/bin:/bin", "DEVELOPER_DIR=$developer"]
+    let sdk = if std.os.macos() {
+        query("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-build-version"])?
+    } else {
+        query("rustc", ["-vV"])?
+    }
+    let environment: Vec<str> = ["PATH=/usr/bin:/bin"]
+    if std.os.macos() {
+        let developer = query("/usr/bin/xcode-select", ["-p"])?
+        environment.push("DEVELOPER_DIR=$developer")
+    }
     for name in ["HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "MACOSX_DEPLOYMENT_TARGET", "SOURCE_DATE_EPOCH"] {
         if std.sys.Env.var(name) is .Some(value) { environment.push("$name=$value") }
     }
@@ -226,7 +257,7 @@ fn proven(unit: Crate, inputs: (str, str)) -> bool
 
 // Accept Cargo's own freshness decisions for the exact outputs we consume.
 // A successful invocation for a different target cannot certify old files.
-fn artifacts(output: str, directory: str) -> (bool, bool)
+fn artifacts(output: str, directory: str, mut rebuilt: u64) -> (bool, bool)
     fails { std.json.Bad, std.sys.IoError }
 {
     let emitter: Option<bool> = .None
@@ -241,16 +272,18 @@ fn artifacts(output: str, directory: str) -> (bool, bool)
             finished = true
         }
         if reason != "compiler-artifact" { continue }
+        let fresh = record.field("fresh")?.as_bool()?
+        if !fresh { rebuilt += 1 }
         let names = record.field("filenames")?
         while names.next_elem()? is .Some(item) {
             let file = item.as_str()?
             if file == "$directory/${EMITTER.product}" {
                 if emitter is .Some(_) { fail std.sys.IoError { kind: .Invalid, path: file.clone() } }
-                emitter = .Some(record.field("fresh")?.as_bool()?)
+                emitter = .Some(fresh)
             }
             if file == "$directory/${TURSO.product}" {
                 if turso is .Some(_) { fail std.sys.IoError { kind: .Invalid, path: file.clone() } }
-                turso = .Some(record.field("fresh")?.as_bool()?)
+                turso = .Some(fresh)
             }
         }
     }
@@ -258,9 +291,9 @@ fn artifacts(output: str, directory: str) -> (bool, bool)
     fail std.sys.IoError { kind: .Invalid, path: directory.clone() }
 }
 
-// Cargo can descend through a profile alias while cleaning individual
-// packages. Check every existing component before allowing cleanup.
-fn directory(path: str) -> bool
+// Missing entries are repairable. Stale aliases must never redirect
+// targeted Cargo cleanup, candidate writes or active generation reads.
+fn existing(path: str, expected: std.sys.FileKind) -> bool
     needs { std.sys.Fs }
     fails { std.sys.IoError }
 {
@@ -268,7 +301,7 @@ fn directory(path: str) -> bool
         std.sys.IoError { kind: .NotFound, .. } => { return false }
         _ => ?
     }
-    if entry.kind != .Dir { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
+    if entry.kind != expected { fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
     true
 }
 
@@ -277,7 +310,7 @@ fn cleanable(tracked: str) -> bool
     fails { std.sys.IoError }
 {
     let profile = "$tracked/isomer"
-    if !directory(tracked)? || !directory(profile)? { return false }
+    if !existing(tracked, .Dir)? || !existing(profile, .Dir)? { return false }
     let walk = Sources { files: [] }
     if !inventory(profile, "", false, mut walk)? { fail std.sys.IoError { kind: .Invalid, path: profile } }
     true
@@ -311,7 +344,7 @@ fn completed(args: Vec<str>, env: Vec<str>) -> Option<Completion>
     .Some(done)
 }
 
-fn cargo(ticket: str, overlapping: bool) -> (bool, bool, bool)
+fn cargo(ticket: str, overlapping: bool, mut launches: Launches, mut rebuilt: u64) -> (bool, bool, bool)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
     fails { std.sys.IoError }
 {
@@ -319,7 +352,7 @@ fn cargo(ticket: str, overlapping: bool) -> (bool, bool, bool)
     let root = std.sys.Fs.resolve(BUILD)?
     let tracked = "$root/tracked"
     for path in ["$root/isomer", tracked.clone(), "$tracked/isomer", "$tracked/isomer/build"] {
-        let _ = directory(path)?
+        let _ = existing(path, .Dir)?
     }
     let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if v.0 != "CARGO_BUILD_BUILD_DIR"]
     env.push("CARGO_BUILD_BUILD_DIR=$tracked")
@@ -352,9 +385,11 @@ fn cargo(ticket: str, overlapping: bool) -> (bool, bool, bool)
     if std.sys.Fs.exists(COMPLETION)? { std.sys.Fs.remove(COMPLETION)? }
     if invalid && cleanable(tracked)? {
         let _ = run(clean)?
+        launches.cargo_clean += 1
     }
     let output = run(cmd)?
-    let result = try { artifacts(output, "$root/isomer")? } catch {
+    launches.cargo_build += 1
+    let result = try { artifacts(output, "$root/isomer", mut rebuilt)? } catch {
         std.json.Bad { .. } => fail std.sys.IoError { kind: .Invalid, path: "Cargo artifact stream" }
         _ => ?
     }
@@ -376,50 +411,172 @@ fn cargo(ticket: str, overlapping: bool) -> (bool, bool, bool)
     (result.0, result.1, false)
 }
 
-fn receipt(p: Plan) -> str
+// Blood emits the header and library together. The coordinator is a
+// separate invocation. Both still observe the entire production inventory.
+struct Product { args: Vec<str>, outputs: Vec<str> }
+
+// A compact JSON list of SHA-256 hex digests. A malformed, oversized
+// or aliased receipt is a miss. A forced build always runs the compiler.
+fn previous(path: str, count: u64, eligible: bool) -> Vec<str>
+    needs { std.sys.Fs }
+{
+    if !eligible { return [] }
+    let entry = std.sys.Fs.lstat(path) ?? return []
+    // Each digest occupies 64 hex characters, two quotes and a separator.
+    if entry.kind != .File || entry.len > 1 + count * 67 { return [] }
+    let prior = std.json.decode<Vec<str>>(std.sys.Fs.read_text(path) ?? "") ?? return []
+    if prior.len() != count { return [] }
+    prior
+}
+
+fn proof(inputs: str, product: Product) -> str
     needs { std.sys.Fs }
     fails { std.sys.IoError }
 {
-    let outputs: Vec<str> = ["$STAGE/isomer.h", "$STAGE/isomer.dylib", "$STAGE/engine"]
-    for file in outputs {
-        if std.sys.Fs.lstat(file)?.kind != .File { fail std.sys.IoError { kind: .Invalid, path: file.clone() } }
+    for file in product.outputs {
+        if !existing(file, .File)? { fail std.sys.IoError { kind: .NotFound, path: file.clone() } }
     }
-    digest_files(outputs, p.store)?
+    let context: Vec<str> = [inputs.clone(), std.json.encode(product.args)]
+    digest_files(product.outputs, std.json.encode(context))?
 }
 
-fn reusable(p: Plan) -> bool
+// Never let a compiler follow an old output link or certify an old file
+// when a successful process failed to emit one of its promised outputs.
+fn discard(path: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    try { std.sys.Fs.remove(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => { return }
+        _ => ?
+    }
+}
+
+// Never copy over an existing entry through a link. Stage in the fresh
+// request directory and rename into place while the writer owns the build.
+fn copy_product(from: str, to: str, temp: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let _ = std.sys.Fs.copy_file(from, temp)?
+    std.sys.Fs.rename(temp, to)?
+}
+
+// A saved generation can repair either compiler operation. Only the proof
+// at the original output paths authorizes reuse. The caller discards the
+// entire group on any failed copy, including a partial header/library pair.
+fn restore(store: str, unit: Product, saved: (str, str), stage: str, link: str) -> str
     needs { std.sys.Fs }
 {
-    let prior = std.sys.Fs.read_text(RECEIPT) ?? return false
-    let expected = receipt(p) ?? return false
-    prior == expected
+    let (slot, expected) = saved
+    for file in unit.outputs {
+        let name = file.strip_prefix("$stage/") ?? return ""
+        if !(existing("$slot/$name", .File) ?? false) { return "" }
+        copy_product("$slot/$name", file, "$link.restore.$name") ?? return ""
+    }
+    let actual = proof(store, unit) ?? return ""
+    if actual == expected { actual } else { "" }
 }
 
-// The caller holds the workspace's exclusive build lock. A failing or
-// interrupted compiler cannot leave its predecessor's receipt in force.
-fn compile(p: Plan, fresh: bool) -> bool
+// A lost receipt does not imply lost bytes. Try every matching proof
+// against the undisturbed candidate before replacing any of its files.
+fn recover(store: str, unit: Product, index: u64, stage: str, slots: Vec<str>, link: str) -> str
+    needs { std.sys.Fs }
+{
+    let matches: Vec<(str, str)> = []
+    for slot in slots {
+        let saved = previous("$slot.receipt", 3, true)
+        if saved.is_empty() || "$BUILD/compiler/${saved[0]}" != store || saved[index + 1] == "" { continue }
+        matches.push((slot.clone(), saved[index + 1].clone()))
+    }
+    if matches.is_empty() { return "" }
+    let current = proof(store, unit) ?? ""
+    if matches.any(|item| item.1 == current) { return current }
+    for item in matches {
+        let result = restore(store, unit, item, stage, link)
+        if result != "" { return result }
+    }
+    ""
+}
+
+fn remember(store: str, stage: str, slot: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let key = store.strip_prefix("$BUILD/compiler/") ?? return
+    let proofs = previous("$stage/receipt", 2, true)
+    if proofs.is_empty() { return }
+    let saved: Vec<str> = [key.clone()]
+    saved.append_move(proofs)
+    if previous("$slot.receipt", saved.len(), true) != saved {
+        std.sys.Fs.write_atomic("$slot.receipt", std.json.encode(saved))?
+    }
+}
+
+@derive(Copy)
+struct Reuse { library: bool, engine: bool, restored: bool = false }
+
+fn other_slot(slot: str) -> str {
+    if slot == "a" { "$BUILD/b" } else { "$BUILD/a" }
+}
+
+fn compile(p: Plan, fresh: bool, slot: str, link: str, mut launches: Launches) -> Reuse
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     fails { std.sys.IoError }
 {
+    let header = "$STAGE/isomer.h"
+    let library = "$STAGE/${shared_library_name()}"
+    let engine = "$STAGE/engine"
+    let units = [
+        Product { args: ["isomer", "--emit", "cdylib", "--emit-header", header.clone(), "-o", library.clone()], outputs: [header, library] },
+        Product { args: ["isomer.main", "-o", engine.clone()], outputs: [engine] },
+    ]
+    // Even a forced invocation can leave verified outputs in place for
+    // Blood's own freshness checks. Deleting them forces an extra link.
+    let prior = previous(RECEIPT, units.len(), p.eligible)
+    let verified: Vec<bool> = []
+    for i in 0..units.len() {
+        verified.push(!prior.is_empty() && prior[i] != "" && (proof(p.store, units[i]) ?? "") == prior[i])
+    }
+    let hits = [valid && !fresh for valid in verified]
+    let proofs = [if hits[i] { prior[i].clone() } else { "" } for i in 0..units.len()]
+    let restored = false
+    if !hits[0] || !hits[1] {
+        // No partially repaired candidate may authorize a subsequent hit.
+        discard(RECEIPT)?
+        if !fresh && p.eligible {
+            let slots: Vec<str> = ["$BUILD/$slot", other_slot(slot)]
+            for i in 0..units.len() {
+                if hits[i] { continue }
+                proofs[i] = recover(p.store, units[i], i, STAGE, slots, link)
+                hits[i] = proofs[i] != ""
+                restored = restored || hits[i]
+            }
+        }
+    }
     let cmd = std.sys.command(p.compiler)
     cmd.env = .Some(p.environment.clone())
-    if p.eligible && !fresh && reusable(p) {
+    if hits[0] || hits[1] {
         cmd.args = ["--frozen", "pkg", "fetch", "--offline"]
         let _ = run(cmd)?
-        return true
+        launches.blood_fetch += 1
     }
-    if std.sys.Fs.exists(RECEIPT)? { std.sys.Fs.remove(RECEIPT)? }
-    let commands: Vec<Vec<str>> = [
-        ["isomer", "--emit", "cdylib", "--emit-header", "$STAGE/isomer.h", "-o", "$STAGE/isomer.dylib"],
-        ["isomer.main", "-o", "$STAGE/engine"],
-    ]
-    for args in commands {
+    if hits[0] && hits[1] && !restored { return Reuse { library: true, engine: true } }
+
+    for i in 0..units.len() {
+        let unit = units[i]
+        if hits[i] { continue }
+        if !verified[i] {
+            for file in unit.outputs { discard(file)? }
+        }
         cmd.args = ["--db", p.store.clone(), "build"]
-        cmd.args.append_move(args.clone())
+        cmd.args.append_move(unit.args.clone())
         let _ = run(cmd)?
+        launches.blood_build += 1
+        proofs[i] = proof(p.store, unit)?
     }
-    if p.eligible { std.sys.Fs.write_atomic(RECEIPT, receipt(p)?)? }
-    false
+    if p.eligible { std.sys.Fs.write_atomic(RECEIPT, std.json.encode(proofs))? }
+    Reuse { library: hits[0], engine: hits[1], restored }
 }
 
 fn prepare_store(p: Plan, interrupted: bool)
@@ -468,38 +625,35 @@ fn begin_attempt(link: str) -> bool
     let interrupted = std.sys.Fs.exists(pending)?
     std.sys.Fs.write_atomic(pending, link)?
     if interrupted {
-        for path in [COMPLETION, stamp(EMITTER), stamp(TURSO), RECEIPT] {
-            if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        for path in [COMPLETION, stamp(EMITTER), stamp(TURSO), RECEIPT, IMPORTS, "$BUILD/a.receipt", "$BUILD/b.receipt"] {
+            discard(path)?
         }
     }
     interrupted
 }
 
-// Cargo resolves the SDK source. Only the selected exports and pointer
-// roles belong here. Their order, widths and mutability come from Rust.
-fn sdk_source(metadata: str) -> str
-    fails { std.json.Bad, std.sys.IoError }
-{
-    let packages = std.json.Cursor.new(std.bytes.of_str(metadata)).field("packages")?
-    let path: Option<str> = .None
-    while packages.next_elem()? is .Some(item) {
-        if item.field("name")?.as_str()? != "turso_sdk_kit" { continue }
-        if path is .Some(_) { fail std.sys.IoError { kind: .Invalid, path: "ambiguous SDK" } }
-        let root = item.field("manifest_path")?.as_str()?.strip_suffix("Cargo.toml") ?? fail std.sys.IoError { kind: .Invalid, path: "SDK manifest" }
-        path = .Some("${root}src")
-    }
-    path ?? fail std.sys.IoError { kind: .Invalid, path: "missing SDK" }
+const GENERATOR: str = "$BUILD/isomer/blood-effect"
+
+struct ServiceInput {
+    name: str,
+    purpose: str,
+    origin: str,
+    source: str,
+    file: str,
+    methods: Vec<str>,
 }
 
-struct ServiceInput { name: str, purpose: str, origin: str, source: str }
+fn banner(input: ServiceInput) -> str {
+    let hash = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(input.source)))
+    "// Generated by blood-effect from Rust exports. Do not edit.\n// ${input.purpose}\n// Source: ${input.origin}\n// Input SHA-256: $hash\n// Regenerate: mise run isomer:bindings\n"
+}
 
-fn service_source(input: ServiceInput, methods: Vec<str>) -> str
+fn service_source(input: ServiceInput, args: Vec<str>, prefix: str) -> str
     needs { std.sys.Process, std.sys.Stdio }
     fails { std.sys.IoError }
 {
-    let cmd = std.sys.command("$BUILD/isomer/blood-effect")
-    cmd.args = ["imports", "isomer", input.name.clone()]
-    cmd.args.append_move(methods.clone())
+    let cmd = std.sys.command(GENERATOR)
+    cmd.args = args.clone()
     let child = std.sys.spawn_stdin(cmd)?
     if (try child.write_all(input.source)) is .Err(error) {
         std.sys.PipeChild.abort(move child)
@@ -510,56 +664,120 @@ fn service_source(input: ServiceInput, methods: Vec<str>) -> str
         std.sys.Stdio.eprintln(result.stderr)
         fail std.sys.IoError { kind: .Invalid, path: input.name.clone() }
     }
-    let hash = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(input.source)))
-    "// Generated by blood-effect from Rust exports. Do not edit.\n// ${input.purpose}\n// Source: ${input.origin}\n// Input SHA-256: $hash\n// Regenerate: mise run isomer:bindings\n${result.stdout}"
+    "$prefix${result.stdout}"
 }
 
-fn imports(check: bool)
+fn services() -> Vec<ServiceInput>
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    let src = "packages/isomer/src"
+    let host = std.sys.Fs.read_text("$src/host.rs") ?? fail std.sys.IoError { kind: .Invalid, path: "host.rs" }
+    let js = ServiceInput {
+        name: "DeclarationHost", purpose: "Let the text and transform declarations invoke the bundled Effect program in QuickJS.",
+        origin: "$src/host.rs", source: host,
+        file: "$src/host.blood", methods: ["declare=isomer_declare input=slice output=slice"],
+    }
+    let worker = std.sys.Fs.read_text("$src/worker.rs") ?? fail std.sys.IoError { kind: .Invalid, path: "worker.rs" }
+    let wasm = ServiceInput {
+        name: "WasmHost", purpose: "Lend the child process byte buffers for one Wasmi transform from the tree evaluator.",
+        origin: "$src/worker.rs", source: worker,
+        file: "$src/worker.blood", methods: ["transform=isomer_transform module=slice input=slice output=slice"],
+    }
+    let core = std.sys.Fs.read_text("$src/mvcc.rs") ?? fail std.sys.IoError { kind: .Invalid, path: "mvcc.rs" }
+    let mvcc = ServiceInput {
+        name: "MVCC", purpose: "Expose database and writer lifetimes, typed conflicts and transaction state to the Blood owner.",
+        origin: "$src/mvcc.rs", source: core,
+        file: "$src/mvcc.blood", methods: [
+            "constants=MVCCStatus prefix=MVCC_",
+            "open=isomer_mvcc_open_v2 path=cstr database=out result=MVCCStatus",
+            "connect=isomer_mvcc_connect database=handle connection=out result=MVCCStatus",
+            "execute=isomer_mvcc_execute connection=handle sql=cstr result=MVCCStatus",
+            "write=isomer_mvcc_write connection=handle sql=cstr key=slice value=slice result=MVCCStatus",
+            "read=isomer_mvcc_read connection=handle sql=cstr key=slice output=slice result=MVCCStatus",
+            "read_bounded=isomer_mvcc_read_bounded connection=handle sql=cstr key=slice output=slice written=word_out result=MVCCStatus",
+            "exec_params=isomer_mvcc_exec_params connection=handle sql=cstr params=slice result=MVCCStatus",
+            "query=isomer_mvcc_query connection=handle sql=cstr params=slice output=slice written=word_out result=MVCCStatus",
+            "autocommit=isomer_mvcc_autocommit connection=handle",
+            "changes=isomer_mvcc_changes connection=handle",
+            "log_bytes=isomer_mvcc_log_bytes database=handle",
+            "checkpoint_threshold=isomer_mvcc_checkpoint_threshold database=handle",
+            "checkpoint=isomer_mvcc_checkpoint connection=handle result=MVCCStatus",
+            "disconnect=isomer_mvcc_disconnect_v2 connection=handle result=MVCCStatus",
+            "close=isomer_mvcc_close database=handle",
+        ],
+    }
+    [js, wasm, mvcc]
+}
+
+struct ImportUpdate { index: u64, unit: Product, context: str, text: str }
+
+// The imports command reads only its arguments and stdin. The banner
+// includes the digest of that exact stream. Bind the complete output
+// to both, plus the emitter binary, before omitting a service invocation.
+priv fn imports(check: bool, fresh: bool, mut launches: Launches) -> Vec<str>
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     fails { std.sys.IoError }
 {
-    let metadata = query("cargo", ["metadata", "--format-version", "1", "--locked", "--offline", "--filter-platform", "aarch64-apple-darwin"])?
-    let sdk = sdk_source(metadata) ?? fail std.sys.IoError { kind: .Invalid, path: "SDK metadata" }
-    let src = "packages/isomer/src"
-    let capi = std.sys.Fs.read_text("$sdk/capi.rs") ?? fail std.sys.IoError { kind: .Invalid, path: "$sdk/capi.rs" }
-    let types = std.sys.Fs.read_text("$sdk/bindings.rs") ?? fail std.sys.IoError { kind: .Invalid, path: "$sdk/bindings.rs" }
-    let bridge = std.sys.Fs.read_text("$src/turso.rs") ?? fail std.sys.IoError { kind: .Invalid, path: "turso.rs" }
-    let host = std.sys.Fs.read_text("$src/host.rs") ?? fail std.sys.IoError { kind: .Invalid, path: "host.rs" }
-    let status = "result=c::turso_status_code_t"
-    let turso = service_source(ServiceInput {
-        name: "Turso", purpose: "Give the metadata store access to the pinned SDK and the row-copy bridge.",
-        origin: "turso_sdk_kit/src/{capi,bindings}.rs + $src/turso.rs", source: "$capi\x00$types\x00$bridge",
-    }, [
-        "new_db=turso_database_new config=words database=out error_opt_out=out $status",
-        "open=turso_database_open database=handle error_opt_out=out $status",
-        "release=turso_str_deinit s=handle",
-        "connect=turso_database_connect database=handle connection=out error_opt_out=out $status",
-        "deinit=turso_database_deinit database=handle",
-        "close=turso_connection_close connection=handle error_opt_out=handle $status",
-        "free_connection=turso_connection_deinit connection=handle",
-        "prepare=turso_connection_prepare_single connection=handle sql=cstr statement=out error_opt_out=handle $status",
-        "step=turso_statement_step statement=handle error_opt_out=handle $status",
-        "finish=turso_statement_finalize statement=handle error_opt_out=handle $status",
-        "free=turso_statement_deinit statement=handle",
-        "bind=turso_statement_bind_positional_blob statement=handle ptr=slice $status",
-        "size=turso_statement_row_value_bytes_count statement=handle",
-        "column=isomer_column statement=handle output=slice",
-    ])?
-    let js = service_source(ServiceInput {
-        name: "DeclarationHost", purpose: "Let the text and transform declarations invoke the bundled Effect program in QuickJS.",
-        origin: "$src/host.rs", source: host,
-    }, ["declare=isomer_declare input=slice output=slice"])?
-    let worker = std.sys.Fs.read_text("$src/worker.rs") ?? fail std.sys.IoError { kind: .Invalid, path: "worker.rs" }
-    let wasm = service_source(ServiceInput {
-        name: "WasmHost", purpose: "Lend the child process byte buffers for one Wasmi transform from the tree evaluator.",
-        origin: "$src/worker.rs", source: worker,
-    }, ["transform=isomer_transform module=slice input=slice output=slice"])?
-    for pair in [("turso.blood", turso), ("host.blood", js), ("worker.blood", wasm)] {
-        let file = "$src/${pair.0}"
-        if (std.sys.Fs.read_text(file) ?? "") == pair.1 { continue }
-        if check { fail std.sys.IoError { kind: .Invalid, path: "stale $file" } }
-        std.sys.Fs.write_atomic(file, pair.1)?
+    let inputs = services()?
+    let emitter = digest_files([GENERATOR], "imports")?
+    let prior = previous(IMPORTS, inputs.len(), !fresh)
+    let reused: Vec<str> = []
+    let proofs: Vec<str> = []
+    let updates: Vec<ImportUpdate> = []
+    for i in 0..inputs.len() {
+        let input = inputs[i]
+        let args: Vec<str> = ["imports", "isomer", input.name.clone()]
+        args.append_move(input.methods.clone())
+        let unit = Product { args, outputs: [input.file.clone()] }
+        let prefix = banner(input)
+        let context = "$emitter$prefix"
+        if !prior.is_empty() && prior[i] != "" && (proof(context, unit) ?? "") == prior[i] {
+            reused.push(input.name.clone())
+            proofs.push(prior[i].clone())
+            continue
+        }
+        let text = service_source(input, unit.args, prefix)?
+        launches.imports += 1
+        let file = input.file.clone()
+        if !existing(file, .File)? || std.sys.Fs.read(file)?[..] != std.bytes.of_str(text) {
+            if check { fail std.sys.IoError { kind: .Invalid, path: "stale $file" } }
+            updates.push(ImportUpdate { index: i, unit, context, text })
+            proofs.push("")
+        } else {
+            proofs.push(proof(context, unit)?)
+        }
     }
+    // A later rejected signature or unreadable destination must leave
+    // every tracked file untouched. Each replacement is atomic.
+    for update in updates {
+        std.sys.Fs.write_atomic(update.unit.outputs[0], update.text)?
+        proofs[update.index] = proof(update.context, update.unit)?
+    }
+    if proofs != prior { std.sys.Fs.write_atomic(IMPORTS, std.json.encode(proofs))? }
+    reused
+}
+
+fn validate_slots(root: str, products: Vec<str>)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    for slot in ["$root/a", "$root/b"] { let _ = existing(slot, .Dir)? }
+    for name in products { let _ = existing("$root/current/$name", .File)? }
+}
+
+// A verified revert can keep the executable in place. Blood's portable
+// Stat omits owner and link count. Use the platform stat to compare
+// against the private copy, and always replace on aliases or unavailable
+// evidence.
+fn can_keep_engine(file: str, saved: str) -> bool
+    needs { std.sys.Fs, std.sys.Process }
+{
+    let args: Vec<str> = if std.os.macos() { ["-f", "%l:%u"] } else { ["-c", "%h:%u"] }
+    args.append_move([file.clone(), saved.clone()])
+    let links = query("/usr/bin/stat", args) ?? return false
+    let pair = links.lines()
+    pair.len() == 2 && pair[0].starts_with("1:") && pair[0] == pair[1] && (same_product(file, saved) ?? false)
 }
 
 // A stale pointer in place of an inactive slot must never redirect
@@ -568,7 +786,19 @@ fn prepare_slot(dest: str)
     needs { std.sys.Fs }
     fails { std.sys.IoError }
 {
-    if !directory(dest)? { std.sys.Fs.make_dir_all(dest)? }
+    if !existing(dest, .Dir)? { std.sys.Fs.make_dir_all(dest)? }
+}
+
+// A controlled proposal path must still be vacant. Even a dangling link
+// will prevent publication after the driver has invalidated its receipts.
+fn validate_proposal(ticket: str, link: str)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError }
+{
+    if (std.sys.Fs.read_text(ticket) ?? "") != link { fail std.sys.IoError { kind: .Invalid, path: ticket.clone() } }
+    let entry = try std.sys.Fs.lstat(link)
+    if entry is .Err(error) && error.kind == .NotFound { return }
+    fail std.sys.IoError { kind: .Invalid, path: link.clone() }
 }
 
 // The compiler always sees the same output paths. Its files can change
@@ -583,53 +813,68 @@ fn propose(slot: str, link: str, mode: str, check: bool)
     defer std.sys.Fs.close_quiet(move writer)
     std.sys.Fs.lock(writer, .Exclusive)?
     let ticket = "$BUILD/request"
-    if (std.sys.Fs.read_text(ticket) ?? "") != link { fail std.sys.IoError { kind: .Invalid, path: ticket } }
+    validate_proposal(ticket, link)?
+    let products: Vec<str> = ["isomer.h", shared_library_name(), "engine", "blood-effect"]
+    validate_slots(BUILD, products)?
     std.sys.Fs.make_dir_all(STAGE)?
     if std.sys.Fs.lstat(STAGE)?.kind != .Dir { fail std.sys.IoError { kind: .Invalid, path: STAGE } }
     let start = std.sys.Clock.now()
     let interrupted = begin_attempt(link)?
+    let launches = Launches {}
+    let rebuilt: u64 = 0
     // Always rebundle the declaration from the current package graph. Only
     // the generated bytes are a Rust input, including on an overlapping build.
     let bundle = std.sys.command("bun")
     bundle.args = ["build", "packages/isomer/src/Declare.ts", "--target=browser", "--format=iife", "--minify"]
     let program = run(bundle)?
+    launches.bundle += 1
     if program == "" { fail std.sys.IoError { kind: .Invalid, path: "empty declaration" } }
     let destination = "$BUILD/declare.js"
     if (std.sys.Fs.read_text(destination) ?? "") != program {
         std.sys.Fs.write_atomic(destination, program)?
     }
-    let roots = cargo(link, mode == "overlap" && !interrupted)?
-    imports(check)?
+    let roots = cargo(link, mode == "overlap" && !interrupted, mut launches, mut rebuilt)?
+    let generated = std.sys.Clock.now()
+    let reused_imports = imports(check, mode == "fresh", mut launches)?
     let planned = std.sys.Clock.now()
     let p = plan()?
     let discovered = std.sys.Clock.now()
     // An incomplete inventory cannot even justify sharing a compiler DB.
     // Collect before a new attempt so failed edits cannot accumulate stores.
     prepare_store(p, interrupted)?
-    let reused = compile(p, mode == "fresh")?
+    let reused = compile(p, mode == "fresh", slot, link, mut launches)?
     std.sys.Stdio.write_out(std.json.encode(Metrics {
-        cargo_ns: planned - start,
+        launches,
+        cargo_rebuilt: rebuilt,
+        cargo_ns: generated - start,
+        imports_ns: planned - generated,
         cargo_shared: roots.2,
         emitter_fresh: roots.0,
         turso_fresh: roots.1,
         discovery_ns: discovered - planned,
         excluded_tests: p.excluded,
-        blood_reused: reused,
+        imports_reused: reused_imports,
+        library_reused: reused.library,
+        engine_reused: reused.engine,
+        blood_restored: reused.restored,
     }))?
-    let products = ["isomer.h", "isomer.dylib", "engine", "blood-effect"]
     let changed = for name in products {
         if !same_product(source(name), "$BUILD/current/$name")? { break true }
     } else { false }
-    if !changed { return }
+    if !changed {
+        // An interrupted build discarded both slot receipts. A verified
+        // active copy can now supply one again without changing generation.
+        if p.eligible { remember(p.store, STAGE, other_slot(slot))? }
+        return
+    }
     let dest = "$BUILD/$slot"
     prepare_slot(dest)?
+    discard("$dest.receipt")?
     for name in products {
-        // Copy into the parent's fresh request directory. Rename replaces
-        // any stale destination entry without opening it for writing.
-        let temp = "$link.$name"
-        let _ = std.sys.Fs.copy_file(source(name), temp)?
-        std.sys.Fs.rename(temp, "$dest/$name")?
+        if reused.restored && name == "engine" && can_keep_engine(source(name), "$dest/$name") { continue }
+        copy_product(source(name), "$dest/$name", "$link.$name")?
     }
+    if p.eligible { remember(p.store, STAGE, dest)? }
     std.sys.Fs.symlink(slot, link)?
 }
 

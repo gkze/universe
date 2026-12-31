@@ -3,29 +3,39 @@
   "private": true,
   "description": "Typed Effect client for the native Isomer evaluator",
   "bin": {
-    "universe-isomer": "./src/Bin.ts"
+    "isomer": "./src/Bin.ts"
   },
   "type": "module",
   "imports": {
     "#*": "./src/*.ts"
   },
   "exports": {
+    ".": "./src/Goals.ts",
     "./Bindings": null,
     "./Build": null,
+    "./BuildMeasurement": null,
+    "./BuildReference": null,
+    "./Construct": null,
     "./Declaration": null,
     "./Declare": null,
     "./Evaluate": null,
     "./Frame": null,
     "./Generation": null,
+    "./Goals": null,
+    "./Interpret": null,
     "./Native": null,
     "./Projection": null,
     "./Rules": null,
+    "./StandaloneFixture": null,
+    "./SwiftTrace": null,
+    "./testing/SwiftTrace": "./src/SwiftTrace.ts",
     "./*.test": null,
     "./*.integration": null,
     "./*": "./src/*.ts"
   },
   "dependencies": {
     "@universe/blood-effect": "workspace:*",
+    "acorn": "8.19.2",
     "effect": "4.2.1",
     "effected": "catalog:"
   }

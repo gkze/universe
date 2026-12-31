@@ -10,7 +10,6 @@
     "#*": "./src/*.ts"
   },
   "exports": {
-    "./TypeScript": null,
     "./*.test": null,
     "./*.integration": null,
     "./*": "./src/*.ts"

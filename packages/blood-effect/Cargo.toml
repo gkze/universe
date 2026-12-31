@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+heck = "=0.5.0"
 oxc_allocator = {
   git = "https://github.com/oxc-project/oxc",
   rev = "229b69bf10a9c876f84287123fdf9d5e0747c96b",

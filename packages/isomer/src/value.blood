@@ -1,0 +1,758 @@
+// Canonical shared reuse core. A versioned NodeKey identifies one demanded
+// operation, a tagged Value identifies its answer, and a published record binds
+// the value to its ordered observations. Two specialized evaluators share one
+// child node and validate every reused record against the caller's authority.
+namespace isomer
+
+pub const NODE_KEY_VERSION: u32 = 1
+pub const VALUE_VERSION: u32 = 1
+pub const RECORD_VERSION: u32 = 1
+pub const HOST_POLICY: str = "policy/trusted-host/v1"
+pub const ISOLATED_POLICY: str = "policy/isolated/v1"
+pub const HOST_PRODUCER: str = "producer/host/v1"
+pub const ISOLATED_PRODUCER: str = "producer/isolated/v1"
+priv const OBSERVATION_VERSION: u32 = 1
+priv const NODE_KEY_DOMAIN: str = "isomer.node-key"
+priv const VALUE_DOMAIN: str = "isomer.value"
+priv const OBSERVATION_DOMAIN: str = "isomer.observation"
+
+// Length-prefixed encoding avoids separator collisions between adjacent fields.
+priv struct CanonicalEncoder {
+    bytes: Vec<u8>,
+}
+
+priv fn CanonicalEncoder.put_byte(mut e: CanonicalEncoder, value: u8) {
+    e.bytes.push_byte(value)
+}
+
+priv fn CanonicalEncoder.put_u32(mut e: CanonicalEncoder, value: u32) {
+    e.bytes.push_u32_be(value)
+}
+
+priv fn CanonicalEncoder.put_u64(mut e: CanonicalEncoder, value: u64) {
+    e.bytes.push_u64_be(value)
+}
+
+priv fn CanonicalEncoder.put_str(mut e: CanonicalEncoder, value: str) {
+    e.bytes.push_u64_be(value.len())
+    e.bytes.push_str(value)
+}
+
+priv fn CanonicalEncoder.digest(e: CanonicalEncoder) -> str {
+    std.enc.hex_32(std.crypto.sha256(e.bytes.view_of()))
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum ValueKind {
+    Bool,
+    Int,
+    Text,
+    File,
+    Directory,
+    Symlink,
+}
+
+priv fn value_kind_code(kind: ValueKind) -> u32 {
+    match kind {
+        .Bool => 1,
+        .Int => 2,
+        .Text => 3,
+        .File => 4,
+        .Directory => 5,
+        .Symlink => 6,
+    }
+}
+
+priv fn platform_code(platform: Platform) -> u32 {
+    match platform {
+        .MacOSARM64 => 1,
+        .LinuxARM64 => 2,
+        .LinuxX86_64 => 3,
+    }
+}
+
+// A manifest entry names one child and its identity. Executable is meaningful
+// only for files; directory and symlink entries must leave it false.
+@derive(Eq, std.Json)
+pub struct ManifestEntry {
+    pub name: str,
+    pub kind: ValueKind,
+    pub digest: str,
+    pub length: u64,
+    pub executable: bool,
+}
+
+@derive(Eq, std.Json)
+pub enum Value {
+    Bool { value: bool },
+    Int { value: i64 },
+    Text { value: str },
+    File { digest: str, length: u64, executable: bool },
+    Directory { digest: str, length: u64, entries: Vec<ManifestEntry> },
+    Symlink { target_hex: str, length: u64 },
+}
+
+priv fn Value.kind(item: Value) -> ValueKind {
+    match item {
+        .Bool { .. } => .Bool,
+        .Int { .. } => .Int,
+        .Text { .. } => .Text,
+        .File { .. } => .File,
+        .Directory { .. } => .Directory,
+        .Symlink { .. } => .Symlink,
+    }
+}
+
+// Canonical digests are lowercase hexadecimal. Validation checks the shape,
+// not a particular digest length, so small test identities remain usable.
+priv fn is_hex_digest(value: str) -> bool {
+    if value.len() == 0 || value.len() % 2 != 0 { return false }
+    let bytes: [u8] = value
+    for byte in bytes {
+        let digit = byte >= '0' && byte <= '9'
+        let lower = byte >= 'a' && byte <= 'f'
+        if !digit && !lower { return false }
+    }
+    true
+}
+
+priv fn valid_manifest_entry(entry: ManifestEntry) -> bool {
+    if entry.name.len() == 0 { return false }
+    if !is_hex_digest(entry.digest) { return false }
+    match entry.kind {
+        .File => true,
+        .Directory | .Symlink => !entry.executable,
+        .Bool | .Int | .Text => false,
+    }
+}
+
+// Check sorted unique manifest names, non-empty hex digests and kind
+// consistency, including the executable bit that belongs to file identity.
+priv fn validate_value(item: Value) -> bool {
+    match item {
+        .Bool { .. } => true,
+        .Int { .. } => true,
+        .Text { .. } => true,
+        .File { digest, .. } => is_hex_digest(digest),
+        .Directory { digest, entries, .. } => {
+            if !is_hex_digest(digest) { return false }
+            for i in 1..entries.len() {
+                if entries[i].name <= entries[i - 1].name { return false }
+            }
+            for entry in entries {
+                if !valid_manifest_entry(entry) { return false }
+            }
+            true
+        }
+        .Symlink { target_hex, length } => is_hex_digest(target_hex) && target_hex.len() / 2 == length,
+    }
+}
+
+// A domain-separated, versioned digest for each tagged value. Directory
+// entries contribute their names, kinds, child identities, lengths and
+// executable bits in manifest order.
+priv fn value_digest(item: Value) -> str {
+    let e = CanonicalEncoder { bytes: [] }
+    e.put_str(VALUE_DOMAIN)
+    e.put_u32(VALUE_VERSION)
+    e.put_u32(value_kind_code(item.kind()))
+    match item {
+        .Bool { value } => e.put_byte(if value { 1 } else { 0 }),
+        .Int { value } => e.put_u64(value.to_u64()),
+        .Text { value } => e.put_str(value),
+        .File { digest, length, executable } => {
+            e.put_str(digest)
+            e.put_u64(length)
+            e.put_byte(if executable { 1 } else { 0 })
+        }
+        .Directory { digest, length, entries } => {
+            e.put_str(digest)
+            e.put_u64(length)
+            e.put_u64(entries.len())
+            for entry in entries {
+                e.put_str(entry.name)
+                e.put_u32(value_kind_code(entry.kind))
+                e.put_str(entry.digest)
+                e.put_u64(entry.length)
+                e.put_byte(if entry.executable { 1 } else { 0 })
+            }
+        }
+        .Symlink { target_hex, length } => {
+            e.put_str(target_hex)
+            e.put_u64(length)
+        }
+    }
+    e.digest()
+}
+
+// Explicit tagged arguments preserve argument order and absence. The marker
+// byte cannot collide with a present argument produced through these helpers.
+priv fn present_argument(text: str) -> str {
+    "\x01$text"
+}
+
+priv fn absent_argument() -> str {
+    "\x00"
+}
+
+priv fn argument_of(value: Option<str>) -> str {
+    if value is .Some(text) { present_argument(text) } else { absent_argument() }
+}
+
+// The canonical operation identity. Request IDs, attempt numbers and temporary
+// paths have no field here and therefore never enter the digest.
+@derive(Eq, std.Json)
+pub struct NodeKey {
+    pub version: u32 = 1,
+    pub operation: str,
+    pub semantics_version: u32,
+    pub arguments: Vec<str>,
+    pub output_kind: ValueKind,
+    pub children: Vec<str>,
+    pub execution_platform: Platform,
+    pub target_platform: Platform,
+    pub policy_digest: str,
+    pub producer_contract: str,
+}
+
+priv fn node_key_digest(key: NodeKey) -> str {
+    let e = CanonicalEncoder { bytes: [] }
+    e.put_str(NODE_KEY_DOMAIN)
+    e.put_u32(key.version)
+    e.put_str(key.operation)
+    e.put_u32(key.semantics_version)
+    e.put_u64(key.arguments.len())
+    for argument in key.arguments {
+        e.put_str(argument)
+    }
+    e.put_u32(value_kind_code(key.output_kind))
+    e.put_u64(key.children.len())
+    for child in key.children {
+        e.put_str(child)
+    }
+    e.put_u32(platform_code(key.execution_platform))
+    e.put_u32(platform_code(key.target_platform))
+    e.put_str(key.policy_digest)
+    e.put_str(key.producer_contract)
+    e.digest()
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum ObservationKind {
+    Input,
+    NegativeLookup,
+    Membership,
+    ToolSelection,
+    EnvPresence,
+    ChildValue,
+}
+
+@derive(Eq, std.Json)
+pub struct TraceEntry {
+    pub position: u64,
+    pub kind: ObservationKind,
+    pub authority: str,
+    pub question: str,
+    pub answer_digest: str,
+    pub child_key: Option<str>,
+}
+
+@derive(Eq, std.Json)
+pub struct PublishedEvaluation {
+    pub version: u32 = 1,
+    pub key_digest: str,
+    pub value: Value,
+    pub value_hash: str,
+    pub trace: Vec<TraceEntry>,
+    pub policy_digest: str,
+    pub producer_contract: str,
+}
+
+priv fn observation_digest(answer: str) -> str {
+    let e = CanonicalEncoder { bytes: [] }
+    e.put_str(OBSERVATION_DOMAIN)
+    e.put_u32(OBSERVATION_VERSION)
+    e.put_str(answer)
+    e.digest()
+}
+
+// A published record is internally consistent when its value hash matches its
+// tagged value and its trace positions are a dense ascending prefix.
+priv fn valid_published(entry: PublishedEvaluation) -> bool {
+    if entry.version != RECORD_VERSION { return false }
+    if entry.key_digest.len() == 0 { return false }
+    if !validate_value(entry.value) { return false }
+    if entry.value_hash != value_digest(entry.value) { return false }
+    for i in 0..entry.trace.len() {
+        let item = entry.trace[i]
+        if item.position != i { return false }
+        if item.answer_digest.len() == 0 { return false }
+        if item.kind == .ChildValue {
+            if item.child_key is .Some(key) {
+                if key.len() == 0 { return false }
+            } else {
+                return false
+            }
+        } else if item.child_key is .Some(_) {
+            return false
+        }
+    }
+    true
+}
+
+// Re-observes every trace entry in strict position order for the caller's
+// policy, producer and authority. A mismatched policy or producer refuses the
+// record before any observation is requested, and a missing oracle answer
+// refuses it immediately.
+priv fn validate_trace(
+    entry: PublishedEvaluation,
+    expected_policy: str,
+    expected_producer: str,
+    observe: |ObservationKind, str, str| -> Option<str>,
+) -> bool {
+    if entry.version != RECORD_VERSION { return false }
+    if entry.policy_digest != expected_policy || entry.producer_contract != expected_producer { return false }
+    if !validate_value(entry.value) { return false }
+    if entry.value_hash != value_digest(entry.value) { return false }
+    for i in 0..entry.trace.len() {
+        let item = entry.trace[i]
+        if item.position != i { return false }
+        if item.answer_digest.len() == 0 { return false }
+        if item.kind == .ChildValue {
+            if item.child_key is .Some(key) {
+                if key.len() == 0 { return false }
+            } else {
+                return false
+            }
+        } else if item.child_key is .Some(_) {
+            return false
+        }
+        let current = observe(item.kind, item.authority, item.question) ?? return false
+        if current != item.answer_digest { return false }
+    }
+    true
+}
+
+// In-memory store model. Publication replaces the whole record for one key in
+// a single step, so a value and its trace are never partially updated.
+@derive(Eq, std.Json)
+pub struct SharedCache {
+    pub entries: Vec<PublishedEvaluation>,
+}
+
+priv fn SharedCache.lookup(cache: SharedCache, key_digest: str) -> Option<PublishedEvaluation> {
+    for entry in cache.entries {
+        if entry.key_digest == key_digest { return .Some(entry.clone()) }
+    }
+    .None
+}
+
+priv fn SharedCache.publish(mut cache: SharedCache, entry: PublishedEvaluation) -> bool {
+    if !valid_published(entry) { return false }
+    for i in 0..cache.entries.len() {
+        if cache.entries[i].key_digest == entry.key_digest {
+            cache.entries[i] = entry.clone()
+            return true
+        }
+    }
+    cache.entries.push(entry.clone())
+    true
+}
+
+priv fn cache_lookup(cache: SharedCache, key_digest: str) -> Option<PublishedEvaluation> {
+    cache.lookup(key_digest)
+}
+
+priv fn cache_publish(mut cache: SharedCache, entry: PublishedEvaluation) -> bool {
+    cache.publish(entry)
+}
+
+// JSON helpers for persisting the cache through the Turso/MVCC store.
+priv fn encode_cache(cache: SharedCache) -> str {
+    std.json.encode(cache)
+}
+
+priv fn decode_cache(text: str) -> SharedCache
+    fails { std.json.Bad }
+{
+    std.json.decode<SharedCache>(text)?
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum EvaluatorKind {
+    RuleEvaluator,
+    TransformEvaluator,
+}
+
+priv fn evaluator_operation(kind: EvaluatorKind) -> str {
+    match kind {
+        .RuleEvaluator => "rule.evaluate",
+        .TransformEvaluator => "transform.evaluate",
+    }
+}
+
+@derive(Eq, std.Json)
+pub struct EvaluationScope {
+    pub policy_digest: str,
+    pub producer_contract: str,
+    pub authority: str,
+    pub execution_platform: Platform,
+    pub target_platform: Platform,
+}
+
+@derive(Eq, std.Json)
+pub struct EvaluationWorld {
+    pub source: str,
+    pub executable: bool = false,
+    pub override_value: Option<str> = .None,
+    pub branch: str = "left",
+    pub tool: str = "transform-v1",
+}
+
+@derive(Eq, std.Json)
+pub struct SharedOutcome {
+    pub value: Value,
+    pub value_hash: str,
+    pub reused: bool,
+    pub child_executions: u64,
+    pub parent_executions: u64,
+    pub trace: Vec<TraceEntry>,
+}
+
+priv fn branch_of(world: EvaluationWorld) -> str {
+    if world.branch == "right" { "right" } else { "left" }
+}
+
+// Typed answers for the fixture world. Each observation kind carries one
+// concrete question so validation can compare the current snapshot directly.
+priv fn world_answer(world: EvaluationWorld, kind: ObservationKind, question: str) -> Option<str> {
+    match kind {
+        .Input => if question == "source" { .Some(world.source.clone()) } else { .None },
+        .NegativeLookup => if question == "override" {
+            if world.override_value is .Some(text) { .Some("present:$text") } else { .Some("absent") }
+        } else { .None },
+        .Membership => if question == "branch" { .Some(branch_of(world)) } else { .None },
+        .ToolSelection => if question == "transform.tool" { .Some(world.tool.clone()) } else { .None },
+        .EnvPresence => if question == "executable" {
+            .Some(if world.executable { "executable" } else { "regular" })
+        } else { .None },
+        .ChildValue => .None,
+    }
+}
+
+// Oracle for observations answered directly from the world. An unanswered or
+// differently authorized question returns None so validation fails closed.
+priv fn observe_world(
+    world: EvaluationWorld,
+    authority: str,
+    kind: ObservationKind,
+    asked_authority: str,
+    question: str,
+) -> Option<str> {
+    if asked_authority != authority { return .None }
+    let answer = world_answer(world, kind, question) ?? return .None
+    .Some(observation_digest(answer))
+}
+
+// Parent oracles add the current child value for the exact child key recorded
+// in the trace. Stale branch questions return None.
+priv fn observe_world_with_child(
+    world: EvaluationWorld,
+    authority: str,
+    child_key: str,
+    child_hash: str,
+    kind: ObservationKind,
+    asked_authority: str,
+    question: str,
+) -> Option<str> {
+    if asked_authority != authority { return .None }
+    if kind == .ChildValue {
+        if question == child_key { return .Some(child_hash.clone()) }
+        return .None
+    }
+    observe_world(world, authority, kind, asked_authority, question)
+}
+
+// The shared child observes mutable facts in its trace: source text, an
+// explicit negative lookup, and the executable bit. Its node key pins only
+// semantic arguments, platforms, policy and producer.
+priv fn shared_child_key(branch: str, scope: EvaluationScope) -> NodeKey {
+    NodeKey {
+        version: NODE_KEY_VERSION,
+        operation: "value.normalize",
+        semantics_version: 1,
+        arguments: [argument_of(.Some(branch.clone())), argument_of(.None)],
+        output_kind: .File,
+        children: [],
+        execution_platform: scope.execution_platform,
+        target_platform: scope.target_platform,
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+}
+
+priv fn rule_parent_key(scope: EvaluationScope, left_child: str, right_child: str) -> NodeKey {
+    NodeKey {
+        version: NODE_KEY_VERSION,
+        operation: evaluator_operation(.RuleEvaluator),
+        semantics_version: 1,
+        arguments: [argument_of(.Some("rule")), argument_of(.None)],
+        output_kind: .Text,
+        children: [left_child.clone(), right_child.clone()],
+        execution_platform: scope.execution_platform,
+        target_platform: scope.target_platform,
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+}
+
+priv fn transform_parent_key(scope: EvaluationScope, child_digest: str) -> NodeKey {
+    NodeKey {
+        version: NODE_KEY_VERSION,
+        operation: evaluator_operation(.TransformEvaluator),
+        semantics_version: 1,
+        arguments: [argument_of(.Some("transform")), argument_of(.None)],
+        output_kind: .Text,
+        children: [child_digest.clone()],
+        execution_platform: scope.execution_platform,
+        target_platform: scope.target_platform,
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+}
+
+priv struct ChildRun {
+    key_digest: str,
+    value: Value,
+    value_hash: str,
+    trace: Vec<TraceEntry>,
+    executed: bool,
+}
+
+// Demand one shared child node. A matching record is reused only after its
+// whole trace validates against this caller's snapshot and authority.
+priv fn evaluate_child(
+    mut cache: SharedCache,
+    world: EvaluationWorld,
+    branch: str,
+    scope: EvaluationScope,
+) -> ChildRun {
+    let key_digest = node_key_digest(shared_child_key(branch, scope))
+    let cached = cache.lookup(key_digest)
+    if cached is .Some(entry) {
+        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, |kind, asked_authority, question| {
+            observe_world(world, scope.authority, kind, asked_authority, question)
+        })
+        if valid {
+            return ChildRun {
+                key_digest,
+                value: entry.value.clone(),
+                value_hash: entry.value_hash.clone(),
+                trace: entry.trace.clone(),
+                executed: false,
+            }
+        }
+    }
+    let source_answer = world_answer(world, .Input, "source") ?? ""
+    let override_answer = world_answer(world, .NegativeLookup, "override") ?? ""
+    let executable_answer = world_answer(world, .EnvPresence, "executable") ?? ""
+    let trace: Vec<TraceEntry> = [
+        TraceEntry {
+            position: 0,
+            kind: .Input,
+            authority: scope.authority.clone(),
+            question: "source",
+            answer_digest: observation_digest(source_answer),
+            child_key: .None,
+        },
+        TraceEntry {
+            position: 1,
+            kind: .NegativeLookup,
+            authority: scope.authority.clone(),
+            question: "override",
+            answer_digest: observation_digest(override_answer),
+            child_key: .None,
+        },
+        TraceEntry {
+            position: 2,
+            kind: .EnvPresence,
+            authority: scope.authority.clone(),
+            question: "executable",
+            answer_digest: observation_digest(executable_answer),
+            child_key: .None,
+        },
+    ]
+    let normalized = "${branch}:${std.text.ascii_lower_str(world.source)}"
+    let body = if world.override_value is .Some(extra) {
+        "$normalized\n${std.text.ascii_lower_str(extra)}"
+    } else {
+        normalized.clone()
+    }
+    let digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(body)))
+    let value = Value.File { digest, length: body.len(), executable: world.executable }
+    let value_hash = value_digest(value)
+    let entry = PublishedEvaluation {
+        version: RECORD_VERSION,
+        key_digest: key_digest.clone(),
+        value: value.clone(),
+        value_hash: value_hash.clone(),
+        trace: trace.clone(),
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+    let _ = cache.publish(entry)
+    ChildRun { key_digest, value, value_hash, trace, executed: true }
+}
+
+// RuleEvaluator: condition branch selects one shared child; the parent derives
+// a Text value from the child's value. It records Membership and ChildValue.
+priv fn evaluate_rule(
+    mut cache: SharedCache,
+    world: EvaluationWorld,
+    scope: EvaluationScope,
+) -> SharedOutcome {
+    let left_digest = node_key_digest(shared_child_key("left", scope))
+    let right_digest = node_key_digest(shared_child_key("right", scope))
+    let parent_digest = node_key_digest(rule_parent_key(scope, left_digest, right_digest))
+    let branch = branch_of(world)
+    let child = evaluate_child(mut cache, world, branch, scope)
+    let child_executions: u64 = if child.executed { 1 } else { 0 }
+    let condition_answer = world_answer(world, .Membership, "branch") ?? ""
+    let trace: Vec<TraceEntry> = [
+        TraceEntry {
+            position: 0,
+            kind: .Membership,
+            authority: scope.authority.clone(),
+            question: "branch",
+            answer_digest: observation_digest(condition_answer),
+            child_key: .None,
+        },
+        TraceEntry {
+            position: 1,
+            kind: .ChildValue,
+            authority: scope.authority.clone(),
+            question: child.key_digest.clone(),
+            answer_digest: child.value_hash.clone(),
+            child_key: .Some(child.key_digest.clone()),
+        },
+    ]
+    let cached = cache.lookup(parent_digest)
+    if cached is .Some(entry) {
+        let child_key = child.key_digest.clone()
+        let child_hash = child.value_hash.clone()
+        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, |kind, asked_authority, question| {
+            observe_world_with_child(world, scope.authority, child_key, child_hash, kind, asked_authority, question)
+        })
+        if valid {
+            return SharedOutcome {
+                value: entry.value.clone(),
+                value_hash: entry.value_hash.clone(),
+                reused: true,
+                child_executions,
+                parent_executions: 0,
+                trace: entry.trace.clone(),
+            }
+        }
+    }
+    let rendered = if child.value is .File { digest, length, executable } {
+        let mode = if executable { "executable" } else { "regular" }
+        Value.Text { value: "rule:${digest}:${length}:${mode}" }
+    } else {
+        Value.Text { value: "rule:${child.value_hash}" }
+    }
+    let value_hash = value_digest(rendered)
+    let entry = PublishedEvaluation {
+        version: RECORD_VERSION,
+        key_digest: parent_digest,
+        value: rendered.clone(),
+        value_hash: value_hash.clone(),
+        trace: trace.clone(),
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+    let _ = cache.publish(entry)
+    SharedOutcome {
+        value: rendered,
+        value_hash,
+        reused: false,
+        child_executions,
+        parent_executions: 1,
+        trace,
+    }
+}
+
+// TransformEvaluator: an independent plan always demands the shared left child
+// and produces Text over the child value plus its selected tool. It records
+// ToolSelection and ChildValue and reuses the same child cache record.
+priv fn evaluate_transform(
+    mut cache: SharedCache,
+    world: EvaluationWorld,
+    scope: EvaluationScope,
+) -> SharedOutcome {
+    let child_digest = node_key_digest(shared_child_key("left", scope))
+    let parent_digest = node_key_digest(transform_parent_key(scope, child_digest))
+    let child = evaluate_child(mut cache, world, "left", scope)
+    let child_executions: u64 = if child.executed { 1 } else { 0 }
+    let tool_answer = world_answer(world, .ToolSelection, "transform.tool") ?? ""
+    let trace: Vec<TraceEntry> = [
+        TraceEntry {
+            position: 0,
+            kind: .ToolSelection,
+            authority: scope.authority.clone(),
+            question: "transform.tool",
+            answer_digest: observation_digest(tool_answer),
+            child_key: .None,
+        },
+        TraceEntry {
+            position: 1,
+            kind: .ChildValue,
+            authority: scope.authority.clone(),
+            question: child.key_digest.clone(),
+            answer_digest: child.value_hash.clone(),
+            child_key: .Some(child.key_digest.clone()),
+        },
+    ]
+    let cached = cache.lookup(parent_digest)
+    if cached is .Some(entry) {
+        let child_key = child.key_digest.clone()
+        let child_hash = child.value_hash.clone()
+        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, |kind, asked_authority, question| {
+            observe_world_with_child(world, scope.authority, child_key, child_hash, kind, asked_authority, question)
+        })
+        if valid {
+            return SharedOutcome {
+                value: entry.value.clone(),
+                value_hash: entry.value_hash.clone(),
+                reused: true,
+                child_executions,
+                parent_executions: 0,
+                trace: entry.trace.clone(),
+            }
+        }
+    }
+    let rendered = if child.value is .File { digest, length, executable } {
+        let mode = if executable { "executable" } else { "regular" }
+        Value.Text { value: "${world.tool}:${digest}:${length}:${mode}" }
+    } else {
+        Value.Text { value: "${world.tool}:non-file" }
+    }
+    let value_hash = value_digest(rendered)
+    let entry = PublishedEvaluation {
+        version: RECORD_VERSION,
+        key_digest: parent_digest,
+        value: rendered.clone(),
+        value_hash: value_hash.clone(),
+        trace: trace.clone(),
+        policy_digest: scope.policy_digest.clone(),
+        producer_contract: scope.producer_contract.clone(),
+    }
+    let _ = cache.publish(entry)
+    SharedOutcome {
+        value: rendered,
+        value_hash,
+        reused: false,
+        child_executions,
+        parent_executions: 1,
+        trace,
+    }
+}

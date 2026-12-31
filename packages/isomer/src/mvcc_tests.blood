@@ -1,0 +1,506 @@
+// Exercise the generated MVCC service on fresh private temporary roots.
+// Two live connections own separate snapshots: conflicts auto-abort the stale
+// transaction, rollback permits a retry, first inserts are validated at commit,
+// invalid SQL stays distinct, guarded job revisions fence cancellation against
+// completion in either commit order, stale tickets and already terminal jobs
+// cannot publish under current credentials, and reopened claims remain durable.
+namespace isomer
+
+priv fn mvcc_test_open(path: str, create: u32) -> u64
+    needs { MVCC, std.mem.Arena }
+    fails { std.Malformed }
+{
+    let name = std.ffi.CStr.from_bytes(path)?
+    let slot: [u64; 1] = [0u64]
+    assert MVCC.open(name, create, mut slot) == MVCC_OK
+    assert slot[0] != 0u64
+    slot[0]
+}
+
+priv fn mvcc_test_connect(database: u64) -> u64
+    needs { MVCC }
+{
+    let slot: [u64; 1] = [0u64]
+    assert MVCC.connect(database, mut slot) == MVCC_OK
+    assert slot[0] != 0u64
+    slot[0]
+}
+
+priv fn mvcc_test_initialize(conn: u64)
+    needs { MVCC }
+{
+    assert MVCC.execute(conn, c"CREATE TABLE claim(destination TEXT NOT NULL PRIMARY KEY, holder INTEGER)") == MVCC_OK
+    assert MVCC.execute(conn, c"INSERT INTO claim(destination, holder) VALUES ('dist', NULL)") == MVCC_OK
+}
+
+priv fn mvcc_test_initialize_database(database: u64)
+    needs { MVCC }
+{
+    let handle = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(handle) == MVCC_OK }
+    mvcc_test_initialize(handle)
+}
+
+priv fn mvcc_test_inactive(connection: u64)
+    needs { MVCC }
+{
+    assert MVCC.autocommit(connection) == 1u32
+}
+
+priv fn mvcc_test_active(connection: u64)
+    needs { MVCC }
+{
+    assert MVCC.autocommit(connection) == 0u32
+}
+
+priv fn mvcc_test_begin(connection: u64)
+    needs { MVCC }
+{
+    assert MVCC.execute(connection, c"BEGIN CONCURRENT") == MVCC_OK
+    mvcc_test_active(connection)
+}
+
+priv fn mvcc_test_commit(connection: u64)
+    needs { MVCC }
+{
+    assert MVCC.execute(connection, c"COMMIT") == MVCC_OK
+    mvcc_test_inactive(connection)
+}
+
+priv fn mvcc_test_rollback(connection: u64)
+    needs { MVCC }
+{
+    assert MVCC.execute(connection, c"ROLLBACK") == MVCC_OK
+    mvcc_test_inactive(connection)
+}
+
+// Run one conditional update inside a rolled-back transaction. The changes
+// count proves which committed holder matched without exposing row reads.
+priv fn mvcc_test_changes(connection: u64, sql: std.ffi.CStr, expected: i64)
+    needs { MVCC }
+{
+    mvcc_test_begin(connection)
+    assert MVCC.execute(connection, sql) == MVCC_OK
+    assert MVCC.changes(connection) == expected
+    mvcc_test_rollback(connection)
+}
+
+priv fn mvcc_test_update_conflict(path: str)
+    needs { MVCC, std.mem.Arena }
+    fails { std.Malformed }
+{
+    let database = mvcc_test_open(path, 1u32)?
+    defer MVCC.close(database)
+    mvcc_test_initialize_database(database)
+    let left = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(left) == MVCC_OK }
+    let right = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(right) == MVCC_OK }
+    mvcc_test_begin(left)
+    mvcc_test_begin(right)
+    assert MVCC.execute(left, c"UPDATE claim SET holder = 1 WHERE destination = 'dist' AND holder IS NULL") == MVCC_OK
+    assert MVCC.changes(left) == 1i64
+    assert MVCC.execute(right, c"UPDATE claim SET holder = 2 WHERE destination = 'dist' AND holder IS NULL") == MVCC_WRITE_CONFLICT
+    mvcc_test_inactive(right)
+    mvcc_test_active(left)
+    mvcc_test_rollback(left)
+    mvcc_test_begin(right)
+    assert MVCC.execute(right, c"UPDATE claim SET holder = 2 WHERE destination = 'dist' AND holder IS NULL") == MVCC_OK
+    assert MVCC.changes(right) == 1i64
+    mvcc_test_commit(right)
+    mvcc_test_changes(left, c"UPDATE claim SET holder = 9 WHERE destination = 'dist' AND holder = 1", 0i64)
+    mvcc_test_changes(left, c"UPDATE claim SET holder = 9 WHERE destination = 'dist' AND holder = 2", 1i64)
+}
+
+priv fn mvcc_test_reopen_holder(path: str)
+    needs { MVCC, std.mem.Arena }
+    fails { std.Malformed }
+{
+    let database = mvcc_test_open(path, 0u32)?
+    defer MVCC.close(database)
+    let connection = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(connection) == MVCC_OK }
+    mvcc_test_inactive(connection)
+    mvcc_test_changes(connection, c"UPDATE claim SET holder = 9 WHERE destination = 'dist' AND holder = 1", 0i64)
+    mvcc_test_changes(connection, c"UPDATE claim SET holder = 9 WHERE destination = 'dist' AND holder = 2", 1i64)
+}
+
+priv fn mvcc_test_insert_conflict(path: str)
+    needs { MVCC, std.mem.Arena }
+    fails { std.Malformed }
+{
+    let database = mvcc_test_open(path, 1u32)?
+    defer MVCC.close(database)
+    mvcc_test_initialize_database(database)
+    let left = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(left) == MVCC_OK }
+    let right = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(right) == MVCC_OK }
+    mvcc_test_begin(left)
+    mvcc_test_begin(right)
+    assert MVCC.execute(left, c"INSERT INTO claim(destination, holder) VALUES ('new', 1)") == MVCC_OK
+    assert MVCC.changes(left) == 1i64
+    assert MVCC.execute(right, c"INSERT INTO claim(destination, holder) VALUES ('new', 2)") == MVCC_OK
+    assert MVCC.changes(right) == 1i64
+    mvcc_test_active(left)
+    mvcc_test_active(right)
+    mvcc_test_commit(right)
+    assert MVCC.execute(left, c"COMMIT") == MVCC_WRITE_CONFLICT
+    mvcc_test_inactive(left)
+    mvcc_test_inactive(right)
+    mvcc_test_changes(left, c"UPDATE claim SET holder = 9 WHERE destination = 'new' AND holder = 1", 0i64)
+    mvcc_test_changes(left, c"UPDATE claim SET holder = 9 WHERE destination = 'new' AND holder = 2", 1i64)
+    mvcc_test_begin(left)
+    mvcc_test_begin(right)
+    assert MVCC.execute(left, c"INSERT INTO claim(destination, holder) VALUES ('left', 3)") == MVCC_OK
+    assert MVCC.execute(right, c"INSERT INTO claim(destination, holder) VALUES ('right', 4)") == MVCC_OK
+    mvcc_test_commit(left)
+    mvcc_test_commit(right)
+    mvcc_test_changes(left, c"UPDATE claim SET holder = 9 WHERE destination = 'left' AND holder = 3", 1i64)
+    mvcc_test_changes(right, c"UPDATE claim SET holder = 9 WHERE destination = 'right' AND holder = 4", 1i64)
+}
+
+priv fn mvcc_test_syntax_error(path: str)
+    needs { MVCC, std.mem.Arena }
+    fails { std.Malformed }
+{
+    let database = mvcc_test_open(path, 1u32)?
+    defer MVCC.close(database)
+    mvcc_test_initialize_database(database)
+    let connection = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(connection) == MVCC_OK }
+    mvcc_test_begin(connection)
+    assert MVCC.execute(connection, c"UPDATE claim SET holder = 1 WHERE destination = 'dist' AND holder IS NULL") == MVCC_OK
+    assert MVCC.changes(connection) == 1i64
+    let invalid = MVCC.execute(connection, c"SELECT FROM")
+    assert invalid == MVCC_INVALID
+    assert invalid != MVCC_WRITE_CONFLICT && invalid != MVCC_BUSY_SNAPSHOT
+    mvcc_test_active(connection)
+    mvcc_test_rollback(connection)
+    mvcc_test_changes(connection, c"UPDATE claim SET holder = 9 WHERE destination = 'dist' AND holder = 1", 0i64)
+    mvcc_test_changes(connection, c"UPDATE claim SET holder = 9 WHERE destination = 'dist' AND holder IS NULL", 1i64)
+}
+
+priv fn mvcc_test_initialize_job(database: u64)
+    needs { MVCC }
+{
+    let handle = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(handle) == MVCC_OK }
+    mvcc_test_seed_job(handle)
+    assert MVCC.execute(handle, c"CREATE TABLE product(attempt INT NOT NULL PRIMARY KEY, value TEXT NOT NULL)") == MVCC_OK
+}
+
+// Establish both snapshots with a real read before either writer stages work.
+priv fn mvcc_test_live_snapshot(connection: u64)
+    needs { MVCC }
+{
+    mvcc_test_begin(connection)
+    mvcc_test_live_read(connection)
+}
+
+// Test each ticket predicate on a live row so the state check cannot mask it.
+priv fn mvcc_test_live_controls(connection: u64)
+    needs { MVCC }
+{
+    mvcc_test_begin(connection)
+    mvcc_test_mismatched_tickets(connection)
+    // Advance the live row without completing it. The same two tickets
+    // now present an older revision or nonce instead of a future one.
+    assert MVCC.execute(connection, c"UPDATE job SET revision=2, nonce=9 WHERE snapshot='snap'") == MVCC_OK
+    assert MVCC.changes(connection) == 1i64
+    mvcc_test_mismatched_tickets(connection)
+    mvcc_test_rollback(connection)
+}
+
+priv fn mvcc_test_mismatched_tickets(connection: u64)
+    needs { MVCC }
+{
+    for cancel in [true, false] {
+        assert mvcc_test_finish(connection, cancel, "2", "7") == MVCC_OK
+        assert MVCC.changes(connection) == 0i64
+        assert mvcc_test_finish(connection, cancel, "1", "9") == MVCC_OK
+        assert MVCC.changes(connection) == 0i64
+    }
+}
+
+// Race cancellation against completion on the same job revision and live
+// ticket. Both BEGIN CONCURRENT snapshots start before either writes. The
+// completion transaction stages a distinct product before its guard. Run both
+// commit orders: either the stale write conflicts before the winner commits,
+// or the winner commits first while the older snapshot still reads live and
+// then the stale write conflicts. The loser auto-aborts, and fresh retries with
+// stale or current credentials on the terminal job must not publish after the
+// winner installs a new revision, nonce and state.
+priv fn mvcc_test_job_race(path: str, cancel_wins: bool, stale_first: bool)
+    needs { MVCC, std.mem.Arena }
+    fails { std.Malformed }
+{
+    let database = mvcc_test_open(path, 1u32)?
+    defer MVCC.close(database)
+    mvcc_test_initialize_job(database)
+    let cancel = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(cancel) == MVCC_OK }
+    let complete = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(complete) == MVCC_OK }
+    mvcc_test_live_controls(cancel)
+    mvcc_test_live_snapshot(cancel)
+    mvcc_test_live_snapshot(complete)
+    assert MVCC.execute(complete, c"INSERT INTO product VALUES (1, 'result')") == MVCC_OK
+    assert MVCC.changes(complete) == 1i64
+    let winner = if cancel_wins { cancel } else { complete }
+    let loser = if cancel_wins { complete } else { cancel }
+    assert mvcc_test_finish(winner, cancel_wins, "1", "7") == MVCC_OK
+    assert MVCC.changes(winner) == 1i64
+    mvcc_test_active(winner)
+    if !stale_first {
+        mvcc_test_commit(winner)
+        mvcc_test_live_read(loser)
+    }
+    assert mvcc_test_finish(loser, !cancel_wins, "1", "7") == MVCC_WRITE_CONFLICT
+    mvcc_test_inactive(loser)
+    if stale_first { mvcc_test_commit(winner) }
+    mvcc_test_stale_retry(complete, cancel_wins)
+}
+
+// Even a current ticket cannot transition a terminal job. Rollback must
+// discard the staged product when the conditional write matches no rows.
+priv fn mvcc_test_stale_retry(connection: u64, cancel_wins: bool)
+    needs { MVCC }
+{
+    mvcc_test_begin(connection)
+    if cancel_wins {
+        assert MVCC.execute(connection, c"INSERT INTO product(attempt, value) VALUES (1, 'stale-ticket')") == MVCC_OK
+    } else {
+        assert MVCC.execute(connection, c"UPDATE product SET value = 'stale-ticket' WHERE attempt = 1") == MVCC_OK
+    }
+    assert MVCC.changes(connection) == 1i64
+    for cancel in [true, false] {
+        assert mvcc_test_finish(connection, cancel, "2", "7") == MVCC_OK
+        assert MVCC.changes(connection) == 0i64
+        assert mvcc_test_finish(connection, cancel, "1", "9") == MVCC_OK
+        assert MVCC.changes(connection) == 0i64
+        assert mvcc_test_finish(connection, cancel, "2", "9") == MVCC_OK
+        assert MVCC.changes(connection) == 0i64
+    }
+    mvcc_test_active(connection)
+    mvcc_test_rollback(connection)
+}
+
+priv fn mvcc_test_reopen_job_race(path: str, cancel_wins: bool)
+    needs { MVCC, std.mem.Arena }
+    fails { std.Malformed }
+{
+    let database = mvcc_test_open(path, 0u32)?
+    defer MVCC.close(database)
+    let connection = mvcc_test_connect(database)
+    defer { assert MVCC.disconnect(connection) == MVCC_OK }
+    let state: [u8; 9] = [0; 9]
+    let sql = c"SELECT CAST(state AS BLOB) FROM job WHERE snapshot = CAST(?1 AS TEXT) AND revision = 2 AND attempt = 1 AND nonce = 9"
+    assert MVCC.read(connection, sql, std.bytes.of_str("snap"), mut state[..]) == MVCC_OK
+    assert state[..] == std.bytes.of_str(if cancel_wins { "cancelled" } else { "completed" })
+    let result: [u8; 6] = [0; 6]
+    let product = c"SELECT CAST(value AS BLOB) FROM product WHERE attempt = CAST(?1 AS INTEGER)"
+    let status = MVCC.read(connection, product, std.bytes.of_str("1"), mut result[..])
+    if cancel_wins {
+        assert status == MVCC_MISSING
+    } else {
+        assert status == MVCC_OK && result[..] == std.bytes.of_str("result")
+    }
+}
+
+test "MVCC drains the entire logical log even after a writer aborts" {
+    provide { std.sys.Host, MVCC, std.mem.Arena } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let db = mvcc_test_open("$root/drain.db", 1u32)?
+        defer MVCC.close(db)
+        let writer = mvcc_test_connect(db)
+        defer { assert MVCC.disconnect(writer) == MVCC_OK }
+        let other = mvcc_test_connect(db)
+        defer { assert MVCC.disconnect(other) == MVCC_OK }
+        mvcc_test_initialize(writer)
+
+        // A threshold is an admission trigger. It is not a drain target.
+        assert MVCC.log_bytes(db) > 0 && !checkpoint_due(db)?
+        checkpoint_drained(db, writer)?
+        assert MVCC.log_bytes(db) == 0
+
+        // Automatic checkpoints stay disabled; admission keeps the bridge's
+        // default threshold and rejects every caller PRAGMA, including ones
+        // that would change synchronous or fullfsync durability.
+        assert MVCC.checkpoint_threshold(db) == 4120000i64
+        assert MVCC.execute(writer, c"PRAGMA mvcc_checkpoint_threshold = 0") == MVCC_INVALID
+        assert MVCC.execute(writer, c"PRAGMA mvcc_checkpoint_threshold = 1") == MVCC_INVALID
+        assert MVCC.execute(writer, c"PRAGMA mvcc_checkpoint_threshold = 4120000") == MVCC_INVALID
+        assert MVCC.execute(writer, c"PRAGMA mvcc_checkpoint_threshold = -1") == MVCC_INVALID
+        assert MVCC.execute(writer, c"PRAGMA synchronous = OFF") == MVCC_INVALID
+        assert MVCC.execute(writer, c"PRAGMA fullfsync = OFF") == MVCC_INVALID
+        assert MVCC.checkpoint_threshold(db) == 4120000i64
+        assert !checkpoint_due(db)?
+
+        // Zero offset still requires an explicit checkpoint, and an open
+        // transaction pins it so the checkpoint reports contention.
+        mvcc_test_begin(other)
+        let destination: [u8; 4] = [0; 4]
+        assert MVCC.read(other, c"SELECT CAST(destination AS BLOB) FROM claim WHERE destination = CAST(?1 AS TEXT)", std.bytes.of_str("dist"), mut destination[..]) == MVCC_OK
+        assert (try checkpoint_drained(db, writer)) is .Err(.Unavailable)
+        mvcc_test_rollback(other)
+        checkpoint_drained(db, writer)?
+        assert MVCC.log_bytes(db) == 0
+
+        mvcc_test_begin(other)
+        assert MVCC.execute(other, c"INSERT INTO claim VALUES('aborted', 2)") == MVCC_OK
+        assert (try checkpoint_drained(db, other)) is .Err(.Storage)
+        mvcc_test_begin(writer)
+        assert MVCC.execute(writer, c"UPDATE claim SET holder=1 WHERE destination='dist'") == MVCC_OK
+        mvcc_test_commit(writer)
+
+        // Hold one reservation while pressure builds so draining is refused
+        // rather than closing an active writer's log underneath it.
+        let multi = checkpoint_gate(2u64, 65536i64)
+        let multi_start = checkpoint_reserve(mut multi, db, writer, std.sys.Clock.now() + EXPIRY_NS)?
+        assert multi.active == 1u64 && multi.reserved == 65536i64
+
+        // Reach the real threshold with bounded writes instead of changing
+        // the disabled automatic checkpoint setting.
+        for _ in 0..80 {
+            mvcc_test_begin(writer)
+            assert MVCC.execute(writer, c"INSERT INTO claim(destination, holder) VALUES ('bulk', zeroblob(65536))") == MVCC_OK
+            mvcc_test_commit(writer)
+            if checkpoint_due(db)? { break }
+            mvcc_test_begin(writer)
+            assert MVCC.execute(writer, c"DELETE FROM claim WHERE destination='bulk'") == MVCC_OK
+            mvcc_test_commit(writer)
+            if checkpoint_due(db)? { break }
+        }
+        assert checkpoint_due(db)?
+        assert (try checkpoint_drained(db, writer)) is .Err(.Unavailable)
+        let deadline = std.sys.Clock.now() + EXPIRY_NS
+
+        // A busy drain latches the gate stopped; the same gate stays closed
+        // even with a fresh deadline after the reader releases its pin.
+        let busy = checkpoint_gate(1u64, 65536i64)
+        assert (try checkpoint_reserve(mut busy, db, writer, deadline)) is .Err(.Unavailable)
+        assert busy.state == .Stopped
+        assert busy.active == 0u64 && busy.reserved == 0i64
+        mvcc_test_rollback(other)
+        assert checkpoint_due(db)?
+        let held = MVCC.log_bytes(db)
+        assert (try checkpoint_reserve(mut busy, db, writer, std.sys.Clock.now() + EXPIRY_NS)) is .Err(.Storage)
+        assert MVCC.log_bytes(db) == held
+
+        // A reservation with an active writer cannot drain and latches shut.
+        assert (try checkpoint_reserve(mut multi, db, writer, deadline)) is .Err(.Unavailable)
+        assert multi.state == .Stopped
+        assert multi.active == 1u64 && multi.reserved == 65536i64
+        assert (try checkpoint_reserve(mut multi, db, writer, std.sys.Clock.now() + EXPIRY_NS)) is .Err(.Storage)
+
+        // An expired deadline latches stopped before any drain attempt.
+        let expired = checkpoint_gate(1u64, 65536i64)
+        assert (try checkpoint_reserve(mut expired, db, writer, std.sys.Clock.now())) is .Err(.Unavailable)
+        assert expired.state == .Stopped
+        assert (try checkpoint_reserve(mut expired, db, writer, deadline)) is .Err(.Storage)
+        assert MVCC.log_bytes(db) == held
+
+        // A fresh owner epoch with a valid deadline drains and reopens.
+        let ready = std.sys.Clock.now() + EXPIRY_NS
+        let fresh = checkpoint_gate(1u64, 65536i64)
+        let fresh_start = checkpoint_reserve(mut fresh, db, writer, ready)?
+        assert fresh.state == .Open
+        assert fresh.active == 1u64 && fresh.reserved == 65536i64
+        assert MVCC.log_bytes(db) == 0
+        checkpoint_release(mut fresh, db, fresh_start)
+        assert fresh.active == 0u64 && fresh.reserved == 0i64
+        assert MVCC.log_bytes(db) == 0
+        checkpoint_release(mut multi, db, multi_start)
+        assert multi.active == 0u64 && multi.reserved == 0i64
+
+        // An expired deadline is refused again on a fresh gate.
+        let closed = checkpoint_gate(1u64, 65536i64)
+        assert (try checkpoint_reserve(mut closed, db, writer, 0)) is .Err(.Unavailable)
+        assert closed.state == .Stopped
+        let reopened = checkpoint_gate(1u64, 65536i64)
+        let offset = checkpoint_reserve(mut reopened, db, writer, ready)?
+        assert offset == 0
+        checkpoint_release(mut reopened, db, offset)
+
+        // Two reservations can fill the reservation cap; the next admission
+        // hits the hard cap with active writers and latches stopped.
+        let squeeze = checkpoint_gate(2u64, 4120000i64)
+        let squeeze_first = checkpoint_reserve(mut squeeze, db, writer, ready)?
+        let squeeze_second = checkpoint_reserve(mut squeeze, db, writer, ready)?
+        assert squeeze.active == 2u64 && squeeze.reserved == 8240000i64
+        mvcc_test_begin(writer)
+        assert MVCC.execute(writer, c"INSERT INTO claim(destination, holder) VALUES ('squeeze', 7)") == MVCC_OK
+        mvcc_test_commit(writer)
+        assert MVCC.log_bytes(db) > 0
+        assert (try checkpoint_reserve(mut squeeze, db, writer, ready)) is .Err(.Unavailable)
+        assert squeeze.state == .Stopped
+        assert (try checkpoint_reserve(mut squeeze, db, writer, ready)) is .Err(.Storage)
+        checkpoint_release(mut squeeze, db, squeeze_first)
+        checkpoint_release(mut squeeze, db, squeeze_second)
+        assert squeeze.active == 0u64 && squeeze.reserved == 0i64
+
+        // Below the threshold an admission does not checkpoint; an explicit
+        // drain still reclaims the log.
+        let small = checkpoint_gate(1u64, 65536i64)
+        let small_start = checkpoint_reserve(mut small, db, writer, std.sys.Clock.now() + EXPIRY_NS)?
+        assert MVCC.log_bytes(db) > 0
+        checkpoint_release(mut small, db, small_start)
+        assert small.state == .Open
+        checkpoint_drained(db, writer)?
+        assert MVCC.log_bytes(db) == 0
+
+        mvcc_test_changes(writer, c"UPDATE claim SET holder=9 WHERE destination='dist' AND holder=1", 1i64)
+        mvcc_test_changes(writer, c"UPDATE claim SET holder=9 WHERE destination='aborted'", 0i64)
+    }
+}
+
+test "MVCC update conflict auto-aborts and rollback lets retry win" {
+    provide { std.sys.Host, MVCC, std.mem.Arena } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let path = "$root/update.db"
+        mvcc_test_update_conflict(path)?
+        mvcc_test_reopen_holder(path)?
+    }
+}
+
+test "MVCC first insert conflict waits for commit and disjoint inserts commit" {
+    provide { std.sys.Host, MVCC, std.mem.Arena } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let path = "$root/insert.db"
+        mvcc_test_insert_conflict(path)?
+    }
+}
+
+test "MVCC syntax error stays distinct from conflict and requires rollback" {
+    provide { std.sys.Host, MVCC, std.mem.Arena } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = std.sys.Fs.resolve(tmp.path())?
+        let path = "$root/syntax.db"
+        mvcc_test_syntax_error(path)?
+    }
+}
+
+test "MVCC job revision race fences cancellation, completion and old tickets" {
+    provide { std.sys.Host, MVCC, std.mem.Arena } {
+        let tmp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move tmp)
+        let root = std.sys.Fs.resolve(tmp.path())?
+        for cancel in [true, false] {
+            let winner = if cancel { "cancel" } else { "complete" }
+            for stale_first in [true, false] {
+                let first = if stale_first { "stale" } else { "commit" }
+                let path = "$root/$winner-$first.db"
+                mvcc_test_job_race(path, cancel, stale_first)?
+                mvcc_test_reopen_job_race(path, cancel)?
+            }
+        }
+    }
+}

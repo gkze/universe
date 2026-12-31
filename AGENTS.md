@@ -49,6 +49,15 @@ enforced by review and, where possible, by [hk](https://hk.jdx.dev) hooks.
   personal preferences in `packages/`. Where a package's file needs a
   person's settings, it includes a file the user app links (as
   `~/.config/git/user` and `~/.ssh/config.d/user` do).
+- **Preserve acronyms and initialisms.** Treat each as one word in prose,
+  filenames and identifiers. Use `API`, `APIClient`, `parseURL` and
+  `invalidUTF8`. Lowercase the whole initial word in lower camel case
+  (`apiClient`, `httpServer`). Keep lowercase path and naming conventions
+  (`api-client`, `api_client`), established spellings (`macOS`, `Wasm`),
+  and exact names required by external interfaces or repository tooling.
+  For example, the [test selector](packages/repository-policy/src/Tests.ts)
+  looks for `src/Cli.ts`.
+  For generated names, change the source or generator and regenerate.
 
 Until another user joins, migrate callers and configuration together
 and remove obsolete interfaces. Keep deployment choices in apps and preserve

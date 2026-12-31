@@ -22,7 +22,7 @@ fn embedded(intent: Intent) -> Proposal
     let json = std.bytes.to_str(output[0..count]) ?? fail Error.InvalidRequest
     let value = std.json.decode<Declared>(json) ?? fail Error.InvalidRequest
     let .GoalV1 { proposal } = value else { fail Error.Limit }
-    if proposal.platforms.execution != .MacOSArm64 || proposal.platforms.target != .MacOSArm64 { fail Error.InvalidRequest }
+    if proposal.platforms.execution != .MacOSARM64 || proposal.platforms.target != .MacOSARM64 { fail Error.InvalidRequest }
     proposal.clone()
 }
 
@@ -60,7 +60,7 @@ fn declare_text(text: str) -> str
 // A closed literal has no ambient observations. The canonical plan is its
 // complete trace. The versioned key separates this contract from other jobs.
 fn publish_text(root: str, text: str, trace: str)
-    needs { Turso, std.mem.Arena, std.sys.Fs, std.os.Libc }
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { StoreError }
 {
     let expected = PublishedFile { bytes: object_ref(text), executable: false, trace: object_ref(trace) }

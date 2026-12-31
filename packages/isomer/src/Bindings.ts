@@ -3,9 +3,10 @@
  * Use Projection only after Generation certifies the current pair. The direct
  * blood-effect path must work before either generated module exists.
  */
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { InvalidExport, direct, generate } from "@universe/blood-effect/Generate";
-import { activeCertified, certify, origins, output, schema } from "#Generation";
-import { ChildProcess } from "effect/process";
+import { bindingInputs, origins, output, schema } from "#Generation";
+import { currentHostPlatform, sharedLibraryPath } from "#Platform";
 import { Effect } from "effect";
 import { Run } from "effected/commands/Run";
 
@@ -14,37 +15,23 @@ const load = Effect.tryPromise({
   try: () => import("#Projection"),
   catch: (cause) =>
     new InvalidExport({
-      message: `Cannot load Isomer bindings. Use --fresh to regenerate. ${String(cause)}`,
+      message: `Cannot load Isomer bindings. Regenerate with bun packages/isomer/src/Bin.ts build --project packages/isomer --fresh. ${String(cause)}`,
     }),
 });
 
 const strategy = Effect.fn("Isomer.strategy")(function* (
   fresh: boolean,
   build: string,
-  directory: string,
+  { directory, trusted }: Effect.Success<ReturnType<typeof bindingInputs>>,
 ) {
   const program = `${directory}/blood-effect`;
-  const trusted = !fresh && (yield* activeCertified(build));
-  if (trusted) {
+  if (!fresh && trusted) {
     const { projections } = yield* load;
     return {
       mode: "incremental",
-      emit: yield* projections(program, `${build}/projections`),
+      ...(yield* projections(directory, `${build}/projections`)),
     } as const;
   }
-  return { mode: fresh ? "fresh" : "bootstrap", emit: direct(program) } as const;
-});
-
-export const bindings = Effect.fn("Isomer.bindings")(function* (
-  options: {
-    readonly check: boolean;
-    readonly fresh: boolean;
-  },
-  build: string,
-  directory: string,
-) {
-  const header = `${directory}/isomer.h`;
-  const { mode, emit } = yield* strategy(options.fresh, build, directory);
   const declarations = yield* Run.text(
     ChildProcess.make(`${directory}/engine`, ["schema"], {
       cwd: import.meta.dir,
@@ -52,20 +39,70 @@ export const bindings = Effect.fn("Isomer.bindings")(function* (
       stdin: "ignore",
     }),
   );
+  return { mode: fresh ? "fresh" : "bootstrap", emit: direct(program), declarations } as const;
+});
+
+const project = Effect.fn("Isomer.project")(function* (
+  options: {
+    readonly check: boolean;
+    readonly fresh: boolean;
+  },
+  build: string,
+  candidate?: string,
+) {
+  const inputs = yield* bindingInputs(build, { candidate, check: options.check });
+  const spec = yield* currentHostPlatform;
+  const header = `${inputs.directory}/isomer.h`;
+  const selected = yield* strategy(options.fresh, build, inputs);
+  const { mode, emit, declarations } = selected;
   const projections = yield* generate({
     check: options.check,
     emit,
     modules: [
-      { header, library: `${build}/current/isomer.dylib`, output, provenance: origins.service },
+      {
+        header,
+        library: sharedLibraryPath(`${build}/current`, spec),
+        output,
+        provenance: origins.service,
+      },
       { declarations, output: schema, provenance: origins.schema },
     ],
   });
-  if (
-    mode !== "incremental" ||
-    directory !== `${build}/current` ||
-    projections.some((item) => item.written)
-  ) {
-    yield* certify(build, directory);
+  if (candidate !== undefined || !options.check) {
+    yield* inputs.certify;
   }
-  return { mode, projections };
+  const worker = selected.mode === "incremental" ? selected.workerEmissions() : 0;
+  return { mode, projections, worker };
+});
+
+// Observe direct children at the Effect boundary without retaining paths or
+// arguments. Only the engine can report the emissions it launched itself.
+const tool = (command: ChildProcess.Command) => {
+  if (command._tag !== "StandardCommand") {
+    return "other";
+  }
+  const name = command.command.split("/").pop();
+  if (name === "blood-effect") {
+    return command.args[0] === "observe" ? "observe" : "direct";
+  }
+  return name === "engine" || name === "clang" || name === "mise" ? name : "other";
+};
+
+export const bindings = Effect.fn("Isomer.bindings")(function* (
+  ...args: Parameters<typeof project>
+) {
+  const live = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const counts = { engine: 0, clang: 0, mise: 0, observe: 0, direct: 0, other: 0 };
+  const measured = ChildProcessSpawner.make((command) =>
+    live.spawn(command).pipe(
+      Effect.map((child) => {
+        counts[tool(command)] += 1;
+        return child;
+      }),
+    ),
+  );
+  const { worker, ...result } = yield* project(...args).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, measured),
+  );
+  return { ...result, bindingLaunches: { ...counts, worker } };
 });

@@ -196,6 +196,10 @@
       "language_servers": ["blood", "typos", "..."],
       "formatter": { "external": { "command": "bloodfmt" } }
     },
+    // Standalone proofs use the Lean 4 extension and the compiler on PATH.
+    "Lean 4": {
+      "language_servers": ["lean4-lsp", "..."]
+    },
     // Quint (*.qnt): formal state-machine specs; no formatter exists.
     "Quint": {
       "language_servers": ["quint-language-server", "typos", "..."]
@@ -280,6 +284,9 @@
     // Blood's language server, built into the compiler (packages/zed-blood).
     "blood": {
       "binary": { "path": "blood", "arguments": ["lsp"] }
+    },
+    "lean4-lsp": {
+      "binary": { "path": "lean", "arguments": ["--server", "-DwarningAsError=true"] }
     },
     // Quint language server for formal state-machine specifications (*.qnt).
     "quint-language-server": {

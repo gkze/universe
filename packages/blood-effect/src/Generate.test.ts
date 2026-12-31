@@ -1,5 +1,5 @@
 import * as Testing from "effected/bun/testing";
-import { Effect, FileSystem } from "effect";
+import { ConfigProvider, Effect, FileSystem } from "effect";
 import { describe, expect, setDefaultTimeout } from "bun:test";
 import { generate } from "#Generate";
 
@@ -23,6 +23,29 @@ const fixture = Effect.fn(function* (exports: string) {
 });
 
 describe("Blood service generation", () => {
+  Testing.effect("an invalid selected Swift root cannot fall back or publish a service", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* fixture("extern uint32_t answer(void);");
+      for (const root of ["", "relative", yield* Testing.temporaryDirectory]) {
+        // The default environment treats empty variables as absent. Also
+        // exercise a provider which preserves an explicit empty selection.
+        const config = ConfigProvider.fromUnknown(
+          { BLOOD_EFFECT_SWIFT_ROOT: root },
+          { preserveEmptyStrings: true },
+        );
+        const attempt = generate({ modules: [service], check: false }).pipe(
+          Effect.provide(ConfigProvider.layerAdd(config, { asPrimary: true })),
+        );
+        const failure = yield* Effect.flip(attempt);
+        if (!root.startsWith("/")) {
+          expect(failure.message).toContain("absolute Swift toolchain root");
+        }
+        expect(yield* fs.exists(service.output)).toBe(false);
+      }
+    }),
+  );
+
   Testing.effect("rejects a service name shadowing a runtime global or generated type", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

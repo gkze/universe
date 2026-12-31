@@ -4,11 +4,12 @@
  * the reply and owns all file and database access.
  */
 import type { Declared, Intent } from "#Schema";
-import { Files, action, materialize, plan } from "#Goals";
+import { Files, action, materialize } from "#Goals";
 import { Declaration } from "#Declaration";
 import { Effect } from "effect";
+import { plan } from "#Requests";
 
-const mac = { execution: "MacOSArm64", target: "MacOSArm64" } as const;
+const mac = { execution: "MacOSARM64", target: "MacOSARM64" } as const;
 const computation = (input: typeof Intent.Type) => {
   if ("Text" in input) {
     return Files.text(input.Text.content);

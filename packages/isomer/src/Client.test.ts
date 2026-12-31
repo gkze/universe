@@ -5,8 +5,11 @@
 import * as Testing from "effected/bun/testing";
 import { decodeReply, encodeRequest } from "#Protocol";
 import { Effect } from "effect";
+import { Files } from "#Goals";
+import { buildGoal } from "#Build";
 import { evaluate } from "#Client";
 import { expect } from "bun:test";
+import { plan } from "#Requests";
 
 Testing.effect("preserves native request and reply variants", () =>
   Effect.gen(function* () {
@@ -58,17 +61,42 @@ Testing.effect("an unknown goal cannot fall through to bootstrap", () =>
   Effect.gen(function* () {
     // @ts-expect-error Exercise an untyped caller with a misspelled discriminator.
     const invalid = evaluate({ target: "plna" });
-    expect(yield* Effect.flip(invalid)).toMatchObject({ _tag: "InvalidGoal" });
+    expect(yield* Effect.flip(invalid)).toMatchObject({ _tag: "InvalidRequest" });
+  }),
+);
+
+Testing.effect("even a complete provider request is outside the generic client", () =>
+  Effect.gen(function* () {
+    for (const target of ["bindings", "build"] as const) {
+      // @ts-expect-error Neither target can be reached from a generic request.
+      const rejected = evaluate({ target, check: false, fresh: false });
+      expect(yield* Effect.flip(rejected)).toMatchObject({ _tag: "InvalidRequest" });
+    }
   }),
 );
 
 Testing.effect("a malformed build cannot implicitly select regeneration", () =>
   Effect.gen(function* () {
     // @ts-expect-error JavaScript callers can omit the write policy.
-    const missing = evaluate({ target: "build", fresh: true });
+    const missing = buildGoal({ target: "build", fresh: true });
     // @ts-expect-error JavaScript callers can pass a false-like string.
-    const invalid = evaluate({ target: "bindings", check: false, fresh: "false" });
-    expect(yield* Effect.flip(missing)).toMatchObject({ _tag: "InvalidGoal" });
-    expect(yield* Effect.flip(invalid)).toMatchObject({ _tag: "InvalidGoal" });
+    const invalid = buildGoal({ target: "bindings", check: false, fresh: "false" });
+    expect(yield* Effect.flip(missing)).toMatchObject({ _tag: "OwnershipError" });
+    expect(yield* Effect.flip(invalid)).toMatchObject({ _tag: "OwnershipError" });
+  }),
+);
+
+Testing.effect("an uncloneable observation cannot fall through to unchecked realization", () =>
+  Effect.gen(function* () {
+    const goal = plan(Files.text("input"), { execution: "MacOSARM64", target: "MacOSARM64" });
+    const invalid = evaluate({
+      target: "realize",
+      plan: goal,
+      state: "/unused",
+      sources: "/unused",
+      // @ts-expect-error JavaScript callers can supply a function as evidence.
+      reads: [() => "missing"],
+    });
+    expect(yield* Effect.flip(invalid)).toMatchObject({ _tag: "InvalidRequest" });
   }),
 );

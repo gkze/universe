@@ -7,13 +7,18 @@
   },
   "type": "module",
   "imports": {
+    "#Isomer": "./Isomer.ts",
     "#*": "./src/*.ts"
   },
   "exports": {
+    "./Isomer": "./Isomer.ts",
     "./*": "./src/*.ts"
   },
   "dependencies": {
     "effect": "4.2.1",
     "effected": "catalog:"
+  },
+  "devDependencies": {
+    "@universe/isomer": "workspace:*"
   }
 }
