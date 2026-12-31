@@ -25,6 +25,8 @@ Cmd+- still zoom one pane.
   importing the pinned [Ghostty](https://github.com/catppuccin/ghostty)
   palettes on demand. It needs Remote Control, enabled here. It honors
   `REX_SERVER` or asks the CLI for the running server without starting one.
+  If the running server and SDK have no common API revision, the hook warns
+  and keeps the current themes. Run bootstrap again after updating Rex.
 
 ## API updates
 

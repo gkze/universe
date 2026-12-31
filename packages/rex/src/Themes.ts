@@ -80,6 +80,9 @@ export const run = Effect.fn("run")(function* (dir: string) {
     Effect.catchTag("RexConnectionError", (error) =>
       Console.log(`rex-themes: no Rex server (${error.message}); ${later}`),
     ),
+    Effect.catchTag("RexUnsupportedApiRevision", (error) =>
+      Console.warn(`rex-themes: ${error.message} Keeping the current themes.`),
+    ),
   );
 });
 

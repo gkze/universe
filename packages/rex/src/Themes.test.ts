@@ -4,6 +4,7 @@ import {
   RexConnectionError,
   RexControl,
   RexServerError,
+  RexUnsupportedApiRevision,
   rexAttachmentsLayerWithoutDependencies,
   rexConfigLayerFromOptions,
   rexNamespaceServicesLayerWithoutDependencies,
@@ -245,6 +246,24 @@ describe("applyAll", () => {
 });
 
 describe("run", () => {
+  Testing.effect(
+    "keeps existing themes when the running server cannot negotiate the SDK revision",
+    () =>
+      Effect.gen(function* () {
+        const sdk = fakeSdk(() =>
+          Effect.fail(
+            new RexUnsupportedApiRevision({
+              endpoint: "unix:///tmp/rex.sock",
+              requiredRevision: 41,
+              serverRevision: 31,
+            }),
+          ),
+        );
+
+        yield* run("/themes").pipe(Effect.provide(sdk));
+      }),
+  );
+
   Testing.effect("catches RexConnectionError cleanly when no Rex server is running", () =>
     Effect.gen(function* () {
       const sdk = fakeSdk(() =>
