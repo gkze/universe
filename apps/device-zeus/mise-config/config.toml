@@ -87,6 +87,7 @@ nub = "latest"
 "github:gambit-agent/Gambit" = "latest"
 "cargo:tursodatabase/turso" = { version = "rev:36c1f3e6a3c6e17d1d8645cfc58405d15a8bab0e", crate = "turso_cli" }
 "github:tursodatabase/turso" = "v0.9.0-pre.13"
+"github:lucid-softworks/lumen" = "latest"
 
 # Town desktop (work): no cask; installed from its Sparkle appcast by
 # packages/mise-sparkle. arm64 only, macOS 15+. Notarized.

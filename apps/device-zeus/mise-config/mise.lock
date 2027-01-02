@@ -2596,6 +2596,22 @@ checksum_source = "mise-versions"
 url = "https://github.com/leostera/git-twig/releases/download/v0.9.0/git-twig-v0.9.0-aarch64-apple-darwin.tar.gz"
 url_api = "https://api.github.com/repos/leostera/git-twig/releases/assets/857248619"
 
+[[tools."github:lucid-softworks/lumen"]]
+version = "0.2.0"
+backend = "github:lucid-softworks/lumen"
+specifiers = ["latest"]
+
+[tools."github:lucid-softworks/lumen"."platforms.linux-x64"]
+checksum = "sha256:5ca1dd5fbae8930b14be464f7a3756c405d66a5a0e7c80bb8c76ef949a71ad1f"
+checksum_source = "mise-versions"
+url = "https://github.com/lucid-softworks/lumen/releases/download/v0.2.0/lumen-x86_64-unknown-linux-gnu"
+url_api = "https://api.github.com/repos/lucid-softworks/lumen/releases/assets/980007412"
+
+[tools."github:lucid-softworks/lumen"."platforms.macos-arm64"]
+checksum = "sha256:d41b7e864bf99f18f259b872a8463969fd719c31bf28c9eb86600c6e38f9606d"
+url = "https://github.com/lucid-softworks/lumen/releases/download/v0.2.0/lumen-aarch64-apple-darwin"
+url_api = "https://api.github.com/repos/lucid-softworks/lumen/releases/assets/980007420"
+
 [[tools."github:noborus/ov"]]
 version = "0.55.0"
 backend = "github:noborus/ov"
