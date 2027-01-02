@@ -13,4 +13,4 @@ const report = Effect.all([
   Effect.flatMap((observations) => Console.log(JSON.stringify(observations))),
 );
 
-Effect.runSync(report);
+void Effect.runPromise(report);
