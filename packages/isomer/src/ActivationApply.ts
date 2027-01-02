@@ -53,12 +53,10 @@ const managedPrefixOf = (ctx: Ctx): string =>
 const preservedOne = Effect.fn("Activation.preservedOne")(function* (ctx: Ctx, relative: string) {
   const full = destOf(ctx, relative);
   const info = yield* statOf(ctx, full);
-  if (isAbsent(info) || info.type === "Directory") {
-    return absent;
-  }
-  if (info.type !== "SymbolicLink") {
-    return relative;
-  }
+  if (isAbsent(info) || info.type === "Directory") return absent;
+
+  if (info.type !== "SymbolicLink") return relative;
+
   const link = yield* guard(ctx.fs.readLink(full));
   return link.startsWith(managedPrefixOf(ctx)) ? absent : relative;
 });
@@ -81,9 +79,7 @@ const ancestorDrift = Effect.fn("Activation.ancestorDrift")(function* (ctx: Ctx,
   for (const [index, segment] of segments.entries()) {
     if (index > 0) {
       const info = yield* statOf(ctx, destOf(ctx, current));
-      if (!isAbsent(info) && info.type !== "Directory") {
-        drift.push(current);
-      }
+      if (!isAbsent(info) && info.type !== "Directory") drift.push(current);
     }
     current = current === "" ? segment : `${current}/${segment}`;
   }
@@ -94,9 +90,8 @@ const mismatchedLink = Effect.fn("Activation.mismatchedLink")(function* (
   relative: string,
   info: { readonly type: string },
 ) {
-  if (info.type !== "SymbolicLink") {
-    return true;
-  }
+  if (info.type !== "SymbolicLink") return true;
+
   const link = yield* guard(ctx.fs.readLink(destOf(ctx, relative)));
   return link !== linkOf(ctx, relative);
 });
@@ -104,20 +99,17 @@ const entryState = Effect.fn("Activation.entryState")(function* (ctx: Ctx, relat
   const drift = yield* ancestorDrift(ctx, relative);
   const target = destOf(ctx, relative);
   const info = yield* statOf(ctx, target);
-  if (isAbsent(info)) {
-    return { path: relative, drift, missing: true };
-  }
-  if (yield* mismatchedLink(ctx, relative, info)) {
-    drift.push(relative);
-  }
+  if (isAbsent(info)) return { path: relative, drift, missing: true };
+
+  if (yield* mismatchedLink(ctx, relative, info)) drift.push(relative);
+
   return { path: relative, drift, missing: false };
 });
 const staleLink = Effect.fn("Activation.staleLink")(function* (ctx: Ctx, relative: string) {
   const target = destOf(ctx, relative);
   const info = yield* statOf(ctx, target);
-  if (isAbsent(info) || info.type !== "SymbolicLink") {
-    return absent;
-  }
+  if (isAbsent(info) || info.type !== "SymbolicLink") return absent;
+
   const link = yield* guard(ctx.fs.readLink(target));
   return link === linkOf(ctx, relative) ? relative : absent;
 });
@@ -142,9 +134,9 @@ export const inspectDestination = Effect.fn("Activation.inspectDestination")(fun
 ) {
   const states = yield* Effect.forEach(entryPaths, (relative) => entryState(ctx, relative));
   const drift = collectDrift(states);
-  if (drift.length > 0) {
+  if (drift.length > 0)
     return yield* fail("DriftRefused", `Destination drift at ${drift.join(", ")}`, drift);
-  }
+
   const missing = states.filter((state) => state.missing).map((state) => state.path);
   const staleManaged = yield* staleManagedPaths(ctx, entryPaths, previousPaths);
   return { missing, staleManaged, preservedPaths: yield* preservedPaths(ctx) } satisfies Inspection;
@@ -153,17 +145,15 @@ export const inspectDestination = Effect.fn("Activation.inspectDestination")(fun
 const validateCurrentEntry = Effect.fn("Activation.validateCurrentEntry")(function* (ctx: Ctx) {
   const file = at(ctx, currentLink);
   const info = yield* statOf(ctx, file);
-  if (isAbsent(info)) {
-    return;
-  }
+  if (isAbsent(info)) return;
+
   if (info.type !== "SymbolicLink") {
     yield* fail("DriftRefused", `Unmanaged ${currentLink} entry in ${ctx.root}`, [currentLink]);
     return;
   }
   const link = yield* linkTextOf(ctx, file);
-  if (isAbsent(link) || isAbsent(generationIdFromLink(link))) {
+  if (isAbsent(link) || isAbsent(generationIdFromLink(link)))
     yield* fail("DriftRefused", `Foreign ${currentLink} symlink in ${ctx.root}`, [currentLink]);
-  }
 });
 export const inspectRoot = Effect.fn("Activation.inspectRoot")(function* (ctx: Ctx) {
   const rootInfo = yield* statOf(ctx, ctx.root);
@@ -173,9 +163,9 @@ export const inspectRoot = Effect.fn("Activation.inspectRoot")(function* (ctx: C
     return { kind, receipt: absent } satisfies RootState;
   }
   const receipt = yield* readReceipt(ctx);
-  if (isAbsent(receipt)) {
+  if (isAbsent(receipt))
     return yield* fail("DriftRefused", `Root ${ctx.root} has no activation receipt`, names);
-  }
+
   yield* validateCurrentEntry(ctx);
   return { kind: "managed", receipt } satisfies RootState;
 });
@@ -184,14 +174,13 @@ export const switchCurrent = Effect.fn("Activation.switchCurrent")(function* (
   ctx: Ctx,
   generation: string,
 ) {
-  if (!isGenerationId(generation)) {
+  if (!isGenerationId(generation))
     return yield* fail("InvalidGeneration", `Invalid generation id ${JSON.stringify(generation)}`);
-  }
+
   const link = at(ctx, currentLink);
   const expected = ctx.path.join(generationsDirectory, generation);
-  if ((yield* linkTextOf(ctx, link)) === expected) {
-    return false;
-  }
+  if ((yield* linkTextOf(ctx, link)) === expected) return false;
+
   const temporary = at(ctx, `${currentTempPrefix}${crypto.randomUUID()}`);
   const publish = guard(ctx.fs.rename(temporary, link)).pipe(
     Effect.onError(() => guard(ctx.fs.remove(temporary, { force: true })).pipe(Effect.ignore)),
@@ -203,12 +192,12 @@ export const reconcileDestination = Effect.fn("Activation.reconcileDestination")
   ctx: Ctx,
   inspection: Inspection,
 ) {
-  for (const relative of inspection.staleManaged) {
+  for (const relative of inspection.staleManaged)
     if ((yield* staleLink(ctx, relative)) !== absent) {
       yield* guard(ctx.fs.remove(destOf(ctx, relative), { force: true }));
       yield* record(ctx);
     }
-  }
+
   for (const relative of inspection.missing) {
     const destination = destOf(ctx, relative);
     yield* ensureDir(ctx, ctx.path.dirname(destination));
@@ -249,9 +238,8 @@ export const recordReceipt = Effect.fn("Activation.recordReceipt")(function* (
   }: { readonly prior: Receipt | Absent; readonly generation: string; readonly pin: boolean },
 ) {
   const pins = new Set(isAbsent(prior) ? [] : prior.pinned);
-  if (pin && generation !== "") {
-    pins.add(generation);
-  }
+  if (pin && generation !== "") pins.add(generation);
+
   const desired: Receipt = {
     version: 1,
     active: generation,
@@ -262,9 +250,8 @@ export const recordReceipt = Effect.fn("Activation.recordReceipt")(function* (
     prior.active === desired.active &&
     prior.pinned.length === desired.pinned.length &&
     prior.pinned.every((value, index) => value === desired.pinned[index]);
-  if (priorMatches) {
-    return false;
-  }
+  if (priorMatches) return false;
+
   yield* guard(
     AtomicFile.write(at(ctx, receiptFile), JSON.stringify(desired), { links: "replace" }),
   );

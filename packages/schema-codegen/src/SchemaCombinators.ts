@@ -2,7 +2,7 @@
  * Lower JSON Schema literals, `anyOf`/`oneOf`, and inline-object `allOf`
  * combinations without silently weakening unsupported constructs.
  */
-import type { ExprPlan, SchemaPlanError } from "#SchemaPlan";
+import type { CheckPlan, ExprPlan, SchemaPlanError } from "#SchemaPlan";
 import type { LowerContext, SchemaNode } from "#SchemaNode";
 import { Predicate, Result } from "effect";
 import {
@@ -11,7 +11,16 @@ import {
   objectMemberKeywords,
   unexpectedKeyword,
 } from "#SchemaKeywords";
+import { appendChecks, tryNotRequiredCheck } from "#SchemaChecks";
 import { asSchemaNode, childContext, collapseUnion, fail } from "#SchemaNode";
+import {
+  buildMergedObject,
+  mergeAdditional,
+  mergeProperties,
+  mergeRequired,
+  rejectClosedMerge,
+} from "#SchemaAllOfMerge";
+import type { AllOfObject } from "#SchemaAllOfMerge";
 
 const lowerLiteral = (
   value: unknown,
@@ -25,11 +34,13 @@ const lowerLiteral = (
   return fail(path, keyword, `${keyword} values of this type are unsupported`);
 };
 
-const lowerEnum = (enumItems: unknown, path: string): Result.Result<ExprPlan, SchemaPlanError> => {
-  if (!Array.isArray(enumItems)) return fail(path, "enum", "enum must be an array");
-  const literals = Result.all(enumItems.map((item) => lowerLiteral(item, path, "enum")));
-  return Result.map(literals, collapseUnion);
-};
+const lowerEnum = (enumItems: unknown, path: string): Result.Result<ExprPlan, SchemaPlanError> =>
+  Array.isArray(enumItems)
+    ? Result.map(
+        Result.all(enumItems.map((item) => lowerLiteral(item, path, "enum"))),
+        collapseUnion,
+      )
+    : fail(path, "enum", "enum must be an array");
 
 /**
  * Lower `const` or `enum` nodes, ignoring only compatible `type` siblings.
@@ -56,13 +67,16 @@ const lowerUnionMembers = (
   items: readonly unknown[],
   keyword: string,
   ctx: LowerContext,
-): Result.Result<ExprPlan, SchemaPlanError> => {
-  const memberResults = items.map((item, index) => {
-    const memberCtx = childContext(ctx, `${keyword}/${String(index)}`);
-    return memberCtx.lower(item, memberCtx);
-  });
-  return Result.map(Result.all(memberResults), collapseUnion);
-};
+): Result.Result<ExprPlan, SchemaPlanError> =>
+  Result.map(
+    Result.all(
+      items.map((item, index) => {
+        const memberCtx = childContext(ctx, `${keyword}/${String(index)}`);
+        return memberCtx.lower(item, memberCtx);
+      }),
+    ),
+    collapseUnion,
+  );
 
 /**
  * Lower `anyOf` or `oneOf` nodes without validation siblings.
@@ -74,8 +88,7 @@ export const optionalUnion = (
   obj: SchemaNode,
   ctx: LowerContext,
 ): Result.Result<ExprPlan, SchemaPlanError> | undefined => {
-  const { anyOf } = obj;
-  const { oneOf } = obj;
+  const { anyOf, oneOf } = obj;
   if (anyOf === undefined && oneOf === undefined) return undefined;
   if (anyOf !== undefined && oneOf !== undefined)
     return fail(ctx.path, "anyOf", "cannot combine anyOf and oneOf");
@@ -83,9 +96,9 @@ export const optionalUnion = (
   const items = obj[keyword];
   if (!Array.isArray(items)) return fail(ctx.path, keyword, `${keyword} must be an array`);
   const unexpected = unexpectedKeyword(obj, new Set([keyword]));
-  if (unexpected !== undefined)
-    return fail(ctx.path, unexpected, `unsupported keyword "${unexpected}" alongside ${keyword}`);
-  return lowerUnionMembers(items, keyword, ctx);
+  return unexpected === undefined
+    ? lowerUnionMembers(items, keyword, ctx)
+    : fail(ctx.path, unexpected, `unsupported keyword "${unexpected}" alongside ${keyword}`);
 };
 
 const allOfSibling = (obj: SchemaNode): SchemaNode | undefined => {
@@ -98,15 +111,11 @@ const allOfSibling = (obj: SchemaNode): SchemaNode | undefined => {
   return sibling;
 };
 
-type AllOfObject = {
-  readonly node: SchemaNode;
-  readonly path: string;
-};
-
 type AllOfMember =
   | { readonly kind: "skip" }
   | { readonly kind: "never" }
-  | { readonly kind: "object"; readonly value: AllOfObject };
+  | { readonly kind: "object"; readonly value: AllOfObject }
+  | { readonly kind: "check"; readonly value: CheckPlan };
 
 const validateObjectMember = (
   node: SchemaNode,
@@ -129,23 +138,16 @@ const validateObjectMember = (
       "additionalProperties",
       "additionalProperties must be a boolean or schema object",
     );
-  if (additional === false)
-    return fail(
-      path,
-      "additionalProperties",
-      "cannot merge allOf members that use additionalProperties: false",
-    );
   return Result.succeed({ kind: "object", value: { node, path } });
 };
 
-const classifyAllOfMember = (
-  member: unknown,
+const classifyObjectNode = (
+  node: SchemaNode,
   path: string,
 ): Result.Result<AllOfMember, SchemaPlanError> => {
-  if (member === true) return Result.succeed({ kind: "skip" });
-  if (member === false) return Result.succeed({ kind: "never" });
-  const node = asSchemaNode(member);
-  if (node === undefined) return fail(path, "allOf", "allOf members must be schema objects");
+  const notRequired = tryNotRequiredCheck(node, path);
+  if (notRequired !== undefined)
+    return Result.map(notRequired, (value) => ({ kind: "check", value }));
   const unsupported = firstUnsupportedKeyword(node);
   if (unsupported !== undefined)
     return fail(path, unsupported, `unsupported JSON Schema keyword "${unsupported}"`);
@@ -155,91 +157,66 @@ const classifyAllOfMember = (
   return validateObjectMember(node, path);
 };
 
-const collectAllOfObjects = (
+const classifyAllOfMember = (
+  member: unknown,
+  path: string,
+): Result.Result<AllOfMember, SchemaPlanError> => {
+  if (member === true) return Result.succeed({ kind: "skip" });
+  if (member === false) return Result.succeed({ kind: "never" });
+  const node = asSchemaNode(member);
+  return node === undefined
+    ? fail(path, "allOf", "allOf members must be schema objects")
+    : classifyObjectNode(node, path);
+};
+
+const collectAllOfMembers = (
   members: readonly unknown[],
   ctx: LowerContext,
-): Result.Result<readonly AllOfObject[], SchemaPlanError> =>
+): Result.Result<
+  { readonly objects: readonly AllOfObject[]; readonly checks: readonly CheckPlan[] },
+  SchemaPlanError
+> =>
   Result.gen(function* () {
     const objects: AllOfObject[] = [];
+    const checks: CheckPlan[] = [];
     for (const [index, member] of members.entries()) {
       const memberPath = `${ctx.path}/allOf/${String(index)}`;
       const classified = yield* classifyAllOfMember(member, memberPath);
       if (classified.kind === "never")
         return yield* fail(memberPath, "allOf", "allOf includes false");
       if (classified.kind === "object") objects.push(classified.value);
+      else if (classified.kind === "check") checks.push(classified.value);
     }
-    return objects;
+    yield* rejectClosedMerge(objects);
+    return { objects, checks };
   });
 
-const mergeProperties = (members: readonly AllOfObject[]): Record<string, unknown> => {
-  const merged: Record<string, unknown> = {};
-  for (const member of members) {
-    const properties = asSchemaNode(member.node["properties"]) ?? {};
-    for (const [key, value] of Object.entries(properties)) {
-      const existing = merged[key];
-      merged[key] = existing === undefined ? value : { allOf: [existing, value] };
-    }
-  }
-  return merged;
-};
-
-const mergeRequired = (
-  members: readonly AllOfObject[],
-): Result.Result<ReadonlySet<string>, SchemaPlanError> => {
-  const required = new Set<string>();
-  for (const member of members) {
-    const raw = member.node["required"];
-    if (raw !== undefined) {
-      if (!Array.isArray(raw))
-        return fail(member.path, "required", "required must be an array of strings");
-      for (const item of raw) {
-        if (!Predicate.isString(item))
-          return fail(member.path, "required", "required entries must be strings");
-        required.add(item);
-      }
-    }
-  }
-  return Result.succeed(required);
-};
-
-const mergeAdditional = (members: readonly AllOfObject[]): readonly unknown[] => {
-  const schemas: unknown[] = [];
-  for (const member of members) {
-    const additional = member.node["additionalProperties"];
-    if (Predicate.isObject(additional)) schemas.push(additional);
-  }
-  return schemas;
-};
-
-const buildMergedObject = (
-  properties: Record<string, unknown>,
-  required: ReadonlySet<string>,
-  additionalSchemas: readonly unknown[],
-): Record<string, unknown> => {
-  const merged: Record<string, unknown> = { type: "object", properties };
-  if (required.size > 0) merged["required"] = [...required];
-  const [singleAdditional] = additionalSchemas;
-  if (additionalSchemas.length === 1 && singleAdditional !== undefined)
-    merged["additionalProperties"] = singleAdditional;
-  else if (additionalSchemas.length > 1)
-    merged["additionalProperties"] = { allOf: additionalSchemas };
-  return merged;
-};
+const lowerMergedObjects = (
+  objects: readonly AllOfObject[],
+  ctx: LowerContext,
+): Result.Result<ExprPlan, SchemaPlanError> =>
+  Result.gen(function* () {
+    const [single] = objects;
+    if (objects.length === 1 && single !== undefined)
+      return yield* ctx.lower(single.node, { ...ctx, path: single.path });
+    const required = yield* mergeRequired(objects);
+    return yield* ctx.lower(
+      buildMergedObject(mergeProperties(objects), required, mergeAdditional(objects)),
+      ctx,
+    );
+  });
 
 const mergeAllOfMembers = (
   members: readonly unknown[],
   ctx: LowerContext,
 ): Result.Result<ExprPlan, SchemaPlanError> =>
   Result.gen(function* () {
-    const objects = yield* collectAllOfObjects(members, ctx);
-    const [single] = objects;
-    if (objects.length === 0) return { kind: "unknown" };
-    if (objects.length === 1 && single !== undefined)
-      return yield* ctx.lower(single.node, { ...ctx, path: single.path });
-    const properties = mergeProperties(objects);
-    const required = yield* mergeRequired(objects);
-    const additionalSchemas = mergeAdditional(objects);
-    return yield* ctx.lower(buildMergedObject(properties, required, additionalSchemas), ctx);
+    const { objects, checks } = yield* collectAllOfMembers(members, ctx);
+    if (objects.length === 0)
+      return checks.length === 0
+        ? { kind: "unknown" }
+        : yield* fail(ctx.path, "not", "not.required check requires an object schema");
+    return appendChecks(yield* lowerMergedObjects(objects, ctx), checks);
   });
 
 const lowerAllOfList = (

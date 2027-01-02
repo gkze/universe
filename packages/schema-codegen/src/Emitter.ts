@@ -9,6 +9,14 @@ import type { SchemaPlan } from "#SchemaPlan";
 const loadNative = () => import("#native");
 /* oxlint-enable typescript/promise-function-async */
 
+const numericCheckDigits =
+  /(?<=\bSchema\.(?:isGreaterThanOrEqualTo|isLessThanOrEqualTo|isGreaterThan|isLessThan|isMultipleOf|isMinLength|isMaxLength|Literal)\(-?)\d{5,}(?=\))/gu;
+
+// Oxc_codegen prints runtime NumericLiteral values via ryu_js without underscores;
+// group 5+-digit integers to satisfy unicorn/numeric-separators-style.
+const insertNumericSeparators = (source: string): string =>
+  source.replaceAll(numericCheckDigits, (digits) => digits.replaceAll(/\B(?=(?:\d{3})+$)/gu, "_"));
+
 /**
  * Emit a TypeScript module from a {@link SchemaPlan} through `#native`.
  * @param plan - Serializable schema plan.
@@ -25,7 +33,7 @@ export const emitSchemaPlan = (plan: SchemaPlan): Effect.Effect<string, CodegenE
           cause,
         }),
     });
-    return yield* Effect.try({
+    const raw = yield* Effect.try({
       try: () => native.emitSchemaModule(JSON.stringify(plan)),
       catch: (cause) =>
         new CodegenError({
@@ -34,4 +42,5 @@ export const emitSchemaPlan = (plan: SchemaPlan): Effect.Effect<string, CodegenE
           cause,
         }),
     });
+    return insertNumericSeparators(raw);
   });

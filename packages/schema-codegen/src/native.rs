@@ -6,16 +6,17 @@
 
 use napi::{Error, Result};
 use napi_derive::napi;
-use oxc_allocator::{Allocator, Vec as ArenaVec};
+use oxc_allocator::{Allocator, GetAllocator, Vec as ArenaVec};
 use oxc_ast::{
     Comment, CommentKind, CommentPosition,
     ast::{
         Argument, ArrayExpressionElement, ArrowFunctionBody, BindingIdentifier, BindingPattern,
-        Declaration, Expression, FormalParameterKind, FormalParameters, IdentifierName,
-        IdentifierReference, ImportDeclarationSpecifier, ImportOrExportKind, ModuleExportName,
-        NumberBase, ObjectProperty, ObjectPropertyKind, Program, PropertyKey, PropertyKind,
-        Statement, StringLiteral, TSType, TSTypeName, TSTypeQueryExprName, UnaryOperator,
-        VariableDeclarationKind, VariableDeclarator,
+        Declaration, Expression, FormalParameter, FormalParameterKind, FormalParameters,
+        IdentifierName, IdentifierReference, ImportDeclarationSpecifier, ImportOrExportKind,
+        LogicalOperator, ModuleExportName, NumberBase, ObjectProperty, ObjectPropertyKind, Program,
+        PropertyKey, PropertyKind, RegExp, RegExpFlags, RegExpPattern, Statement, StringLiteral,
+        TSType, TSTypeName, TSTypeQueryExprName, UnaryOperator, VariableDeclarationKind,
+        VariableDeclarator,
     },
     builder::AstBuilder,
 };
@@ -109,6 +110,7 @@ enum CheckPlan {
     GreaterThan { value: f64 },
     LessThan { value: f64 },
     MultipleOf { divisor: f64 },
+    NotRequired { keys: Vec<String> },
 }
 
 /// Emit a TypeScript module defining `Effect` Schemas from a JSON-encoded
@@ -510,18 +512,19 @@ fn build_check_expr<'a>(ast: &AstBuilder<'a>, check: &'a CheckPlan) -> Expressio
             schema_call(ast, "isMaxLength", args)
         }
         CheckPlan::Pattern { pattern } => {
-            let mut re_args = ArenaVec::new_in(ast);
-            re_args.push(Argument::from(Expression::new_string_literal(
+            let escaped = escape_regex_literal(pattern);
+            let regex = Expression::new_reg_exp_literal(
                 SPAN,
-                pattern.as_str(),
+                RegExp {
+                    pattern: RegExpPattern {
+                        text: ast.allocator().alloc_str(&escaped).into(),
+                        pattern: None,
+                    },
+                    flags: RegExpFlags::U,
+                },
                 None,
                 ast,
-            )));
-            re_args.push(Argument::from(Expression::new_string_literal(
-                SPAN, "u", None, ast,
-            )));
-            let regex =
-                Expression::new_new_expression(SPAN, ident_expr(ast, "RegExp"), None, re_args, ast);
+            );
             let mut args = ArenaVec::new_in(ast);
             args.push(Argument::from(regex));
             schema_call(ast, "isPattern", args)
@@ -551,5 +554,97 @@ fn build_check_expr<'a>(ast: &AstBuilder<'a>, check: &'a CheckPlan) -> Expressio
             args.push(Argument::from(num_expr(ast, *divisor)));
             schema_call(ast, "isMultipleOf", args)
         }
+        CheckPlan::NotRequired { keys } => build_not_required_filter(ast, keys),
     }
+}
+
+fn escape_regex_literal(pattern: &str) -> String {
+    if pattern.is_empty() {
+        return "(?:)".to_owned();
+    }
+    let mut out = String::with_capacity(pattern.len());
+    let mut escaped = false;
+    for ch in pattern.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+        } else if ch == '\\' {
+            out.push(ch);
+            escaped = true;
+        } else if ch == '/' {
+            out.push('\\');
+            out.push('/');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn build_has_own_expr<'a>(ast: &AstBuilder<'a>, key: &'a str) -> Expression<'a> {
+    let callee = Expression::new_static_member_expression(
+        SPAN,
+        ident_expr(ast, "Object"),
+        IdentifierName::new(SPAN, "hasOwn", ast),
+        false,
+        ast,
+    );
+    let mut args = ArenaVec::new_in(ast);
+    args.push(Argument::from(ident_expr(ast, "value")));
+    args.push(Argument::from(Expression::new_string_literal(
+        SPAN, key, None, ast,
+    )));
+    call_expr(ast, callee, args)
+}
+
+fn build_not_required_filter<'a>(ast: &AstBuilder<'a>, keys: &'a [String]) -> Expression<'a> {
+    let body_expr = keys
+        .iter()
+        .map(|key| build_has_own_expr(ast, key.as_str()))
+        .reduce(|left, right| {
+            Expression::new_logical_expression(SPAN, left, LogicalOperator::And, right, ast)
+        })
+        .map_or_else(
+            || Expression::new_boolean_literal(SPAN, true, ast),
+            |all_present| {
+                Expression::new_unary_expression(
+                    SPAN,
+                    UnaryOperator::LogicalNot,
+                    Expression::new_parenthesized_expression(SPAN, all_present, ast),
+                    ast,
+                )
+            },
+        );
+    let mut items = ArenaVec::new_in(ast);
+    items.push(FormalParameter::new(
+        SPAN,
+        ArenaVec::new_in(ast),
+        BindingPattern::new_binding_identifier(SPAN, "value", ast),
+        None,
+        None,
+        false,
+        None,
+        false,
+        false,
+        ast,
+    ));
+    let params = FormalParameters::boxed(
+        SPAN,
+        FormalParameterKind::ArrowFormalParameters,
+        items,
+        None,
+        ast,
+    );
+    let arrow = Expression::new_arrow_function_expression(
+        SPAN,
+        false,
+        None,
+        params,
+        None,
+        ArrowFunctionBody::from(body_expr),
+        ast,
+    );
+    let mut args = ArenaVec::new_in(ast);
+    args.push(Argument::from(arrow));
+    schema_call(ast, "makeFilter", args)
 }

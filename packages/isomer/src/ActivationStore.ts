@@ -183,19 +183,19 @@ const canonicalPath = (ctx: PathAndFs, input: string): Effect.Effect<string, Act
   ): Effect.Effect<string, ActivationError> =>
     pathExists(ctx, current).pipe(
       Effect.flatMap((exists) => {
-        if (exists) {
+        if (exists)
           return guard(ctx.fs.realPath(current)).pipe(
             Effect.map((real) =>
               trailing.length === 0 ? real : ctx.path.join(real, ...trailing.toReversed()),
             ),
           );
-        }
+
         const parent = ctx.path.dirname(current);
-        if (parent === current) {
+        if (parent === current)
           return Effect.succeed(
             trailing.length === 0 ? current : ctx.path.join(current, ...trailing.toReversed()),
           );
-        }
+
         return walk(parent, [...trailing, ctx.path.basename(current)]);
       }),
     );
@@ -217,29 +217,26 @@ const homeCandidates = Effect.fn("Activation.homeCandidates")(function* () {
     .pipe(Config.withDefault(""))
     .parse(ConfigProvider.fromEnv({ preserveEmptyStrings: true }))
     .pipe(Effect.orElseSucceed(() => ""));
-  if (envHome.trim() !== "") {
-    candidates.push(envHome);
-  }
+  if (envHome.trim() !== "") candidates.push(envHome);
+
   const osHome = nodeHomedir();
-  if (osHome.trim() !== "") {
-    candidates.push(osHome);
-  }
+  if (osHome.trim() !== "") candidates.push(osHome);
+
   return candidates;
 });
 const homePaths = Effect.fn("Activation.homePaths")(function* (ctx: PathAndFs) {
   const candidates = yield* homeCandidates();
-  if (candidates.length === 0) {
+  if (candidates.length === 0)
     return yield* fail("InvalidRoot", "Cannot resolve a home directory to protect");
-  }
+
   const canonical = yield* Effect.forEach(candidates, (candidate) => canonicalPath(ctx, candidate));
   return [...new Set(canonical)];
 });
 const isFilesystemRoot = (path: Path.Path, candidate: string): boolean =>
   candidate === path.sep || path.dirname(candidate) === candidate;
 const isSameOrAncestor = (path: Path.Path, candidate: string, home: string): boolean => {
-  if (candidate === home) {
-    return true;
-  }
+  if (candidate === home) return true;
+
   const prefix = candidate.endsWith(path.sep) ? candidate : `${candidate}${path.sep}`;
   return home.startsWith(prefix);
 };
@@ -248,9 +245,9 @@ const guardRoot = (
   root: string,
   homes: readonly string[],
 ): Effect.Effect<void, ActivationError> => {
-  if (isFilesystemRoot(path, root)) {
+  if (isFilesystemRoot(path, root))
     return fail("InvalidRoot", `Refusing filesystem root ${root}`, [root]);
-  }
+
   return homes.some((home) => isSameOrAncestor(path, root, home))
     ? fail("InvalidRoot", `Refusing non-disposable root ${root}`, [root])
     : Effect.void;

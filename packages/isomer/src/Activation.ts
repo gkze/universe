@@ -86,9 +86,9 @@ const prepare = Effect.fn("Activation.prepare")(function* (spec: GenerationSpec)
       }),
     ),
   );
-  if (new Set(entries.map((entry) => entry.path)).size !== entries.length) {
+  if (new Set(entries.map((entry) => entry.path)).size !== entries.length)
     return yield* fail("InvalidSpec", "Activation entries must have distinct paths");
-  }
+
   const sorted = entries.toSorted((left, right) => compareCodeUnits(left.path, right.path));
   const manifestEntries = sorted.map(({ path, digest: sha, executable }) => ({
     path,
@@ -104,9 +104,8 @@ const prepare = Effect.fn("Activation.prepare")(function* (spec: GenerationSpec)
 });
 const activeId = Effect.fn("Activation.activeId")(function* (ctx: Ctx, receipt: Receipt | Absent) {
   const receiptActive = isAbsent(receipt) ? "" : receipt.active;
-  if (receiptActive !== "") {
-    return receiptActive;
-  }
+  if (receiptActive !== "") return receiptActive;
+
   const current = yield* linkTextOf(ctx, at(ctx, currentLink));
   return isAbsent(current) ? absent : generationIdFromLink(current);
 });
@@ -115,9 +114,8 @@ const activePaths = Effect.fn("Activation.activePaths")(function* (
   receipt: Receipt | Absent,
 ) {
   const active = yield* activeId(ctx, receipt);
-  if (isAbsent(active)) {
-    return [];
-  }
+  if (isAbsent(active)) return [];
+
   const manifest = yield* generationAt(ctx, active);
   return isAbsent(manifest) ? [] : manifest.entries.map((entry) => entry.path);
 });
@@ -160,9 +158,9 @@ export const rollback = Effect.fn("Activation.rollback")(function* (
   generation: string,
   options?: ActivationOptions,
 ) {
-  if (!isGenerationId(generation)) {
+  if (!isGenerationId(generation))
     return yield* fail("InvalidGeneration", `Invalid generation id ${JSON.stringify(generation)}`);
-  }
+
   const ctx = yield* context(rootInput);
   const state = yield* inspectRoot(ctx);
   const manifest = yield* rollbackTarget(ctx, generation);
@@ -190,12 +188,10 @@ const collectObject = Effect.fn("Activation.collectObject")(function* (
   }: { readonly file: string; readonly sha: string; readonly referenced: ReadonlySet<string> },
 ) {
   const info = yield* statOf(ctx, file);
-  if (isAbsent(info) || info.type !== "File") {
-    return "retained" as const;
-  }
-  if (referenced.has(sha)) {
-    return "retained" as const;
-  }
+  if (isAbsent(info) || info.type !== "File") return "retained" as const;
+
+  if (referenced.has(sha)) return "retained" as const;
+
   yield* guard(ctx.fs.remove(file, { recursive: true, force: true }));
   yield* record(ctx);
   return "collected" as const;
@@ -220,11 +216,8 @@ const collectObjects = Effect.fn("Activation.collectObjects")(function* (
       sha: name.slice(objectPrefix.length),
       referenced,
     });
-    if (state === "collected") {
-      collected += 1;
-    } else {
-      retained += 1;
-    }
+    if (state === "collected") collected += 1;
+    else retained += 1;
   }
   return { collectedCount: collected, retainedCount: retained } satisfies GarbageCollectionResult;
 });
@@ -235,19 +228,14 @@ const referencedDigests = Effect.fn("Activation.referencedDigests")(function* (
   const referenced = new Set<string>();
   for (const id of ids) {
     const manifest = yield* generationAt(ctx, id);
-    if (!isAbsent(manifest)) {
-      for (const entry of manifest.entries) {
-        referenced.add(entry.digest);
-      }
-    }
+    if (!isAbsent(manifest)) for (const entry of manifest.entries) referenced.add(entry.digest);
   }
   return referenced;
 });
 const retainedIds = (receipt: Receipt): Set<string> => {
   const ids = new Set(receipt.pinned);
-  if (receipt.active !== "") {
-    ids.add(receipt.active);
-  }
+  if (receipt.active !== "") ids.add(receipt.active);
+
   return ids;
 };
 const collectStoreObjects = Effect.fn("Activation.collectStoreObjects")(function* (
@@ -256,9 +244,9 @@ const collectStoreObjects = Effect.fn("Activation.collectStoreObjects")(function
 ) {
   const store = at(ctx, storeDirectory);
   const info = yield* statOf(ctx, store);
-  if (isAbsent(info) || info.type !== "Directory") {
+  if (isAbsent(info) || info.type !== "Directory")
     return { collectedCount: 0, retainedCount: 0 } satisfies GarbageCollectionResult;
-  }
+
   const names = yield* guard(ctx.fs.readDirectory(store));
   return yield* collectObjects(ctx, {
     store,
@@ -269,9 +257,9 @@ const collectStoreObjects = Effect.fn("Activation.collectStoreObjects")(function
 export const collectGarbage = Effect.fn("Activation.collectGarbage")(function* (rootInput: string) {
   const ctx = yield* context(rootInput);
   const state = yield* inspectRoot(ctx);
-  if (state.kind !== "managed") {
+  if (state.kind !== "managed")
     return { collectedCount: 0, retainedCount: 0 } satisfies GarbageCollectionResult;
-  }
+
   const retained = retainedIds(state.receipt);
   const referenced = yield* referencedDigests(ctx, retained);
   yield* pruneGenerations(ctx, retained);

@@ -22,10 +22,12 @@ export const AgentsToml = Schema.StructWithRest(
     default_subagent_reasoning_effort: Schema.optionalKey(Schema.suspend(() => ReasoningEffort)),
     enabled: Schema.optionalKey(Schema.Boolean),
     interrupt_message: Schema.optionalKey(Schema.Boolean),
-    max_concurrent_threads_per_session: Schema.optionalKey(Schema.Number),
-    max_depth: Schema.optionalKey(Schema.Number),
+    max_concurrent_threads_per_session: Schema.optionalKey(
+      Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+    ),
+    max_depth: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   }),
-  [Schema.Record(Schema.String, Schema.Unknown)],
+  [Schema.Record(Schema.String, AgentRoleToml)],
 );
 export const AllowDenyRequirementToml = Schema.Union([
   Schema.Literal("allow"),
@@ -72,7 +74,7 @@ export const ApprovalsReviewer = Schema.Union([
 ]);
 export const AppsConfigToml = Schema.StructWithRest(
   Schema.Struct({ _default: Schema.optionalKey(Schema.suspend(() => AppsDefaultConfig)) }),
-  [Schema.Record(Schema.String, Schema.Unknown)],
+  [Schema.Record(Schema.String, AppConfig)],
 );
 export const AppsDefaultConfig = Schema.Struct({
   approvals_reviewer: Schema.optionalKey(ApprovalsReviewer),
@@ -92,7 +94,15 @@ export const AsyncClassifierMode = Schema.Union([
 ]);
 export const AsyncCompactionConfigToml = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
-  model_async_compact_threshold_percent: Schema.optionalKey(Schema.Number),
+  model_async_compact_threshold_percent: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(1),
+        Schema.isLessThanOrEqualTo(100),
+      ),
+    ),
+  ),
 });
 export const AuthCredentialsStoreMode = Schema.Union([
   Schema.Literal("file"),
@@ -107,23 +117,33 @@ export const AutoCompactTokenLimitScope = Schema.Union([
 export const AutoReviewToml = Schema.StructWithRest(
   Schema.Struct({
     circuit_break_action: Schema.optionalKey(Schema.suspend(() => CircuitBreakAction)),
-    conversation_history_max_output_tokens: Schema.optionalKey(Schema.Number),
+    conversation_history_max_output_tokens: Schema.optionalKey(
+      Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+    ),
     experimental_conversation_history_prompt: Schema.optionalKey(Schema.String),
     policy: Schema.optionalKey(Schema.String),
-    timeout_ms: Schema.optionalKey(Schema.Number),
+    timeout_ms: Schema.optionalKey(
+      Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+    ),
   }),
   [Schema.Record(Schema.String, Schema.Unknown)],
 );
 export const AwsAuthRefreshConfig = Schema.Struct({
   args: Schema.optionalKey(Schema.Array(Schema.String)),
   command: Schema.String,
-  timeout_ms: Schema.optionalKey(Schema.Number),
+  timeout_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
 });
 export const AwsSigV4Config = Schema.Struct({
   access_key_id: Schema.suspend(() => ProxySecretSource),
-  max_body_bytes: Schema.optionalKey(Schema.Number),
+  max_body_bytes: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   placeholder_access_key_id: Schema.String,
-  port: Schema.optionalKey(Schema.Number),
+  port: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   region: Schema.String,
   secret_access_key: Schema.suspend(() => ProxySecretSource),
   service: Schema.String,
@@ -134,8 +154,12 @@ export const BodySecretReplacement = Schema.Struct({
   secret: Schema.suspend(() => ProxySecretSource),
 });
 export const BodySecretSubstitutionConfig = Schema.Struct({
-  max_body_bytes: Schema.optionalKey(Schema.Number),
-  port: Schema.optionalKey(Schema.Number),
+  max_body_bytes: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
+  port: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   replacements: Schema.Array(BodySecretReplacement),
 });
 export const BrowserUseConfigToml = Schema.Struct({
@@ -164,19 +188,25 @@ export const CloudToml = Schema.Struct({
   skills: Schema.optionalKey(Schema.suspend(() => FeatureToggleToml)),
 });
 export const CodeModeConfigToml = Schema.Struct({
-  default_exec_yield_time_ms: Schema.optionalKey(Schema.Number),
+  default_exec_yield_time_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   direct_only_tool_namespaces: Schema.optionalKey(Schema.Array(Schema.String)),
   enabled: Schema.optionalKey(Schema.Boolean),
   excluded_tool_namespaces: Schema.optionalKey(Schema.Array(Schema.String)),
   experimental_show_cell_overhead: Schema.optionalKey(Schema.Boolean),
-  tool_input_schema_max_bytes: Schema.optionalKey(Schema.Number),
+  tool_input_schema_max_bytes: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
 });
 export const CodeModeHostConfigToml = Schema.Struct({
   disable_in_process_fallback: Schema.optionalKey(Schema.Boolean),
   enabled: Schema.optionalKey(Schema.Boolean),
 });
 export const CodeModeToml = Schema.Struct({
-  heartbeat_interval_s: Schema.optionalKey(Schema.Number),
+  heartbeat_interval_s: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
 });
 export const ComputerUseConfigToml = Schema.Struct({
   default_app_access: Schema.optionalKey(AllowDenyRequirementToml),
@@ -523,7 +553,9 @@ export const CredentialAuthMethod = Schema.Union([
 export const CredentialExportConfig = Schema.Struct({
   args: Schema.optionalKey(Schema.Array(Schema.String)),
   command: Schema.String,
-  timeout_ms: Schema.optionalKey(Schema.Number),
+  timeout_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
 });
 export const CredentialPermissionsToml = Schema.Struct({});
 export const CredentialProviderConfig = Schema.Struct({
@@ -539,7 +571,9 @@ export const CurrentTimeReminderConfigToml = Schema.Struct({
   clock_source: Schema.optionalKey(Schema.suspend(() => CurrentTimeSource)),
   delivery_mode: Schema.optionalKey(Schema.suspend(() => CurrentTimeReminderDeliveryMode)),
   enabled: Schema.optionalKey(Schema.Boolean),
-  reminder_interval_seconds: Schema.optionalKey(Schema.Number),
+  reminder_interval_seconds: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   sleep_tool: Schema.optionalKey(Schema.Boolean),
 });
 export const CurrentTimeReminderDeliveryMode = Schema.Union([
@@ -555,8 +589,10 @@ export const ExperimentalRequestUserInput = Schema.Struct({
 });
 export const ExternalConfigMigrationPrompts = Schema.Struct({
   home: Schema.optionalKey(Schema.Boolean),
-  home_last_prompted_at: Schema.optionalKey(Schema.Number),
-  project_last_prompted_at: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+  home_last_prompted_at: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
+  project_last_prompted_at: Schema.optionalKey(
+    Schema.Record(Schema.String, Schema.Number.pipe(Schema.check(Schema.isInt()))),
+  ),
   projects: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
 });
 export const FeatureToggleToml = Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) });
@@ -627,7 +663,11 @@ export const FilesystemPermissionToml = Schema.Union([
   Schema.Record(Schema.String, FileSystemAccessMode),
 ]);
 export const FilesystemPermissionsToml = Schema.StructWithRest(
-  Schema.Struct({ glob_scan_max_depth: Schema.optionalKey(Schema.Number) }),
+  Schema.Struct({
+    glob_scan_max_depth: Schema.optionalKey(
+      Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+    ),
+  }),
   [Schema.Record(Schema.String, Schema.Unknown)],
 );
 export const ForcedChatgptWorkspaceIds = Schema.Union([Schema.String, Schema.Array(Schema.String)]);
@@ -656,18 +696,24 @@ export const GatewayOAuthSettings = Schema.Struct({
   credentials_store: Schema.optionalKey(Schema.suspend(() => OAuthCredentialsStore)),
   delivery: Schema.optionalKey(GatewayOAuthDelivery),
   device_authorization_url: Schema.optionalKey(Schema.String),
-  redirect_port: Schema.optionalKey(Schema.Number),
+  redirect_port: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   resource: Schema.optionalKey(Schema.String),
   scopes: Schema.optionalKey(Schema.Array(Schema.String)),
   token_url: Schema.String,
 });
 export const GhostSnapshotToml = Schema.Struct({
   disable_warnings: Schema.optionalKey(Schema.Boolean),
-  ignore_large_untracked_dirs: Schema.optionalKey(Schema.Number),
-  ignore_large_untracked_files: Schema.optionalKey(Schema.Number),
+  ignore_large_untracked_dirs: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
+  ignore_large_untracked_files: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt())),
+  ),
 });
 export const GoalsToml = Schema.Struct({
-  max_goal_token_budget: Schema.optionalKey(Schema.Number),
+  max_goal_token_budget: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
 });
 export const GranularApprovalConfig = Schema.StructWithRest(
   Schema.Struct({
@@ -680,13 +726,21 @@ export const GranularApprovalConfig = Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Unknown)],
 );
 export const GuardianElasticSectionConfigToml = Schema.Struct({
-  max_section_entry_tokens: Schema.Number,
-  max_total_section_tokens: Schema.optionalKey(Schema.Number),
-  min_total_section_tokens: Schema.Number,
+  max_section_entry_tokens: Schema.Number.pipe(
+    Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  ),
+  max_total_section_tokens: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
+  min_total_section_tokens: Schema.Number.pipe(
+    Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)),
+  ),
   nested_tool_names: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export const GuardianV2ConfigToml = Schema.Struct({
-  async_classifier_conversation_token_limit: Schema.optionalKey(Schema.Number),
+  async_classifier_conversation_token_limit: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
   async_classifier_mode: Schema.optionalKey(AsyncClassifierMode),
   async_elastic_budgeting: Schema.optionalKey(Schema.Boolean),
   async_elastic_sections: Schema.optionalKey(
@@ -695,15 +749,45 @@ export const GuardianV2ConfigToml = Schema.Struct({
   classifier_instructions: Schema.optionalKey(Schema.String),
   enabled: Schema.optionalKey(Schema.Boolean),
   free_guardian: Schema.optionalKey(Schema.Boolean),
-  max_action_tokens: Schema.optionalKey(Schema.Number),
-  max_classifier_instruction_tokens: Schema.optionalKey(Schema.Number),
-  max_parent_compaction_tokens: Schema.optionalKey(Schema.Number),
-  max_tool_call_lag: Schema.optionalKey(Schema.Number),
+  max_action_tokens: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(100),
+        Schema.isLessThanOrEqualTo(1e5),
+      ),
+    ),
+  ),
+  max_classifier_instruction_tokens: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(100),
+        Schema.isLessThanOrEqualTo(1e5),
+      ),
+    ),
+  ),
+  max_parent_compaction_tokens: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(100),
+        Schema.isLessThanOrEqualTo(1e5),
+      ),
+    ),
+  ),
+  max_tool_call_lag: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   persist_scores: Schema.optionalKey(Schema.Boolean),
   reasoning_effort: Schema.optionalKey(Schema.suspend(() => ReasoningEffort)),
   reuse_parent_compaction: Schema.optionalKey(Schema.Boolean),
   review_scope: Schema.optionalKey(Schema.suspend(() => GuardianV2ReviewScopeConfigToml)),
-  review_threshold: Schema.optionalKey(Schema.Number),
+  review_threshold: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(1)),
+    ),
+  ),
   sync_elastic_budgeting: Schema.optionalKey(Schema.Boolean),
   sync_elastic_sections: Schema.optionalKey(
     Schema.Record(Schema.String, GuardianElasticSectionConfigToml),
@@ -718,11 +802,45 @@ export const GuardianV2ReviewScopeConfigToml = Schema.Struct({
 });
 export const GuardianV2TranscriptConfigToml = Schema.Struct({
   include_images: Schema.optionalKey(Schema.Boolean),
-  max_message_entry_tokens: Schema.optionalKey(Schema.Number),
-  max_message_transcript_tokens: Schema.optionalKey(Schema.Number),
-  max_recent_non_user_entries: Schema.optionalKey(Schema.Number),
-  max_tool_entry_tokens: Schema.optionalKey(Schema.Number),
-  max_tool_transcript_tokens: Schema.optionalKey(Schema.Number),
+  max_message_entry_tokens: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(100),
+        Schema.isLessThanOrEqualTo(1e5),
+      ),
+    ),
+  ),
+  max_message_transcript_tokens: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(100),
+        Schema.isLessThanOrEqualTo(1e5),
+      ),
+    ),
+  ),
+  max_recent_non_user_entries: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
+  max_tool_entry_tokens: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(100),
+        Schema.isLessThanOrEqualTo(1e5),
+      ),
+    ),
+  ),
+  max_tool_transcript_tokens: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(100),
+        Schema.isLessThanOrEqualTo(1e5),
+      ),
+    ),
+  ),
   sources: Schema.optionalKey(Schema.Array(Schema.suspend(() => GuardianV2TranscriptSource))),
 });
 export const GuardianV2TranscriptSource = Schema.Union([
@@ -733,32 +851,40 @@ export const GuardianV2TranscriptSource = Schema.Union([
 export const GuardianV3ConfigToml = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   housekeeper: Schema.optionalKey(Schema.suspend(() => GuardianV3HousekeeperConfigToml)),
-  max_instruction_tokens: Schema.optionalKey(Schema.Number),
+  max_instruction_tokens: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   message_board_in_memory: Schema.optionalKey(Schema.Boolean),
   reviewer: Schema.optionalKey(Schema.suspend(() => GuardianV3ReviewerConfigToml)),
-  shadow_board_limit_mib: Schema.optionalKey(Schema.Number),
+  shadow_board_limit_mib: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
   shadow_enabled: Schema.optionalKey(Schema.Boolean),
 });
 export const GuardianV3HousekeeperBatchLimit = Schema.Union([
   Schema.Struct({
-    limit: Schema.Number,
+    limit: Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
     mode: Schema.Literal("tokens"),
   }),
   Schema.Struct({
-    limit: Schema.Number,
+    limit: Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
     mode: Schema.Literal("messages"),
   }),
 ]);
 export const GuardianV3HousekeeperConfigToml = Schema.Struct({
   batch_limit: Schema.optionalKey(GuardianV3HousekeeperBatchLimit),
-  batch_timeout_ms: Schema.optionalKey(Schema.Number),
+  batch_timeout_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
   routing_instructions: Schema.optionalKey(Schema.String),
 });
 export const GuardianV3ReviewerConfigToml = Schema.Struct({
   retrieval_instructions: Schema.optionalKey(Schema.String),
 });
 export const History = Schema.Struct({
-  max_bytes: Schema.optionalKey(Schema.Number),
+  max_bytes: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   persistence: Schema.optionalKey(Schema.suspend(() => HistoryPersistence)),
 });
 export const HistoryPersistence = Schema.Union([
@@ -772,25 +898,39 @@ export const HookFailurePolicy = Schema.Union([
 export const HookHandlerConfig = Schema.Union([
   Schema.StructWithRest(
     Schema.Struct({
-      additionalContextLimit: Schema.optionalKey(Schema.Number),
+      additionalContextLimit: Schema.optionalKey(
+        Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+      ),
       async: Schema.optionalKey(Schema.Boolean),
       command: Schema.String,
       commandWindows: Schema.optionalKey(Schema.String),
       onFailure: Schema.optionalKey(HookFailurePolicy),
       statusMessage: Schema.optionalKey(Schema.String),
-      timeout: Schema.optionalKey(Schema.Number),
+      timeout: Schema.optionalKey(
+        Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+      ),
       type: Schema.Literal("command"),
     }),
     [Schema.Record(Schema.String, Schema.Unknown)],
   ),
   Schema.StructWithRest(
     Schema.Struct({
-      additionalContextLimit: Schema.optionalKey(Schema.Number),
+      additionalContextLimit: Schema.optionalKey(
+        Schema.Number.pipe(
+          Schema.check(
+            Schema.isInt(),
+            Schema.isGreaterThanOrEqualTo(1),
+            Schema.isLessThanOrEqualTo(1e4),
+          ),
+        ),
+      ),
       input: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
       onFailure: Schema.optionalKey(HookFailurePolicy),
       server: Schema.String,
       statusMessage: Schema.optionalKey(Schema.String),
-      timeout: Schema.optionalKey(Schema.Number),
+      timeout: Schema.optionalKey(
+        Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+      ),
       tool: Schema.String,
       type: Schema.Literal("mcp_tool"),
     }),
@@ -877,7 +1017,9 @@ export const McpServerIdpOAuthConfig = Schema.Struct({
 });
 export const McpServerOAuthConfig = Schema.Struct({
   authorization_server_issuer: Schema.optionalKey(Schema.String),
-  callback_port: Schema.optionalKey(Schema.Number),
+  callback_port: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   callback_url: Schema.optionalKey(Schema.String),
   client_id: Schema.optionalKey(Schema.String),
   client_secret: Schema.optionalKey(Schema.String),
@@ -885,7 +1027,9 @@ export const McpServerOAuthConfig = Schema.Struct({
 });
 export const McpServerToolConfig = Schema.Struct({
   approval_mode: Schema.optionalKey(AppToolApproval),
-  output_token_limit: Schema.optionalKey(Schema.Number),
+  output_token_limit: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
 });
 export const McpStartupReadiness = Schema.Union([
   Schema.Literal("connection"),
@@ -899,24 +1043,58 @@ export const MemoriesToml = Schema.Struct({
   dual_write: Schema.optionalKey(Schema.Boolean),
   extract_model: Schema.optionalKey(Schema.String),
   generate_memories: Schema.optionalKey(Schema.Boolean),
-  max_raw_memories_for_consolidation: Schema.optionalKey(Schema.Number),
-  max_rollout_age_days: Schema.optionalKey(Schema.Number),
-  max_rollouts_per_startup: Schema.optionalKey(Schema.Number),
-  max_unused_days: Schema.optionalKey(Schema.Number),
-  min_rate_limit_remaining_percent: Schema.optionalKey(Schema.Number),
-  min_rollout_idle_hours: Schema.optionalKey(Schema.Number),
+  max_raw_memories_for_consolidation: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(1),
+        Schema.isLessThanOrEqualTo(4096),
+      ),
+    ),
+  ),
+  max_rollout_age_days: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
+  max_rollouts_per_startup: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(1),
+        Schema.isLessThanOrEqualTo(128),
+      ),
+    ),
+  ),
+  max_unused_days: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
+  min_rate_limit_remaining_percent: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(100),
+      ),
+    ),
+  ),
+  min_rollout_idle_hours: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   use_memories: Schema.optionalKey(Schema.Boolean),
   version: Schema.optionalKey(Schema.suspend(() => MemoryVersion)),
 });
 export const MemoryVersion = Schema.Union([Schema.Literal("v1"), Schema.Literal("v2")]);
-export const MicrophoneChannels = Schema.Union([Schema.Number, Schema.Array(Schema.Number)]);
-export const ModelAvailabilityNuxConfig = Schema.Record(Schema.String, Schema.Number);
+export const MicrophoneChannels = Schema.Union([
+  Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  Schema.Array(Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1)))),
+]);
+export const ModelAvailabilityNuxConfig = Schema.Record(
+  Schema.String,
+  Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+);
 export const ModelProviderAuthInfo = Schema.Struct({
   args: Schema.optionalKey(Schema.Array(Schema.String)),
   command: Schema.String,
   cwd: Schema.optionalKey(AbsolutePathBuf),
-  refresh_interval_ms: Schema.optionalKey(Schema.Number),
-  timeout_ms: Schema.optionalKey(Schema.Number),
+  refresh_interval_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
+  timeout_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
 });
 export const ModelProviderAwsAuthInfo = Schema.Struct({
   auth_refresh: Schema.optionalKey(AwsAuthRefreshConfig),
@@ -946,18 +1124,34 @@ export const ModelProviderInfo = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   project_id: Schema.optionalKey(Schema.String),
   query_params: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  request_max_retries: Schema.optionalKey(Schema.Number),
+  request_max_retries: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   requires_openai_auth: Schema.optionalKey(Schema.Boolean),
-  stream_idle_timeout_ms: Schema.optionalKey(Schema.Number),
-  stream_max_retries: Schema.optionalKey(Schema.Number),
+  stream_idle_timeout_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
+  stream_max_retries: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   supports_standalone_web_search: Schema.optionalKey(Schema.Boolean),
   supports_websockets: Schema.optionalKey(Schema.Boolean),
   usage_url: Schema.optionalKey(Schema.String),
-  websocket_connect_timeout_ms: Schema.optionalKey(Schema.Number),
+  websocket_connect_timeout_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   wire_api: Schema.optionalKey(Schema.suspend(() => WireApi)),
 });
 export const MultiAgentV2ConfigToml = Schema.Struct({
-  default_wait_timeout_ms: Schema.optionalKey(Schema.Number),
+  default_wait_timeout_ms: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(36e5),
+      ),
+    ),
+  ),
   disable_direct_message: Schema.optionalKey(Schema.Boolean),
   disable_native_tools: Schema.optionalKey(Schema.Boolean),
   enabled: Schema.optionalKey(Schema.Boolean),
@@ -965,18 +1159,44 @@ export const MultiAgentV2ConfigToml = Schema.Struct({
   expose_spawn_agent_service_tier: Schema.optionalKey(Schema.Boolean),
   hide_spawn_agent_metadata: Schema.optionalKey(Schema.Boolean),
   interrupt_at_item_boundary: Schema.optionalKey(Schema.Boolean),
-  max_concurrent_threads_per_session: Schema.optionalKey(Schema.Number),
-  max_wait_timeout_ms: Schema.optionalKey(Schema.Number),
+  max_concurrent_threads_per_session: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
+  max_wait_timeout_ms: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(36e5),
+      ),
+    ),
+  ),
   message_board_in_memory: Schema.optionalKey(Schema.Boolean),
   message_board_remote: Schema.optionalKey(Schema.suspend(() => RemoteMessageBoardConfigToml)),
-  min_wait_timeout_ms: Schema.optionalKey(Schema.Number),
+  min_wait_timeout_ms: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(36e5),
+      ),
+    ),
+  ),
   multi_agent_mode_hint_text: Schema.optionalKey(Schema.String),
   non_code_mode_only: Schema.optionalKey(Schema.Boolean),
   preserve_fork_prefix: Schema.optionalKey(Schema.Boolean),
   root_agent_usage_hint_text: Schema.optionalKey(Schema.String),
   subagent_developer_instructions: Schema.optionalKey(Schema.String),
   subagent_usage_hint_text: Schema.optionalKey(Schema.String),
-  tool_namespace: Schema.optionalKey(Schema.String),
+  tool_namespace: Schema.optionalKey(
+    Schema.String.pipe(
+      Schema.check(
+        Schema.isMinLength(1),
+        Schema.isMaxLength(64),
+        Schema.isPattern(/^[a-zA-Z0-9_-]+$/u),
+      ),
+    ),
+  ),
   usage_hint_enabled: Schema.optionalKey(Schema.Boolean),
   usage_hint_text: Schema.optionalKey(Schema.String),
   wait_agent_enabled: Schema.optionalKey(Schema.Boolean),
@@ -1001,7 +1221,11 @@ export const NetworkMitmHookToml = Schema.Struct({
   host: Schema.String,
   methods: Schema.Array(Schema.String),
   path_prefixes: Schema.Array(Schema.String),
-  ports: Schema.optionalKey(Schema.Array(Schema.Number)),
+  ports: Schema.optionalKey(
+    Schema.Array(
+      Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+    ),
+  ),
   query: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   schemes: Schema.optionalKey(Schema.Array(Schema.String)),
 });
@@ -1015,7 +1239,11 @@ export const NetworkMitmInjectedHeaderToml = Schema.Struct({
 export const NetworkMitmToml = Schema.Struct({
   actions: Schema.optionalKey(Schema.Record(Schema.String, NetworkMitmActionToml)),
   hooks: Schema.optionalKey(Schema.Record(Schema.String, NetworkMitmHookToml)),
-  version: Schema.optionalKey(Schema.Number),
+  version: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(2), Schema.isLessThanOrEqualTo(2)),
+    ),
+  ),
 });
 export const NetworkModeSchema = Schema.Union([Schema.Literal("limited"), Schema.Literal("full")]);
 export const NetworkProxyConfigToml = Schema.Struct({
@@ -1122,7 +1350,9 @@ export const OtelConfigToml = Schema.Struct({
   environment: Schema.optionalKey(Schema.String),
   exporter: Schema.optionalKey(Schema.suspend(() => OtelExporterKind)),
   headers_helper: Schema.optionalKey(Schema.String),
-  headers_helper_refresh_interval_ms: Schema.optionalKey(Schema.Number),
+  headers_helper_refresh_interval_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
   log_agent_responses: Schema.optionalKey(Schema.Boolean),
   log_guardian_assessments: Schema.optionalKey(Schema.Boolean),
   log_sse_deltas: Schema.optionalKey(Schema.Boolean),
@@ -1195,7 +1425,7 @@ export const PluginMcpServerConfig = Schema.Struct({
 });
 export const PluginsConfigToml = Schema.StructWithRest(
   Schema.Struct({ _default: Schema.optionalKey(Schema.suspend(() => PluginsDefaultConfig)) }),
-  [Schema.Record(Schema.String, Schema.Unknown)],
+  [Schema.Record(Schema.String, PluginConfig)],
 );
 export const PluginsDefaultConfig = Schema.Struct({ enabled: Schema.optionalKey(Schema.Boolean) });
 export const Preset = Schema.Struct({
@@ -1236,10 +1466,14 @@ export const RawMcpServerConfig = Schema.Struct({
   required: Schema.optionalKey(Schema.Boolean),
   scopes: Schema.optionalKey(Schema.Array(Schema.String)),
   startup_readiness: Schema.optionalKey(McpStartupReadiness),
-  startup_timeout_ms: Schema.optionalKey(Schema.Number),
+  startup_timeout_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   startup_timeout_sec: Schema.optionalKey(Schema.Number),
   supports_parallel_tool_calls: Schema.optionalKey(Schema.Boolean),
-  tool_input_schema_max_bytes: Schema.optionalKey(Schema.Number),
+  tool_input_schema_max_bytes: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
   tool_timeout_sec: Schema.optionalKey(Schema.Number),
   tools: Schema.optionalKey(Schema.Record(Schema.String, McpServerToolConfig)),
   url: Schema.optionalKey(Schema.String),
@@ -1267,7 +1501,7 @@ export const RealtimeWsMode = Schema.Union([
   Schema.Literal("conversational"),
   Schema.Literal("transcription"),
 ]);
-export const ReasoningEffort = Schema.String;
+export const ReasoningEffort = Schema.String.pipe(Schema.check(Schema.isMinLength(1)));
 export const ReasoningSummary = Schema.Union([
   Schema.Union([Schema.Literal("auto"), Schema.Literal("concise"), Schema.Literal("detailed")]),
   Schema.Literal("none"),
@@ -1297,16 +1531,28 @@ export const RightClickPaste = Schema.Union([
 export const RolloutBudgetConfigToml = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
   enforce_limit: Schema.optionalKey(Schema.Boolean),
-  limit_budget: Schema.optionalKey(Schema.Number),
-  limit_tokens: Schema.optionalKey(Schema.Number),
-  prefill_token_weight: Schema.optionalKey(Schema.Number),
+  limit_budget: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isGreaterThan(0)))),
+  limit_tokens: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
+  prefill_token_weight: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
+  ),
   reminder_at_context_start: Schema.optionalKey(Schema.Boolean),
-  reminder_at_remaining_tokens: Schema.optionalKey(Schema.Array(Schema.Number)),
-  sampling_token_weight: Schema.optionalKey(Schema.Number),
+  reminder_at_remaining_tokens: Schema.optionalKey(
+    Schema.Array(Schema.Number.pipe(Schema.check(Schema.isInt()))),
+  ),
+  sampling_token_weight: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
+  ),
 });
 export const RolloutTraceToml = Schema.Struct({
-  max_bytes: Schema.optionalKey(Schema.Number),
-  max_payload_bytes: Schema.optionalKey(Schema.Number),
+  max_bytes: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
+  max_payload_bytes: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
 });
 export const RuntimeAgentInstancesConfigToml = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
@@ -1345,7 +1591,24 @@ export const ShellEnvironmentPolicyInherit = Schema.Union([
   Schema.Literal("all"),
   Schema.Literal("none"),
 ]);
-export const ShellEnvironmentPolicyToml = Schema.Unknown;
+export const ShellEnvironmentPolicyToml = Schema.Struct({
+  exclude: Schema.optionalKey(Schema.Array(Schema.String)),
+  experimental_use_profile: Schema.optionalKey(Schema.Boolean),
+  filters: Schema.optionalKey(Schema.Record(Schema.String, ShellEnvironmentPolicyFilter)),
+  ignore_default_excludes: Schema.optionalKey(Schema.Boolean),
+  include_only: Schema.optionalKey(Schema.Array(Schema.String)),
+  inherit: Schema.optionalKey(ShellEnvironmentPolicyInherit),
+  set: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+}).pipe(
+  Schema.check(
+    Schema.makeFilter(
+      (value) => !(Object.hasOwn(value, "exclude") && Object.hasOwn(value, "filters")),
+    ),
+    Schema.makeFilter(
+      (value) => !(Object.hasOwn(value, "filters") && Object.hasOwn(value, "include_only")),
+    ),
+  ),
+);
 export const SkillConfig = Schema.Struct({
   enabled: Schema.Boolean,
   name: Schema.optionalKey(Schema.String),
@@ -1355,7 +1618,9 @@ export const SkillsConfig = Schema.Struct({
   bundled: Schema.optionalKey(BundledSkillsConfig),
   config: Schema.optionalKey(Schema.Array(SkillConfig)),
   include_instructions: Schema.optionalKey(Schema.Boolean),
-  max_context_tokens: Schema.optionalKey(Schema.Number),
+  max_context_tokens: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
 });
 export const SleepToolConfigToml = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
@@ -1375,13 +1640,21 @@ export const ThreadStoreToml = Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Unknown)],
 );
 export const TokenBudgetConfigToml = Schema.Struct({
-  auto_compact_fallback_buffer_tokens: Schema.optionalKey(Schema.Number),
-  auto_compact_fallback_prompt: Schema.optionalKey(Schema.String),
+  auto_compact_fallback_buffer_tokens: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
+  auto_compact_fallback_prompt: Schema.optionalKey(
+    Schema.String.pipe(Schema.check(Schema.isMaxLength(2e3))),
+  ),
   context_window_as_tool_output: Schema.optionalKey(Schema.Boolean),
   enabled: Schema.optionalKey(Schema.Boolean),
-  guidance_message: Schema.optionalKey(Schema.String),
-  reminder_message_template: Schema.optionalKey(Schema.String),
-  reminder_threshold_tokens: Schema.optionalKey(Schema.Number),
+  guidance_message: Schema.optionalKey(Schema.String.pipe(Schema.check(Schema.isMaxLength(2e3)))),
+  reminder_message_template: Schema.optionalKey(
+    Schema.String.pipe(Schema.check(Schema.isMinLength(1), Schema.isMaxLength(2e3))),
+  ),
+  reminder_threshold_tokens: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(1))),
+  ),
   use_history_notes_extension: Schema.optionalKey(Schema.Boolean),
 });
 export const ToolExposureSurface = Schema.Union([
@@ -1394,7 +1667,11 @@ export const ToolRegistryConfigToml = Schema.Struct({
   turn_metadata_includes_tool_info: Schema.optionalKey(Schema.Boolean),
 });
 export const ToolResultLogConfig = Schema.StructWithRest(
-  Schema.Struct({ max_bytes: Schema.optionalKey(Schema.Number) }),
+  Schema.Struct({
+    max_bytes: Schema.optionalKey(
+      Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+    ),
+  }),
   [Schema.Record(Schema.String, Schema.Unknown)],
 );
 export const ToolSuggestConfig = Schema.Struct({
@@ -1438,9 +1715,17 @@ export const Tui = Schema.Struct({
   effects: Schema.optionalKey(Schema.suspend(() => TuiEffects)),
   fullscreen_transcript: Schema.optionalKey(Schema.Boolean),
   keymap: Schema.optionalKey(Schema.suspend(() => TuiKeymap)),
-  max_conversation_width: Schema.optionalKey(Schema.Number),
+  max_conversation_width: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(20),
+        Schema.isLessThanOrEqualTo(65_535),
+      ),
+    ),
+  ),
   model_availability_nux: Schema.optionalKey(ModelAvailabilityNuxConfig),
-  mouse_scroll_speed: Schema.optionalKey(Schema.Number),
+  mouse_scroll_speed: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isGreaterThan(0)))),
   notification_condition: Schema.optionalKey(NotificationCondition),
   notification_method: Schema.optionalKey(NotificationMethod),
   notifications: Schema.optionalKey(Notifications),
@@ -1456,11 +1741,21 @@ export const Tui = Schema.Struct({
   session_picker_view: Schema.optionalKey(SessionPickerViewMode),
   show_server_version_notice: Schema.optionalKey(Schema.Boolean),
   show_tooltips: Schema.optionalKey(Schema.Boolean),
-  sidebar_width_percent: Schema.optionalKey(Schema.Number),
+  sidebar_width_percent: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(1),
+        Schema.isLessThanOrEqualTo(99),
+      ),
+    ),
+  ),
   status_line: Schema.optionalKey(Schema.Array(Schema.String)),
   status_line_provider: Schema.optionalKey(StatusLineSelection),
   status_line_use_colors: Schema.optionalKey(Schema.Boolean),
-  terminal_resize_reflow_max_rows: Schema.optionalKey(Schema.Number),
+  terminal_resize_reflow_max_rows: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   terminal_title: Schema.optionalKey(Schema.Array(Schema.String)),
   theme: Schema.optionalKey(Schema.String),
   vim_mode_default: Schema.optionalKey(Schema.Boolean),
@@ -1764,7 +2059,9 @@ export const CodexConfigSchema = Schema.Struct({
   apps_mcp_product_sku: Schema.optionalKey(Schema.String),
   audio: Schema.optionalKey(RealtimeAudioToml),
   auto_review: Schema.optionalKey(AutoReviewToml),
-  background_terminal_max_timeout: Schema.optionalKey(Schema.Number),
+  background_terminal_max_timeout: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   browser_use: Schema.optionalKey(BrowserUseConfigToml),
   chatgpt_base_url: Schema.optionalKey(Schema.String),
   check_for_update_on_startup: Schema.optionalKey(Schema.Boolean),
@@ -2072,19 +2369,33 @@ export const CodexConfigSchema = Schema.Struct({
   log_dir: Schema.optionalKey(AbsolutePathBuf),
   marketplaces: Schema.optionalKey(Schema.Record(Schema.String, MarketplaceConfig)),
   mcp_enterprise_managed_auth: Schema.optionalKey(McpEnterpriseManagedAuthConfig),
-  mcp_oauth_callback_port: Schema.optionalKey(Schema.Number),
+  mcp_oauth_callback_port: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   mcp_oauth_callback_url: Schema.optionalKey(Schema.String),
   mcp_oauth_credentials_store: Schema.optionalKey(OAuthCredentialsStoreMode),
-  mcp_optional_startup_grace_ms: Schema.optionalKey(Schema.Number),
+  mcp_optional_startup_grace_ms: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   mcp_servers: Schema.optionalKey(Schema.Record(Schema.String, RawMcpServerConfig)),
   memories: Schema.optionalKey(MemoriesToml),
   model: Schema.optionalKey(Schema.String),
-  model_auto_compact_token_limit: Schema.optionalKey(Schema.Number),
+  model_auto_compact_token_limit: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt())),
+  ),
   model_auto_compact_token_limit_scope: Schema.optionalKey(AutoCompactTokenLimitScope),
   model_catalog_json: Schema.optionalKey(AbsolutePathBuf),
-  model_context_window: Schema.optionalKey(Schema.Number),
+  model_context_window: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   model_instructions_file: Schema.optionalKey(AbsolutePathBuf),
-  model_post_turn_compact_threshold_percent: Schema.optionalKey(Schema.Number),
+  model_post_turn_compact_threshold_percent: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(100),
+      ),
+    ),
+  ),
   model_provider: Schema.optionalKey(Schema.String),
   model_providers: Schema.optionalKey(Schema.Record(Schema.String, ModelProviderInfo)),
   model_reasoning_effort: Schema.optionalKey(ReasoningEffort),
@@ -2103,7 +2414,9 @@ export const CodexConfigSchema = Schema.Struct({
   profile: Schema.optionalKey(Schema.String),
   profiles: Schema.optionalKey(Schema.Record(Schema.String, ConfigProfile)),
   project_doc_fallback_filenames: Schema.optionalKey(Schema.Array(Schema.String)),
-  project_doc_max_bytes: Schema.optionalKey(Schema.Number),
+  project_doc_max_bytes: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   project_root_markers: Schema.optionalKey(Schema.Array(Schema.String)),
   projects: Schema.optionalKey(Schema.Record(Schema.String, ProjectConfig)),
   realtime: Schema.optionalKey(RealtimeToml),
@@ -2119,8 +2432,12 @@ export const CodexConfigSchema = Schema.Struct({
   skills: Schema.optionalKey(SkillsConfig),
   sqlite_home: Schema.optionalKey(AbsolutePathBuf),
   suppress_unstable_features_warning: Schema.optionalKey(Schema.Boolean),
-  thread_unload_delay_secs: Schema.optionalKey(Schema.Number),
-  tool_output_token_limit: Schema.optionalKey(Schema.Number),
+  thread_unload_delay_secs: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
+  tool_output_token_limit: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   tool_suggest: Schema.optionalKey(ToolSuggestConfig),
   tools: Schema.optionalKey(ToolsToml),
   tui: Schema.optionalKey(Tui),

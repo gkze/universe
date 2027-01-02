@@ -195,9 +195,7 @@ const expectInvalidRoot = Effect.fn("T.invalidRoot")(function* (root: string) {
 const checkCaseVariant = Effect.fn("T.caseVariant")(function* (sandbox: string) {
   const fs = yield* FileSystem.FileSystem;
   const variant = `${sandbox}/FAKE-HOME`;
-  if (yield* fs.exists(variant)) {
-    yield* expectInvalidRoot(variant);
-  }
+  if (yield* fs.exists(variant)) yield* expectInvalidRoot(variant);
 });
 const checkHomeRefusals = Effect.fn("T.homeRefusals")(function* (sandbox: string, home: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -210,9 +208,8 @@ const checkHomeRefusals = Effect.fn("T.homeRefusals")(function* (sandbox: string
 });
 const checkEmptyHome = Effect.fn("T.emptyHome")(function* (sandbox: string, originalHome: string) {
   Bun.env["HOME"] = "";
-  if (originalHome !== "") {
-    yield* expectInvalidRoot(originalHome);
-  }
+  if (originalHome !== "") yield* expectInvalidRoot(originalHome);
+
   const disposable = `${sandbox}/disposable-empty-home`;
   const installed = yield* activate(disposable, probe);
   expect(installed.mutatedCount).toBeGreaterThan(0);

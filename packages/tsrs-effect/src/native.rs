@@ -212,7 +212,9 @@ pub fn check_files(
     let ctx = Context::background();
     let outcome = execute::command_line(&ctx, &SYSTEM, args);
     match outcome.status {
-        ExitStatus::Success | ExitStatus::DiagnosticsPresentOutputsSkipped => {}
+        ExitStatus::Success
+        | ExitStatus::DiagnosticsPresentOutputsSkipped
+        | ExitStatus::DiagnosticsPresentOutputsGenerated => {}
         status => {
             return Err(Error::from_reason(format!(
                 "tsrs command_line failed with exit status {status:?}"

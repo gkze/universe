@@ -4,8 +4,9 @@
  */
 import type { CheckPlan, ExprPlan, SchemaPlanError } from "#SchemaPlan";
 import { Option, Predicate, Result } from "effect";
-import { fail, optionalNumber } from "#SchemaNode";
+import { asSchemaNode, fail, optionalNumber } from "#SchemaNode";
 import type { SchemaNode } from "#SchemaNode";
+import { unexpectedKeyword } from "#SchemaKeywords";
 
 const optionalPattern = (
   obj: SchemaNode,
@@ -97,6 +98,47 @@ const multipleOfCheck = (
   if (!Predicate.isNumber(multipleOf) || multipleOf <= 0)
     return fail(path, "multipleOf", "multipleOf must be a positive number");
   return Result.succeed(Option.some({ kind: "multipleOf", divisor: multipleOf }));
+};
+
+const stringArray = (
+  items: readonly unknown[],
+  path: string,
+): Result.Result<readonly string[], SchemaPlanError> =>
+  items.every((item) => Predicate.isString(item))
+    ? Result.succeed(items)
+    : fail(path, "required", "not.required entries must be strings");
+
+/**
+ * Match a pure `{ not: { required: [...] } }` mutual-exclusion object check.
+ * @param node - Candidate `allOf` member schema node.
+ * @param path - JSON Pointer path for errors.
+ * @returns A `notRequired` check result, or `undefined` when the node has another shape.
+ */
+export const tryNotRequiredCheck = (
+  node: SchemaNode,
+  path: string,
+): Result.Result<CheckPlan, SchemaPlanError> | undefined => {
+  if (!Object.hasOwn(node, "not") || unexpectedKeyword(node, new Set(["not"])) !== undefined)
+    return undefined;
+  const inner = asSchemaNode(node["not"]);
+  if (inner === undefined || unexpectedKeyword(inner, new Set(["required"])) !== undefined)
+    return undefined;
+  const rawRequired = inner["required"];
+  if (!Array.isArray(rawRequired) || rawRequired.length === 0) return undefined;
+  return Result.map(stringArray(rawRequired, path), (keys) => ({ kind: "notRequired", keys }));
+};
+
+/**
+ * Attach additional checks to an expression, flattening nested pipes.
+ * @param target - Base lowered expression.
+ * @param checks - Ordered checks to apply.
+ * @returns The base expression or a piped expression carrying all checks.
+ */
+export const appendChecks = (target: ExprPlan, checks: readonly CheckPlan[]): ExprPlan => {
+  if (checks.length === 0) return target;
+  return target.kind === "pipe"
+    ? { kind: "pipe", target: target.target, checks: [...target.checks, ...checks] }
+    : { kind: "pipe", target, checks };
 };
 
 /**

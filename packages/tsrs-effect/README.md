@@ -3,7 +3,7 @@
 In-memory [TypeScript](https://www.typescriptlang.org) type-checking backed by
 [`oxc-project/tsrs`](https://github.com/oxc-project/tsrs) as an
 [Effect](https://effect.website) API through
-[`napi-rs`](https://napi.rs).
+[`napi-rs`](https://github.com/napi-rs/napi-rs).
 
 ## What it provides
 

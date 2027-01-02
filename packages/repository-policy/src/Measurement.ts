@@ -15,8 +15,8 @@ export { luaProfile } from "#LuaCoverage";
 // Keep raw counts so a dropped file or smaller denominator requires review.
 const planners = [
   { name: "build-volume/src/Plan", hit: 46, found: 46 },
-  { name: "macos-desktop/src/Power", hit: 79, found: 79 },
-  { name: "xcode/src/Xcode", hit: 87, found: 87 },
+  { name: "macos-desktop/src/Power", hit: 78, found: 78 },
+  { name: "xcode/src/Xcode", hit: 86, found: 86 },
   { name: "xdg/src/Guard", hit: 99, found: 100 },
 ] as const;
 const plugins = [

@@ -34,7 +34,7 @@ export const BatteryConfig = Schema.Struct({
   format: Schema.optionalKey(Schema.String),
 });
 export const BatteryDisplayConfig = Schema.Struct({
-  threshold: Schema.optionalKey(Schema.Number),
+  threshold: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   style: Schema.optionalKey(Schema.String),
   charging_symbol: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
   discharging_symbol: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
@@ -93,7 +93,15 @@ export const CharacterConfig = Schema.Struct({
 export const ClaudeContextConfig = Schema.Struct({
   format: Schema.optionalKey(Schema.String),
   symbol: Schema.optionalKey(Schema.String),
-  gauge_width: Schema.optionalKey(Schema.Number),
+  gauge_width: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(255),
+      ),
+    ),
+  ),
   gauge_full_symbol: Schema.optionalKey(Schema.String),
   gauge_partial_symbol: Schema.optionalKey(Schema.String),
   gauge_empty_symbol: Schema.optionalKey(Schema.String),
@@ -119,14 +127,19 @@ export const ClaudeModelConfig = Schema.Struct({
   disabled: Schema.optionalKey(Schema.Boolean),
 });
 export const CmdDurationConfig = Schema.Struct({
-  min_time: Schema.optionalKey(Schema.Number),
+  min_time: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   format: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
   show_milliseconds: Schema.optionalKey(Schema.Boolean),
   disabled: Schema.optionalKey(Schema.Boolean),
   show_notifications: Schema.optionalKey(Schema.Boolean),
-  min_time_to_notify: Schema.optionalKey(Schema.Number),
-  notification_timeout: Schema.optionalKey(Schema.Union([Schema.Number, Schema.Null])),
+  min_time_to_notify: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
+  notification_timeout: Schema.optionalKey(
+    Schema.Union([
+      Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+      Schema.Null,
+    ]),
+  ),
 });
 export const CobolConfig = Schema.Struct({
   format: Schema.optionalKey(Schema.String),
@@ -139,7 +152,9 @@ export const CobolConfig = Schema.Struct({
   detect_folders: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export const CondaConfig = Schema.Struct({
-  truncation_length: Schema.optionalKey(Schema.Number),
+  truncation_length: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   format: Schema.optionalKey(Schema.String),
   symbol: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
@@ -212,10 +227,10 @@ export const DenoConfig = Schema.Struct({
   detect_folders: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export const DirectoryConfig = Schema.Struct({
-  truncation_length: Schema.optionalKey(Schema.Number),
+  truncation_length: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   truncate_to_repo: Schema.optionalKey(Schema.Boolean),
   substitutions: Schema.optionalKey(Schema.suspend(() => Either)),
-  fish_style_pwd_dir_length: Schema.optionalKey(Schema.Number),
+  fish_style_pwd_dir_length: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   use_logical_path: Schema.optionalKey(Schema.Boolean),
   format: Schema.optionalKey(Schema.String),
   repo_root_format: Schema.optionalKey(Schema.String),
@@ -339,7 +354,7 @@ export const FossilBranchConfig = Schema.Struct({
   format: Schema.optionalKey(Schema.String),
   symbol: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
-  truncation_length: Schema.optionalKey(Schema.Number),
+  truncation_length: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   truncation_symbol: Schema.optionalKey(Schema.String),
   disabled: Schema.optionalKey(Schema.Boolean),
 });
@@ -363,7 +378,7 @@ export const GitBranchConfig = Schema.Struct({
   format: Schema.optionalKey(Schema.String),
   symbol: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
-  truncation_length: Schema.optionalKey(Schema.Number),
+  truncation_length: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   truncation_symbol: Schema.optionalKey(Schema.String),
   only_attached: Schema.optionalKey(Schema.Boolean),
   always_show_remote: Schema.optionalKey(Schema.Boolean),
@@ -373,14 +388,18 @@ export const GitBranchConfig = Schema.Struct({
   disabled: Schema.optionalKey(Schema.Boolean),
 });
 export const GitCommitConfig = Schema.Struct({
-  commit_hash_length: Schema.optionalKey(Schema.Number),
+  commit_hash_length: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   format: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
   only_detached: Schema.optionalKey(Schema.Boolean),
   disabled: Schema.optionalKey(Schema.Boolean),
   tag_symbol: Schema.optionalKey(Schema.String),
   tag_disabled: Schema.optionalKey(Schema.Boolean),
-  tag_max_candidates: Schema.optionalKey(Schema.Number),
+  tag_max_candidates: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
 });
 export const GitMetricsConfig = Schema.Struct({
   added_style: Schema.optionalKey(Schema.String),
@@ -502,7 +521,7 @@ export const HgBranchConfig = Schema.Struct({
   symbol: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
   format: Schema.optionalKey(Schema.String),
-  truncation_length: Schema.optionalKey(Schema.Number),
+  truncation_length: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   truncation_symbol: Schema.optionalKey(Schema.String),
   disabled: Schema.optionalKey(Schema.Boolean),
 });
@@ -533,7 +552,15 @@ export const JJBookmarkConfig = Schema.Struct({
   format: Schema.optionalKey(Schema.String),
   symbol: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
-  truncation_length: Schema.optionalKey(Schema.Number),
+  truncation_length: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(65_535),
+      ),
+    ),
+  ),
   truncation_symbol: Schema.optionalKey(Schema.String),
   diverged_symbol: Schema.optionalKey(Schema.String),
   ignore_names: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -545,8 +572,24 @@ export const JJChangeConfig = Schema.Struct({
   prefix_style: Schema.optionalKey(Schema.String),
   suffix_style: Schema.optionalKey(Schema.String),
   change_offset_style: Schema.optionalKey(Schema.String),
-  change_hash_length: Schema.optionalKey(Schema.Number),
-  commit_hash_length: Schema.optionalKey(Schema.Number),
+  change_hash_length: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(255),
+      ),
+    ),
+  ),
+  commit_hash_length: Schema.optionalKey(
+    Schema.Number.pipe(
+      Schema.check(
+        Schema.isInt(),
+        Schema.isGreaterThanOrEqualTo(0),
+        Schema.isLessThanOrEqualTo(255),
+      ),
+    ),
+  ),
   disabled: Schema.optionalKey(Schema.Boolean),
 });
 export const JJMetricsConfig = Schema.Struct({
@@ -582,9 +625,9 @@ export const JavaConfig = Schema.Struct({
   detect_folders: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export const JobsConfig = Schema.Struct({
-  threshold: Schema.optionalKey(Schema.Number),
-  symbol_threshold: Schema.optionalKey(Schema.Number),
-  number_threshold: Schema.optionalKey(Schema.Number),
+  threshold: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
+  symbol_threshold: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
+  number_threshold: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   format: Schema.optionalKey(Schema.String),
   symbol: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
@@ -662,14 +705,16 @@ export const MavenConfig = Schema.Struct({
   detect_folders: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export const MemoryConfig = Schema.Struct({
-  threshold: Schema.optionalKey(Schema.Number),
+  threshold: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   format: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
   symbol: Schema.optionalKey(Schema.String),
   disabled: Schema.optionalKey(Schema.Boolean),
 });
 export const MesonConfig = Schema.Struct({
-  truncation_length: Schema.optionalKey(Schema.Number),
+  truncation_length: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   truncation_symbol: Schema.optionalKey(Schema.String),
   format: Schema.optionalKey(Schema.String),
   symbol: Schema.optionalKey(Schema.String),
@@ -815,7 +860,7 @@ export const PijulConfig = Schema.Struct({
   symbol: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
   format: Schema.optionalKey(Schema.String),
-  truncation_length: Schema.optionalKey(Schema.Number),
+  truncation_length: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   truncation_symbol: Schema.optionalKey(Schema.String),
   disabled: Schema.optionalKey(Schema.Boolean),
 });
@@ -948,11 +993,13 @@ export const ScalewayConfig = Schema.Struct({
   disabled: Schema.optionalKey(Schema.Boolean),
 });
 export const ShLvlConfig = Schema.Struct({
-  threshold: Schema.optionalKey(Schema.Number),
+  threshold: Schema.optionalKey(Schema.Number.pipe(Schema.check(Schema.isInt()))),
   format: Schema.optionalKey(Schema.String),
   symbol: Schema.optionalKey(Schema.String),
   repeat: Schema.optionalKey(Schema.Boolean),
-  repeat_offset: Schema.optionalKey(Schema.Number),
+  repeat_offset: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   style: Schema.optionalKey(Schema.String),
   disabled: Schema.optionalKey(Schema.Boolean),
 });
@@ -991,7 +1038,9 @@ export const SolidityConfig = Schema.Struct({
   detect_folders: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export const SpackConfig = Schema.Struct({
-  truncation_length: Schema.optionalKey(Schema.Number),
+  truncation_length: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   format: Schema.optionalKey(Schema.String),
   symbol: Schema.optionalKey(Schema.String),
   style: Schema.optionalKey(Schema.String),
@@ -1143,8 +1192,12 @@ export const StarshipConfigSchema = Schema.Struct({
   format: Schema.optionalKey(Schema.String),
   right_format: Schema.optionalKey(Schema.String),
   continuation_prompt: Schema.optionalKey(Schema.String),
-  scan_timeout: Schema.optionalKey(Schema.Number),
-  command_timeout: Schema.optionalKey(Schema.Number),
+  scan_timeout: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
+  command_timeout: Schema.optionalKey(
+    Schema.Number.pipe(Schema.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+  ),
   add_newline: Schema.optionalKey(Schema.Boolean),
   follow_symlinks: Schema.optionalKey(Schema.Boolean),
   palette: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),

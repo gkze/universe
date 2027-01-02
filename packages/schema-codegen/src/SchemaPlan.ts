@@ -21,7 +21,8 @@ export type CheckPlan =
   | { readonly kind: "lessThanOrEqualTo"; readonly value: number }
   | { readonly kind: "greaterThan"; readonly value: number }
   | { readonly kind: "lessThan"; readonly value: number }
-  | { readonly kind: "multipleOf"; readonly divisor: number };
+  | { readonly kind: "multipleOf"; readonly divisor: number }
+  | { readonly kind: "notRequired"; readonly keys: readonly string[] };
 
 /** A single field inside a lowered `Schema.Struct` or `Schema.StructWithRest`. */
 export type StructFieldPlan = {

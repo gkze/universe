@@ -106,8 +106,9 @@ temporary directory and supply both paths to enable this test.
 
 ```sh
 fixture=$(mktemp -d)
-release=https://raw.githubusercontent.com/antflydb/antfly/v0.3.12
-curl -fsSL "$release/openapi.yaml" -o "$fixture/openapi.yaml"
+curl -fsSL \
+  "https://raw.githubusercontent.com/antflydb/antfly/v0.3.12/openapi.yaml" \
+  -o "$fixture/openapi.yaml"
 mise x --no-deps -- blood build openapiblood.main -o "$fixture/openapi-blood"
 ANTFLY_OPENAPI_SPEC="$fixture/openapi.yaml" \
   ANTFLY_OPENAPI_BIN="$fixture/openapi-blood" \

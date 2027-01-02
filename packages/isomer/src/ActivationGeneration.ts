@@ -35,9 +35,8 @@ export const ensureDir = Effect.fn("Activation.ensureDir")(function* (ctx: Ctx, 
   if (isAbsent(info)) {
     yield* guard(ctx.fs.makeDirectory(directory, { recursive: true }));
     yield* record(ctx);
-  } else if (info.type !== "Directory") {
+  } else if (info.type !== "Directory")
     yield* fail("IOFailure", `Expected a directory at ${directory}`);
-  }
 });
 const decodeManifest = Schema.decodeEffect(Schema.fromJsonString(manifestSchema), {
   onExcessProperty: "error",
@@ -48,12 +47,11 @@ const decodeReceipt = Schema.decodeEffect(Schema.fromJsonString(receiptSchema), 
 export const readReceipt = Effect.fn("Activation.readReceipt")(function* (ctx: Ctx) {
   const file = at(ctx, receiptFile);
   const info = yield* statOf(ctx, file);
-  if (isAbsent(info)) {
-    return absent;
-  }
-  if (info.type !== "File") {
+  if (isAbsent(info)) return absent;
+
+  if (info.type !== "File")
     return yield* fail("DriftRefused", `Receipt ${file} is not a regular file`, [receiptFile]);
-  }
+
   const text = yield* guard(ctx.fs.readFileString(file));
   return yield* decodeReceipt(text).pipe(
     Effect.mapError(
@@ -71,12 +69,10 @@ export const readManifestFile = Effect.fn("Activation.readManifestFile")(functio
   file: string,
 ) {
   const info = yield* statOf(ctx, file);
-  if (isAbsent(info)) {
-    return absent;
-  }
-  if (info.type !== "File") {
-    return yield* corrupt(`Manifest ${file} is not a regular file`);
-  }
+  if (isAbsent(info)) return absent;
+
+  if (info.type !== "File") return yield* corrupt(`Manifest ${file} is not a regular file`);
+
   const text = yield* guard(ctx.fs.readFileString(file));
   return yield* decodeManifest(text).pipe(
     Effect.mapError(
@@ -92,42 +88,37 @@ const verifiedManifest = (
   generation: string,
   manifest: Manifest | Absent,
 ): Effect.Effect<Manifest | Absent, ActivationError> => {
-  if (isAbsent(manifest)) {
-    return Effect.succeed(absent);
-  }
-  if (manifest.generation !== generation) {
+  if (isAbsent(manifest)) return Effect.succeed(absent);
+
+  if (manifest.generation !== generation)
     return corrupt(`Generation ${generation} manifest names ${manifest.generation}`);
-  }
+
   return Effect.succeed(manifest);
 };
 export const generationAt = Effect.fn("Activation.generationAt")(function* (
   ctx: Ctx,
   generation: string,
 ) {
-  if (!isGenerationId(generation)) {
+  if (!isGenerationId(generation))
     return yield* fail("InvalidGeneration", `Invalid generation id ${JSON.stringify(generation)}`);
-  }
+
   const directory = at(ctx, generationsDirectory, generation);
   const info = yield* statOf(ctx, directory);
-  if (isAbsent(info) || info.type !== "Directory") {
-    return absent;
-  }
+  if (isAbsent(info) || info.type !== "Directory") return absent;
+
   const manifest = yield* readManifestFile(ctx, ctx.path.join(directory, manifestFile));
   return yield* verifiedManifest(generation, manifest);
 });
 export const checkObject = Effect.fn("Activation.checkObject")(function* (ctx: Ctx, sha: string) {
   const file = at(ctx, storeDirectory, `${objectPrefix}${sha}`);
   const info = yield* statOf(ctx, file);
-  if (isAbsent(info)) {
-    return "missing" as const;
-  }
-  if (info.type !== "File") {
-    return yield* corrupt(`Object ${sha} is not a regular file`);
-  }
+  if (isAbsent(info)) return "missing" as const;
+
+  if (info.type !== "File") return yield* corrupt(`Object ${sha} is not a regular file`);
+
   const bytes = yield* guard(ctx.fs.readFile(file));
-  if (sha256Hex(bytes) !== sha) {
-    return yield* corrupt(`Object ${sha} failed verification`);
-  }
+  if (sha256Hex(bytes) !== sha) return yield* corrupt(`Object ${sha} failed verification`);
+
   return "present" as const;
 });
 const writeObject = Effect.fn("Activation.writeObject")(function* (ctx: Ctx, entry: PreparedEntry) {
@@ -136,19 +127,15 @@ const writeObject = Effect.fn("Activation.writeObject")(function* (ctx: Ctx, ent
   yield* guard(AtomicFile.write(file, entry.bytes, { links: "replace" }));
   yield* record(ctx);
   const bytes = yield* guard(ctx.fs.readFile(file));
-  if (sha256Hex(bytes) !== entry.digest) {
+  if (sha256Hex(bytes) !== entry.digest)
     yield* corrupt(`Object ${entry.digest} failed verification`);
-  }
 });
 export const ensureObjects = Effect.fn("Activation.ensureObjects")(function* (
   ctx: Ctx,
   entries: readonly PreparedEntry[],
 ) {
-  for (const entry of entries) {
-    if ((yield* checkObject(ctx, entry.digest)) === "missing") {
-      yield* writeObject(ctx, entry);
-    }
-  }
+  for (const entry of entries)
+    if ((yield* checkObject(ctx, entry.digest)) === "missing") yield* writeObject(ctx, entry);
 });
 
 export const verifyFiles = Effect.fn("Activation.verifyFiles")(function* (
@@ -159,13 +146,12 @@ export const verifyFiles = Effect.fn("Activation.verifyFiles")(function* (
   for (const entry of manifest.entries) {
     const file = ctx.path.join(directory, filesDirectory, ...entry.path.split("/"));
     const info = yield* statOf(ctx, file);
-    if (isAbsent(info) || info.type !== "File") {
+    if (isAbsent(info) || info.type !== "File")
       yield* corrupt(`Generation file ${entry.path} is missing`);
-    }
+
     const bytes = yield* guard(ctx.fs.readFile(file));
-    if (sha256Hex(bytes) !== entry.digest) {
+    if (sha256Hex(bytes) !== entry.digest)
       yield* corrupt(`Generation file ${entry.path} failed verification`);
-    }
   }
 });
 
@@ -206,9 +192,8 @@ export const stageGeneration = Effect.fn("Activation.stageGeneration")(function*
       ),
     );
     yield* record(ctx);
-    for (const entry of generation.entries) {
-      yield* writeStageEntry(ctx, { files, entry });
-    }
+    for (const entry of generation.entries) yield* writeStageEntry(ctx, { files, entry });
+
     yield* verifyFiles(ctx, staging, generation.manifest);
     yield* guard(ctx.fs.rename(staging, at(ctx, generationsDirectory, generation.id)));
     yield* record(ctx);
@@ -226,32 +211,28 @@ export const ensureGeneration = Effect.fn("Activation.ensureGeneration")(functio
   const directory = at(ctx, generationsDirectory, generation.id);
   const existing = yield* readManifestFile(ctx, ctx.path.join(directory, manifestFile));
   if (!isAbsent(existing)) {
-    if (JSON.stringify(existing) !== JSON.stringify(generation.manifest)) {
+    if (JSON.stringify(existing) !== JSON.stringify(generation.manifest))
       yield* corrupt(`Generation ${generation.id} does not match its identity`);
-    }
+
     yield* verifyFiles(ctx, directory, generation.manifest);
-  } else if (isAbsent(yield* statOf(ctx, directory))) {
-    yield* stageGeneration(ctx, generation);
-  } else {
-    yield* corrupt(`Generation ${generation.id} is incomplete`);
-  }
+  } else if (isAbsent(yield* statOf(ctx, directory))) yield* stageGeneration(ctx, generation);
+  else yield* corrupt(`Generation ${generation.id} is incomplete`);
 });
 export const validateGeneration = Effect.fn("Activation.validateGeneration")(function* (
   ctx: Ctx,
   generation: string,
 ) {
-  if (!isGenerationId(generation)) {
+  if (!isGenerationId(generation))
     return yield* fail("InvalidGeneration", `Invalid generation id ${JSON.stringify(generation)}`);
-  }
+
   const manifest = yield* generationAt(ctx, generation);
-  if (isAbsent(manifest)) {
+  if (isAbsent(manifest))
     return yield* fail("GenerationMissing", `Generation ${generation} is missing`);
-  }
+
   yield* verifyFiles(ctx, at(ctx, generationsDirectory, generation), manifest);
-  for (const entry of manifest.entries) {
-    if ((yield* checkObject(ctx, entry.digest)) === "missing") {
+  for (const entry of manifest.entries)
+    if ((yield* checkObject(ctx, entry.digest)) === "missing")
       return yield* corrupt(`Missing store object ${entry.digest}`);
-    }
-  }
+
   return manifest;
 });

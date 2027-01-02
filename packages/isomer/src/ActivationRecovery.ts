@@ -38,9 +38,8 @@ const removePath = Effect.fn("Activation.removePath")(function* (ctx: Ctx, file:
 const cleanupStaging = Effect.fn("Activation.cleanupStaging")(function* (ctx: Ctx) {
   const generationDir = at(ctx, generationsDirectory);
   const info = yield* statOf(ctx, generationDir);
-  if (isAbsent(info) || info.type !== "Directory") {
-    return 0;
-  }
+  if (isAbsent(info) || info.type !== "Directory") return 0;
+
   const names = yield* guard(ctx.fs.readDirectory(generationDir));
   const staging = names.filter((name) => name.startsWith(stagingPrefix)).toSorted(compareCodeUnits);
   yield* Effect.forEach(staging, (name) => removePath(ctx, ctx.path.join(generationDir, name)));
@@ -60,9 +59,7 @@ const pruneGeneration = Effect.fn("Activation.pruneGeneration")(function* (
 ) {
   const target = ctx.path.join(directory, name);
   const info = yield* statOf(ctx, target);
-  if (!isAbsent(info) && info.type === "Directory") {
-    yield* removePath(ctx, target);
-  }
+  if (!isAbsent(info) && info.type === "Directory") yield* removePath(ctx, target);
 });
 export const pruneGenerations = Effect.fn("Activation.pruneGenerations")(function* (
   ctx: Ctx,
@@ -70,15 +67,11 @@ export const pruneGenerations = Effect.fn("Activation.pruneGenerations")(functio
 ) {
   const directory = at(ctx, generationsDirectory);
   const info = yield* statOf(ctx, directory);
-  if (isAbsent(info) || info.type !== "Directory") {
-    return;
-  }
+  if (isAbsent(info) || info.type !== "Directory") return;
+
   const names = yield* guard(ctx.fs.readDirectory(directory));
-  for (const name of names.toSorted(compareCodeUnits)) {
-    if (isGenerationId(name) && !retained.has(name)) {
-      yield* pruneGeneration(ctx, directory, name);
-    }
-  }
+  for (const name of names.toSorted(compareCodeUnits))
+    if (isGenerationId(name) && !retained.has(name)) yield* pruneGeneration(ctx, directory, name);
 });
 
 type Candidate =
@@ -100,12 +93,11 @@ const reconcileGeneration = Effect.fn("Activation.reconcileGeneration")(function
 });
 const candidate = Effect.fn("Activation.candidate")(function* (ctx: Ctx, generation: string) {
   const validation = yield* Effect.result(validateGeneration(ctx, generation));
-  if (Result.isSuccess(validation)) {
+  if (Result.isSuccess(validation))
     return { valid: true, manifest: validation.success } satisfies Candidate;
-  }
-  if (validation.failure.reason === "IOFailure") {
-    return yield* Effect.fail(validation.failure);
-  }
+
+  if (validation.failure.reason === "IOFailure") return yield* Effect.fail(validation.failure);
+
   const manifest = yield* generationAt(ctx, generation).pipe(
     Effect.catchIf(
       (error) => error.reason === "ObjectCorrupt",
@@ -115,9 +107,8 @@ const candidate = Effect.fn("Activation.candidate")(function* (ctx: Ctx, generat
   return { valid: false, manifest } satisfies Candidate;
 });
 const pathsOf = Effect.fn("Activation.pathsOf")(function* (ctx: Ctx, generation: string | Absent) {
-  if (isAbsent(generation)) {
-    return [];
-  }
+  if (isAbsent(generation)) return [];
+
   const manifest = yield* generationAt(ctx, generation).pipe(
     Effect.catchIf(
       (error) => error.reason === "ObjectCorrupt",
@@ -132,9 +123,8 @@ const restoreActive = Effect.fn("Activation.restoreActive")(function* (
   previous?: readonly string[],
 ) {
   const active = yield* candidate(ctx, generation);
-  if (!active.valid) {
-    return false;
-  }
+  if (!active.valid) return false;
+
   yield* switchCurrent(ctx, generation);
   yield* reconcileGeneration(ctx, active.manifest, previous ?? manifestPaths(active.manifest));
   return true;
@@ -144,13 +134,11 @@ const clearBrokenSwitch = Effect.fn("Activation.clearBrokenSwitch")(function* (
   receipt: Receipt,
 ) {
   const link = at(ctx, currentLink);
-  if (isAbsent(yield* statOf(ctx, link))) {
-    return;
-  }
+  if (isAbsent(yield* statOf(ctx, link))) return;
+
   yield* removePath(ctx, link);
-  if (receipt.active !== "") {
+  if (receipt.active !== "")
     yield* recordReceipt(ctx, { prior: receipt, generation: "", pin: false });
-  }
 });
 const adoptLink = Effect.fn("Activation.adoptLink")(function* (
   ctx: Ctx,
@@ -170,9 +158,8 @@ const adoptLink = Effect.fn("Activation.adoptLink")(function* (
   const previous = same ? manifestPaths(manifest) : yield* pathsOf(ctx, active);
   yield* switchCurrent(ctx, fromLink);
   yield* reconcileGeneration(ctx, manifest, previous);
-  if (!same) {
-    yield* recordReceipt(ctx, { prior: receipt, generation: fromLink, pin: false });
-  }
+  if (!same) yield* recordReceipt(ctx, { prior: receipt, generation: fromLink, pin: false });
+
   return fromLink;
 });
 const recoverFromLink = Effect.fn("Activation.recoverFromLink")(function* (
@@ -188,14 +175,12 @@ const recoverFromLink = Effect.fn("Activation.recoverFromLink")(function* (
   },
 ) {
   const from = yield* candidate(ctx, fromLink);
-  if (from.valid) {
+  if (from.valid)
     return yield* adoptLink(ctx, { receipt, fromLink, active, manifest: from.manifest });
-  }
+
   if (!isAbsent(active) && active !== fromLink) {
     const restored = yield* restoreActive(ctx, active, manifestPaths(from.manifest));
-    if (restored) {
-      return active;
-    }
+    if (restored) return active;
   }
   yield* clearBrokenSwitch(ctx, receipt);
   return absent;
@@ -206,12 +191,10 @@ const recoverCurrent = Effect.fn("Activation.recoverCurrent")(function* (
   fromLink: string | Absent,
 ) {
   const active: string | Absent = receipt.active === "" ? absent : receipt.active;
-  if (!isAbsent(fromLink)) {
-    return yield* recoverFromLink(ctx, { receipt, fromLink, active });
-  }
-  if (isAbsent(active)) {
-    return absent;
-  }
+  if (!isAbsent(fromLink)) return yield* recoverFromLink(ctx, { receipt, fromLink, active });
+
+  if (isAbsent(active)) return absent;
+
   return (yield* restoreActive(ctx, active)) ? active : absent;
 });
 const recoverManaged = Effect.fn("Activation.recoverManaged")(function* (
@@ -234,8 +217,8 @@ const recoverManaged = Effect.fn("Activation.recoverManaged")(function* (
 export const recover = Effect.fn("Activation.recover")(function* (rootInput: string) {
   const ctx = yield* context(rootInput);
   const state = yield* inspectRoot(ctx);
-  if (state.kind !== "managed") {
+  if (state.kind !== "managed")
     return { repaired: false, removedStaging: 0, mutatedCount: 0 } satisfies RecoveryResult;
-  }
+
   return yield* recoverManaged(ctx, state.receipt);
 });

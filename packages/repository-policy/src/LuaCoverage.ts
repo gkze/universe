@@ -46,7 +46,13 @@ const collect = Effect.fn("policy.luaCollect")(function* (unit: string, luaunit:
         ChildProcess.make(
           "luajit",
           ["packages/repository-policy/src/Coverage.lua", test, output, ...sources],
-          { ...options, env: { LUA_PATH: `${library}/?.lua;${luaunit}/?.lua;;` } },
+          {
+            ...options,
+            env: {
+              LUA_PATH: `${library}/?.lua;${luaunit}/?.lua;;`,
+              MISE_BREW_CASK_OPT_APPDIR: undefined,
+            },
+          },
         ),
         { timeout: "60 seconds" },
       );
