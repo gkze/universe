@@ -102,6 +102,10 @@ allow_low_downloads = true
 # built-in "catppuccin" theme pairs Latte with Mocha rather than Frappé).
 "~/.local/state/appearance/light/opencode-cli.json" = { source = "files/opencode/latte.json" }
 "~/.local/state/appearance/dark/opencode-cli.json" = { source = "files/opencode/frappe.json" }
+# OpenCode's service config also holds each machine's password and remote
+# route. Merge only the port so the server stays below macOS's ephemeral
+# range (49152–65535), where the default 0xC0DE (49374) can collide.
+"~/.config/opencode/service.json/port" = { source = "files/opencode/service.json", merge = true, permissions = "0600" }
 # Berkeley Mono (U.S. Graphics, licensed, not in git). Source of truth is
 # $XDG_DATA_HOME/fonts/berkeley-mono, downloaded from the U.S. Graphics account;
 # copied (not linked) so macOS registers them. Fingerprints:
@@ -219,6 +223,23 @@ run_at_load = true
 keep_alive = true
 stdout_path = "~/Library/Logs/openpgp-card-ssh-agent.log"
 stderr_path = "~/Library/Logs/openpgp-card-ssh-agent.log"
+
+# OpenCode's background server at login, shared by the desktop app and CLI;
+# whichever starts first launches the registered service. A second
+# `serve --service` exits 0 when one already runs, so keep it alive only on
+# failure; keeping success alive would relaunch a job that exits at once.
+[bootstrap.macos.launchd.agents.opencode-server]
+program = "/bin/zsh"
+args = [
+  "-lc",
+  "wait4path {{ vars.build_volume_root }} && exec {{ vars.build_volume_root }}/mise/shims/opencode serve --service"
+]
+run_at_load = true
+keep_alive_on_failure = true
+throttle_interval = 10
+process_type = "Background"
+stdout_path = "~/Library/Logs/opencode-server.log"
+stderr_path = "~/Library/Logs/opencode-server.log"
 
 # The Dock's pinned apps are exactly this list, in order (mise replaces it).
 # Grouped left to right by use in a workday: dictation and messaging, browsers,

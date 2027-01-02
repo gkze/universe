@@ -2314,3 +2314,13 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   can run global updates even with no global packages installed
   ([gotchas](gotchas.md#mise)). Using `~/.local/bin` would cause the
   [XDG guard](../packages/xdg) to flag every global install as undeclared.
+- OpenCode's background server starts at login on all three workstations
+  (2027-01-01). The shared [user profile](../apps/user-gkze/mise.toml)
+  declares the `opencode-server` LaunchAgent (`RunAtLoad`,
+  `KeepAlive = { SuccessfulExit = false }`, since a second `serve --service`
+  exits 0 when one is already running) and merges `port = 4096` into each
+  machine's `~/.config/opencode/service.json`. The upstream default
+  `0xC0DE` (49374) sits in macOS's ephemeral range (49152–65535), so another
+  app such as Ardia can take it before the server binds; the merge preserves
+  each machine's password and remote route. Pinning the port on Argus and
+  Rocinante replaces the manually installed `dev.george.opencode-server` job.

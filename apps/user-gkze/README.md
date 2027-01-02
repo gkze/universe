@@ -51,7 +51,10 @@ mise merges it with the person-neutral packages there.
   signed build hash-pinned to a `fork-v*` prerelease, in place of upstream's
   app; the OpenCode CLI stays upstream's, from
   [`packages/coding-agents`](../../packages/coding-agents). It updates itself
-  from the fork's releases. See
+  from the fork's releases. Its background server starts at login from the
+  `opencode-server` LaunchAgent and listens on fixed port `4096`, merged into
+  `~/.config/opencode/service.json` without overwriting each machine's
+  password or remote route. See
   [the decision](../../docs/decisions.md#fork-desktop-app-upstream-cli-for-opencode-2026-12-18).
 - **Monocode Native** ([`mise.toml`](mise.toml)): the macOS desktop app from
   the personal fork [`gkze/monocode`](https://github.com/gkze/monocode), an
