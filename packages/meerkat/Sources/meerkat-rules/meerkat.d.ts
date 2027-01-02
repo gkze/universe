@@ -1135,7 +1135,7 @@ declare module "meerkat" {
     };
     /** The selected keyboard input source (layout or input method) changed. The current source is delivered first. Keystrokes are not reported. (push, state, loss: none; DistributedNotificationCenter kTISNotifySelectedKeyboardInputSourceChanged; TISCopyCurrentKeyboardInputSource) */
     "input.source": InputSource;
-    /** The system appearance switched between Light and Dark (including Auto switching). The current appearance is delivered first. Accent and highlight colors are not reported. (push, state, loss: none, undocumented Apple interface; NSApplication.shared.effectiveAppearance KVO; DistributedNotificationCenter AppleInterfaceThemeChangedNotification) */
+    /** The system appearance switched between Light and Dark (including Auto switching). The current appearance is delivered first. Accent and highlight colors are not reported. (push, state, loss: none, undocumented Apple interface; SkyLight SLSGetAppearanceThemeLegacy; NSApplication.shared.effectiveAppearance KVO; DistributedNotificationCenter AppleInterfaceThemeChangedNotification) */
     "appearance.theme": AppearanceTheme;
     /** A display accessibility option changed (reduce motion, reduce transparency, increase contrast, differentiate without color, invert colors). All five current values are delivered first and with every change; other accessibility settings are not reported. (push, state, loss: none; NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) */
     "accessibility.display": AccessibilityDisplay;

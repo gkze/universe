@@ -110,6 +110,13 @@ struct NotificationSourceTests {
         #expect(!AppearanceThemeEvent.isDarkAppearance(light))
     }
 
+    @Test func appearanceResolutionPrefersSkyLightAndFallsBackToAppKit() {
+        #expect(AppearanceThemeEvent.currentlyDark(skyLight: { true }, fallback: { false }))
+        #expect(!AppearanceThemeEvent.currentlyDark(skyLight: { false }, fallback: { true }))
+        #expect(AppearanceThemeEvent.currentlyDark(skyLight: { nil }, fallback: { true }))
+        #expect(!AppearanceThemeEvent.currentlyDark(skyLight: { nil }, fallback: { false }))
+    }
+
     @Test func displayTopologyHasExternalMatchesDisplays() {
         let builtinOnly = DisplayTopologyPayload(displays: [
             OnlineDisplay(displayId: 1, isBuiltin: true, isMain: true, width: 1728, height: 1117)

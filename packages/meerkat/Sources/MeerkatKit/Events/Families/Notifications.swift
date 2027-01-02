@@ -220,6 +220,25 @@ public struct AppearanceThemePayload: EventPayload, Equatable {
     public static var examples: [Self] { [Self(dark: true), Self(dark: false)] }
 }
 
+private enum SkyLightAppearance {
+    private typealias GetThemeLegacy = @convention(c) () -> CBool
+
+    // Kept open for the process lifetime so the resolved function pointer
+    // remains valid; SkyLight is already resident in the dyld shared cache.
+    private static let getThemeLegacy: GetThemeLegacy? = {
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+            let symbol = dlsym(handle, "SLSGetAppearanceThemeLegacy")
+        else {
+            return nil
+        }
+        return unsafeBitCast(symbol, to: GetThemeLegacy.self)
+    }()
+
+    static func isDark() -> Bool? {
+        getThemeLegacy?()
+    }
+}
+
 public enum AppearanceThemeEvent: EventKind {
     static let changedName = Notification.Name("AppleInterfaceThemeChangedNotification")
 
@@ -229,7 +248,7 @@ public enum AppearanceThemeEvent: EventKind {
         mechanism: .push, semantics: .state, loss: .none, stability: .undocumented,
         observation: .open,
         source:
-            "NSApplication.shared.effectiveAppearance KVO; DistributedNotificationCenter AppleInterfaceThemeChangedNotification"
+            "SkyLight SLSGetAppearanceThemeLegacy; NSApplication.shared.effectiveAppearance KVO; DistributedNotificationCenter AppleInterfaceThemeChangedNotification"
     )
 
     public static func makeSource(
@@ -239,13 +258,30 @@ public enum AppearanceThemeEvent: EventKind {
         AppearanceThemeSource(emit: emit)
     }
 
-    /// Reads AppKit's effective appearance on the main thread rather than the
-    /// `AppleInterfaceStyle` default: when macOS Appearance is set to Auto,
-    /// `AppleInterfaceStyle` can be absent even when the system is currently
-    /// dark, whereas `NSApplication.shared.effectiveAppearance` always reflects
-    /// the live resolved Light/Dark appearance.
+    /// Reads the live resolved Light/Dark appearance.
+    ///
+    /// Prefers SkyLight's `SLSGetAppearanceThemeLegacy`, which WindowServer
+    /// updates atomically before broadcasting theme notifications. AppKit's
+    /// `NSApplication.shared.effectiveAppearance` can cache a stale value when
+    /// `ApplePrivateInterfaceThemeChangedNotification` arrives before
+    /// HIToolbox catches up to SkyLight, and in a windowless daemon AppKit may
+    /// not invalidate that cache afterward. Falls back to
+    /// `NSApplication.shared.effectiveAppearance` if the SkyLight symbol is
+    /// unavailable (and never uses `AppleInterfaceStyle`, which is absent in
+    /// Auto mode even while dark).
     @MainActor
     static func currentlyDarkOnMain() -> Bool {
+        currentlyDark(
+            skyLight: SkyLightAppearance.isDark,
+            fallback: { effectiveAppearanceIsDarkOnMain() })
+    }
+
+    static func currentlyDark(skyLight: () -> Bool?, fallback: () -> Bool) -> Bool {
+        skyLight() ?? fallback()
+    }
+
+    @MainActor
+    static func effectiveAppearanceIsDarkOnMain() -> Bool {
         let app = NSApplication.shared
         if app.activationPolicy() == .regular, Bundle.main.bundleURL.pathExtension != "app" {
             app.setActivationPolicy(.prohibited)
