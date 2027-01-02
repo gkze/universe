@@ -92,6 +92,12 @@ test("requires one literal change and a matching failing assertion", () => {
   expect(
     autobrainVerdict(1, "listed=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0"),
   ).toBe("invalid");
+  expect(
+    autobrainVerdict(
+      1,
+      "fail cases=1: blood failure: assert failed in autobrain:autobrain.redaction covers every matching offset including self overlaps (packages/autobrain/src/autobrain_tests.blood:661)\nlisted=0 picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0",
+    ),
+  ).toBe("killed");
 });
 
 Testing.effect("failed baselines and timeouts cannot kill a mutant", () =>

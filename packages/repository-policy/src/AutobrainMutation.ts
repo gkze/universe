@@ -16,8 +16,9 @@ export const autobrainVerdict = (exit: number, log: string): "killed" | "survive
   if (
     exit === 1 &&
     log.includes("picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0") &&
-    log.includes(`assert failed in autobrain:autobrain.${witness}#`) &&
-    log.includes("(packages/autobrain/src/autobrain_tests.blood:")
+    log.includes(
+      `assert failed in autobrain:autobrain.${witness} (packages/autobrain/src/autobrain_tests.blood:`,
+    )
   )
     return "killed";
 
@@ -27,11 +28,15 @@ export const autobrainVerdict = (exit: number, log: string): "killed" | "survive
 const options = { extendEnv: true, stdin: "ignore" } as const;
 const trial = (cwd: string) =>
   Run.collect(
-    ChildProcess.make("blood", ["test", "packages/autobrain", "-k", witness, "--no-color"], {
-      ...options,
-      cwd,
-      env: { BLOOD_NO_VERDICT_CACHE: "1", RAYON_NUM_THREADS: "6" },
-    }),
+    ChildProcess.make(
+      "blood",
+      ["test", "packages/antfly", "packages/autobrain", "-k", witness, "--no-color"],
+      {
+        ...options,
+        cwd,
+        env: { BLOOD_NO_VERDICT_CACHE: "1", RAYON_NUM_THREADS: "6" },
+      },
+    ),
     { timeout: "2 minutes" },
   ).pipe(
     Effect.map(({ exitCode, stderr, stdout }) =>
