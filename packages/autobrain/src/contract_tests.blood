@@ -36,7 +36,7 @@ test "gitleaks finds a key wherever it is, and a mentioned header takes nothing 
 }
 
 test "sessions and commits can be searched, filtered and followed to each other" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(antfly.loopback()), http.LiteralLookup, Planted, Git.Local } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.Client.Reactor(antfly.loopback()), http.LiteralLookup, Planted, Git.Local } {
         antfly.testing.with_server { dir, endpoint =>
             let claude = "$dir/claude"
             let work = "$dir/work"
@@ -82,10 +82,7 @@ test "sessions and commits can be searched, filtered and followed to each other"
                 antfly.testing.expect(run_index(dir)?.1 == 1, "the previous revision is repaired after an interruption")?
                 antfly.testing.expect(run_index(dir)?.1 == 0, "repair commits the revision once")?
                 // Search sees a write a moment after storage does.
-                for _ in 0..100 {
-                    if search(marmalade(work, "2020-01-01"))?.len() == 2 && Index.related("$work/shared é")?.len() == 3 { break }
-                    std.sys.Clock.sleep(std.time.millis(100))
-                }
+                let _ = std.test.wait_until(std.time.millis(10000), std.time.millis(100), || search(marmalade(work, "2020-01-01"))?.len() == 2 && Index.related("$work/shared é")?.len() == 3)?
                 antfly.testing.expect(search(marmalade(work, "2020-01-01"))?.len() == 2, "both sessions match")?
                 let one = search(marmalade("$work/.claude", "2020-01-01"))?
                 antfly.testing.expect(one.len() == 1 && one[0].item == "claude/two" && one[0].snippet.contains("marmalade"), "a project narrows a search")?

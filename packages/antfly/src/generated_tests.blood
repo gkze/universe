@@ -8,9 +8,8 @@ priv const SPEC_SHA256: str = "946dc3cea4da0c26bc264e03145ee3fb0e0ca10334455d594
 priv const WORKSPACE: str = r#"Workspace {
     members: ["sdk", "http-serialization", "oracle", "openapi", "blood-source", "json-schema", "json-pointer"]
     grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
 }
 "#
@@ -196,7 +195,7 @@ test "generated requests stream SSE and NDJSON across byte boundaries" {
 
 test "all generated duplex uploads receive data before the final request frame" {
     for route in ["read", "extract", "transcription"] {
-        provide { http.LiteralLookup, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live } {
+        provide { http.LiteralLookup, tls.Disabled, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live } {
             let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
             defer { std.sys.Net.close(move listener) ?? () }
             let port = std.sys.Net.local_port(listener)?
@@ -308,7 +307,7 @@ test "unexpected statuses, media and malformed JSON retain the full response" {
 
 test "memory creation is idempotent and retrieval preserves typed status" {
     let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
         let client = ApiGenClient { base: "TEST_URL", auth: .Basic { user: "admin", password: "TEST_PASSWORD" } }
         let lookup = ApiGenGetMemorySpaceInput { path_space: "test" }
         let missing = client.call_get_memory_space(lookup)?

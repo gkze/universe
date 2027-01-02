@@ -102,7 +102,7 @@ keyword. Draft 7 always enforces it.
 - [Numeric validation](src/numbers.blood) compares decimal coefficients and
   exponents directly. Exponent magnitude above one million and divisors with
   more than 18 significant digits return unsupported errors.
-- [Patterns](src/pattern.blood) use Blood's [regex package](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/regex)
+- [Patterns](src/pattern.blood) use Blood's [regex package](https://github.com/anomalyco/blood/tree/v0.0.30/pkg/regex)
   with translation of common character classes. The `regex` format checks
   syntax and accepts valid backreferences and lookbehind. Matching those
   expressions in `pattern` or `patternProperties` remains unsupported.

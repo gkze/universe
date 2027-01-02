@@ -1078,7 +1078,6 @@ fn blood(root: &Path, store: &str) -> Command {
     let _ = command
         .current_dir(root)
         .env("BLOOD_CACHE_DIR", root.join(store).join("cache"))
-        .env("BLOOD_DAEMON", "0")
         .env("BLOOD_NO_VERDICT_CACHE", "1")
         .env("BLOOD_OBJ_CACHE", "0")
         .args(["--db", store]);

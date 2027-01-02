@@ -4,8 +4,7 @@ Workspace {
     members: ["packages/antfly", "packages/autobrain", "packages/blood-effect", "packages/blood-source", "packages/chunk", "packages/http-serialization", "packages/isomer", "packages/json-pointer", "packages/json-schema", "packages/mcp", "packages/openapi", "packages/openapi-blood", "packages/schema-types"]
     // What indirect dependencies may use; Blood accepts grants only here.
     grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
     ]
 }

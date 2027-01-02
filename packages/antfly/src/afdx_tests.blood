@@ -30,7 +30,7 @@ test "generated document exchanges and native KV checkpoints against live infere
 priv const AFDX_TESTS: str = r####"namespace sdk
 
 test "AFDX document owner exchanges on the live inference server" {
-    provide { std.sys.Host, http.LiteralLookup } {
+    provide { std.sys.Host, http.LiteralLookup, tls.Disabled } {
         let base = std.sys.Env.var_non_empty("ANTFLY_TEST_URL") ?? fail std.NotFound {}
         assert base.starts_with("http://127.0.0.1:")
         let lease = std.json.decode<u64>(std.sys.Env.var_non_empty("ANTFLY_TEST_LEASE") ?? fail std.NotFound {})?

@@ -10,7 +10,9 @@ Package {
     deps: [Dep { name: "bloodeffect" }, Dep { name: "verify", source: .Blood }]
     ffi: Ffi {
         symbols: ["isomer_mvcc_*", "isomer_seatbelt_*", "isomer_linux_ns_*", "isomer_declare", "isomer_transform", "isomer_frame_limit", "isomer_call"]
-        common: Link { libs: ["isomer_turso"], lib_dirs: [".build/isomer"] }
-        macos: Link { frameworks: ["CoreFoundation"] }
+        links: [
+            Link { libs: ["isomer_turso"], lib_dirs: [".build/isomer"] }
+            Link { target: "macos", frameworks: ["CoreFoundation"] }
+        ]
     }
 }

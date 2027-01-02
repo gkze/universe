@@ -68,7 +68,7 @@ priv fn kv_resume_body(data: [u8], request: str) -> Vec<u8>
 
 test "native KV checkpoint prepare and resume over loopback CUDA" {
     let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, max_idle_per_host: 0 }
-    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
         let base = std.sys.Env.var_non_empty("ANTFLY_TEST_URL") ?? fail std.NotFound {}
         let url = http.parse_url("$base/")?
         assert url.host == "127.0.0.1" && base == "http://127.0.0.1:${url.port.to_u64()}"

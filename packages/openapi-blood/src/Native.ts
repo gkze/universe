@@ -17,11 +17,23 @@ export const filePath = Schema.NonEmptyString.check(
 
 export const sorted = (values: Iterable<string>): string[] => [...new Set(values)].toSorted();
 
+export const cachePath = Schema.NonEmptyString.check(
+  Schema.makeFilter((file) => {
+    if (file.includes("\0")) return false;
+    const relative = file.startsWith("/") ? file.slice(1) : file;
+    return (
+      relative.length > 0 &&
+      relative.split("/").every((part) => part !== "" && part !== "." && part !== "..")
+    );
+  }),
+).pipe(Schema.brand("CachePath"));
+
 const keys = [
   "HOME",
   "TMPDIR",
   "PATH",
   "BLOOD_HOME",
+  "BLOOD_CACHE_DIR",
   "XDG_DATA_HOME",
   "XDG_CACHE_HOME",
   "XDG_CONFIG_HOME",
@@ -35,11 +47,14 @@ export const environment = Effect.gen(function* () {
   return Object.fromEntries(values.flat());
 });
 
-export const tool = Effect.fn("generator.tool")(function* () {
-  const env = yield* environment;
+export const tool = Effect.fn("generator.tool")(function* (
+  extra: Readonly<Record<string, string>> = {},
+) {
+  const base = yield* environment;
+  const env = { ...base, ...extra };
   const run = (cwd: string, args: readonly string[]) =>
     Run.text(ChildProcess.make("blood", args, { cwd, env, extendEnv: false, stdin: "ignore" }), {
       trim: false,
     });
-  return { env, run };
+  return { env: base, run };
 });

@@ -224,20 +224,20 @@ url_api = "https://api.github.com/repos/agent-sh/agnix/releases/assets/796940770
 provenance = "github-attestations"
 
 [[tools."github:anomalyco/blood"]]
-version = "0.0.20"
+version = "0.0.30"
 backend = "github:anomalyco/blood"
-specifiers = ["0.0.20"]
+specifiers = ["0.0.30"]
 
 [tools."github:anomalyco/blood"."platforms.linux-x64"]
-checksum = "sha256:84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7"
-url = "https://github.com/anomalyco/blood/releases/download/v0.0.20/blood-0.0.20-linux-x86_64.tar.gz"
-url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/928981851"
+checksum = "sha256:634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab"
+url = "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz"
+url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/981444486"
 provenance = "github-attestations"
 
 [tools."github:anomalyco/blood"."platforms.macos-arm64"]
-checksum = "sha256:37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92"
-url = "https://github.com/anomalyco/blood/releases/download/v0.0.20/blood-0.0.20-macos-arm64.tar.gz"
-url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/928981849"
+checksum = "sha256:302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed"
+url = "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-macos-arm64.tar.gz"
+url_api = "https://api.github.com/repos/anomalyco/blood/releases/assets/981444487"
 provenance = "github-attestations"
 
 [[tools."github:antflydb/antfly"]]

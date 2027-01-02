@@ -45,13 +45,16 @@ test "coordinator refuses noncanonical paths and foreign endpoints" {
 
 test "coordinator accepts a stale socket but refuses links to one" {
     provide { std.sys.Host, std.os.Libc } {
-        // Keep the bind path within sockaddr_un on macOS. The coordinator
-        // inspects only the resulting entry under the canonical root.
-        let dir = std.test.TempDir.with_prefix("c")?
-        defer std.test.TempDir.close_quiet(move dir)
-        let root = std.sys.Fs.resolve(dir.path())?
+        // Keep the bind path within sockaddr_un on macOS regardless of TMPDIR
+        // length. The coordinator inspects only the resulting entry under the
+        // canonical root.
+        let nonce = std.enc.hex_32(std.crypto.sha256(std.sys.Random.bytes(16)?))
+        let base = "/tmp/isomer-c-${nonce[0..16]}"
+        std.sys.Fs.create_dir_mode(base, 0o700)?
+        defer { std.sys.Fs.remove_tree(base) ?? () }
+        let root = std.sys.Fs.resolve(base)?
         let socket = "$root/coordinator.sock"
-        let short = "${dir.path()}/s"
+        let short = "$root/s"
         let listener = std.sys.Unix.listen(short, 1)?
         std.sys.Net.close_quiet(move listener)
         std.sys.Fs.rename(short, socket)?

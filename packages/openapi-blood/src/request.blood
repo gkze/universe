@@ -146,7 +146,7 @@ priv fn emit_request(mut out: str, op: openapi.Operation, key: str, prefix: str,
     if op.method == "post" && op.body.any(|m| m.name == "application/octet-stream") {
         out.push("\npub struct ${prefix}Upload {\n$typed}\n")
         out.push("\npub fn ApiGenClient.duplex_${key}(client: ApiGenClient, input: ${prefix}Upload, move socket: http.H2Socket, deadline: u64) -> httpserialization.Duplex\n")
-        out.push("    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { httpserialization.Error, httpserialization.DuplexError }\n{\n")
+        out.push("    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { httpserialization.Error, httpserialization.DuplexError }\n{\n")
         if op.parameters.is_empty() { out.push("    let _ = input\n") }
         out.push("    let req = try { client.raw_${key}(${prefix}Parameters { $args}, .Absent)? } catch {\n")
         out.push("        e => { http.H2Socket.close(move socket); fail e }\n    }\n")

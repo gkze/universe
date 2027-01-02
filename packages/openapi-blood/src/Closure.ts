@@ -3,7 +3,7 @@
  * Only the compiler's reachable package records enter the isolated build.
  */
 import { Effect, FileSystem, Schema } from "effect";
-import { InvalidGraph, filePath, tool } from "#Native";
+import { InvalidGraph, cachePath, filePath, tool } from "#Native";
 
 const name = Schema.NonEmptyString;
 const hash = Schema.String.check(Schema.isPattern(/^blake3:[a-f0-9]{64}$/u));
@@ -26,7 +26,7 @@ const info = Schema.Struct({
   source: Schema.Union([local, locked]),
   entry: Schema.optionalKey(name),
   src: Schema.optionalKey(name),
-  cache_path: Schema.optionalKey(filePath),
+  cache_path: Schema.optionalKey(cachePath),
   cached: Schema.Boolean,
 });
 export type Package = typeof info.Type;
@@ -68,14 +68,21 @@ const identity = (item: typeof dependency.Type) =>
   JSON.stringify([item.name, item.version, item.rev, item.path, item.hash]);
 
 const mounts = Effect.fn("generator.mounts")(function* (records: readonly Package[]) {
-  const pins = new Map<string, string>();
+  const pins = new Map<string, { readonly source: string; readonly key: string }>();
   for (const { source, cached, cache_path: mount, name: id, version } of records)
     if (source.kind === "git") {
       const key = source.hash.slice("blake3:".length);
-      if (!cached || mount !== `.blood/pkgs/${key}`)
+      if (
+        !cached ||
+        mount === undefined ||
+        (mount !== `.blood/pkgs/${key}` && !mount.endsWith(`/v1/pkgs/${key}`))
+      )
         return yield* invalid(`Missing verified Blood dependency ${id}. Run blood pkg fetch.`);
 
-      pins.set(identity({ ...source, name: id, version, rev: source.commit }), mount);
+      pins.set(identity({ ...source, name: id, version, rev: source.commit }), {
+        source: mount,
+        key,
+      });
     }
 
   return pins;
@@ -83,9 +90,10 @@ const mounts = Effect.fn("generator.mounts")(function* (records: readonly Packag
 
 const verifyPins = Effect.fn("generator.verifyPins")(function* (
   destination: string,
-  pins: ReadonlyMap<string, string>,
+  cacheDir: string,
+  pins: ReadonlyMap<string, { readonly source: string; readonly key: string }>,
 ) {
-  const { run } = yield* tool();
+  const { run } = yield* tool({ BLOOD_CACHE_DIR: cacheDir });
   yield* run(destination, ["pkg", "lock", "--offline"]);
   const text = yield* run(destination, ["pkg", "fetch", "--offline", "--frozen", "--json"]);
   const { count, deps } = yield* fetchResult(text);
@@ -101,22 +109,58 @@ const verifyPins = Effect.fn("generator.verifyPins")(function* (
   return deps;
 });
 
+const receipt = (entry: string) =>
+  entry.startsWith(".git-") || entry.startsWith(".tag-") || entry.startsWith(".ws-");
+
+const copyCache = Effect.fn("generator.copyCache")(function* (
+  workspace: string,
+  target: string,
+  pins: ReadonlyMap<string, { readonly source: string; readonly key: string }>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const entries = [...new Map([...pins.values()].map((item) => [item.key, item.source])).entries()];
+  const locate = (source: string) => (source.startsWith("/") ? source : `${workspace}/${source}`);
+  const dirs = new Set(
+    entries.map(([, source]) => locate(source).slice(0, locate(source).lastIndexOf("/"))),
+  );
+  yield* fs.makeDirectory(target, { recursive: true });
+  yield* Effect.forEach(
+    dirs,
+    (dir) =>
+      fs.readDirectory(dir).pipe(
+        Effect.andThen((names) =>
+          Effect.forEach(
+            names.filter((entry) => receipt(entry)),
+            (entry) => fs.copy(`${dir}/${entry}`, `${target}/${entry}`, { overwrite: false }),
+            { concurrency: 4, discard: true },
+          ),
+        ),
+      ),
+    { discard: true },
+  );
+  yield* Effect.forEach(
+    entries,
+    ([key, source]) => fs.copy(locate(source), `${target}/${key}`, { overwrite: false }),
+    { concurrency: 4, discard: true },
+  );
+});
+
 /** The target is a fresh private workspace with its own manifests already in
  * place. The projected lock must account for exactly the requested pins. */
 export const stageDependencies = Effect.fn("generator.dependencies")(function* (
   workspace: string,
-  destination: string,
+  target: string | { readonly destination: string; readonly cacheDir: string },
   records: readonly Package[],
 ) {
   const fs = yield* FileSystem.FileSystem;
+  const destination = typeof target === "string" ? target : target.destination;
+  const cache =
+    typeof target === "string"
+      ? yield* fs.makeTempDirectoryScoped({ prefix: "generator-cache-" })
+      : target.cacheDir;
   const pins = yield* mounts(records);
   const lock = yield* fs.readFile(`${workspace}/package.lock`);
   yield* fs.writeFile(`${destination}/package.lock`, lock, { flag: "wx" });
-  yield* fs.makeDirectory(`${destination}/.blood/pkgs`, { recursive: true });
-  yield* Effect.forEach(
-    new Set(pins.values()),
-    (mount) => fs.copy(`${workspace}/${mount}`, `${destination}/${mount}`, { overwrite: false }),
-    { concurrency: 4, discard: true },
-  );
-  return yield* verifyPins(destination, pins);
+  yield* copyCache(workspace, `${cache}/v1/pkgs`, pins);
+  return yield* verifyPins(destination, cache, pins);
 });

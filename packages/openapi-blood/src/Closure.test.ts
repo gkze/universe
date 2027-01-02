@@ -1,10 +1,10 @@
 import * as Testing from "effected/bun/testing";
 import { Effect, FileSystem } from "effect";
 import { accept, manifests, prepare } from "#Inputs";
+import { cachePath, filePath } from "#Native";
 import { closure, stageDependencies } from "#Closure";
 import { ScriptedSpawner } from "effected/commands/ScriptedSpawner";
 import { expect } from "bun:test";
-import { filePath } from "#Native";
 
 const pin = {
   name: "external",
@@ -13,7 +13,8 @@ const pin = {
   hash: `blake3:${"a".repeat(64)}`,
   path: filePath.make("pkg/sample"),
 };
-const mount = `.blood/pkgs/${pin.hash.slice("blake3:".length)}`;
+const key = pin.hash.slice("blake3:".length);
+const mount = `.blood/cache/v1/pkgs/${key}`;
 const local = (name: string, deps: readonly string[]) => ({
   name,
   ok: true,
@@ -82,9 +83,10 @@ Testing.effect("stages each reachable Blood pin once and resolves only offline",
       "second",
       "external",
     ]);
-    const deps = yield* stageDependencies(workspace, destination, records);
+    const cacheDir = yield* Testing.temporaryDirectory;
+    const deps = yield* stageDependencies(workspace, { destination, cacheDir }, records);
     expect(deps).toEqual([pin]);
-    expect(yield* fs.readFileString(`${destination}/${mount}/source.blood`)).toBe("exact");
+    expect(yield* fs.readFileString(`${cacheDir}/v1/pkgs/${key}/source.blood`)).toBe("exact");
     expect(yield* fs.readFileString(`${workspace}/package.lock`)).toBe("original");
     expect(spawner.spawns).toHaveLength(6);
   }).pipe(Effect.provide(spawner.layer));
@@ -110,7 +112,7 @@ Testing.effect("a substituted cache path cannot select files outside the locked 
     const dependency =
       records.find(({ cached }) => cached) ??
       (yield* Effect.die("Fixture omitted the locked dependency"));
-    const edited = [{ ...dependency, cache_path: dependency.source.path }];
+    const edited = [{ ...dependency, cache_path: cachePath.make(dependency.source.path) }];
     const failed = yield* Effect.flip(stageDependencies(workspace, destination, edited));
     expect(failed).toMatchObject({ _tag: "InvalidGraph" });
   }).pipe(Effect.provide(script([pin]).layer)),

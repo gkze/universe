@@ -213,7 +213,7 @@ lean = { version = "4.37.1", filter_bins = ["lean", "lake"] }
 # Blood (https://blood-lang.org): compiler, linter, and language server
 # (`blood lsp`) in one binary. Keep the exact version used by
 # packages/autobrain, which builds with it.
-"github:anomalyco/blood" = "0.0.20"
+"github:anomalyco/blood" = "0.0.30"
 "github:devalade/bloodfmt" = "0.1.0"
 # The database that the contract tests of packages/antfly and packages/autobrain run
 # against; the same version as in packages/antfly.

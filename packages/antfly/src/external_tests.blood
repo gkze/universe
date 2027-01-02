@@ -36,7 +36,7 @@ priv const CHAT_PROBE: str = r####"namespace sdk
 
 test "fresh Antfly connection list and disconnect" {
     let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, max_idle_per_host: 0 }
-    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
         if std.sys.Env.var_non_empty("ANTFLY_EXTERNAL_TEST") != .Some("connect-and-disconnect-disposable-account") { return }
         let client = ApiGenClient { base: "FRESH_URL", auth: .Basic { user: "admin", password: "FRESH_PASSWORD" } }
         let .Status200(initial) = client.call_list_chat_gpt_accounts(ApiGenListChatGptAccountsInput {})? else { fail std.NotFound {} }
@@ -93,7 +93,7 @@ priv const SPEECH_PROBE: str = r####"namespace sdk
 
 test "one short Antfly speech response" {
     let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, max_idle_per_host: 0 }
-    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
         if std.sys.Env.var_non_empty("ANTFLY_EXTERNAL_TEST") != .Some("synthesize-one-paid-sample") { return }
         let base = std.sys.Env.var_non_empty("ANTFLY_SPEECH_URL") ?? fail std.NotFound {}
         let url = http.parse_url("$base/")?

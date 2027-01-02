@@ -24,10 +24,7 @@ test "verify generated Antfly TLS trust and endpoint identity" {
             command.args = ["-e", TLS_PROXY.replace("FRESH_URL", endpoint.url)]
             let proxy = std.sys.spawn_io(command, std.sys.SpawnOptions { stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
             defer std.sys.IoChild.abort(move proxy)
-            for _ in 0..300 {
-                if std.sys.Fs.exists("$dir/client/ready")? { break }
-                std.sys.Clock.sleep(std.time.millis(50))
-            }
+            let _ = std.test.wait_until(std.time.millis(15000), std.time.millis(50), || std.sys.Fs.exists("$dir/client/ready")?)?
             expect(std.sys.Fs.exists("$dir/client/ready")?, "start TLS fixture with bun and openssl")?
             std.sys.write_text("$dir/client/sdk/src/trust_tests.blood", TLS_SDK.replace("FRESH_PASSWORD", PASSWORD))?
             run_in("$dir/client", "blood", ["test", "sdk/src", "-k", "trust anchors", "--timeout", "90", "--show-output"])?
@@ -82,7 +79,7 @@ test "trust anchors bind Antfly to the requested endpoint" {
             provide { std.sys.TlsRoots.Test } {
                 std.sys.TlsRoots.Test.set_pem(root.view_of())
                 let cfg = http.ClientReactorConfig { allow_private_ips: true }
-                provide { std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+                provide { std.tasks.PoolTasks, tls.Unaudited, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
                     if scenario == "trusted" {
                         let reply = client.call_get_status(ApiGenGetStatusInput {})?
                         assert reply is .Status200(ok) && ok.body.auth_enabled == .Some(true)

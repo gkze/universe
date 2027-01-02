@@ -125,7 +125,10 @@ fn collected() -> Report
     fails { SourceError, ArchiveError, autobrain.clean.ScanError }
 {
     let r = Report.new()
-    provide { std.tasks.Tasks.Deterministic, Archive.Files(ARCHIVE), Source.Sessions(roots()) } { collect(mut r, mut archived()?, |_now| ())? }
+    provide { std.tasks.Tasks.Deterministic, Archive.Files(ARCHIVE), Source.Sessions(roots()) } {
+        let prior = archived()?
+        collect(mut r, mut prior, |_now| ())?
+    }
     r
 }
 
@@ -455,7 +458,10 @@ fn commits_of(checkouts: Vec<Checkout>) -> Report
     fails { SourceError, ArchiveError, autobrain.clean.ScanError }
 {
     let r = Report.new()
-    provide { std.tasks.Tasks.Deterministic, Archive.Files(ARCHIVE), Source.Commits(checkouts) } { collect(mut r, mut archived()?, |_now| ())? }
+    provide { std.tasks.Tasks.Deterministic, Archive.Files(ARCHIVE), Source.Commits(checkouts) } {
+        let prior = archived()?
+        collect(mut r, mut prior, |_now| ())?
+    }
     r
 }
 

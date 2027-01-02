@@ -48,7 +48,7 @@ priv fn duplex_headers(req: http.ClientRequest) -> Vec<http.H2Field>
 }
 
 priv fn duplex_start(req: http.ClientRequest, mut socket: http.H2Socket, deadline: u64) -> u32
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls }
     fails { DuplexError }
 {
     if socket.active() != 0 || socket.draining() { fail DuplexError.UsedSocket }
@@ -63,7 +63,7 @@ priv fn duplex_start(req: http.ClientRequest, mut socket: http.H2Socket, deadlin
 /// Pass a POST with an Empty body. The default content type is octet-stream.
 /// Connect with H2Config.streaming(). Failure consumes and closes the socket.
 pub fn duplex_post(move req: http.ClientRequest, move socket: http.H2Socket, deadline: u64) -> Duplex
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls }
     fails { DuplexError }
 {
     defer http.internal.zeroize_client_request(mut req)
@@ -83,7 +83,7 @@ pub fn Duplex.credit(d: Duplex) -> u64 {
 /// OverCredit consumes no bytes. Poll to advance flow control before sending
 /// a smaller chunk. An empty final chunk closes just the upload side.
 pub fn Duplex.send(mut d: Duplex, bytes: [u8], end_stream: bool, deadline: u64)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls }
     fails { DuplexError }
 {
     if d.failed || d.sent { fail DuplexError.Closed }
@@ -101,7 +101,7 @@ pub fn Duplex.send(mut d: Duplex, bytes: [u8], end_stream: bool, deadline: u64)
 /// before polling again. Read timeouts are nonterminal. Continue polling after
 /// response end if the upload still needs send credit.
 pub fn Duplex.poll(mut d: Duplex, deadline: u64) -> http.H2Poll
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls }
     fails { DuplexError }
 {
     if d.failed { fail DuplexError.Closed }
@@ -130,7 +130,7 @@ pub fn Duplex.poll(mut d: Duplex, deadline: u64) -> http.H2Poll
 }
 
 pub fn Duplex.close(move d: Duplex)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls }
 {
     let Duplex { socket, .. } = move d
     http.H2Socket.close(move socket)

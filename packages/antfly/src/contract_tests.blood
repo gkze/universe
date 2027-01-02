@@ -28,7 +28,7 @@ fn edit(n: u64) -> LinkedEdit {
 fn text(v: sql.Val) -> str { match v { .Text(s) => s.clone(), .Int(i) => "$i", .Null => "", _ => "?" } }
 
 test "rows are stored once by key, then read, counted, searched, walked and deleted" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(loopback()), http.LiteralLookup } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.Client.Reactor(loopback()), http.LiteralLookup } {
         antfly.testing.with_server { _dir, endpoint =>
             provide { Api.Http(endpoint) } {
                 for _ in 0..2 { ensure(LinkedEdit.stored_as())? }
@@ -45,10 +45,7 @@ test "rows are stored once by key, then read, counted, searched, walked and dele
                 let q = matching("marmalade", c.note, 10)
                 q.filters = [begins(c.file, "/w/"), equals(c.file, "/w/\"q\" é"), at_least(c.id, "e/0007")]
                 // Search sees a write a moment after storage does.
-                for _ in 0..200 {
-                    if search<LinkedEdit, Key>(q)?.len() == 1 { break }
-                    std.sys.Clock.sleep(std.time.millis(100))
-                }
+                let _ = std.test.wait_until(std.time.millis(20000), std.time.millis(100), || search<LinkedEdit, Key>(q)?.len() == 1)?
                 let hits = search<LinkedEdit, Key>(q)?
                 antfly.testing.expect(hits.len() == 1 && hits[0].row.id == "e/0007" && hits[0].excerpt is .Some(e) && e.contains("marmalade"), "a search finds the row, with an excerpt")?
                 q.filters = [at_least(c.id, "e/0008")]
@@ -72,7 +69,7 @@ fn status_of(endpoint: Endpoint, key: str, statement: str) -> u16
 }
 
 test "a reader's key reads its tables and changes nothing, and errors say why" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(loopback()), http.LiteralLookup } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.Client.Reactor(loopback()), http.LiteralLookup } {
         antfly.testing.with_server { _dir, endpoint =>
             provide { Api.Http(endpoint) } {
                 ensure(LinkedEdit.stored_as())?
@@ -109,7 +106,7 @@ test "a reader's key reads its tables and changes nothing, and errors say why" {
 }
 
 test "a server that is not there is told from one that is slow" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(loopback()), http.LiteralLookup, Api.Http(Endpoint { url: "http://127.0.0.1:1", login: admin("p") }) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.Client.Reactor(loopback()), http.LiteralLookup, Api.Http(Endpoint { url: "http://127.0.0.1:1", login: admin("p") }) } {
         let down = try { let _ = run_sql("SELECT 1")?; false } catch { e => e.is_down() }
         assert down
     }
@@ -149,7 +146,7 @@ fn refused(table: Table) -> bool
 }
 
 test "a table gains an optional column and keeps its rows; other changes are refused" {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(loopback()), http.LiteralLookup } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.Client.Reactor(loopback()), http.LiteralLookup } {
         antfly.testing.with_server { _dir, endpoint =>
             provide { Api.Http(endpoint) } {
                 ensure(OldNote.stored_as())?

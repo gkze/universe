@@ -29,8 +29,9 @@ fn rows_in(reply: str) -> sql.Rows
     }
     let rows = c.field("rows")?
     while rows.next_elem()? is .Some(row) {
+        let cursor = row
         let vals: Vec<sql.Val> = []
-        while row.next_elem()? is .Some(cell) {
+        while cursor.next_elem()? is .Some(cell) {
             if vals.len() == types.len() { fail Error.Unexpected { detail: "an SQL row has more values than columns" } }
             vals.push(value(cell, types[vals.len()])?)
         }

@@ -5,16 +5,17 @@
 [tools]
 # compiler for src/; exact, since Blood's language changes between releases
 # until 1.0
-"github:anomalyco/blood" = "0.0.20"
+"github:anomalyco/blood" = "0.0.30"
 # finds secrets in transcripts, so that they are redacted before indexing
 gitleaks = "latest"
 
 # Compile autobrain and copy it (/usr/bin/install -S uses macOS's BSD install
 # safe-copy regardless of GNU coreutils on PATH) into ~/.local/bin. Blood
-# downloads the dependencies that package.lock pins by digest into .blood/.
+# downloads the dependencies that package.lock pins by digest into its user cache.
 [bootstrap.hooks]
 post-tools = """
 cd "{{ config_root }}"
+mkdir -p .blood
 blood build autobrain.main --release -o .blood/autobrain
 /usr/bin/install -d "$HOME/.local/bin"
 /usr/bin/install -S -m 755 .blood/autobrain "$HOME/.local/bin/autobrain"

@@ -55,7 +55,8 @@ priv fn convert(doc: yaml.Doc, id: yaml.NodeId, at: str, depth: u64, mut out: st
 pub fn document(source: str) -> std.json.Value
     fails { Invalid }
 {
-    let doc = yaml.parse_all(source) ?? fail invalid("", "invalid YAML or JSON")
+    let raw = std.bytes.of_str(source)
+    let doc = yaml.Doc.parse(raw.view_of(), yaml.Options { documents: .Stream }) ?? fail invalid("", "invalid YAML or JSON")
     if doc.doc_count() != 1 { fail invalid("", "expected one document") }
     let root = doc.root_id() ?? fail invalid("", "empty document")
     let out = ""

@@ -3,7 +3,7 @@
 Build requests for [OpenAPI](https://spec.openapis.org/oas/v3.0.3.html)
 operations in [Blood](https://blood-lang.org) and choose how to consume their
 responses. The [package](package.blood) depends only on Blood's
-[HTTP library](https://github.com/anomalyco/blood/tree/v0.0.20/pkg/http).
+[HTTP library](https://github.com/anomalyco/blood/tree/v0.0.30/pkg/http).
 The application provides `http.Call`, typically via `http.Call.FromClient`
 over a live client or a stub.
 

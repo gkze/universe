@@ -81,12 +81,13 @@ export const accept = Effect.fn("generator.accept")(function* (
 });
 
 const context = Effect.fn("generator.context")(function* (
-  cwd: string,
+  directories: { readonly cwd: string; readonly cacheDir: string },
   entry: string,
   recipe: string,
 ) {
+  const { cwd, cacheDir } = directories;
   const fs = yield* FileSystem.FileSystem;
-  const { run, env } = yield* tool();
+  const { run, env } = yield* tool({ BLOOD_CACHE_DIR: cacheDir });
   const probe = (command: string, args: readonly string[]) =>
     Run.text(ChildProcess.make(command, args, { cwd, env, extendEnv: false, stdin: "ignore" }));
   const versions = yield* Effect.all(
@@ -115,8 +116,10 @@ export const prepare = Effect.fn("generator.prepare")(function* (
   if (generator?.entry === undefined || generator.source.kind !== "workspace")
     return yield* new InvalidGraph({ message: "Missing compiler entry in generator manifest" });
 
+  const fs = yield* FileSystem.FileSystem;
   const { cwd, hashes } = yield* capture(workspace, records);
-  yield* stageDependencies(workspace, cwd, records);
+  const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "generator-cache-" });
+  yield* stageDependencies(workspace, { destination: cwd, cacheDir }, records);
   const settings = yield* manifests(cwd);
   return {
     id: {
@@ -128,6 +131,6 @@ export const prepare = Effect.fn("generator.prepare")(function* (
     records,
     settings,
     inputs: { ...hashes, ...settings },
-    ...(yield* context(cwd, generator.entry, recipe)),
+    ...(yield* context({ cwd, cacheDir }, generator.entry, recipe)),
   };
 });

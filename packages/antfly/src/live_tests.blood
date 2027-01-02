@@ -370,7 +370,7 @@ priv fn first_event(req: http.ClientRequest) -> http.ClientResponse
 
 test "live contract sweep" {
     let cfg = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-    provide { std.sys.Host, std.tasks.PoolTasks, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.Client.Reactor(cfg), http.LiteralLookup, http.Call.FromClient } {
         let api = openapi.parse(std.sys.Fs.read_text("openapi.yaml")?)?
         let indices = Map.new<str, u64>()
         for i in 0..api.operations.len() { indices.insert(api.operations[i].id.clone(), i) }
