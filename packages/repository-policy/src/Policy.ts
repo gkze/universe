@@ -1,4 +1,5 @@
 import { Array, Config, Console, Data, Effect, FileSystem, Path } from "effect";
+import { missingAppdirLines, npmToolLine } from "#Toml";
 import { ChildProcess } from "effect/process";
 import { Run } from "effected/commands/Run";
 import { unitsOf } from "#Units";
@@ -12,14 +13,12 @@ const fixture = /(?:^|\/)(?:tests|Tests)\/|\.test\.ts$|\.d\.ts$/u;
 
 const layout = (file: string): readonly Finding[] => {
   const [root, unit = "", folder = ""] = file.split("/");
-  if (root !== "apps" && root !== "packages") {
-    return [];
-  }
-  if (folder.length === 0 || !names.test(unit) || (root === "apps" && !unit.includes("-"))) {
+  if (root !== "apps" && root !== "packages") return [];
+
+  if (folder.length === 0 || !names.test(unit) || (root === "apps" && !unit.includes("-")))
     return [
       { rule: "layout", message: "Use a flat, kebab-case unit with an app kind prefix", line: 1 },
     ];
-  }
 
   return [];
 };
@@ -55,8 +54,46 @@ const firstMatch = (text: string, candidates: readonly string[]) =>
     Infinity,
   );
 
+const userAppdir = (file: string, text: string): readonly Finding[] => {
+  if (!file.endsWith("/mise.toml")) return [];
+
+  return missingAppdirLines(text).map((line) => ({
+    rule: "user-appdir",
+    message:
+      'Install GUI casks into ~/Applications with appdir = "~/Applications" (or document "# System-level:")',
+    line,
+  }));
+};
+
 /**
- * Check package entrypoints and deployment-specific fork pins.
+ * Check package entrypoints, cask appdir policy, ecosystem boundaries, and
+ * deployment-specific fork pins.
+ * @param file - Repository-relative path.
+ * @param text - File contents.
+ * @param hasPackageJson - Whether the unit also owns a package.json manifest.
+ * @returns Ecosystem boundary diagnostics.
+ */
+export const npmInMise = (
+  file: string,
+  text: string,
+  hasPackageJson: boolean,
+): readonly Finding[] => {
+  if (!hasPackageJson || !file.endsWith("/mise.toml")) return [];
+
+  const line = npmToolLine(text);
+  if (line === noMatch) return [];
+
+  return [
+    {
+      rule: "npm-in-mise",
+      message: "Declare npm packages in package.json instead of mise.toml",
+      line,
+    },
+  ];
+};
+
+/**
+ * Check package entrypoints, cask appdir policy, and deployment-specific fork pins.
  * @param file - Repository-relative path.
  * @param text - File contents or symlink target.
  * @param apps - Deployment names.
@@ -79,6 +116,7 @@ export const packaging = (
   return [
     ...finding("scripts", "Move executable logic into the package CLI", scripts ? 0 : noMatch),
     ...finding("forge", "Select personal forks in app or workspace configuration", index),
+    ...userAppdir(file, text),
   ];
 };
 
@@ -102,9 +140,8 @@ export const inspect = (file: string, text: string, scope: Scope): readonly Find
       ),
     ),
   ];
-  if (!file.startsWith("packages/") || file.endsWith(".md")) {
-    return common;
-  }
+  if (!file.startsWith("packages/") || file.endsWith(".md")) return common;
+
   const appPath = new RegExp(
     String.raw`(?<![\w.-])apps/(?:${scope.apps.map((app) => RegExp.escape(app)).join("|")})(?![\w-])`,
     "u",
@@ -142,9 +179,9 @@ const profiles = Effect.gen(function* () {
     .readDirectory(dir)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
   const files = entries.filter((name) => name.endsWith(".local"));
-  if (files.length === 0) {
+  if (files.length === 0)
     yield* Console.warn("No local Git profiles. Private email matching is unavailable.");
-  }
+
   return yield* Effect.forEach(files, (name) =>
     Run.text(
       ChildProcess.make(
@@ -187,15 +224,19 @@ export const check = Effect.fn("policy.check")(function* (
     relative,
     (file) =>
       Effect.gen(function* () {
-        if (file.startsWith("../") || file === "..") {
+        if (file.startsWith("../") || file === "..")
           return yield* new PolicyFailure({ message: "Expected a repository path" });
-        }
+
         const info = yield* fs.lstat(file);
         const text =
           info.type === "SymbolicLink" ? yield* fs.readLink(file) : yield* fs.readFileString(file);
+        const hasPackageJson = file.endsWith("/mise.toml")
+          ? yield* fs.exists(path.join(path.dirname(file), "package.json"))
+          : false;
         const findings = [
           ...(mode === "packaging" ? [] : inspect(file, text, scope)),
-          ...(mode === "check" ? [] : packaging(file, text, apps)),
+          ...packaging(file, text, apps),
+          ...npmInMise(file, text, hasPackageJson),
         ];
         return findings.map(
           ({ rule, line, message }) => `${file}:${line}:1: error: [${rule}] ${message}`,

@@ -14,6 +14,39 @@ the [desktop hook](../../packages/macos-desktop). Check the
 Keep credentials, signing keys, Git profile overrides and application
 histories on each Mac.
 
+## Reapply a peer's profile
+
+Run [mise remote bootstrap](https://mise.jdx.dev/bootstrap/remote.html)
+from your home directory with a primary or spare
+[5C YubiKey](../user-gkze/identity/README.md#key-inventory) connected to the sending
+Mac. For example, on Zeus, inspect both peers and preview Argus before applying.
+
+```sh
+mise bootstrap remote status --jobs 1 --tag from-zeus
+mise bootstrap remote argus --dry-run
+mise bootstrap remote argus
+```
+
+Use `--tag from-argus`, `--tag from-rocinante` or `--tag from-zeus` to select
+the other two Macs. The [inventory](../user-gkze/fleet/mise.toml) includes
+the sender in `--all`. Use `--ask-sudo-password` only when the reviewed
+changes require it.
+
+These commands use the profile already installed on each target, including
+local overrides. Update the target to a verified signed revision separately
+and check for local edits before applying. Remote bootstrap does not verify
+commits. Avoid `--host`, `--source` and `--adopt` here because they can
+bypass the inventory or change what gets sent.
+
+Each Mac keeps its verified public host keys and card public key in a
+machine-local `~/.config/mise/conf.d/fleet-trust.local.toml` fragment.
+Its two inline dotfiles populate `~/.local/share/universe/fleet/` with
+`known_hosts` and `card.pub`. Check host fingerprints independently before
+enrollment or rotation. Authorize the card separately on each destination.
+Zeus restricts the fleet login to the two peers' [Tailscale](https://tailscale.com) addresses.
+If SSH reports an invalid format for `card.pub`, check `ssh-add -l` on the
+sender. The agent must offer the matching identity to sign.
+
 ## What it has
 
 Exact package, tool, and app inventories live in
@@ -51,7 +84,7 @@ Summary by area:
   [Sheldon](https://sheldon.cli.rs) plugins, [fzf](https://github.com/junegunn/fzf),
   [Atuin](https://atuin.sh) (local only), [Starship](https://starship.rs)
   prompt, and automatic [Catppuccin](https://catppuccin.com) Latte/Frappé
-  switching via [`packages/catppuccin`](../../packages/catppuccin).
+  switching via [`packages/appearance`](../../packages/appearance).
 - **Editors:** [Zed](https://zed.dev) Nightly
   ([`packages/zed`](../../packages/zed),
   [`packages/zed-blood`](../../packages/zed-blood),

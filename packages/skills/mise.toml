@@ -7,6 +7,7 @@
 "~/.agents/instructions/ENGINEERING_DISCIPLINE.md" = { source = "files/skills/engineering-discipline/references/engineering-discipline.md" }
 "~/.local/bin/org-dir" = { source = "scripts/org-dir.ts" }
 "~/.local/bin/ste-check-structure" = { source = "scripts/ste-check-structure.ts" }
+"~/.local/bin/guard-local-compute" = { source = "scripts/guard-local-compute.ts" }
 
 # Agent Skills' canonical user-level directory (~/.agents) has no XDG location
 # across harnesses (Antigravity, Claude, Codex, Cursor, Factory, etc.); allowed

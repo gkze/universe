@@ -40,18 +40,18 @@ available.
 Apply the principles matching the affected risks wherever higher-authority
 layers leave a choice.
 
-| Section | Focus                                                                                |
-| ------- | ------------------------------------------------------------------------------------ |
-| `ED-1`  | Causal ownership, minimal coherent fix, architectural intent                         |
-| `ED-2`  | Essential vs. accidental complexity, build vs. buy, factoring, no unrequested compat |
-| `ED-3`  | Executable invariants, trust boundaries, canonical schemas                           |
-| `ED-4`  | Single semantic authority, codegen, representation-level transforms, owned pipelines |
-| `ED-5`  | Data-oriented core, cohesive modules, explicit effects                               |
-| `ED-6`  | Independent capabilities, transactional reunification, deterministic APIs            |
-| `ED-7`  | Failure, retries, concurrency, harm-model policy, durable recovery                   |
-| `ED-8`  | Risk-mapped testing, native harnesses, consumer-boundary verification                |
-| `ED-9`  | Causal measurement, reproducible baselines, scoped benchmarks                        |
-| `ED-10` | Synchronized docs, structured observability, version guarantees                      |
+| Section | Focus                                                                                                        |
+| ------- | ------------------------------------------------------------------------------------------------------------ |
+| `ED-1`  | Causal ownership, minimal coherent fix, architectural intent                                                 |
+| `ED-2`  | Essential vs. accidental complexity, build vs. buy, factoring, no unrequested compat or scratch-loop fossils |
+| `ED-3`  | Executable invariants, trust boundaries, canonical schemas                                                   |
+| `ED-4`  | Single semantic authority, codegen, representation-level transforms, owned pipelines                         |
+| `ED-5`  | Data-oriented core, cohesive modules, explicit effects                                                       |
+| `ED-6`  | Independent capabilities, transactional reunification, deterministic APIs                                    |
+| `ED-7`  | Failure, retries, concurrency, harm-model policy, durable recovery                                           |
+| `ED-8`  | Risk-mapped testing, native harnesses, consumer-boundary verification                                        |
+| `ED-9`  | Causal measurement, reproducible baselines, scoped benchmarks                                                |
+| `ED-10` | Synchronized docs, structured observability, version guarantees                                              |
 
 ### 1. Find the causal owner
 
@@ -61,7 +61,10 @@ layers leave a choice.
 - **ED-1.3** Make the smallest coherent change: fix the affected owner,
   enforcement points, projections, failure behavior, and supported consumers
   without unrelated redesign. The smallest textual diff is not necessarily the
-  smallest correct change.
+  smallest correct change. When fixing a defect in one member of a homogeneous
+  family (providers, adapters, manifests, sibling configs), sweep the sibling
+  members for the same class of defect, retire broken or superseded options, and
+  remove verification debris before finishing.
 - **ED-1.4** Never disguise lifecycle or ownership bugs with longer timeouts,
   blind retries, manual reloads, broad exception catching, UI-only patches, or
   symptom cleanup.
@@ -150,6 +153,15 @@ layers leave a choice.
   explicitly disclosed to the user before or as the compatibility path is
   introduced. Hypothetical consumers, generic caution, and after-the-fact
   disclosure do not qualify.
+- **ED-2.9** **Do not commit development-loop fossils.** Before a schema, file
+  format, wire protocol, or API crosses a durable boundary (committed to the
+  mainline, released, or persisting real user data), it has no compatibility
+  history. Baseline initial committed versions at `1` instead of bumping version
+  constants during uncommitted iteration to invalidate disposable local state
+  (wipe or regenerate scratch state instead). Retire temporary stopgaps,
+  transition shims, and `v2`/`legacy` names for never-shipped artifacts before
+  committing so the code and history reflect the intended design rather than the
+  path taken to discover it.
 
 ### 3. Make invariants executable in types and schemas
 
@@ -251,7 +263,10 @@ layers leave a choice.
   and internal failure.
 - **ED-7.5** Choose failure behavior from the harm model. Fail closed when
   proceeding could grant capability, corrupt authoritative state, or perform an
-  unsafe mutation. For availability, read, ingestion, and forward-compatible
+  unsafe mutation. Never silently downgrade security, sandboxing, capability, or
+  measured performance budgets—unsandboxed execution, weaker assurance, or
+  regression acceptance must fail closed or require explicit opt-in rather than
+  silent fallback. For availability, read, ingestion, and forward-compatible
   paths, explicitly choose reject, quarantine, skip, preserve unknown data, or
   degrade, and make that choice observable.
 - **ED-7.6** Scope locks, compare-and-swap, deduplication, ownership checks,

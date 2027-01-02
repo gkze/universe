@@ -7,13 +7,14 @@ package needs a regular `README.md` file at its root.
 The [documentation checks](../../docs/architecture.md#quality-gates)
 validate links and contents lists separately.
 
-- [hk](../../.config/hk.pkl) runs `check` for layout, deployment paths, signing
-  selectors and private addresses. It reads [Git](https://git-scm.com/) profile
-  addresses in memory. Missing profiles produce a warning.
-- `packaging` checks personal fork selectors and top-level scripts and tools
-  directories. It runs separately until the [legacy scripts](../../docs/roadmap.md)
-  and [Rex dependency](../rex/package.json) migrate. The independently deployed
+- [hk](../../.config/hk.pkl) runs `check` for every file diagnostic: layout,
+  deployment paths, signing selectors, private addresses, top-level scripts and
+  tools directories, personal fork selectors, cask appdir policy and `npm:`
+  tools in `mise.toml`. It reads [Git](https://git-scm.com/) profile addresses
+  in memory. Missing profiles produce a warning. The independently deployed
   [skills](../skills) keep their script entrypoints.
+- `packaging` runs the packaging checks only (scripts, forge, user-appdir and
+  npm-in-mise) without loading profiles or inspecting layout.
 - `diagnose` combines both sets of file diagnostics without reading local profiles.
   Documentation may link to deployments and attribute upstream work.
 - [Owner tests](src/Tests.ts) run through `lua` and `affected` for changed files.

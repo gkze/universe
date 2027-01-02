@@ -1,0 +1,75 @@
+# Manual reapplication of the target's installed profile. Use the two
+# from-<origin> tags on each target to leave the initiating Mac out.
+# Keep exclusions per host so other inventories retain their own sources.
+[bootstrap.remote]
+source = "~/.local/share/universe/fleet"
+install_mise = false
+
+[bootstrap.remote.hosts.argus]
+host = "argus"
+user = "george"
+tags = ["from-rocinante", "from-zeus"]
+remote_mise = "/Users/george/.local/bin/mise"
+exclude = ["*"]
+identity_file = "~/.local/share/universe/fleet/card.pub"
+ssh_options = [
+  "AddressFamily=inet",
+  "IdentitiesOnly=yes",
+  "IdentityAgent=~/.ssh/enclave-agent.sock",
+  "PreferredAuthentications=publickey",
+  "StrictHostKeyChecking=yes",
+  "UserKnownHostsFile=~/.local/share/universe/fleet/known_hosts",
+  "GlobalKnownHostsFile=none",
+  "HostKeyAlgorithms=ssh-ed25519",
+  "VerifyHostKeyDNS=no",
+  "UpdateHostKeys=no",
+  "ForwardAgent=no",
+  "ClearAllForwardings=yes",
+  "ControlPath=none",
+]
+
+[bootstrap.remote.hosts.rocinante]
+host = "rocinante"
+user = "george"
+tags = ["from-argus", "from-zeus"]
+remote_mise = "/Users/george/.local/bin/mise"
+exclude = ["*"]
+identity_file = "~/.local/share/universe/fleet/card.pub"
+ssh_options = [
+  "AddressFamily=inet",
+  "IdentitiesOnly=yes",
+  "IdentityAgent=~/.ssh/enclave-agent.sock",
+  "PreferredAuthentications=publickey",
+  "StrictHostKeyChecking=yes",
+  "UserKnownHostsFile=~/.local/share/universe/fleet/known_hosts",
+  "GlobalKnownHostsFile=none",
+  "HostKeyAlgorithms=ssh-ed25519",
+  "VerifyHostKeyDNS=no",
+  "UpdateHostKeys=no",
+  "ForwardAgent=no",
+  "ClearAllForwardings=yes",
+  "ControlPath=none",
+]
+
+[bootstrap.remote.hosts.zeus]
+host = "zeus"
+user = "george"
+tags = ["from-argus", "from-rocinante"]
+remote_mise = "/Users/george/.local/bin/mise"
+exclude = ["*"]
+identity_file = "~/.local/share/universe/fleet/card.pub"
+ssh_options = [
+  "AddressFamily=inet",
+  "IdentitiesOnly=yes",
+  "IdentityAgent=~/.ssh/enclave-agent.sock",
+  "PreferredAuthentications=publickey",
+  "StrictHostKeyChecking=yes",
+  "UserKnownHostsFile=~/.local/share/universe/fleet/known_hosts",
+  "GlobalKnownHostsFile=none",
+  "HostKeyAlgorithms=ssh-ed25519",
+  "VerifyHostKeyDNS=no",
+  "UpdateHostKeys=no",
+  "ForwardAgent=no",
+  "ClearAllForwardings=yes",
+  "ControlPath=none",
+]

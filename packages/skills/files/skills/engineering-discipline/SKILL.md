@@ -49,8 +49,9 @@ uniform ceremony to every change:
 
 - **Focused / localized work** (single invariant, clear scope, easily
   reversible): trace callers and owning invariant, apply matching `ED-*` rules
-  including factoring (`ED-2.7`) and no-unrequested-compat (`ED-2.8`), verify at
-  the cheapest faithful layer, and report concisely.
+  including factoring (`ED-2.7`), no-unrequested-compat (`ED-2.8`), and
+  no-scratch-fossils (`ED-2.9`), verify at the cheapest faithful layer, and
+  report concisely.
 - **Substantial, cross-boundary, or high-risk work** (multiple modules, public
   or stored contracts, concurrency/recovery, security/trust boundaries, or any
   alignment pass or conformance review): maintain the task-contract ledger
@@ -109,8 +110,8 @@ rules above before continuing dependent work.
    `references/engineering-discipline.md` to select rules matching the affected
    risks and mark material non-applicable final-check items explicitly—never
    manufacture findings just to cite rules. On code changes or reviews, always
-   run the factoring check (`ED-2.7`, `ED-F.8`) and enforce no-unrequested-compat
-   (`ED-2.8`).
+   run the factoring check (`ED-2.7`, `ED-F.8`), enforce no-unrequested-compat
+   (`ED-2.8`), and strip uncommitted development-loop fossils (`ED-2.9`).
 3. **Falsify with concrete counterexamples.** Try to break your own change or
    hypothesis before declaring done. Every finding needs a reachable or
    contract-relevant violation or concrete maintainability defect—never
@@ -124,11 +125,19 @@ rules above before continuing dependent work.
    faithful layers, keeping checks non-mutating for read-only tasks, and
    reinspect the workspace afterward for validation side effects.
 5. **Use fresh review on high-risk changes.** When an independent review
-   subagent is available for large or high-risk work, pass it the exact scope,
-   canonical standard, and governing requirements. Ask it to trace the consumer
-   path independently and flag drift even if tests pass. Verify its findings
-   yourself before adopting them.
-6. **Separate documented deviations.** Record higher-authority exceptions and
+   subagent or multi-model council is available for large or high-risk work,
+   pass each reviewer the exact scope, canonical standard, and governing
+   requirements. Give review council members independent full-scope review so
+   models catch each other's blind spots rather than sharding files across them
+   (reserve sharding for parallel mechanical implementation or extraction). Ask
+   them to trace the consumer path independently and flag drift even if tests
+   pass. Verify findings yourself before adopting them.
+6. **Hold rule-derived design positions (no sycophantic retreat).** When a
+   design choice is challenged by a probing or leading question, state the
+   governing decision rule in three sentences or fewer and score the candidate
+   models against concrete discriminator cases before revising a position. Never
+   flip a technical conclusion solely to agree.
+7. **Separate documented deviations.** Record higher-authority exceptions and
    their evidence separately from violations.
 
 ## Evidence and verification hygiene

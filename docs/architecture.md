@@ -86,6 +86,12 @@ repo and holds the repo's own tooling, never machine state. Global-only
 settings (paranoid mode, trusted paths, release-age exceptions, the GitHub
 token command) live only in the device's [`config.toml`](../apps/device-zeus/mise-config/config.toml).
 
+The shared Mac profile links a [remote inventory](../apps/user-gkze/fleet/mise.toml)
+into [`conf.d`](../apps/device-zeus/mise-config/conf.d). Each host excludes
+the contents of the dedicated source directory from the upload. This lets
+[manual bootstrap](../apps/device-zeus/README.md#reapply-a-peers-profile)
+use the target's global configuration even when the sender has unpublished edits.
+
 ## Bootstrap order and dependencies
 
 `mise bootstrap` runs fixed phases. The edges below are the real dependencies

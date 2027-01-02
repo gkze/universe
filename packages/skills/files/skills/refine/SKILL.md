@@ -16,10 +16,42 @@ enforcement (types, schemas, linters, hooks, tests) over prose whenever a rule
 can be checked reliably, and treat documentation as a first-class destination
 for rationale, contracts, and judgment rules.
 
+## Modes
+
+- **End-of-session refine (explicit):** Review the whole session and persist all
+  durable lessons to their canonical owners.
+- **Inline corrective-turn refine (continuous):** Whenever a user turn corrects
+  an assumption, redirects tool/compute routing, rejects a fallback or
+  regression, or asks a steering question (`"Shouldn't..."`, `"Why..."`,
+  `"Please don't..."`, `"Can't you use..."`) that changes course, immediately
+  classify whether it is a one-off task preference (skip) or a generalizable
+  failure class (generalize and lock in at the strictest layer below).
+
+## Layer hierarchy
+
+Push every generalizable rule as far down the enforcement stack as it can
+reliably live:
+
+1. **Mechanical / deterministic (first choice):** Types, schemas, lint rules,
+   repository policy checks, `hk` / pre-tool hooks, CI gates, or conformance
+   tests. Eliminates the failure class even when an agent forgets.
+2. **Decision model (second choice):** Formal specs, `ED-*` rubrics, or a
+   canonical capability-routing table that lets any agent derive the right
+   choice deterministically.
+3. **LLM / agent instruction (last resort):** Narrowly scoped update to repo
+   `AGENTS.md`, the owning skill, or user-level instructions—only for pure
+   judgment rules that cannot be checked mechanically.
+
 ## Scope and authority
 
 - An explicit request to run `refine` authorizes relevant local persistence
   unless the user limits it to proposals or plan-only output.
+- In inline corrective-turn mode: fold in-scope repository mechanical or doc
+  fixes into the current change; when the canonical owner is outside the current
+  repository (global user instructions, another repository, or harness hooks),
+  emit a concise 2-line **"Lock in class rule?"** proposal naming the
+  generalized class, target layer, and owning file unless the user has already
+  authorized auto-persistence.
 - Automatic discovery or editing this skill does not authorize writes.
 - Honor the session's existing scope: never commit, push, publish, send
   messages, or expand into unrelated work without authorization.

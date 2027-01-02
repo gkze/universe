@@ -38,6 +38,7 @@ heading so existing links still work.
   - [Git hook scope (2026-12-14)](#git-hook-scope-2026-12-14)
   - [Formal verification coverage (2026-12-12)](#formal-verification-coverage-2026-12-12)
 - [Machine configuration and distribution](#machine-configuration-and-distribution)
+  - [Mac fleet deployment on demand (2026-12-30)](#mac-fleet-deployment-on-demand-2026-12-30)
   - [Machine configuration: mise, not Nix (2026-11)](#machine-configuration-mise-not-nix-2026-11)
   - [Sparkle apps: a mise backend plugin, mise as the updater (2026-11-24)](#sparkle-apps-a-mise-backend-plugin-mise-as-the-updater-2026-11-24)
   - [Un-notarized sparkle apps: pinned by certificate (2026-12-02)](#un-notarized-sparkle-apps-pinned-by-certificate-2026-12-02)
@@ -889,6 +890,16 @@ the Rust proofs focus on byte encoding, range checks and key identity.
 ## Machine configuration and distribution
 
 These choices govern provisioning, upgrades and the apps we ship.
+
+### Mac fleet deployment on demand (2026-12-30)
+
+Any enrolled Mac can [reapply a peer's profile](../apps/device-zeus/README.md#reapply-a-peers-profile)
+through [mise](https://mise.jdx.dev/bootstrap/remote.html). Even a remote
+preview uploads a source directory. The [inventory](../apps/user-gkze/fleet/mise.toml)
+selects a dedicated directory and excludes its contents so private edits stay
+on their original machine. Advancing the signed checkout remains a separate
+operation. Each connection requires the sender's hardware identity and a
+pinned host key. No timer or standing sudo grant is required.
 
 ### Machine configuration: mise, not Nix (2026-11)
 

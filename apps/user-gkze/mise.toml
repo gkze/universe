@@ -70,6 +70,11 @@ allow_low_downloads = true
 
 [dotfiles]
 "~/.local/bin/omnigent-host" = { source = "files/omnigent-host" }
+# Global cross-harness agent instructions and capability/compute routing table.
+"~/.agents/instructions/USER.md" = { source = "files/agents/AGENTS.md" }
+"~/.config/claude/CLAUDE.md" = { source = "files/agents/AGENTS.md" }
+"~/.local/share/codex/AGENTS.md" = { source = "files/agents/AGENTS.md" }
+"~/.gemini/GEMINI.md" = { source = "files/agents/AGENTS.md" }
 # Git: signing and per-forge identity, included last by packages/git's
 # config. ~/.config/git/profiles/*.local (user.email) are created by hand,
 # never committed.
@@ -242,7 +247,6 @@ apps = [
   "~/Applications/Capy.app",
   "~/Applications/Devin.app",
   "~/Applications/Grok Build.app",
-  "~/Applications/Monocode Native.app",
   "~/Applications/OpenCode Dev.app",
   "~/Applications/T3 Code (Nightly).app",
   # Editor and terminal
