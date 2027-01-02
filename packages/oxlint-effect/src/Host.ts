@@ -20,11 +20,11 @@ const run = Effect.fn("oxlint.run")(function* (
     ChildProcess.make(command, args, { cwd, env, extendEnv: false, stdin: "ignore" }),
     { timeout: "45 minutes" },
   );
-  if (!result.succeeded) {
+  if (!result.succeeded)
     return yield* new BuildError({
       message: `${command} failed\n${result.stdout}\n${result.stderr}`,
     });
-  }
+
   return result;
 });
 export const settings = [
@@ -88,9 +88,9 @@ const diagnostics = Effect.fn("oxlint.diagnostics")(function* (
   const result = yield* run(cwd, env, [process.execPath, "test", "./src/index.test.ts"]);
   const log = `${result.stdout}\n${result.stderr}`;
   const passed = /^\s*[1-9]\d* pass\s*$/mu.test(log);
-  if (!passed || !/^\s*0 fail\s*$/mu.test(log) || /^\s*[1-9]\d* (?:skip|todo|error)/mu.test(log)) {
+  if (!passed || !/^\s*0 fail\s*$/mu.test(log) || /^\s*[1-9]\d* (?:skip|todo|error)/mu.test(log))
     return yield* new BuildError({ message: "Incomplete native diagnostic tests" });
-  }
+
   return yield* probe(cwd, env, "ts");
 });
 

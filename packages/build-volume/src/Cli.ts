@@ -87,7 +87,7 @@ const statusCommand = Command.make(
       const spec = yield* resolveSpec(opts);
       const state = yield* probe(spec);
       const pending = plan(spec, state);
-      if (opts.json) {
+      if (opts.json)
         yield* Console.log(
           JSON.stringify(
             { spec, state, pending: pending.map((step) => formatStep(step)) },
@@ -95,9 +95,9 @@ const statusCommand = Command.make(
             jsonIndent,
           ),
         );
-      } else if (pending.length === 0) {
+      else if (pending.length === 0)
         yield* Console.log(`build-volume: ${spec.mountPoint} is converged (${state.container}).`);
-      } else {
+      else {
         yield* Console.log(
           `build-volume: ${spec.mountPoint} has ${String(pending.length)} pending steps:`,
         );
@@ -105,9 +105,8 @@ const statusCommand = Command.make(
           discard: true,
         });
       }
-      if (pending.length > 0) {
+      if (pending.length > 0)
         yield* Effect.fail(new DriftError({ steps: pending.map((step) => formatStep(step)) }));
-      }
     }),
 ).pipe(Command.withDescription("Check whether the build APFS volume matches its declared state"));
 

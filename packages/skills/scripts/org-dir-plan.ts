@@ -45,19 +45,18 @@ const findFreeSuffix = async (
   },
   counter: number,
 ): Promise<Result<string, PlanError>> => {
-  if (counter > MAX_UNIQUE_ATTEMPTS) {
+  if (counter > MAX_UNIQUE_ATTEMPTS)
     return err(
       planError(`exhausted ${String(MAX_UNIQUE_ATTEMPTS)} unique suffix attempts for ${parts.dst}`),
     );
-  }
+
   const candidate = path.join(parts.dir, `${parts.stem} (${String(counter)})${parts.ext}`);
   return (await pathExists(candidate)) ? findFreeSuffix(parts, counter + 1) : ok(candidate);
 };
 
 const uniquePath = async (dst: string): Promise<Result<string, PlanError>> => {
-  if (!(await pathExists(dst))) {
-    return ok(dst);
-  }
+  if (!(await pathExists(dst))) return ok(dst);
+
   const ext = path.extname(dst);
   return findFreeSuffix({ dir: path.dirname(dst), dst, ext, stem: path.basename(dst, ext) }, 1);
 };
@@ -112,13 +111,11 @@ const executeTransfer = async (
   const size = (await fileSize(validated.srcReal)) ?? 0;
   const dstExists = await pathExists(validated.dstReal);
   const base = { ...validated.row, dst: validated.dstReal, size, src: validated.srcReal };
-  if (dstExists && !allowsSuffix(validated.row.reason)) {
-    return { ...base, status: "conflict" };
-  }
+  if (dstExists && !allowsSuffix(validated.row.reason)) return { ...base, status: "conflict" };
+
   const dstResult = dstExists ? await uniquePath(validated.dstReal) : ok(validated.dstReal);
-  if (isErr(dstResult)) {
-    return { ...base, status: `failed: ${dstResult.error.message}` };
-  }
+  if (isErr(dstResult)) return { ...base, status: `failed: ${dstResult.error.message}` };
+
   const status = await performMoveOrExtract(validated, dstResult.value, archiveTool);
   return { ...base, dst: dstResult.value, status };
 };
@@ -130,13 +127,13 @@ const initAppliedLog = async (
   logPath: string,
   blockedRows: readonly AppliedRow[],
 ): Promise<Result<void, PlanError | IoError>> => {
-  if (await pathExists(logPath)) {
+  if (await pathExists(logPath))
     return err(
       planError(
         `applied log already exists: ${logPath}; write a new plan/pass instead of re-applying`,
       ),
     );
-  }
+
   const header = `${formatTsvLine([...PLAN_COLUMNS, "size", "status"])}\n`;
   const body =
     blockedRows.length > 0 ? `${blockedRows.map((row) => formatAppliedRow(row)).join("\n")}\n` : "";
@@ -195,9 +192,8 @@ const finishApply = async (
     status: problem,
   }));
   const initResult = await initAppliedLog(logPath, blockedRows);
-  if (isErr(initResult)) {
-    return initResult;
-  }
+  if (isErr(initResult)) return initResult;
+
   const executedResult = await executeAllRows(logPath, input.executable, archiveTool);
   return isErr(executedResult)
     ? executedResult
@@ -236,9 +232,8 @@ const validateAll = async (
   try {
     const content = await readFile(planAbs, "utf8");
     const parsed = parsePlanTsv(content, planAbs);
-    if (isErr(parsed)) {
-      return parsed;
-    }
+    if (isErr(parsed)) return parsed;
+
     return ok(await validateRowsSequential(parsed.value, root, path.join(root, records)));
   } catch (error) {
     return err(ioError(error));
@@ -260,9 +255,8 @@ export const runApply = async (
 ): Promise<Result<void, ApplyError>> => {
   const planAbs = await resolveCanonical(options.planPath);
   const checkedResult = await validateAll(planAbs, options.root, options.records);
-  if (isErr(checkedResult)) {
-    return checkedResult;
-  }
+  if (isErr(checkedResult)) return checkedResult;
+
   const { blocked, executable } = partitionValidation(checkedResult.value);
   writeLines([
     `\nrows: ${String(checkedResult.value.length)}  executable: ${String(executable.length)}  blocked: ${String(blocked.length)}`,

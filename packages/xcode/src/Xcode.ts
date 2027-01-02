@@ -144,9 +144,7 @@ export const setup = Effect.fn("setup")(function* (appPath: string = app) {
   if (yield* fs.exists(appPath)) {
     const state = yield* readState;
     yield* Effect.forEach(plan(state), run, { discard: true });
-  } else {
-    yield* Console.log(`xcode: ${appPath} isn't installed yet; nothing to set up`);
-  }
+  } else yield* Console.log(`xcode: ${appPath} isn't installed yet; nothing to set up`);
 });
 
 export const command = Command.make("setup", {}, () => setup()).pipe(

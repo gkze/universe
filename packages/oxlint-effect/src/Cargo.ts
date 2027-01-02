@@ -61,8 +61,8 @@ export const compilation = Effect.fn("oxlint.compilation")(function* (
     addon.filenames[0]?.endsWith("/liboxlint_effect.dylib") !== true ||
     (target !== undefined &&
       addon.filenames[0] !== `${target}/aarch64-apple-darwin/release/liboxlint_effect.dylib`)
-  ) {
+  )
     return yield* new BuildError({ message: "Expected one completed Cargo addon build" });
-  }
+
   return { addonFresh: addon.fresh, rebuilt: artifacts.filter((event) => !event.fresh).length };
 });

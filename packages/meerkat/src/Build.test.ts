@@ -122,16 +122,15 @@ Testing.effect("stale, foreign or ambiguous Cargo artifacts cannot satisfy a bui
 );
 
 describe("Swift test prerequisites", () => {
-  for (const exitCode of [0, 1]) {
+  for (const exitCode of [0, 1])
     Testing.effect(
       `gates Swift tests on the release runtime build (exit ${String(exitCode)})`,
       () =>
         Effect.gen(function* () {
           const { root, bin, records, report } = yield* fixture;
           const spawner = ScriptedSpawner.make((command, args) => {
-            if (command === "cargo") {
-              return { exit: exitCode, stdout: records };
-            }
+            if (command === "cargo") return { exit: exitCode, stdout: records };
+
             return args.includes("--show-bin-path") ? { stdout: bin } : {};
           });
           const prerequisite = cargoBuild(root, request, { report, env: {} }).pipe(
@@ -158,12 +157,9 @@ describe("Swift test prerequisites", () => {
             expect(suite).toBeGreaterThan(build);
             expect(calls[suite]?.options.env?.["MEERKAT_LINT_TOOLCHAIN"]).toBe(root);
             expect(calls[suite]?.options.env?.["MEERKAT_CLI"]).toBe(`${bin}/meerkat`);
-          } else {
-            expect(suite).toBe(-1);
-          }
+          } else expect(suite).toBe(-1);
         }),
     );
-  }
 });
 
 Testing.effect("Swift must link the same archive whose bindings the generator checks", () =>

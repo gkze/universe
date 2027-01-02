@@ -65,9 +65,9 @@ const executable = Effect.fn("meerkat.executable")(function* (
       release(entry)?.TARGET_NAME === product,
   );
   const [match] = matches;
-  if (matches.length !== 1 || match === undefined) {
+  if (matches.length !== 1 || match === undefined)
     return yield* invalid(`Expected exactly one executable target for ${product}`);
-  }
+
   return match.guid;
 });
 
@@ -77,9 +77,9 @@ const bundleName = Effect.fn("meerkat.bundleName")(function* (entry: Target) {
   if (
     settings?.PACKAGE_RESOURCE_TARGET_KIND !== "resource" ||
     settings.PRODUCT_NAME !== "$(TARGET_NAME)"
-  ) {
+  )
     return yield* invalid(`Unrecognized resource product ${entry.guid}`);
-  }
+
   return `${yield* Schema.decodeUnknownEffect(resourceFile)(settings.TARGET_NAME)}.bundle`;
 });
 
@@ -89,9 +89,9 @@ const bundleOutputs = Effect.fn("meerkat.bundleOutputs")(function* (targets: rea
       entry.type === "standard" && entry.productTypeIdentifier === "com.apple.product-type.bundle",
   );
   const bundles = yield* Effect.forEach(resources, bundleName);
-  if (new Set(bundles.map((bundle) => bundle.toLowerCase())).size !== bundles.length) {
+  if (new Set(bundles.map((bundle) => bundle.toLowerCase())).size !== bundles.length)
     return yield* invalid("Conflicting SwiftPM resource outputs");
-  }
+
   return bundles.toSorted();
 });
 
@@ -99,9 +99,8 @@ const bundleOutputs = Effect.fn("meerkat.bundleOutputs")(function* (targets: rea
 // plugins with no PIF target. None supply runtime resources to the app.
 const runtimeTarget = (graph: ReadonlyMap<string, Target>, guid: string) => {
   const entry = graph.get(guid);
-  if (entry === undefined) {
-    return Effect.fail(invalid(`Unresolved SwiftPM dependency ${guid}`));
-  }
+  if (entry === undefined) return Effect.fail(invalid(`Unresolved SwiftPM dependency ${guid}`));
+
   const host =
     entry.type === "standard" &&
     entry.productTypeIdentifier === "com.apple.product-type.tool.host-build";
@@ -118,9 +117,7 @@ const closure = Effect.fn("meerkat.resourceClosure")(function* (
     const entry = yield* runtimeTarget(graph, guid);
     if (entry !== undefined) {
       reachable.push(entry);
-      for (const child of entry.dependencies.filter(macDependency)) {
-        pending.add(child.guid);
-      }
+      for (const child of entry.dependencies.filter(macDependency)) pending.add(child.guid);
     }
   }
   return yield* bundleOutputs(reachable);
@@ -133,9 +130,9 @@ export const resourceBundles = Effect.fn("meerkat.resourceBundles")(function* (
   const model = yield* Schema.decodeEffect(pif)(plan);
   const targets = model.flatMap((entry) => (entry.type === "target" ? [entry.contents] : []));
   const graph = new Map(targets.map((entry) => [entry.guid, entry]));
-  if (graph.size !== targets.length || products.length === 0) {
+  if (graph.size !== targets.length || products.length === 0)
     return yield* invalid("Duplicate target identifiers or empty executable selection");
-  }
+
   const roots = yield* Effect.forEach(products, (product) => executable(targets, product));
   return yield* closure(graph, roots);
 });
@@ -159,9 +156,9 @@ const outputDirectory = Effect.fn("meerkat.outputDirectory")(function* (root: st
     path.normalize(bin) !== bin ||
     path.basename(bin).toLowerCase() !== "release" ||
     ((yield* fs.exists(bin)) && (yield* fs.realPath(bin)) !== bin)
-  ) {
+  )
     return yield* invalid(`Unexpected SwiftPM release directory ${bin}`);
-  }
+
   return bin;
 });
 
@@ -196,10 +193,9 @@ export const buildSwiftTargets = Effect.fn("meerkat.buildSwiftTargets")(function
   yield* Console.log("==> Building Swift release targets");
   const outputs = yield* prepareResources(root, products);
   yield* Run.terminal(["swift", ...releaseArgs(root)]);
-  for (const bundle of outputs.resources) {
-    if ((yield* fs.lstat(bundle)).type !== "Directory") {
+  for (const bundle of outputs.resources)
+    if ((yield* fs.lstat(bundle)).type !== "Directory")
       return yield* invalid(`Expected SwiftPM resource bundle at ${bundle}`);
-    }
-  }
+
   return outputs;
 });

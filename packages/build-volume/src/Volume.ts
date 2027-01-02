@@ -62,9 +62,8 @@ const mount = Effect.fn("BuildVolume.mount")(function* (
   identity: VolumeIdentity,
 ) {
   const selected = yield* select(spec, identity);
-  if (selected._tag !== "Unmounted") {
-    yield* Effect.fail(changed());
-  }
+  if (selected._tag !== "Unmounted") yield* Effect.fail(changed());
+
   yield* Run.terminal(["/usr/sbin/diskutil", "mount", identity.deviceIdentifier]);
 });
 
@@ -100,9 +99,8 @@ export const applyStep = Effect.fn("BuildVolume.applyStep")(function* (step: Pla
 
 const verify = Effect.fn("BuildVolume.verify")(function* (spec: VolumeSpec, state: VolumeState) {
   const remaining = plan(spec, state);
-  if (remaining.length > 0) {
+  if (remaining.length > 0)
     yield* Effect.fail(new DriftError({ steps: remaining.map((step) => formatStep(step)) }));
-  }
 });
 
 const configure = Effect.fn("BuildVolume.configure")(function* (context: Configuration) {
@@ -129,9 +127,8 @@ const reconcile = Effect.fn("BuildVolume.reconcile")(function* (
     initial._tag === "Absent"
       ? yield* inspect(spec, true, yield* create(spec, initial.container))
       : initial;
-  if (created._tag === "Unmounted") {
-    yield* mount(spec, created);
-  }
+  if (created._tag === "Unmounted") yield* mount(spec, created);
+
   const mounted = created._tag === "Unmounted" ? yield* inspect(spec, true, created) : created;
   if (mounted._tag !== "Mounted") {
     yield* verify(spec, mounted);
@@ -178,18 +175,17 @@ export const bootstrap = Effect.fn("BuildVolume.bootstrap")(function* (spec: Vol
             error.exitCode === 1 ? Effect.succeed(false) : Effect.fail(error),
           ),
         );
-        if (authorized) {
-          yield* Effect.fail(failure);
-        }
+        if (authorized) yield* Effect.fail(failure);
+
         const visible = { ...spec, disableFseventsLog: false };
         const state = yield* probe(visible);
         if (
           state._tag !== "Mounted" ||
           state.volumeUUID !== failure.volumeUUID ||
           plan(visible, state).length > 0
-        ) {
+        )
           yield* Effect.fail(failure);
-        }
+
         yield* Console.warn(
           "build-volume: .fseventsd/no_log remains unverified without cached privileges. Run sudo -v and retry ensure.",
         );

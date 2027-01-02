@@ -113,9 +113,8 @@ const changesSkills = ({ commits, forced, size }: Infer<typeof Push>) => {
  */
 const signed = async (secret: string, body: Uint8Array<ArrayBuffer>, header: string) => {
   const digest = signatureHeader.exec(header)?.groups?.digest;
-  if (digest === undefined) {
-    return false;
-  }
+  if (digest === undefined) return false;
+
   const secretBytes = new TextEncoder().encode(secret);
   const algorithm = { name: "HMAC", hash: "SHA-256" };
   const key = await crypto.subtle.importKey("raw", secretBytes, algorithm, false, ["verify"]);
@@ -131,9 +130,8 @@ const refreshTip = async (ctx: Context) => {
     signal: ctx.signal,
   });
   const tip = await decodeJson(response, Tip);
-  if (!/^[a-f0-9]{40}$/u.test(tip.sha)) {
-    throw new Error("GitHub returned an invalid commit SHA");
-  }
+  if (!/^[a-f0-9]{40}$/u.test(tip.sha)) throw new Error("GitHub returned an invalid commit SHA");
+
   // Bound staleness after a missed delivery or overlapping refreshes.
   await ctx.cache.write([{ key: pushedCommit, value: tip.sha }], "5 minutes");
 };
@@ -172,32 +170,30 @@ const push = {
     return { hookId: hook.id };
   },
   unregister: async (ctx, { state }) => {
-    if (!state) {
-      return;
-    }
+    if (!state) return;
+
     const response = await ctx.fetch(`${hooksUrl}/${state.hookId}`, {
       method: "DELETE",
       headers: githubHeaders(ctx),
       signal: ctx.signal,
     });
-    if (!response.ok && response.status !== status.notFound) {
+    if (!response.ok && response.status !== status.notFound)
       throw new Error(`GitHub refused to delete webhook ${state.hookId}: HTTP ${response.status}`);
-    }
   },
   handle: async (ctx, { request, secret }) => {
     const body = new Uint8Array(await request.arrayBuffer());
     const signature = request.headers.get("x-hub-signature-256") ?? "";
-    if (!(await signed(secret, body, signature))) {
+    if (!(await signed(secret, body, signature)))
       return new Response("Invalid signature", { status: status.unauthorized });
-    }
-    if (request.headers.get("x-github-event") !== "push") {
+
+    if (request.headers.get("x-github-event") !== "push")
       return new Response(undefined, { status: status.noContent });
-    }
+
     const event = Push.parse(JSON.parse(new TextDecoder().decode(body)));
-    if (event.ref === `refs/heads/${branch}` && changesSkills(event)) {
+    if (event.ref === `refs/heads/${branch}` && changesSkills(event))
       // Push events can be replayed out of order. Resolve the current branch.
       await refreshTip(ctx);
-    }
+
     return new Response(undefined, { status: status.noContent });
   },
 } satisfies Webhook<Context, typeof NoConfig, typeof HookState>;

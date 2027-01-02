@@ -38,9 +38,9 @@ const immutableExecutable = 0o555;
 
 const permissions = (entry: Entry, mounted: boolean) => {
   const executable = entry.kind === "directory" || entry.mode === "0555" || entry.mode === "0755";
-  if (mounted && entry.kind === "file" && entry.path.startsWith(".blood/pkgs/")) {
+  if (mounted && entry.kind === "file" && entry.path.startsWith(".blood/pkgs/"))
     return executable ? immutableExecutable : immutable;
-  }
+
   return executable ? executableMode : file;
 };
 export const mountModes = Effect.fn("antfly.mountModes")(function* (
@@ -51,8 +51,6 @@ export const mountModes = Effect.fn("antfly.mountModes")(function* (
   const entries = yield* inspect(root);
   for (const entry of entries) {
     const mode = permissions(entry, mounted);
-    if (Number.parseInt(entry.mode, 8) !== mode) {
-      yield* fs.chmod(`${root}/${entry.path}`, mode);
-    }
+    if (Number.parseInt(entry.mode, 8) !== mode) yield* fs.chmod(`${root}/${entry.path}`, mode);
   }
 });

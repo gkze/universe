@@ -28,9 +28,9 @@ export const pushRanges = Effect.fn("pushRanges")(function* (input: string) {
         zero.test(tip) !== (name === "(delete)") ||
         (zero.test(tip) && zero.test(base)),
     )
-  ) {
+  )
     return yield* new InvalidPush({ message: "Inconsistent pre-push update" });
-  }
+
   // A new ref has no trustworthy lower bound. Include all its ancestors.
   return [
     ...new Set(
@@ -64,21 +64,19 @@ const scanRange = Effect.fn("scanRange")(function* (range: string) {
   const [errors, status] = yield* Effect.all([Stream.runCount(handle.stderr), handle.exitCode], {
     concurrency: "unbounded",
   });
-  if (status === leakExitCode) {
+  if (status === leakExitCode)
     yield* new InvalidPush({ message: `Gitleaks detected a leak in ${range}` });
-  }
-  if (errors > 0 || status !== 0) {
+
+  if (errors > 0 || status !== 0)
     yield* new InvalidPush({
       message: `Gitleaks could not scan ${range}. Check local history and scanner configuration.`,
     });
-  }
 }, Effect.scoped);
 
 export const scanPush = Effect.fn("scanPush")(function* (input: string) {
   const ranges = yield* pushRanges(input);
-  if (ranges.length === 0) {
-    return;
-  }
+  if (ranges.length === 0) return;
+
   const shallow = yield* Run.text(
     ChildProcess.make("git", ["rev-parse", "--is-shallow-repository"], {
       extendEnv: true,
@@ -86,9 +84,9 @@ export const scanPush = Effect.fn("scanPush")(function* (input: string) {
     }),
     { trim: false },
   );
-  if (shallow.trim() !== "false") {
+  if (shallow.trim() !== "false")
     yield* new InvalidPush({ message: "Fetch full history before scanning a push" });
-  }
+
   // Keep ranges independent. A base on one ref must not hide another tip.
   yield* Effect.forEach(ranges, scanRange, { discard: true });
 });

@@ -135,9 +135,9 @@ describe("run", () => {
       );
 
       const spawner = ScriptedSpawner.make((_command, args) => {
-        if (args[0] === "vars") {
+        if (args[0] === "vars")
           return { stdout: JSON.stringify({ home_allow_xdg: ".local", bin_allow_shell: "mise" }) };
-        }
+
         return {
           stdout: JSON.stringify({
             files: [{ target: "~/.zshenv" }, { target: "~/.local/bin/rex" }],

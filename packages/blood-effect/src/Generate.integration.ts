@@ -15,9 +15,9 @@ const fixture = Effect.gen(function* () {
   const cwd = yield* Testing.temporaryDirectory;
   const run = (command: string, args: readonly string[]) =>
     Run.text(ChildProcess.make(command, args, { cwd, extendEnv: true, stdin: "ignore" }));
-  for (const name of ["package.blood", "src", "Consumer.ts.fixture"]) {
+  for (const name of ["package.blood", "src", "Consumer.ts.fixture"])
     yield* fs.copy(path.join(root, "fixtures", name), path.join(cwd, name));
-  }
+
   return { fs, path, root, cwd, run };
 });
 

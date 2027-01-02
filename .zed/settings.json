@@ -264,7 +264,16 @@
     // mise's swift.org toolchain; it finds each package's Package.swift.
     "sourcekit-lsp": { "binary": { "path": "sourcekit-lsp" } },
     // Oxc (the oxc extension's server ids): lint with .oxlintrc.json, format.
-    "oxlint": { "binary": { "path": "oxlint", "arguments": ["--lsp"] } },
+    // Editor-only overrides: type-aware linting spawns a fresh `tsrs-lint`
+    // backend per request (oxc#27736), and nested-config discovery walks the
+    // whole tree, following conf.d symlinks, on every watched-file change.
+    // hk still runs both through .oxlintrc.json.
+    "oxlint": {
+      "binary": { "path": "oxlint", "arguments": ["--lsp"] },
+      "initialization_options": {
+        "settings": { "typeAware": false, "disableNestedConfig": true }
+      }
+    },
     "oxfmt": { "binary": { "path": "oxfmt", "arguments": ["--lsp"] } },
     // tsrs (TypeScript 7's language server, ported to Rust) through the tsgo
     // extension's server id; it speaks the same protocol as `tsgo --lsp`.

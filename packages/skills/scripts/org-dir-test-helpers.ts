@@ -38,9 +38,9 @@ export const cli = async (
   const result = await runProcess([process.execPath, script, ...args], {
     env: env === undefined ? process.env : { ...process.env, ...env },
   });
-  if (isErr(result)) {
+  if (isErr(result))
     return { exitCode: 1, out: result.error.message, stderr: result.error.message, stdout: "" };
-  }
+
   const { exitCode, stderr, stdout } = result.value;
   return { exitCode, out: `${stdout}${stderr}`, stderr, stdout };
 };

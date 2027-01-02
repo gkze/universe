@@ -40,9 +40,8 @@ const checkClient = Effect.fn("checkClient")(function* (source: string, pinned: 
   const report = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(actions))(source);
   const action = report.actions.find(({ name }) => name === pinned.title);
   const current = yield* Schema.decodeUnknownEffect(args)(action?.args, strict);
-  if (!Equal.equals(signature(current), signature(pinned))) {
+  if (!Equal.equals(signature(current), signature(pinned)))
     yield* new BindingError({ message: `Rex changed the arguments of ${pinned.title}` });
-  }
 });
 
 const rexApi = `---@class RexActionContext
@@ -136,7 +135,7 @@ const verify = Effect.fn("verify")(function* (
   client: Option.Option<string>,
   pinned: typeof pin.Type,
 ) {
-  if (Option.isSome(client)) {
+  if (Option.isSome(client))
     yield* checkClient(
       yield* Run.text(
         ChildProcess.make("rex", ["--autostart=false", "-C", client.value, "actions", "--json"], {
@@ -147,7 +146,6 @@ const verify = Effect.fn("verify")(function* (
       ),
       pinned,
     );
-  }
 });
 
 export const readPin = Effect.gen(function* () {
@@ -169,11 +167,9 @@ export const bindings = Effect.fn("bindings")(function* (
   const pinned = yield* readPin;
   yield* verify(client, pinned);
   const lua = render(pinned);
-  if (write) {
-    yield* AtomicFile.write(file, lua);
-  } else if ((yield* fs.readFileString(file)) !== lua) {
+  if (write) yield* AtomicFile.write(file, lua);
+  else if ((yield* fs.readFileString(file)) !== lua)
     yield* new BindingError({ message: "Run `universe rex types --write` to refresh rex.lua" });
-  }
 });
 
 export const command = Command.make(

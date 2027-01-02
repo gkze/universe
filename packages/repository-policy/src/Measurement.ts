@@ -104,9 +104,8 @@ export const regressions = (
 ): readonly string[] =>
   [...floors, ...(native ? nativeFloors : [])].flatMap(({ suite, file, metric, hit, found }) => {
     const actual = rows.find((row) => row.suite === suite && row.file === file)?.metrics[metric];
-    if (actual === undefined || actual === "unavailable") {
-      return [`${file} missing ${metric}`];
-    }
+    if (actual === undefined || actual === "unavailable") return [`${file} missing ${metric}`];
+
     return actual.found < found || actual.hit * found < hit * actual.found
       ? [`${file} ${metric} ${actual.hit}/${actual.found} below ${hit}/${found}`]
       : [];
@@ -227,9 +226,9 @@ const collect = Effect.fn("policy.collect")(function* (directory: string, mode: 
         };
       }),
   );
-  if (initial !== (yield* snapshot(mode))) {
+  if (initial !== (yield* snapshot(mode)))
     yield* new EvidenceError({ message: "Inputs changed during measurement" });
-  }
+
   const manifest = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Profile)))(
     profiles,
   );
@@ -248,9 +247,8 @@ export const gate = Effect.fn("policy.checked")(function* (native: boolean) {
       const directory = yield* fs.makeTempDirectoryScoped();
       const report = yield* collect(directory, native ? "native" : "standard");
       const failures = regressions(report.observations, native);
-      if (failures.length > 0) {
-        yield* new EvidenceError({ message: failures.join("\n") });
-      }
+      if (failures.length > 0) yield* new EvidenceError({ message: failures.join("\n") });
+
       yield* emit(report);
     }),
   );

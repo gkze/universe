@@ -50,8 +50,6 @@ Testing.effect("notices follow resolved pins and exclude workspace crates", () =
     expect(text).toContain("Example.git @ abc");
     expect(text).toContain("sample 1.0.0 (MIT)");
     expect(text).not.toContain("meerkat-runtime");
-    for (const dir of dirs) {
-      expect(text).toContain(`terms for ${dir}`);
-    }
+    for (const dir of dirs) expect(text).toContain(`terms for ${dir}`);
   }),
 );

@@ -10,17 +10,17 @@ const before = "from = at + 1";
 const after = "from = at + s.value.len()";
 
 export const autobrainVerdict = (exit: number, log: string): "killed" | "survived" | "invalid" => {
-  if (exit === 0 && log.includes("picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0")) {
+  if (exit === 0 && log.includes("picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0"))
     return "survived";
-  }
+
   if (
     exit === 1 &&
     log.includes("picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0") &&
     log.includes(`assert failed in autobrain:autobrain.${witness}#`) &&
     log.includes("(packages/autobrain/src/autobrain_tests.blood:")
-  ) {
+  )
     return "killed";
-  }
+
   return "invalid";
 };
 
@@ -103,7 +103,6 @@ export const autobrainMutation = Effect.fn("policy.autobrainMutation")(function*
     durationMs,
     results: [{ id: "skip-overlap", subject, file, witness, durationMs, outcome }],
   });
-  if (outcome !== "killed") {
+  if (outcome !== "killed")
     yield* new MutationFailure({ message: "Autobrain control did not fail its named assertion" });
-  }
 });

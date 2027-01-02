@@ -33,16 +33,16 @@ const reference = Effect.fn("oxlint.reference")(function* (
   const clean = yield* compile(source, tools, true);
   const trial = yield* runtime(source, tools, clean);
   const binary = clean.files[clean.binary];
-  if (binary === undefined || binary !== expected.binary) {
+  if (binary === undefined || binary !== expected.binary)
     return yield* new BuildError({
       message: `Native addon differs from clean Cargo build (${expected.binary} vs ${binary})`,
     });
-  }
-  if (clean.interfaces !== expected.interfaces || trial.result !== expected.diagnostics) {
+
+  if (clean.interfaces !== expected.interfaces || trial.result !== expected.diagnostics)
     return yield* new BuildError({
       message: "Clean interfaces or diagnostics differ from the candidate",
     });
-  }
+
   return {
     cargo: clean.cargo,
     interfaces: clean.interfaces,
@@ -67,11 +67,11 @@ const verifyBundle = Effect.fn("oxlint.verifyBundle")(function* (
   if (
     files["src/index.ts"] !== source.wrapper["src/index.ts"] ||
     Object.entries(artifact.files).some(([name, hash]) => files[`src/${name}`] !== hash)
-  ) {
+  )
     return yield* new BuildError({
       message: "Bundled addon, bindings or wrapper differ from the candidate",
     });
-  }
+
   return signature(files);
 });
 
@@ -93,15 +93,15 @@ const packaged = Effect.fn("oxlint.packaged")(function* (
                 new BuildError({ message: `Package installation failed. ${String(error)}` }),
             ),
           );
-  if (signature(yield* bundleFiles(installed)) !== expected) {
+  if (signature(yield* bundleFiles(installed)) !== expected)
     return yield* new BuildError({ message: "Installed package differs from the bundle" });
-  }
+
   const diagnostics = yield* tools.probe(installed);
-  if (diagnostics !== request.expected) {
+  if (diagnostics !== request.expected)
     return yield* new BuildError({
       message: "Installed diagnostic observations differ from the candidate",
     });
-  }
+
   return diagnostics;
 });
 
@@ -127,12 +127,10 @@ const confirm = Effect.fn("oxlint.confirm")(function* (
   if (
     signature(source.inputs) !== signature(latest.inputs) ||
     signature(source.wrapper) !== signature(latest.wrapper)
-  ) {
+  )
     yield* new BuildError({ message: "Inputs changed during the Oxlint build" });
-  }
-  if (generatedFiles !== undefined) {
-    yield* drift(source, generatedFiles);
-  }
+
+  if (generatedFiles !== undefined) yield* drift(source, generatedFiles);
 });
 
 export const recipe = Effect.fn("oxlint.recipe")(function* (
@@ -160,13 +158,13 @@ export const recipe = Effect.fn("oxlint.recipe")(function* (
       })
     : undefined;
   yield* confirm(root, source, mode === "build" ? undefined : artifact);
-  if (typeof mode === "string") {
+  if (typeof mode === "string")
     yield* install(
       source,
       candidate.root,
       mode === "build" ? [...generated, artifact.binary] : [artifact.binary],
     );
-  }
+
   return {
     diagnostics: candidate.result,
     interfaces: artifact.interfaces,

@@ -91,9 +91,9 @@ export const rustLanes = workspaces.map(({ suite, cwd, crates, features }) => ({
         { timeout: "30 minutes" },
       );
       const raw = (yield* fs.readFileString(output)).replaceAll(`SF:${root}/`, "SF:");
-      if (!raw.includes("BRDA:")) {
+      if (!raw.includes("BRDA:"))
         return yield* new EvidenceError({ message: `Missing branches in ${suite}` });
-      }
+
       return raw;
     }),
   ),

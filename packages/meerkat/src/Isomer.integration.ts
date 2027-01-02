@@ -94,9 +94,8 @@ const verifyGoal = (sources: string, name: string) =>
     const { evidence, value } = yield* manifest(sources, name);
     expect(evidence.name).toBe(name);
     expect("kind" in value).toBe(true);
-    if (!("kind" in value)) {
-      return;
-    }
+    if (!("kind" in value)) return;
+
     const result = yield* evaluate(plan(value, mac));
     expect(result.proposal.expected).toBe(value.kind);
     expect(result.steps.at(last)?.kind).toBe(value.kind);

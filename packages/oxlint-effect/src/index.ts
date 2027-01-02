@@ -5,7 +5,7 @@
  * and lifts the native calls into an Effect layer. JS plugins and type-aware
  * rules don't run in-process.
  */
-import * as Native from "#native";
+import type * as Native from "#native";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import type { OxlintConfig } from "oxlint";
 
@@ -50,13 +50,26 @@ export class OxlintError extends Schema.TaggedError<OxlintError>()("OxlintError"
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
+/* oxlint-disable typescript/promise-function-async -- Effect.tryPromise owns the promise boundary. */
+const loadNative = () => import("#native");
+/* oxlint-enable typescript/promise-function-async */
+
 const lintNative = Effect.fn("Oxlint.lintNative")(function* (
   fileName: string,
   sourceText: string,
   config?: OxlintConfig,
 ) {
+  const native = yield* Effect.tryPromise({
+    try: loadNative,
+    catch: (cause) =>
+      new OxlintError({
+        message:
+          cause instanceof Error ? cause.message : `can't load native linter for ${fileName}`,
+        cause,
+      }),
+  });
   const raw = yield* Effect.try({
-    try: () => Native.lintText(fileName, sourceText, config),
+    try: () => native.lintText(fileName, sourceText, config),
     catch: (cause) =>
       new OxlintError({
         message: cause instanceof Error ? cause.message : `can't lint ${fileName}`,

@@ -55,7 +55,7 @@ void describe("org-dir archives", () => {
     const checks: Promise<boolean>[] = [];
     for (const format of ["tar", "zip"] as const) {
       const target = { archive: `fixture.${format}`, destination: "/tmp/out", format };
-      for (const kind of ["-", "d", "l", "h", "p", "s", "c", "b", "?"]) {
+      for (const kind of ["-", "d", "l", "h", "p", "s", "c", "b", "?"])
         for (const position of [0, 1, 2]) {
           const entries = ["-rw-r--r-- one", "drwxr-xr-x two"];
           entries.splice(position, 0, `${kind}rw-r--r-- three`);
@@ -71,7 +71,6 @@ void describe("org-dir archives", () => {
             }).then((result) => isOk(result) === (kind === "-" || kind === "d")),
           );
         }
-      }
     }
     const results = await Promise.all(checks);
     assert.ok(results.every(Boolean));
@@ -81,10 +80,9 @@ void describe("org-dir archives", () => {
     const calls: CommandArgv[] = [];
     const fakeRunner: CommandRunner = (argv) => {
       calls.push(argv);
-      if (argv[0] === "unzip" && argv[1] === "-Z1") {
-        return Promise.resolve(ok("hello.txt\n"));
-      }
-      if (argv[0] === "unzip" && argv[1] === "-Z") {
+      if (argv[0] === "unzip" && argv[1] === "-Z1") return Promise.resolve(ok("hello.txt\n"));
+
+      if (argv[0] === "unzip" && argv[1] === "-Z")
         return Promise.resolve(
           ok(
             [
@@ -95,7 +93,7 @@ void describe("org-dir archives", () => {
             ].join("\n"),
           ),
         );
-      }
+
       return Promise.resolve(ok(""));
     };
     const outcome = await inspectArchive(
@@ -120,9 +118,7 @@ void describe("org-dir archives", () => {
       fakeTool,
     );
     assert.equal(isErr(outcome), true);
-    if (isErr(outcome)) {
-      assert.ok(outcome.error.message.includes("unsupported entry type"));
-    }
+    if (isErr(outcome)) assert.ok(outcome.error.message.includes("unsupported entry type"));
   });
 
   void test("extractArchive preserves primary error and reports staging cleanup failure", () =>

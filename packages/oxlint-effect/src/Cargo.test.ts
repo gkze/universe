@@ -60,9 +60,9 @@ Testing.effect("reject ambiguous or incomplete Cargo evidence", () =>
       [{ ...addon, target: { ...addon.target, src_path: "/other.rs" } }, finished],
       [{ ...addon, fresh: "true" }, finished],
     ];
-    for (const stream of streams) {
+    for (const stream of streams)
       expect((yield* Effect.flip(read(...stream)))._tag).toBe("OxlintBuildError");
-    }
+
     yield* Effect.flip(compilation(root, "not JSON"));
     const records = [addon, finished].map((event) => JSON.stringify(event)).join("\n");
     yield* Effect.flip(compilation(root, records, "/private/clean"));

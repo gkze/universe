@@ -85,9 +85,9 @@ const parseTsvRow = <Row>({
   const rowError = (detail: string): PlanError =>
     planError(`${options.label} row ${String(line)}: ${detail}`);
   const parts = text.split("\t");
-  if (parts.length !== headersLength) {
+  if (parts.length !== headersLength)
     return err(rowError(`expected ${String(headersLength)} columns, got ${String(parts.length)}`));
-  }
+
   const raw = Object.fromEntries(
     options.columns.map((col) => {
       const pos = index.get(col);
@@ -111,9 +111,8 @@ const parseTsvBody = <Row>(
   const rows: Row[] = [];
   for (const { line, text } of dataLines) {
     const parsed = parseTsvRow({ headersLength: headers.length, index, line, options, text });
-    if (isErr(parsed)) {
-      return parsed;
-    }
+    if (isErr(parsed)) return parsed;
+
     rows.push(parsed.value);
   }
   return ok(rows);
@@ -122,13 +121,10 @@ const parseTsvBody = <Row>(
 const findDuplicateHeaders = (headers: readonly string[]): readonly string[] => {
   const seen = new Set<string>();
   const duplicates = new Set<string>();
-  for (const header of headers) {
-    if (seen.has(header)) {
-      duplicates.add(header);
-    } else {
-      seen.add(header);
-    }
-  }
+  for (const header of headers)
+    if (seen.has(header)) duplicates.add(header);
+    else seen.add(header);
+
   return [...duplicates];
 };
 
@@ -138,9 +134,9 @@ export const parseTsvTable = <Row>(
   const rawLines = options.content.split(/\r?\n/u);
   const headers = (rawLines[0] ?? "").split("\t").map((cell) => cell.trim());
   const duplicates = findDuplicateHeaders(headers);
-  if (duplicates.length > 0) {
+  if (duplicates.length > 0)
     return err(planError(`${options.label} duplicate columns: ${duplicates.join(", ")}`));
-  }
+
   const missing = options.columns.filter((col) => !headers.includes(col));
   return missing.length > 0
     ? err(planError(`${options.label} missing columns: ${missing.join(", ")}`))
@@ -149,9 +145,8 @@ export const parseTsvTable = <Row>(
 
 const decodePlanRow = (raw: Readonly<Record<string, string>>): Result<PlanRow, string> => {
   const action = raw["action"] ?? "";
-  if (!isPlanAction(action)) {
-    return err(`invalid action ${JSON.stringify(action)}`);
-  }
+  if (!isPlanAction(action)) return err(`invalid action ${JSON.stringify(action)}`);
+
   return ok({
     action,
     dst: raw["dst"] ?? "",

@@ -26,7 +26,7 @@ exclude_loopback = true
 #   (docs/isomer-contracts.md: ACM Digital Library bot-blocks automated clients with 403)
 exclude = [
   "^https://mcp\\.executor\\.sh/mcp$",
-  "^https://doi\\.org/10\\.1145/3341694$",
+  "^https://doi\\.org/10\\.1145/3341694$"
 ]
 
 max_retries = 3

@@ -17,9 +17,9 @@ const compile = Effect.fn("generator.compile")(function* (
   const path = yield* Path.Path;
   const built = path.join(yield* fs.makeTempDirectoryScoped(), "compiler");
   yield* input.compile(built);
-  if ((yield* fs.lstat(built)).type !== "File" || (yield* fs.stat(built)).size === 0n) {
+  if ((yield* fs.lstat(built)).type !== "File" || (yield* fs.stat(built)).size === 0n)
     return yield* new InvalidGraph({ message: "Expected a nonempty generator executable" });
-  }
+
   return yield* fs.readFile(built);
 });
 
@@ -34,9 +34,9 @@ const install = Effect.fn("generator.install")(function* (output: string, bytes:
   if (
     digest(yield* fs.readFile(binary)) !== digest(bytes) ||
     (yield* fs.stat(binary)).mode % modeRange !== executable
-  ) {
+  )
     return yield* new InvalidGraph({ message: "Generator copy changed" });
-  }
+
   return binary;
 });
 
@@ -44,9 +44,9 @@ export const buildGenerator = Effect.fn("generator.build")(function* (options: O
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const output = options.output ?? path.join(yield* fs.makeTempDirectoryScoped(), "package");
-  if (!path.isAbsolute(output) || (yield* fs.exists(output))) {
+  if (!path.isAbsolute(output) || (yield* fs.exists(output)))
     return yield* new InvalidGraph({ message: "Expected a fresh absolute package destination" });
-  }
+
   const input = yield* prepare(yield* fs.realPath(options.workspace), import.meta.path);
   const bytes = yield* compile(input);
   const binary = yield* install(output, bytes);

@@ -57,9 +57,8 @@ describe("build-volume live probe and ensure", () => {
       const mountPoint = yield* Testing.temporaryDirectory;
       let created = false;
       const fake = volumeSpawner((call) => {
-        if (call.argv[3] === "addVolume") {
-          created = true;
-        }
+        if (call.argv[3] === "addVolume") created = true;
+
         return respondWith(
           {
             container: "disk3",
@@ -92,7 +91,7 @@ describe("build-volume live probe and ensure", () => {
     timeMachine: "[Excluded]",
   };
 
-  for (const automatic of [true, false]) {
+  for (const automatic of [true, false])
     Testing.effect(
       `creates, configures and verifies with automatic mount = ${String(automatic)}`,
       () =>
@@ -104,17 +103,15 @@ describe("build-volume live probe and ensure", () => {
           let mounted = automatic;
           let owned = false;
           const fake = volumeSpawner((call) => {
-            if (call.argv[3] === "addVolume") {
-              created = true;
-            }
-            if (call.argv[1] === "metadata") {
+            if (call.argv[3] === "addVolume") created = true;
+
+            if (call.argv[1] === "metadata")
               return fs
                 .writeFileString(`${mountPoint}/.metadata_never_index`, "")
                 .pipe(Effect.as({ stdout: "true" }));
-            }
-            if (call.argv[2] === "owner") {
-              owned = true;
-            }
+
+            if (call.argv[2] === "owner") owned = true;
+
             return respondWith(
               {
                 ...configured,
@@ -141,13 +138,12 @@ describe("build-volume live probe and ensure", () => {
           expect(yield* fs.exists(`${mountPoint}/.metadata_never_index`)).toBe(true);
         }),
     );
-  }
 
   for (const scenario of [
     { label: "case-insensitive APFS", volumes: [device], format: "APFS" },
     { label: "missing filesystem metadata", volumes: [device], format: undefined },
     { label: "duplicate names", volumes: [device, replacement], format: "Case-sensitive APFS" },
-  ]) {
+  ])
     Testing.effect(`rejects ${scenario.label} before configuration`, () =>
       Effect.gen(function* () {
         const mountPoint = yield* Testing.temporaryDirectory;
@@ -163,7 +159,6 @@ describe("build-volume live probe and ensure", () => {
         expect(fake.spawns.some(({ command }) => command === "/usr/bin/sudo")).toBe(false);
       }),
     );
-  }
 
   Testing.effect("rejects a replacement device after mounting", () =>
     Effect.gen(function* () {
@@ -197,9 +192,8 @@ describe("build-volume live probe and ensure", () => {
       const mountPoint = yield* Testing.temporaryDirectory;
       const fs = yield* FileSystem.FileSystem;
       for (const failure of ["mdutil", "tmutil", "/usr/bin/stat", "unknown", "link"]) {
-        if (failure === "link") {
-          yield* fs.symlink(mountPoint, `${mountPoint}/.fseventsd`);
-        }
+        if (failure === "link") yield* fs.symlink(mountPoint, `${mountPoint}/.fseventsd`);
+
         const fake = volumeSpawner((call) =>
           call.argv[0] === failure
             ? { exit: 1 }

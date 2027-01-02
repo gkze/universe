@@ -92,9 +92,8 @@ const decodeStatus = Schema.decodeUnknownEffect(
 
 /** Preserve explicit URLs. Ask the bundled CLI where its server lives otherwise. */
 export const discover = Effect.fn("discover")(function* (server: Option.Option<string>) {
-  if (Option.isSome(server)) {
-    return server;
-  }
+  if (Option.isSome(server)) return server;
+
   return yield* Run.text(
     ChildProcess.make("rex", ["--autostart=false", "server", "status", "--json"], {
       extendEnv: true,
@@ -114,9 +113,8 @@ export const discover = Effect.fn("discover")(function* (server: Option.Option<s
 
 const bootstrap = Effect.fn("bootstrap")(function* (dir: string) {
   const server = yield* discover(yield* Config.option(Config.NonEmptyString("REX_SERVER")));
-  if (Option.isNone(server)) {
-    return yield* Console.log(`rex-themes: no Rex server; ${later}`);
-  }
+  if (Option.isNone(server)) return yield* Console.log(`rex-themes: no Rex server; ${later}`);
+
   return yield* run(dir).pipe(Effect.provide(rexSdkLayerFromOptions({ server: server.value })));
 });
 

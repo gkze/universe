@@ -18,9 +18,8 @@ export const lua = Effect.fn("policy.lua")(function* (files: readonly string[]) 
     (unit) =>
       Effect.gen(function* () {
         const dir = path.join(unit, "tests");
-        if (!(yield* fs.exists(dir))) {
-          return;
-        }
+        if (!(yield* fs.exists(dir))) return;
+
         const tests = (yield* fs.readDirectory(dir))
           .filter((name) => name.endsWith("_test.lua"))
           .toSorted();
@@ -44,13 +43,13 @@ export const lua = Effect.fn("policy.lua")(function* (files: readonly string[]) 
 });
 
 /** Fast local feedback. The full suite covers reverse dependencies before push. */
+const nodeOnlyUnits = new Set(["packages/oxlint-plugin-universe", "packages/skills"]);
+
 export const affected = Effect.fn("policy.affected")(function* (files: readonly string[]) {
   const fs = yield* FileSystem.FileSystem;
   const roots = yield* Effect.filter(unitsOf(files), (unit) =>
-    unit === "apps/cli-universe" ? Effect.succeed(true) : fs.exists(`${unit}/src/Cli.ts`),
+    nodeOnlyUnits.has(unit) ? Effect.succeed(false) : fs.exists(`${unit}/package.json`),
   );
   const targets = roots.map((unit) => `./${unit}/src/`);
-  if (targets.length > 0) {
-    yield* Run.terminal(["bun", "test", ...targets]);
-  }
+  if (targets.length > 0) yield* Run.terminal(["bun", "test", ...targets]);
 });

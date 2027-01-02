@@ -74,11 +74,11 @@ const run = Effect.fn("run")(function* (home: string, request: Request, failed: 
     Effect.map(Option.some),
     Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(Option.none<string>())),
   );
-  if (Option.isSome(cachedFailure)) {
+  if (Option.isSome(cachedFailure))
     return yield* new Help2ManError({
       message: `${cachedFailure.value} (cached in ${failed})`,
     });
-  }
+
   return yield* Mise.use((mise) =>
     mise.exec(home, [
       "help2man",
@@ -96,12 +96,11 @@ const run = Effect.fn("run")(function* (home: string, request: Request, failed: 
 
 const cachedPage = Effect.fn("cachedPage")(function* (file: string, failed: string) {
   const cached = yield* entry(file);
-  if (Option.exists(cached, (info) => info.type !== "File")) {
-    return yield* refuse(file);
-  }
-  if (Option.exists(yield* entry(failed), (info) => info.type !== "File")) {
+  if (Option.exists(cached, (info) => info.type !== "File")) return yield* refuse(file);
+
+  if (Option.exists(yield* entry(failed), (info) => info.type !== "File"))
     return yield* refuse(failed);
-  }
+
   return cached;
 });
 
@@ -114,9 +113,8 @@ const page = Effect.fn("page")(function* (home: string, cacheDir: string, reques
   const file = path.join(cacheDir, generatedName(request.real));
   const failed = path.join(cacheDir, failedName(request.real));
   const cached = yield* cachedPage(file, failed);
-  if (Option.isSome(cached)) {
-    return file;
-  }
+  if (Option.isSome(cached)) return file;
+
   const text = yield* run(home, request, failed);
   yield* StagedFile.cache(file, text, nodeProcessLiveness);
   return file;
@@ -178,9 +176,7 @@ export const generated = Effect.fn("generated")(function* (job: {
     (name) =>
       Effect.gen(function* () {
         const file = path.join(cacheDir, name);
-        if ((yield* fs.lstat(file)).type === "File") {
-          yield* fs.remove(file);
-        }
+        if ((yield* fs.lstat(file)).type === "File") yield* fs.remove(file);
       }),
     { concurrency: "unbounded", discard: true },
   );

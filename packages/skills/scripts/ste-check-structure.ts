@@ -98,16 +98,14 @@ const checkSentence = (line: number, text: string, mode: Mode): readonly Finding
 };
 
 const paragraphFindings = (lines: readonly NumberedLine[], mode: Mode): readonly Finding[] => {
-  if (mode !== "descriptive") {
-    return [];
-  }
+  if (mode !== "descriptive") return [];
+
   return proseBlocks(lines).flatMap((paragraph): readonly Finding[] => {
     const [first] = paragraph;
-    if (first === undefined) {
-      return [];
-    }
+    if (first === undefined) return [];
+
     const joined = paragraph.map(([, value]) => value.trim()).join(" ");
-    if (paragraph.some(([, value]) => listMarker.test(value.trim()))) {
+    if (paragraph.some(([, value]) => listMarker.test(value.trim())))
       return [
         {
           line: first[0],
@@ -117,7 +115,7 @@ const paragraphFindings = (lines: readonly NumberedLine[], mode: Mode): readonly
           text: joined,
         },
       ];
-    }
+
     const count = sentences(paragraph).length;
     return count > maxDescriptiveSentences
       ? [
@@ -133,9 +131,8 @@ const paragraphFindings = (lines: readonly NumberedLine[], mode: Mode): readonly
 };
 
 const resolveBlockMode = (kind: string | undefined, fallback: Mode): Mode => {
-  if (kind === undefined) {
-    return fallback;
-  }
+  if (kind === undefined) return fallback;
+
   return kind.toUpperCase() === "NOTE" ? "descriptive" : "procedural";
 };
 
@@ -163,15 +160,14 @@ const checkBlockSentence = (line: number, sentence: string, mode: Mode): readonl
 
 const checkBlock = (rawBlock: readonly NumberedLine[], mode: Mode): readonly Finding[] => {
   const [first, ...rest] = rawBlock;
-  if (first === undefined) {
-    return [];
-  }
+  if (first === undefined) return [];
+
   const label = blockLabel.exec(first[1].trim());
   const blockMode = resolveBlockMode(label?.groups?.["kind"], mode);
   const block: readonly NumberedLine[] =
     label === null ? rawBlock : [[first[0], first[1].trim().slice(label[0].length)], ...rest];
   const joined = block.map(([, value]) => value.trim()).join(" ");
-  if (hasUnsupportedBlockSyntax(block, joined)) {
+  if (hasUnsupportedBlockSyntax(block, joined))
     return [
       {
         line: first[0],
@@ -180,7 +176,7 @@ const checkBlock = (rawBlock: readonly NumberedLine[], mode: Mode): readonly Fin
         text: joined,
       },
     ];
-  }
+
   return [
     ...paragraphFindings(block, blockMode),
     ...sentences(block).flatMap(([line, sentence]) =>
@@ -235,13 +231,12 @@ const parseCliArgs = (argv: readonly string[]): CliParseResult => {
       options: { help: { short: "h", type: "boolean" }, mode: { type: "string" } },
       strict: true,
     });
-    if (values.help === true) {
-      return { _tag: "Help" };
-    }
+    if (values.help === true) return { _tag: "Help" };
+
     const rawMode = values.mode;
-    if (rawMode === undefined || !isMode(rawMode)) {
+    if (rawMode === undefined || !isMode(rawMode))
       return { _tag: "UsageError", message: `--mode must be one of: ${MODES.join(", ")}` };
-    }
+
     return { _tag: "Run", files: positionals, mode: rawMode };
   } catch (error) {
     return { _tag: "UsageError", message: error instanceof Error ? error.message : String(error) };

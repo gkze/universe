@@ -62,23 +62,21 @@ const checked =
   (runtime: Runtime, active: () => boolean): Invoke =>
   (operation, { read, run, contract: schema }) =>
     attempt(operation, () => {
-      if (!active()) {
-        return Effect.fail(new BloodError({ operation, cause: "Scope closed" }));
-      }
+      if (!active()) return Effect.fail(new BloodError({ operation, cause: "Scope closed" }));
+
       const input = read();
-      if (!schema.accepts(input) || !active()) {
+      if (!schema.accepts(input) || !active())
         return Effect.fail(
           new BloodError({
             operation,
             cause: active() ? "Invalid native arguments" : "Scope closed",
           }),
         );
-      }
+
       const value = run(input);
       const trap = runtime.blood_last_trap_code();
-      if (trap !== 0) {
-        return Effect.fail(new BloodError({ operation, trap, cause: "Native trap" }));
-      }
+      if (trap !== 0) return Effect.fail(new BloodError({ operation, trap, cause: "Native trap" }));
+
       return schema.returns(value)
         ? Effect.succeed(value)
         : Effect.fail(new BloodError({ operation, cause: "Invalid native result" }));
@@ -104,9 +102,8 @@ export const library = <Symbols extends Runtime, Api>(
     const scope = yield* Effect.acquireRelease(
       attempt("enter thread", () => {
         const code = users === 0 ? symbols.blood_thread_enter() : 0;
-        if (code === 0) {
-          users += 1;
-        }
+        if (code === 0) users += 1;
+
         return code;
       }).pipe(
         Effect.flatMap((code) =>
@@ -119,9 +116,7 @@ export const library = <Symbols extends Runtime, Api>(
         Effect.sync(() => {
           session.active = false;
           users -= 1;
-          if (users === 0) {
-            symbols.blood_thread_leave();
-          }
+          if (users === 0) symbols.blood_thread_leave();
         }),
     );
     return bind(
@@ -145,9 +140,8 @@ export const slice = (value: NodeJS.TypedArray): readonly [NodeJS.TypedArray | n
   const length = Reflect.get(Uint8Array.prototype, "length", value);
   // Detached and out-of-bounds views also report zero. The intrinsic
   // checks attachment and bounds even if there is no element to return.
-  if (length === 0) {
-    Uint8Array.prototype.at.call(value, 0);
-  }
+  if (length === 0) Uint8Array.prototype.at.call(value, 0);
+
   // oxlint-disable-next-line unicorn/no-null -- The ABI requires a null pointer for an empty view.
   return [length === 0 ? null : value, BigInt(length)];
 };
@@ -158,13 +152,11 @@ export const slice = (value: NodeJS.TypedArray): readonly [NodeJS.TypedArray | n
 const slots = new WeakMap<View, NodeJS.TypedArray>();
 export const isScalar = (value: unknown, view: View): boolean => {
   const slot = slots.get(view) ?? new view(1);
-  if (typeof value !== typeof slot[0]) {
-    return false;
-  }
+  if (typeof value !== typeof slot[0]) return false;
+
   slots.set(view, slot);
-  if (typeof value !== "number" && typeof value !== "bigint") {
-    return false;
-  }
+  if (typeof value !== "number" && typeof value !== "bigint") return false;
+
   slot[0] = value;
   return Object.is(slot[0], value);
 };
@@ -174,9 +166,8 @@ export const isScalar = (value: unknown, view: View): boolean => {
 export const disjoint = (left: NodeJS.TypedArray, right: NodeJS.TypedArray): boolean => {
   const leftBytes: number = Reflect.get(Uint8Array.prototype, "byteLength", left);
   const rightBytes: number = Reflect.get(Uint8Array.prototype, "byteLength", right);
-  if (leftBytes === 0 || rightBytes === 0) {
-    return true;
-  }
+  if (leftBytes === 0 || rightBytes === 0) return true;
+
   const distance = ptr(right) - ptr(left);
   return distance >= leftBytes || distance <= -rightBytes;
 };

@@ -104,18 +104,18 @@ export const classify = (
           .at(last)
           ?.replace(/^\(\w+\) /u, "") === witness,
     );
-  if (exit === 0 && matched("pass") && /^\s*1 pass$/mu.test(log) && /^\s*0 fail$/mu.test(log)) {
+  if (exit === 0 && matched("pass") && /^\s*1 pass$/mu.test(log) && /^\s*0 fail$/mu.test(log))
     return "survived";
-  }
+
   if (
     exit === 1 &&
     matched("fail") &&
     /^\s*1 fail$/mu.test(log) &&
     /^error: expect\(/mu.test(log) &&
     !/unhandled|error between tests/iu.test(log)
-  ) {
+  )
     return "killed";
-  }
+
   return "invalid";
 };
 
@@ -127,13 +127,12 @@ export const exercise = Effect.fn("policy.exercise")(function* <Requirements>(
 ) {
   const fs = yield* FileSystem.FileSystem;
   const changed = mutate(yield* fs.readFileString(file), before, after);
-  if (changed === undefined) {
-    return "invalid" as const;
-  }
+  if (changed === undefined) return "invalid" as const;
+
   const baseline = yield* run;
-  if (baseline !== "survived") {
+  if (baseline !== "survived")
     return baseline === "timeout" ? ("timeout" as const) : ("untested" as const);
-  }
+
   // Replace the disposable copy even if the source was a link.
   yield* fs.remove(file);
   yield* fs.writeFileString(file, changed, { flag: "wx" });
@@ -164,9 +163,9 @@ const isolate = Effect.fn("policy.isolate")(function* (root: string) {
   yield* fs.copy(`${root}/src`, `${cwd}/src`);
   yield* fs.copyFile(`${root}/package.json`, `${cwd}/package.json`);
   yield* fs.symlink(path.resolve(root, "node_modules"), `${cwd}/node_modules`);
-  if ((yield* fs.realPath(`${cwd}/src`)) !== `${yield* fs.realPath(cwd)}/src`) {
+  if ((yield* fs.realPath(`${cwd}/src`)) !== `${yield* fs.realPath(cwd)}/src`)
     yield* new EvidenceError({ message: "Expected an isolated source directory" });
-  }
+
   return cwd;
 });
 const runControl = Effect.fn("policy.control")(function* ([
@@ -219,9 +218,8 @@ export const mutations = Effect.fn("policy.mutations")(function* () {
     durationMs: (yield* Clock.currentTimeMillis) - start,
     results,
   });
-  if (results.some(({ outcome }) => outcome !== "killed")) {
+  if (results.some(({ outcome }) => outcome !== "killed"))
     yield* new MutationFailure({
       message: "Mutation controls did not all fail their named assertions",
     });
-  }
 });

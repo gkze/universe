@@ -66,12 +66,7 @@ Testing.effect(
     }),
 );
 
-for (const response of [
-  { exit: 1 },
-  { stdout: "unknown" },
-  { stdout: '"false"' },
-  { stdout: "" },
-]) {
+for (const response of [{ exit: 1 }, { stdout: "unknown" }, { stdout: '"false"' }, { stdout: "" }])
   Testing.effect(`restricted probe fails closed for ${JSON.stringify(response)}`, () =>
     Effect.gen(function* () {
       const { mountPoint, deny, spec } = yield* restricted;
@@ -92,16 +87,14 @@ for (const response of [
       ).toEqual(["inspect"]);
     }),
   );
-}
 
 Testing.effect("creates only a verified missing restricted marker and never chmods", () =>
   Effect.gen(function* () {
     const { mountPoint, deny, spec } = yield* restricted;
     let present = false;
     const fake = volumeSpawner((call) => {
-      if (call.argv[2] === "events") {
-        present = true;
-      }
+      if (call.argv[2] === "events") present = true;
+
       return call.argv[3] === "inspect"
         ? { stdout: JSON.stringify(present) }
         : respondWith({ ...configured, mountPoint }, call);
@@ -121,7 +114,7 @@ Testing.effect("creates only a verified missing restricted marker and never chmo
   }),
 );
 
-for (const boundary of ["mount", "path", "digest"]) {
+for (const boundary of ["mount", "path", "digest"])
   Testing.effect(
     `rejects a reused device with a different UUID before elevated inspection at ${boundary}`,
     () =>
@@ -133,9 +126,9 @@ for (const boundary of ["mount", "path", "digest"]) {
           if (
             (boundary === "digest" && call.argv[0] === "/usr/bin/shasum") ||
             (boundary === "path" && call.argv[3] === mountPoint)
-          ) {
+          )
             swapped = true;
-          }
+
           return respondWith(
             {
               ...configured,
@@ -159,16 +152,14 @@ for (const boundary of ["mount", "path", "digest"]) {
         expect(fake.spawns.some(({ command }) => command === "/usr/bin/sudo")).toBe(false);
       }),
   );
-}
 
 Testing.effect("stops between configuration commands if the UUID changes", () =>
   Effect.gen(function* () {
     const mountPoint = yield* Testing.temporaryDirectory;
     let swapped = false;
     const fake = volumeSpawner((call) => {
-      if (call.argv[2] === "disable") {
-        swapped = true;
-      }
+      if (call.argv[2] === "disable") swapped = true;
+
       return respondWith(
         {
           ...configured,
@@ -191,7 +182,7 @@ Testing.effect("stops between configuration commands if the UUID changes", () =>
   }),
 );
 
-for (const drift of [false, true]) {
+for (const drift of [false, true])
   Testing.effect(
     `bootstrap without credentials defers only the restricted read, drift=${String(drift)}`,
     () =>
@@ -216,9 +207,8 @@ for (const drift of [false, true]) {
         ).toEqual(["-n", "-n"]);
       }),
   );
-}
 
-for (const target of ["/private/var", "binary", "checksum"]) {
+for (const target of ["/private/var", "binary", "checksum"])
   Testing.effect(`untrusted helper ${target} stops before sudo`, () =>
     Effect.gen(function* () {
       const { mountPoint, deny, spec } = yield* restricted;
@@ -229,9 +219,9 @@ for (const target of ["/private/var", "binary", "checksum"]) {
             (call.argv[3] === target ||
               (target === "binary" &&
                 call.argv[3]?.startsWith("/private/var/db/universe-") === true)))
-        ) {
+        )
           return { stdout: "501:755:Regular File" };
-        }
+
         return respondWith({ ...configured, mountPoint }, call);
       });
       const error = yield* ensure(spec, false).pipe(
@@ -244,7 +234,6 @@ for (const target of ["/private/var", "binary", "checksum"]) {
       expect(fake.spawns.some(({ command }) => command === "/usr/bin/sudo")).toBe(false);
     }),
   );
-}
 
 Testing.effect("applyStep supports planned steps and rejects a replaced mount", () =>
   Effect.gen(function* () {

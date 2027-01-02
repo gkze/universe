@@ -15,9 +15,8 @@ const valid = Schema.is(VerificationReport);
 test("requires relative artifact paths without traversal", () => {
   const check = Schema.is(Profile);
   expect(check({ ...profile, artifact: "reports/a.info" })).toBe(true);
-  for (const artifact of ["../a.info", "/a.info", "a/../b", "a//b", String.raw`a\b`]) {
+  for (const artifact of ["../a.info", "/a.info", "a/../b", "a//b", String.raw`a\b`])
     expect(check({ ...profile, artifact })).toBe(false);
-  }
 });
 
 test("distinguishes missing metrics from zero and rejects impossible counts", () => {
@@ -28,9 +27,9 @@ test("distinguishes missing metrics from zero and rejects impossible counts", ()
     functions: "unavailable",
   };
   expect(check(metrics)).toBe(true);
-  for (const hit of [-1, 0.5, 2]) {
+  for (const hit of [-1, 0.5, 2])
     expect(check({ ...metrics, lines: { hit, found: 1 } })).toBe(false);
-  }
+
   const coverage = {
     kind: "coverage",
     profiles: [
@@ -65,8 +64,8 @@ const accepts = (outcome: string) =>
   });
 
 test("requires an explicit mutation outcome", () => {
-  for (const outcome of ["killed", "survived", "untested", "invalid", "timeout"]) {
+  for (const outcome of ["killed", "survived", "untested", "invalid", "timeout"])
     expect(accepts(outcome)).toBe(true);
-  }
+
   expect(accepts("passed")).toBe(false);
 });

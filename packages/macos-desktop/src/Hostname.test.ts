@@ -73,15 +73,13 @@ describe("readNames", () => {
   Testing.effect("trims stdout from set stores and returns none on CommandFailedError", () =>
     Effect.gen(function* () {
       const spawner = ScriptedSpawner.make((command, args) => {
-        if (command === "scutil" && args[1] === "ComputerName") {
-          return { stdout: "zeus\n" };
-        }
-        if (command === "scutil" && args[1] === "LocalHostName") {
-          return { stdout: "  zeus  \n" };
-        }
-        if (command === "scutil" && args[1] === "HostName") {
+        if (command === "scutil" && args[1] === "ComputerName") return { stdout: "zeus\n" };
+
+        if (command === "scutil" && args[1] === "LocalHostName") return { stdout: "  zeus  \n" };
+
+        if (command === "scutil" && args[1] === "HostName")
           return { exit: 1, stderr: "HostName: not set" };
-        }
+
         return { stdout: "ZEUS\n" };
       });
 
@@ -121,9 +119,7 @@ describe("sudo", () => {
       );
 
       expect(Result.isFailure(outcome)).toBe(true);
-      if (Result.isFailure(outcome)) {
-        expect(outcome.failure._tag).toBe("CommandFailedError");
-      }
+      if (Result.isFailure(outcome)) expect(outcome.failure._tag).toBe("CommandFailedError");
     }),
   );
 });

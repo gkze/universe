@@ -122,9 +122,8 @@ const collectSubdirs = async (options: SubdirOptions): Promise<readonly SubdirEn
     level: options.level,
     relPath: path.relative(options.root, options.dir),
   };
-  if (options.level + 1 >= options.depth) {
-    return [self];
-  }
+  if (options.level + 1 >= options.depth) return [self];
+
   const rawChildren = await readDirSafe(options.dir);
   const children = rawChildren.toSorted().filter((name) => !isExcludedName(name));
   const nested = await Promise.all(
@@ -144,12 +143,10 @@ const collectSubdirs = async (options: SubdirOptions): Promise<readonly SubdirEn
 };
 
 const classifyKind = (info: Stats, name: string, records: string) => {
-  if (info.isFile()) {
-    return "loose" as const;
-  }
-  if (!info.isDirectory() || name === records) {
-    return "skip" as const;
-  }
+  if (info.isFile()) return "loose" as const;
+
+  if (!info.isDirectory() || name === records) return "skip" as const;
+
   return isExcludedName(name) ? ("excluded" as const) : ("dir" as const);
 };
 

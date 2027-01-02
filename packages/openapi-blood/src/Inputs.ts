@@ -36,9 +36,9 @@ const capture = Effect.fn("generator.capture")(function* (
   const hashes = yield* Effect.forEach(names, (name) =>
     Effect.gen(function* () {
       const file = `${workspace}/${name}`;
-      if ((yield* fs.lstat(file)).type !== "File" || (yield* fs.realPath(file)) !== file) {
+      if ((yield* fs.lstat(file)).type !== "File" || (yield* fs.realPath(file)) !== file)
         return yield* new InvalidGraph({ message: `Unsafe Blood source: ${name}` });
-      }
+
       const bytes = yield* fs.readFile(file);
       yield* fs.makeDirectory(`${cwd}/${name.slice(0, name.lastIndexOf("/"))}`, {
         recursive: true,
@@ -76,9 +76,8 @@ export const accept = Effect.fn("generator.accept")(function* (
   const lock = `${cwd}/package.lock`;
   const before = digest(yield* fs.readFile(lock));
   yield* run(cwd, ["check", ...database]);
-  if (digest(yield* fs.readFile(lock)) !== before) {
+  if (digest(yield* fs.readFile(lock)) !== before)
     yield* new InvalidGraph({ message: "Blood check modified the verified generator lock" });
-  }
 });
 
 const context = Effect.fn("generator.context")(function* (
@@ -113,9 +112,9 @@ export const prepare = Effect.fn("generator.prepare")(function* (
 ) {
   const records = yield* closure(workspace, [generatorName]);
   const [generator] = records;
-  if (generator?.entry === undefined || generator.source.kind !== "workspace") {
+  if (generator?.entry === undefined || generator.source.kind !== "workspace")
     return yield* new InvalidGraph({ message: "Missing compiler entry in generator manifest" });
-  }
+
   const { cwd, hashes } = yield* capture(workspace, records);
   yield* stageDependencies(workspace, cwd, records);
   const settings = yield* manifests(cwd);

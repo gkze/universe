@@ -58,9 +58,8 @@ const parseIntFlag = (
   fallback: number,
   name: string,
 ): Result<number, CliFailure> => {
-  if (raw === undefined) {
-    return ok(fallback);
-  }
+  if (raw === undefined) return ok(fallback);
+
   const parsed = Math.trunc(Number(raw));
   return /^\d+$/u.test(raw) && Number.isSafeInteger(parsed)
     ? ok(parsed)
@@ -79,12 +78,11 @@ const parseSubcommand = (
       strict: true,
     });
     const [target, extra] = positionals;
-    if (target === undefined) {
+    if (target === undefined)
       return err({ message: "missing required <target> directory argument" });
-    }
-    if (extra !== undefined) {
-      return err({ message: `unexpected positional argument: ${extra}` });
-    }
+
+    if (extra !== undefined) return err({ message: `unexpected positional argument: ${extra}` });
+
     return ok({ target, values });
   } catch (error) {
     return err({ message: toErrorMessage(error) });
@@ -102,22 +100,19 @@ const guardAndHeader = async (
   options: GuardOptions,
 ): Promise<Result<string, CliFailure>> => {
   const guarded = await guardRoot(target, options);
-  if (isErr(guarded)) {
-    return guarded;
-  }
+  if (isErr(guarded)) return guarded;
+
   await printHeader(guarded.value.root, options.records, guarded.value.warnings);
   return ok(guarded.value.root);
 };
 
 const handleGuard: SubcommandHandler = async (argv) => {
   const parsed = parseSubcommand(argv, sharedFlagDefs);
-  if (isErr(parsed)) {
-    return parsed;
-  }
+  if (isErr(parsed)) return parsed;
+
   const root = await guardAndHeader(parsed.value.target, guardOptionsOf(parsed.value.values));
-  if (isErr(root)) {
-    return root;
-  }
+  if (isErr(root)) return root;
+
   writeLines(["ok: safe to organize"]);
   return okVoid;
 };
@@ -141,18 +136,16 @@ const runInventoryParsed = async (
   depth: number,
 ): Promise<Result<void, CliFailure>> => {
   const root = await guardAndHeader(target, guardOptionsOf(values));
-  if (isErr(root)) {
-    return root;
-  }
+  if (isErr(root)) return root;
+
   await runInventory(root.value, flagRecords(values), depth);
   return okVoid;
 };
 
 const handleInventory: SubcommandHandler = (argv) => {
   const parsed = parseSubcommand(argv, { ...sharedFlagDefs, depth: { type: "string" } });
-  if (isErr(parsed)) {
-    return Promise.resolve(parsed);
-  }
+  if (isErr(parsed)) return Promise.resolve(parsed);
+
   const depth = parseIntFlag(flagStr(parsed.value.values, "depth"), DEFAULT_DEPTH, "depth");
   return isErr(depth)
     ? Promise.resolve(depth)
@@ -165,9 +158,8 @@ const runDupesParsed = async (
   minSize: number,
 ): Promise<Result<void, CliFailure>> => {
   const guarded = await guardReadOnly(target, values);
-  if (isErr(guarded)) {
-    return guarded;
-  }
+  if (isErr(guarded)) return guarded;
+
   await runDupes({
     includeRecords: flagBool(values, "include-records"),
     minSize,
@@ -178,9 +170,8 @@ const runDupesParsed = async (
 
 const handleDupes: SubcommandHandler = (argv) => {
   const parsed = parseSubcommand(argv, { ...readOnlyFlagDefs, "min-size": { type: "string" } });
-  if (isErr(parsed)) {
-    return Promise.resolve(parsed);
-  }
+  if (isErr(parsed)) return Promise.resolve(parsed);
+
   const minSize = parseIntFlag(flagStr(parsed.value.values, "min-size"), 1, "min-size");
   return isErr(minSize)
     ? Promise.resolve(minSize)
@@ -189,13 +180,11 @@ const handleDupes: SubcommandHandler = (argv) => {
 
 const handleVersions: SubcommandHandler = async (argv) => {
   const parsed = parseSubcommand(argv, readOnlyFlagDefs);
-  if (isErr(parsed)) {
-    return parsed;
-  }
+  if (isErr(parsed)) return parsed;
+
   const guarded = await guardReadOnly(parsed.value.target, parsed.value.values);
-  if (isErr(guarded)) {
-    return guarded;
-  }
+  if (isErr(guarded)) return guarded;
+
   await runVersions({
     includeRecords: flagBool(parsed.value.values, "include-records"),
     ...guarded.value,
@@ -209,14 +198,13 @@ const handleApply: SubcommandHandler = async (argv) => {
     plan: { type: "string" },
     yes: { default: false, type: "boolean" },
   });
-  if (isErr(parsed)) {
-    return parsed;
-  }
+  if (isErr(parsed)) return parsed;
+
   const { target, values } = parsed.value;
   const planPath = flagStr(values, "plan");
-  if (planPath === undefined || planPath.length === 0) {
+  if (planPath === undefined || planPath.length === 0)
     return err({ message: "missing required --plan <path> option" });
-  }
+
   const options = guardOptionsOf(values);
   const root = await guardAndHeader(target, options);
   return isErr(root)
@@ -231,13 +219,12 @@ const handleApply: SubcommandHandler = async (argv) => {
 
 const handleVerify: SubcommandHandler = (argv) => {
   const parsed = parseSubcommand(argv, { plan: { type: "string" } });
-  if (isErr(parsed)) {
-    return Promise.resolve(parsed);
-  }
+  if (isErr(parsed)) return Promise.resolve(parsed);
+
   const planPath = flagStr(parsed.value.values, "plan");
-  if (planPath === undefined || planPath.length === 0) {
+  if (planPath === undefined || planPath.length === 0)
     return Promise.resolve(err({ message: "missing required --plan <path> option" }));
-  }
+
   return runVerify(parsed.value.target, planPath);
 };
 

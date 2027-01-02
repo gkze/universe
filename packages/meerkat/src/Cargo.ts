@@ -94,9 +94,9 @@ const selectTarget = Effect.fn("meerkat.selectTarget")(function* (
       crate.targets.filter((entry) => matches(product, entry)).map((entry) => ({ crate, entry })),
     );
   const [selected] = candidates;
-  if (candidates.length !== 1 || selected === undefined) {
+  if (candidates.length !== 1 || selected === undefined)
     return yield* invalid(`Ambiguous Cargo target: ${product.name}`);
-  }
+
   return selected;
 });
 
@@ -104,9 +104,9 @@ const last = -1;
 const completed = Effect.fn("meerkat.completed")(function* (stdout: string) {
   const events = yield* Effect.forEach(stdout.trim().split(/\r?\n/u), (line) => decode(line));
   const final = events.filter((event) => event.reason === "build-finished");
-  if (final.length !== 1 || events.at(last) !== final[0]) {
+  if (final.length !== 1 || events.at(last) !== final[0])
     return yield* invalid("Missing or ambiguous Cargo completion");
-  }
+
   return events.filter((event) => event.reason === "compiler-artifact");
 });
 
@@ -123,29 +123,29 @@ const output = Effect.fn("meerkat.output")(function* (
       matches(product, row.target),
   );
   const [row] = artifacts;
-  if (artifacts.length !== 1 || row === undefined) {
+  if (artifacts.length !== 1 || row === undefined)
     return yield* invalid(`Expected one Cargo artifact for ${product.name}`);
-  }
+
   const files = row.filenames.filter((file) =>
     product.kind === "bin" ? file === row.executable : file.endsWith(".a"),
   );
   const [file] = files;
-  if (files.length !== 1 || file === undefined) {
+  if (files.length !== 1 || file === undefined)
     return yield* invalid(`Missing or ambiguous output: ${product.name}`);
-  }
+
   return file;
 });
 
 const checkedPath = Effect.fn("meerkat.checkedPath")(function* (directory: string, file: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if (!path.isAbsolute(file) || (yield* fs.lstat(file)).type !== "File") {
+  if (!path.isAbsolute(file) || (yield* fs.lstat(file)).type !== "File")
     return yield* invalid(`Invalid Cargo artifact: ${file}`);
-  }
+
   const location = yield* fs.realPath(file);
-  if (!location.startsWith((yield* fs.realPath(directory)) + path.sep)) {
+  if (!location.startsWith((yield* fs.realPath(directory)) + path.sep))
     return yield* invalid(`Artifact outside Cargo target: ${file}`);
-  }
+
   return location;
 });
 
@@ -155,9 +155,9 @@ export const cargoBuild = Effect.fn("meerkat.cargoBuild")(function* (
   { report, env }: { readonly report: typeof metadata.Type; readonly env: Environment },
 ) {
   const fs = yield* FileSystem.FileSystem;
-  if ((yield* fs.realPath(root)) !== report.workspace_root) {
+  if ((yield* fs.realPath(root)) !== report.workspace_root)
     return yield* invalid("Unexpected Cargo workspace");
-  }
+
   const selected = yield* selectTarget(product, report);
   const selection = product.kind === "bin" ? ["--bin", product.name] : ["--lib"];
   const stdout = yield* run(

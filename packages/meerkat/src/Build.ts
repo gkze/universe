@@ -44,9 +44,9 @@ const assembly = Effect.fn("meerkat.assembly")(function* (destination: string) {
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const output = path.resolve(destination);
-  if (yield* fs.exists(output)) {
+  if (yield* fs.exists(output))
     return yield* new InvalidPackage({ message: "Choose a fresh output directory for assembly" });
-  }
+
   return { kind: "assemble", output } as const;
 });
 
@@ -61,17 +61,17 @@ export const bundleOptions = Effect.fn("meerkat.bundleOptions")(function* (
       flags.length > 0 ||
       Option.isNone(options.output) ||
       options.output.value === ""
-    ) {
+    )
       return yield* new InvalidPackage({
         message:
           "--assemble-only requires --output and excludes identity, installation and release",
       });
-    }
+
     return yield* assembly(options.output.value);
   }
-  if (Option.isSome(options.output)) {
+  if (Option.isSome(options.output))
     return yield* new InvalidPackage({ message: "--output requires --assemble-only" });
-  }
+
   return distribute ? ({ kind: "release", flags } as const) : ({ kind: "sign", flags } as const);
 });
 type Publication = Effect.Success<ReturnType<typeof bundleOptions>>;
@@ -100,7 +100,7 @@ export const runBundler = Effect.fn("meerkat.runBundler")(function* (
       },
     );
     yield* Run.text(child);
-  } else if (publication.kind === "release") {
+  } else if (publication.kind === "release")
     yield* Run.terminal(
       [
         "infisical",
@@ -118,9 +118,7 @@ export const runBundler = Effect.fn("meerkat.runBundler")(function* (
       ],
       { cwd },
     );
-  } else {
-    yield* Run.terminal([...command, ...publication.flags], { cwd });
-  }
+  else yield* Run.terminal([...command, ...publication.flags], { cwd });
 });
 
 export const assembleBundle = Effect.fn("meerkat.assembleBundle")(function* (
@@ -192,9 +190,9 @@ export const testSuite = Effect.fn("meerkat.testSuite")(function* <Failure, Serv
     stdin: "ignore",
   });
   const bin = (yield* Run.text(query)).trim();
-  if (!path.isAbsolute(bin)) {
+  if (!path.isAbsolute(bin))
     yield* new InvalidPackage({ message: "Expected the SwiftPM debug product directory" });
-  }
+
   yield* Console.log("==> Running Swift tests");
   yield* Run.terminal(["swift", "test", ...args], {
     cwd: pkgRoot,

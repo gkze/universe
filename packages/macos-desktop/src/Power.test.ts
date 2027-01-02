@@ -62,7 +62,7 @@ describe("plan", () => {
   test("only changes present power sources and converges after applying the plan", () => {
     const target = { battery: { powernap: "0" }, ac: { powernap: "1" } };
     const states = [undefined, {}, { powernap: "0" }, { powernap: "1" }];
-    for (const battery of states) {
+    for (const battery of states)
       for (const ac of states) {
         const current = { ...(battery && { battery }), ...(ac && { ac }) };
         const changes = plan(current, target);
@@ -82,7 +82,6 @@ describe("plan", () => {
           ),
         ).toEqual([]);
       }
-    }
   });
 
   test("does nothing when all desired battery settings already match", () => {

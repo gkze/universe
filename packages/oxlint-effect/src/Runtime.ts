@@ -49,9 +49,9 @@ const verifyStage = Effect.fn("oxlint.verifyStage")(function* (
     ...Object.fromEntries(wrappers.map((name) => [name, source.wrapper[`src/${name}`]])),
   };
   const observed = yield* fingerprints(directory, Object.keys(expected));
-  if (Object.entries(expected).some(([name, hash]) => observed[name] !== hash)) {
+  if (Object.entries(expected).some(([name, hash]) => observed[name] !== hash))
     return yield* new BuildError({ message: "Package inputs changed during staging" });
-  }
+
   return signature({ ...observed, manifest: digest(runtimeManifest(source)) });
 });
 

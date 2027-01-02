@@ -3,9 +3,8 @@
 // each export that is a rule runs, and other exports are ignored. Watching a
 // folder is reading it, so each rule declares fs.read for what it watches.
 import { Effect } from "effect";
-import { rule } from "meerkat";
-
 import { describeChange } from "./lib/describe";
+import { rule } from "meerkat";
 
 const paths = ["~/Downloads"];
 const capabilities = { fs: { read: paths } };

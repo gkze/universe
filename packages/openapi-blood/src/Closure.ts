@@ -34,9 +34,8 @@ const decode = Schema.decodeEffect(Schema.fromJsonString(info));
 const invalid = (message: string) => new InvalidGraph({ message });
 const resolve = Effect.fn("generator.resolve")(function* (text: string, member: string) {
   const row = yield* decode(text);
-  if (row.name !== member) {
-    return yield* invalid(`Blood resolved ${member} to ${row.name}`);
-  }
+  if (row.name !== member) return yield* invalid(`Blood resolved ${member} to ${row.name}`);
+
   return row;
 });
 
@@ -51,9 +50,7 @@ export const closure = Effect.fn("generator.closure")(function* (
     const text = yield* run(workspace, ["pkg", "info", member, "--json", "--frozen"]);
     const row = yield* resolve(text, member);
     records.push(row);
-    for (const dep of row.deps) {
-      pending.add(dep);
-    }
+    for (const dep of row.deps) pending.add(dep);
   }
   return records;
 });
@@ -72,15 +69,15 @@ const identity = (item: typeof dependency.Type) =>
 
 const mounts = Effect.fn("generator.mounts")(function* (records: readonly Package[]) {
   const pins = new Map<string, string>();
-  for (const { source, cached, cache_path: mount, name: id, version } of records) {
+  for (const { source, cached, cache_path: mount, name: id, version } of records)
     if (source.kind === "git") {
       const key = source.hash.slice("blake3:".length);
-      if (!cached || mount !== `.blood/pkgs/${key}`) {
+      if (!cached || mount !== `.blood/pkgs/${key}`)
         return yield* invalid(`Missing verified Blood dependency ${id}. Run blood pkg fetch.`);
-      }
+
       pins.set(identity({ ...source, name: id, version, rev: source.commit }), mount);
     }
-  }
+
   return pins;
 });
 
@@ -98,9 +95,9 @@ const verifyPins = Effect.fn("generator.verifyPins")(function* (
     actual.size !== count ||
     count !== pins.size ||
     !actual.isSubsetOf(pins)
-  ) {
+  )
     return yield* invalid("Isolated Blood lock differs from the requested workspace pins");
-  }
+
   return deps;
 });
 

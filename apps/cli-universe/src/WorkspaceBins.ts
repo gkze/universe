@@ -79,9 +79,8 @@ export const extractPackageBins = (
     readonly bin?: string | Readonly<Record<string, string>> | undefined;
   },
 ): Effect.Effect<readonly WorkspaceBin[], InvalidBinNameError> => {
-  if (manifest.bin === undefined) {
-    return Effect.succeed([]);
-  }
+  if (manifest.bin === undefined) return Effect.succeed([]);
+
   const entries: readonly (readonly [string, string])[] =
     typeof manifest.bin === "string"
       ? [[unscopedName(manifest.name), manifest.bin]]
@@ -121,9 +120,8 @@ const replaceSymlinkIfChanged = Effect.fn("WorkspaceBins.replaceSymlinkIfChanged
 ) {
   const fs = yield* FileSystem.FileSystem;
   const existing = yield* fs.readLink(linkPath).pipe(Effect.option);
-  if (Option.isSome(existing) && existing.value === relativeTarget) {
-    return;
-  }
+  if (Option.isSome(existing) && existing.value === relativeTarget) return;
+
   yield* StagedFile.symlink(linkPath, relativeTarget);
 });
 
@@ -135,9 +133,8 @@ const ensureBinLink = Effect.fn("WorkspaceBins.ensureBinLink")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const absTarget = path.resolve(repoRoot, bin.workspaceDir, bin.target);
-  if (!(yield* fs.exists(absTarget))) {
-    return yield* new MissingBinTargetError(bin);
-  }
+  if (!(yield* fs.exists(absTarget))) return yield* new MissingBinTargetError(bin);
+
   const linkDir = path.join(binRoot, bin.workspaceDir);
   const linkPath = path.join(linkDir, bin.name);
   yield* fs.makeDirectory(linkDir, { recursive: true });
@@ -154,9 +151,8 @@ const pruneFileEntry = Effect.fn("WorkspaceBins.pruneFileEntry")(function* (
   fullPath: string,
   desiredFiles: ReadonlySet<string>,
 ) {
-  if (desiredFiles.has(fullPath)) {
-    return { kept: true, removed: [] } satisfies PruneOutcome;
-  }
+  if (desiredFiles.has(fullPath)) return { kept: true, removed: [] } satisfies PruneOutcome;
+
   const fs = yield* FileSystem.FileSystem;
   yield* fs.remove(fullPath, { force: true });
   return { kept: false, removed: [fullPath] } satisfies PruneOutcome;
@@ -174,13 +170,11 @@ const pruneStaleEntries = (
       Effect.gen(function* () {
         const fullPath = path.join(dir, entry);
         const stat = yield* fs.lstat(fullPath);
-        if (stat.type !== "Directory") {
-          return yield* pruneFileEntry(fullPath, desiredFiles);
-        }
+        if (stat.type !== "Directory") return yield* pruneFileEntry(fullPath, desiredFiles);
+
         const sub = yield* pruneStaleEntries(fullPath, desiredFiles);
-        if (!sub.kept) {
-          yield* fs.remove(fullPath, { recursive: true, force: true });
-        }
+        if (!sub.kept) yield* fs.remove(fullPath, { recursive: true, force: true });
+
         return sub;
       }),
     );
@@ -195,13 +189,11 @@ const pruneBinRoot = Effect.fn("WorkspaceBins.pruneBinRoot")(function* (
   desiredFiles: ReadonlySet<string>,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  if (!(yield* fs.exists(binRoot))) {
-    return [] as readonly string[];
-  }
+  if (!(yield* fs.exists(binRoot))) return [] as readonly string[];
+
   const outcome = yield* pruneStaleEntries(binRoot, desiredFiles);
-  if (!outcome.kept) {
-    yield* fs.remove(binRoot, { recursive: true, force: true });
-  }
+  if (!outcome.kept) yield* fs.remove(binRoot, { recursive: true, force: true });
+
   return outcome.removed;
 });
 

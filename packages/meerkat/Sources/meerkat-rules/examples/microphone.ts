@@ -2,7 +2,7 @@
 // what the microphone indicator in the menu bar reflects. Which apps use the
 // microphone is what you are doing, so the rule names the kind it observes.
 import { Effect, Option, Schema } from "effect";
-import { rule, State } from "meerkat";
+import { State, rule } from "meerkat";
 
 const Inputs = Schema.Array(Schema.String);
 

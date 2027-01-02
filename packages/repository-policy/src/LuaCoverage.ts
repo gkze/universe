@@ -59,9 +59,9 @@ const collect = Effect.fn("policy.luaCollect")(function* (unit: string, luaunit:
     }),
   );
   const rows = results.flat();
-  if (!rows.some((entry) => entry.at(last) === "1")) {
+  if (!rows.some((entry) => entry.at(last) === "1"))
     yield* new EvidenceError({ message: `No execution detected in ${unit}` });
-  }
+
   return sources.map((file) =>
     lineRecord(
       file,

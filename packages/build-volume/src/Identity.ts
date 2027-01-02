@@ -27,13 +27,13 @@ const diskutilJson = Effect.fn("BuildVolume.diskutilJson")(function* (args: read
 const probeContainer = Effect.fn("BuildVolume.probeContainer")(function* () {
   const dataInfoRaw = yield* diskutilJson(["info", "-plist", "/System/Volumes/Data"]);
   const { APFSContainerReference: container } = yield* decodeDiskInfo(dataInfoRaw);
-  if (container === undefined) {
+  if (container === undefined)
     return yield* Effect.fail(
       new ProbeError({
         message: "Unable to determine APFSContainerReference for /System/Volumes/Data",
       }),
     );
-  }
+
   return container;
 });
 
@@ -44,11 +44,11 @@ export const inventory = Effect.fn("BuildVolume.inventory")(function* (spec: Vol
   );
   const volumes = list.Containers.flatMap((entry) => entry.Volumes);
   const matches = volumes.filter((volume) => volume.Name === spec.name);
-  if (matches.length > 1 || list.Containers.length !== 1) {
+  if (matches.length > 1 || list.Containers.length !== 1)
     return yield* Effect.fail(
       new ProbeError({ message: `Ambiguous APFS selection for ${spec.name}` }),
     );
-  }
+
   const [match] = matches;
   return { container, volumes, match };
 });
@@ -65,9 +65,9 @@ const verifiedInfo = Effect.fn("BuildVolume.verifiedInfo")(function* (
     info.VolumeUUID?.toUpperCase() !== expected.volumeUUID ||
     info.DeviceIdentifier !== expected.deviceIdentifier ||
     info.APFSContainerReference !== expected.container
-  ) {
+  )
     return yield* Effect.fail(changed());
-  }
+
   return info;
 });
 
@@ -77,17 +77,16 @@ const checkMount = Effect.fn("BuildVolume.checkMount")(function* (
   info: typeof DiskInfoJson.Type,
 ) {
   const expected = spec.caseSensitive ? "Case-sensitive APFS" : "APFS";
-  if (info.MountPoint !== spec.mountPoint || info.FilesystemName !== expected) {
+  if (info.MountPoint !== spec.mountPoint || info.FilesystemName !== expected)
     yield* Effect.fail(
       new ProbeError({
         message: `Expected ${expected} at ${spec.mountPoint} on ${identity.deviceIdentifier}`,
       }),
     );
-  }
+
   const mounted = yield* verifiedInfo(spec.mountPoint, identity);
-  if (mounted.MountPoint !== spec.mountPoint || mounted.FilesystemName !== expected) {
+  if (mounted.MountPoint !== spec.mountPoint || mounted.FilesystemName !== expected)
     yield* Effect.fail(changed());
-  }
 });
 
 const locate = Effect.fn("BuildVolume.locate")(function* (
@@ -95,9 +94,9 @@ const locate = Effect.fn("BuildVolume.locate")(function* (
   identity: VolumeIdentity,
 ) {
   const info = yield* verifiedInfo(identity.deviceIdentifier, identity);
-  if (info.MountPoint === undefined || info.MountPoint.length === 0) {
+  if (info.MountPoint === undefined || info.MountPoint.length === 0)
     return { _tag: "Unmounted", ...identity } as const;
-  }
+
   yield* checkMount(spec, identity, info);
   return { _tag: "Mounted", ...identity } as const;
 });
@@ -107,9 +106,8 @@ export const select = Effect.fn("BuildVolume.select")(function* (
   expected?: VolumeIdentity,
 ) {
   const { container, match } = yield* inventory(spec);
-  if (match === undefined && expected === undefined) {
-    return { _tag: "Absent", container } as const;
-  }
+  if (match === undefined && expected === undefined) return { _tag: "Absent", container } as const;
+
   const volumeUUID = match?.APFSVolumeUUID?.toUpperCase();
   if (
     match === undefined ||
@@ -118,9 +116,9 @@ export const select = Effect.fn("BuildVolume.select")(function* (
       (expected.container !== container ||
         expected.deviceIdentifier !== match.DeviceIdentifier ||
         expected.volumeUUID !== volumeUUID))
-  ) {
+  )
     return yield* Effect.fail(changed());
-  }
+
   const identity = { container, deviceIdentifier: match.DeviceIdentifier, volumeUUID };
   return yield* locate(spec, identity);
 });
@@ -130,7 +128,5 @@ export const assertMounted = Effect.fn("BuildVolume.assertMounted")(function* (
   expected: VolumeIdentity,
 ) {
   const selected = yield* select(spec, expected);
-  if (selected._tag !== "Mounted") {
-    yield* Effect.fail(changed());
-  }
+  if (selected._tag !== "Mounted") yield* Effect.fail(changed());
 });

@@ -29,11 +29,11 @@ export const makeChecker = Effect.gen(function* () {
       try: format.bind(undefined, file, source, {}),
       catch: (cause) => new SourceError({ message: `${file}: ${String(cause)}` }),
     });
-    if (errors.length > 0) {
+    if (errors.length > 0)
       return yield* new SourceError({
         message: `${file}: ${errors.map((error) => error.message).join("\n")}`,
       });
-    }
+
     const diagnostics = yield* lintText(file, code, config).pipe(Effect.provide(Oxlint.layer));
     if (diagnostics.length > 0) {
       const messages = diagnostics.map(

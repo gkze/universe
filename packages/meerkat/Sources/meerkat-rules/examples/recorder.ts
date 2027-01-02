@@ -1,8 +1,8 @@
 // Records a labelled sample every five minutes into the sample store
 // (~/Library/Application Support/com.gkze.meerkat/samples.db), as
 // `meerkat sample --db` does.
+import { Store, rule } from "meerkat";
 import { Effect } from "effect";
-import { rule, Store } from "meerkat";
 
 export const continuous = rule({
   name: "continuous",

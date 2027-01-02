@@ -28,9 +28,8 @@ const sourced = (text: string, command: string) => {
     "mu",
   );
   const target = registration.exec(text)?.[1];
-  if (target === undefined) {
-    return invalid(`missing compdef for ${command}`);
-  }
+  if (target === undefined) return invalid(`missing compdef for ${command}`);
+
   const definition = new RegExp(`^[ \\t]*${literal(target)}[ \\t]*\\(\\)`, "mu");
   return definition.test(text)
     ? Result.succeed(`${terminated(text)}${target} "$@"\n`)
@@ -62,14 +61,13 @@ export const normalize = (
 ): Result.Result<string, CompletionsError> => {
   const trimmed = text.replace(/^(?:[ \t]*(?:#(?!compdef|!)[^\n]*)?\n)*/u, "");
   const header = trimmed.startsWith("#compdef");
-  if (format === "autoload") {
+  if (format === "autoload")
     return header
       ? Result.succeed(terminated(trimmed))
       : invalid(`it starts ${quoteLine(trimmed.split("\n", 1)[0] ?? "")}, not #compdef`);
-  }
-  if (trimmed.startsWith("#!")) {
-    return invalid("script starts with a shebang");
-  }
+
+  if (trimmed.startsWith("#!")) return invalid("script starts with a shebang");
+
   const script = header ? trimmed : `#compdef ${command}\n${trimmed}`;
   return format === "sourced" ? sourced(script, command) : bashcompinit(script, command);
 };

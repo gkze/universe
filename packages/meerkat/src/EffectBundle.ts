@@ -35,13 +35,10 @@ type WalkState = {
 const resolveRelative = (fromId: string, spec: string): string => {
   const parts = fromId.split("/");
   parts.pop();
-  for (const seg of spec.split("/")) {
-    if (seg === "..") {
-      parts.pop();
-    } else if (seg !== "" && seg !== ".") {
-      parts.push(seg);
-    }
-  }
+  for (const seg of spec.split("/"))
+    if (seg === "..") parts.pop();
+    else if (seg !== "" && seg !== ".") parts.push(seg);
+
   return parts.join("/").replace(EXT_RE, "");
 };
 
@@ -51,24 +48,20 @@ const stripAmbientDeclare = (text: string): string =>
   text.replaceAll(DECLARE_TOP_RE, "$<prefix>").replaceAll(DECLARE_INDENT_RE, "$<prefix>");
 
 const resolveTarget = (fromId: string, spec: string): string | undefined => {
-  if (spec.startsWith(".")) {
-    return resolveRelative(fromId, spec);
-  }
-  if (spec.startsWith("effect/")) {
-    return spec.slice("effect/".length).replace(EXT_RE, "");
-  }
+  if (spec.startsWith(".")) return resolveRelative(fromId, spec);
+
+  if (spec.startsWith("effect/")) return spec.slice("effect/".length).replace(EXT_RE, "");
+
   return undefined;
 };
 
 const replaceMatch = (id: string, match: RegExpExecArray, state: WalkState): string | undefined => {
   const { prefix, quote, spec } = match.groups ?? {};
   const target = spec === undefined ? undefined : resolveTarget(id, spec);
-  if (target === undefined || prefix === undefined || quote === undefined) {
-    return undefined;
-  }
-  if (!state.visited.has(target)) {
-    state.queue.push(target);
-  }
+  if (target === undefined || prefix === undefined || quote === undefined) return undefined;
+
+  if (!state.visited.has(target)) state.queue.push(target);
+
   return `${prefix}${quote}${moduleName(target)}${quote}`;
 };
 
@@ -90,13 +83,11 @@ const readDtsFile = Effect.fn("meerkat.readEffectDtsFile")(function* (distDir: s
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directPath = path.join(distDir, `${id}.d.ts`);
-  if (yield* fs.exists(directPath)) {
-    return yield* fs.readFileString(directPath);
-  }
+  if (yield* fs.exists(directPath)) return yield* fs.readFileString(directPath);
+
   const indexPath = path.join(distDir, id, "index.d.ts");
-  if (yield* fs.exists(indexPath)) {
-    return yield* fs.readFileString(indexPath);
-  }
+  if (yield* fs.exists(indexPath)) return yield* fs.readFileString(indexPath);
+
   return yield* new EffectBundleError({
     message: `Missing declaration file for effect module "${id}" under ${distDir}`,
   });
@@ -107,9 +98,9 @@ const renderAmbientFile = (version: string, visited: ReadonlyMap<string, string>
     `// Generated from effect@${version} by \`universe meerkat bundle-effect\`. Do not edit.`,
     "",
   ];
-  for (const [id, text] of visited) {
+  for (const [id, text] of visited)
     chunks.push(`declare module "${moduleName(id)}" {`, text.replaceAll(/[ \t]+$/gmu, ""), "}", "");
-  }
+
   return chunks.join("\n");
 };
 
@@ -145,11 +136,11 @@ const dependency = Effect.fn("meerkat.effectDependency")(function* (root: string
   const { version } = yield* Schema.decodeEffect(PackageJsonSchema)(
     yield* fs.readFileString(resolved),
   );
-  if (project.dependencies.effect !== version) {
+  if (project.dependencies.effect !== version)
     yield* new EffectBundleError({
       message: `Expected effect@${project.dependencies.effect}, resolved effect@${version}`,
     });
-  }
+
   return { effectDir: path.dirname(resolved), version };
 });
 
@@ -180,14 +171,13 @@ const publish = Effect.fn("meerkat.publishEffect")(function* (
   { root, check }: { readonly root: string; readonly check: boolean },
 ) {
   const fs = yield* FileSystem.FileSystem;
-  if ((yield* fs.exists(file)) && (yield* fs.readFileString(file)) === content) {
-    return;
-  }
-  if (check) {
+  if ((yield* fs.exists(file)) && (yield* fs.readFileString(file)) === content) return;
+
+  if (check)
     yield* new EffectBundleError({
       message: "Stale embedded Effect files. Run universe meerkat bundle-effect.",
     });
-  }
+
   yield* AtomicFile.write(file, content, { confineTo: root });
 });
 

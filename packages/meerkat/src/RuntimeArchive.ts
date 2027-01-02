@@ -29,9 +29,9 @@ const download = Effect.fn("meerkat.downloadV8")(
 const checked = Effect.fn("meerkat.checkedV8")(function* (file: string) {
   const fs = yield* FileSystem.FileSystem;
   const resolved = yield* fs.realPath(file);
-  if ((yield* fs.stat(resolved)).type !== "File") {
+  if ((yield* fs.stat(resolved)).type !== "File")
     return yield* new RuntimeInputError({ message: "Expected a regular V8 archive file" });
-  }
+
   yield* verifyV8(resolved);
   return resolved;
 });
@@ -51,9 +51,9 @@ export const archiveWithHttp = Effect.fn("meerkat.archiveWithHttp")(function* (
   root: string,
   host: string,
 ) {
-  if (host !== v8.target) {
+  if (host !== v8.target)
     return yield* new RuntimeInputError({ message: `No pinned V8 archive for ${host}` });
-  }
+
   const path = yield* Path.Path;
   const supplied = yield* Config.option(Config.String("RUSTY_V8_ARCHIVE"));
   return Option.isSome(supplied)

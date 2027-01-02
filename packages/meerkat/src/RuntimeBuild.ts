@@ -47,11 +47,11 @@ const linkerDirectory = Effect.fn("meerkat.linkerDirectory")(function* (
     search !== "-L" ||
     directory === undefined ||
     link !== `-l${runtimeLibrary.name}`
-  ) {
+  )
     return yield* invalid(
       "Expected a single macOS platform and an explicit SwiftPM runtime linkage",
     );
-  }
+
   return directory;
 });
 
@@ -68,9 +68,9 @@ export const swiftRuntime = Effect.fn("meerkat.swiftRuntime")(function* (cwd: st
   const model = yield* Schema.decodeEffect(manifest)(report);
   const platforms = model.platforms.filter((entry) => entry.platformName === "macos");
   const [mac] = platforms;
-  if (mac === undefined || platforms.length !== 1) {
+  if (mac === undefined || platforms.length !== 1)
     return yield* invalid("Expected one macOS deployment target");
-  }
+
   const directory = yield* linkerDirectory(model.targets);
   return {
     platform: { MACOSX_DEPLOYMENT_TARGET: mac.version },
@@ -85,17 +85,16 @@ export const linkedRuntime = Effect.fn("meerkat.linkedRuntime")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if (!path.isAbsolute(model.directory) || model.library !== library.name) {
+  if (!path.isAbsolute(model.directory) || model.library !== library.name)
     yield* invalid("SwiftPM must link the runtime from a single absolute Cargo search path");
-  }
+
   const candidate = path.join(model.directory, `lib${library.name}`);
   if (
     (yield* fs.realPath(`${candidate}.a`)) !== library.path ||
     (yield* fs.exists(`${candidate}.dylib`)) ||
     (yield* fs.exists(`${candidate}.tbd`))
-  ) {
+  )
     yield* invalid("SwiftPM would link a different runtime than Cargo reported");
-  }
 });
 
 export const prepareRuntime = Effect.fn("meerkat.prepareRuntime")(function* (root: string) {

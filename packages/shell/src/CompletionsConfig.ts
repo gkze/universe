@@ -239,9 +239,8 @@ export const collect = Effect.fn("Completions.collect")(function* (roots: readon
   ): Effect.Effect<Collected, CompletionsError | PlatformError.PlatformError, Path.Path> =>
     Effect.gen(function* () {
       const file = yield* fs.realPath(next);
-      if (HashSet.has(seen.visited, file)) {
-        return seen;
-      }
+      if (HashSet.has(seen.visited, file)) return seen;
+
       const { entries, includes } = yield* parse(
         file,
         yield* fs.readFileString(file),

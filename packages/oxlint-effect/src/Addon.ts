@@ -20,11 +20,11 @@ const readAddon = Effect.fn("oxlint.output")(function* (source: Source, director
     binary === undefined ||
     binaries.length !== 1 ||
     generated.some((name) => !names.includes(name))
-  ) {
+  )
     return yield* new BuildError({
       message: "Expected a single Node-API binary and generated interfaces",
     });
-  }
+
   const files = yield* fingerprints(directory, [...generated, binary]);
   const interfaces = signature(
     Object.fromEntries(Object.entries(files).filter(([name]) => name !== binary)),
@@ -44,9 +44,9 @@ export const compile = Effect.fn("oxlint.buildAddon")(function* (
   yield* fs.makeDirectory(out);
   const cargo = yield* host.compile(out, clean ? `${temporary}/target` : undefined);
   const artifact = yield* readAddon(source, out);
-  if (clean && cargo.addonFresh) {
+  if (clean && cargo.addonFresh)
     return yield* new BuildError({ message: "Clean Cargo target reused the addon" });
-  }
+
   return { ...artifact, cargo };
 });
 
@@ -54,8 +54,7 @@ export const drift = Effect.fn("oxlint.drift")(function* (source: Source, artifa
   const fs = yield* FileSystem.FileSystem;
   for (const name of generated) {
     const file = `${source.cwd}/src/${name}`;
-    if (!(yield* fs.exists(file)) || digest(yield* fs.readFile(file)) !== artifact.files[name]) {
+    if (!(yield* fs.exists(file)) || digest(yield* fs.readFile(file)) !== artifact.files[name])
       yield* new BuildError({ message: `Stale ${name}. Run mise run oxlint-effect:build` });
-    }
   }
 });

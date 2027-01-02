@@ -53,9 +53,8 @@ export const runtimeFiles = [
 const read = Effect.fn("meerkat.runtimeInput")(function* (root: string, file: string) {
   const fs = yield* FileSystem.FileSystem;
   const value = yield* fs.readFileString(`${root}/${file}`);
-  if (value.length === 0) {
-    return yield* invalid(`Empty runtime input ${file}`);
-  }
+  if (value.length === 0) return yield* invalid(`Empty runtime input ${file}`);
+
   return value;
 });
 const parse = (source: string, name: string) =>
@@ -67,9 +66,9 @@ const parse = (source: string, name: string) =>
 const one = Effect.fn("meerkat.lockedCrate")(function* (records: typeof lock.Type, name: string) {
   const found = records.package.filter((item) => item.name === name);
   const [item] = found;
-  if (found.length !== 1 || item === undefined) {
+  if (found.length !== 1 || item === undefined)
     return yield* invalid(`Expected exactly one ${name} in Cargo.lock`);
-  }
+
   return item.version;
 });
 
@@ -85,15 +84,14 @@ const declarations = Effect.fn("meerkat.runtimeTypes")(function* (
   if (
     (yield* one(records, "deno_runtime")) !== DENO_RUNTIME_VERSION ||
     inputs.get(denoTypes)?.startsWith(`// Deno ${DENO_VERSION}'s declarations`) !== true
-  ) {
+  )
     yield* invalid("Deno declarations, Cargo configuration and runtime lock disagree");
-  }
+
   if (
     inputs.get(effectTypes)?.startsWith(`// Generated from effect@${pkg.dependencies.effect} `) !==
     true
-  ) {
+  )
     yield* invalid("The embedded Effect declarations disagree with package.json");
-  }
 });
 
 const versions = Effect.fn("meerkat.runtimeVersions")(function* (
@@ -102,13 +100,12 @@ const versions = Effect.fn("meerkat.runtimeVersions")(function* (
   const records = yield* Schema.decodeUnknownEffect(lock)(
     yield* parse(inputs.get("Cargo.lock") ?? "", "Cargo.lock"),
   );
-  if (!matchesV8(records)) {
+  if (!matchesV8(records))
     yield* invalid(`Cargo.lock must contain exactly one v8 at ${v8.version}`);
-  }
+
   yield* declarations(inputs, records);
-  if ((yield* one(records, "uniffi")) !== (yield* one(records, "uniffi_bindgen"))) {
+  if ((yield* one(records, "uniffi")) !== (yield* one(records, "uniffi_bindgen")))
     yield* invalid("UniFFI runtime and generator versions differ");
-  }
 });
 
 export const bindingInputs = Effect.fn("meerkat.bindingInputs")(function* (pkgRoot: string) {
@@ -141,7 +138,6 @@ export const runtimeInputs = Effect.fn("meerkat.runtimeInputs")(function* (pkgRo
 /** Check the compressed release asset before passing it to RUSTY_V8_ARCHIVE. */
 export const verifyV8 = Effect.fn("meerkat.verifyV8")(function* (archive: string) {
   const fs = yield* FileSystem.FileSystem;
-  if (digest(yield* fs.readFile(archive)) !== v8.checksum) {
+  if (digest(yield* fs.readFile(archive)) !== v8.checksum)
     yield* invalid("V8 archive does not match the pinned release digest");
-  }
 });

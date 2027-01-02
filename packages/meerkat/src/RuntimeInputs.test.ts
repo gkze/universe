@@ -16,15 +16,13 @@ const fixture = Effect.gen(function* () {
     yield* fs.makeDirectory(path.dirname(`${root}/${file}`), { recursive: true });
     const original = `${checkout}/${file}`;
     const copy = `${root}/${file}`;
-    if (file.endsWith("/effect.d.ts")) {
+    if (file.endsWith("/effect.d.ts"))
       yield* fs.writeFileString(copy, "// Generated from effect@fixture by test");
-    } else if (file.endsWith("/effect.js")) {
+    else if (file.endsWith("/effect.js"))
       yield* fs.writeFileString(copy, "export const effect = 1;");
-    } else if (file === "package.json") {
+    else if (file === "package.json")
       yield* fs.writeFileString(copy, JSON.stringify({ dependencies: { effect: "fixture" } }));
-    } else {
-      yield* fs.copyFile(original, copy);
-    }
+    else yield* fs.copyFile(original, copy);
   }
   const append = (file: string, data: string) =>
     fs.writeFileString(`${root}/${file}`, data, { flag: "a" });
@@ -35,9 +33,9 @@ describe("Meerkat runtime inputs", () => {
   test("the prebuilt archive requires a single matching V8 lock record", () => {
     const record = { name: "v8", version: v8.version };
     expect(matchesV8({ package: [record] })).toBe(true);
-    for (const rows of [[], [record, record], [{ ...record, version: "0.0.0" }]]) {
+    for (const rows of [[], [record, record], [{ ...record, version: "0.0.0" }]])
       expect(matchesV8({ package: rows })).toBe(false);
-    }
+
     expect(matchesV8({})).toBe(false);
   });
 

@@ -95,19 +95,17 @@ const fixture = Effect.fn("antfly.fixture")(function* (workspace: string) {
   const temp = yield* fs.makeTempDirectoryScoped({ prefix: "antfly-runtime-" });
   const runtime = `${temp}/packages`;
   yield* fs.makeDirectory(runtime);
-  for (const { source } of yield* runtimePackages(workspace, true)) {
-    if (source.kind === "workspace") {
+  for (const { source } of yield* runtimePackages(workspace, true))
+    if (source.kind === "workspace")
       yield* copy(`${workspace}/${source.path}`, `${temp}/${source.path}`);
-    }
-  }
+
   return runtime;
 });
 
 export const mutations = Effect.fn("antfly.mutations")(function* (inputs: Inputs) {
   const runtime = yield* fixture(inputs.workspace);
   const results: Effect.Success<ReturnType<typeof exercise>>[] = [];
-  for (const row of changes) {
-    results.push(yield* exercise({ ...inputs, runtime }, row));
-  }
+  for (const row of changes) results.push(yield* exercise({ ...inputs, runtime }, row));
+
   return results;
 });

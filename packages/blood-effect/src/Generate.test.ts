@@ -38,9 +38,9 @@ describe("Blood service generation", () => {
           Effect.provide(ConfigProvider.layerAdd(config, { asPrimary: true })),
         );
         const failure = yield* Effect.flip(attempt);
-        if (!root.startsWith("/")) {
+        if (!root.startsWith("/"))
           expect(failure.message).toContain("absolute Swift toolchain root");
-        }
+
         expect(yield* fs.exists(service.output)).toBe(false);
       }
     }),

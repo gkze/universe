@@ -37,9 +37,8 @@ export const verifiedHelper = Effect.gen(function* () {
     }),
     { trim: false },
   );
-  if (output.trim() !== `${digest}  ${installed}`) {
-    return yield* refuse(installed);
-  }
+  if (output.trim() !== `${digest}  ${installed}`) return yield* refuse(installed);
+
   return installed;
 });
 
@@ -68,11 +67,11 @@ export const buildCandidate = Effect.gen(function* () {
   ]);
   const bytes = yield* fs.readFile(binary);
   const actual = new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-  if (actual !== digest) {
+  if (actual !== digest)
     return yield* Effect.fail(
       new ProbeError({ message: `Unrecognized build-volume helper SHA-256: ${actual}` }),
     );
-  }
+
   return bytes;
 });
 
@@ -83,9 +82,8 @@ const transfer = Effect.fn("BuildVolume.transfer")(function* (path: string, byte
     stdout: "ignore",
     stderr: "inherit",
   });
-  if ((yield* handle.exitCode) !== 0) {
+  if ((yield* handle.exitCode) !== 0)
     yield* Effect.fail(new ProbeError({ message: "Failed to stage build-volume helper" }));
-  }
 }, Effect.scoped);
 
 export const installHelper = Effect.gen(function* () {

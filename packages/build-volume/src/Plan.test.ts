@@ -91,9 +91,7 @@ describe("build-volume planner", () => {
     expect(steps.map((step) => step._tag)).toEqual(["CreateVolume"]);
     const [first] = steps;
     expect(first).toBeDefined();
-    if (first !== undefined) {
-      expect(formatStep(first)).toContain("APFSX");
-    }
+    if (first !== undefined) expect(formatStep(first)).toContain("APFSX");
   });
 
   it("plans only MountVolume when volume exists but is unmounted", () => {
@@ -133,7 +131,7 @@ it("repairs exactly the missing mounted properties under every optional policy",
     ["timeMachineExcluded", "ExcludeTimeMachine"],
     ["hidden", "HideVolume"],
   ] as const;
-  for (const hidden of [false, true]) {
+  for (const hidden of [false, true])
     for (const disableFseventsLog of [false, true]) {
       const spec = { ...baseSpec, hidden, disableFseventsLog };
       for (let mask = 0; mask < 2 ** flags.length; mask += 1) {
@@ -150,5 +148,4 @@ it("repairs exactly the missing mounted properties under every optional policy",
         expect(plan(spec, state).map((step) => step._tag)).toEqual(expected.map(([, tag]) => tag));
       }
     }
-  }
 });

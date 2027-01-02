@@ -166,9 +166,8 @@ const reference = Effect.fn(function* (request: Request, inputs: Observation["in
   const clean = yield* execute({ ...request, scratch });
   const { profile } = request;
   const files = inputs.slice(1).map(([file]) => file.slice(file.lastIndexOf("/") + 1));
-  if (profile === "TESTS") {
-    files.push("test_entry_point.swift");
-  }
+  if (profile === "TESTS") files.push("test_entry_point.swift");
+
   expect(clean.jobs).toEqual({
     compiled: files.toSorted(),
     emitted: [library, targets[profile]],
@@ -178,27 +177,24 @@ const reference = Effect.fn(function* (request: Request, inputs: Observation["in
 }, Effect.scoped);
 
 const compareJobs = (name: Change["name"], clean: SwiftTrace, warm?: SwiftTrace) => {
-  if (warm === undefined) {
-    return;
-  }
+  if (warm === undefined) return;
+
   expect(warm.compiled).toEqual(clean.compiled.filter((file) => warm.compiled.includes(file)));
-  if (name === "baseline") {
-    expect(warm).toEqual(clean);
-  } else if (name === "lose extension evidence") {
+  if (name === "baseline") expect(warm).toEqual(clean);
+  else if (name === "lose extension evidence")
     expect(warm).toEqual({ compiled: [], emitted: [], linked: [] });
-  } else if (name === "edit body" || name === "revert body") {
+  else if (name === "edit body" || name === "revert body")
     expect(warm).toEqual({
       compiled: ["IsomerProbe.swift"],
       emitted: [library],
       linked: clean.linked,
     });
-  } else if (name === "edit test" || name === "revert test") {
+  else if (name === "edit test" || name === "revert test")
     expect(warm).toEqual({
       compiled: ["CrashGuardTests.swift"],
       emitted: [targets.TESTS],
       linked: [`${targets.TESTS} (arm64)`],
     });
-  }
 };
 
 const trial = Effect.fn(function* (
@@ -283,9 +279,8 @@ Testing.effect("SwiftPM selects Meerkat filter tests and extension independently
     const scratch: Partial<Record<Profile, Observation>> = {};
     for (const change of edits(root, fs, original)) {
       yield* change.edit;
-      if (change.name === "lose extension evidence") {
-        delete scratch.EXTENSION;
-      }
+      if (change.name === "lose extension evidence") delete scratch.EXTENSION;
+
       for (const profile of profiles) {
         const request = { root, profile, scratch: warm[profile] };
         scratch[profile] = yield* trial(request, scratch[profile], change);

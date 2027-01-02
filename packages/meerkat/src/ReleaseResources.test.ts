@@ -83,7 +83,7 @@ for (const [failure, targets] of Object.entries({
     resource("alt", "example_logic"),
     tool("addon", "Companion", ["alt"]),
   ],
-})) {
+}))
   Testing.effect(`rejects SwiftPM output with ${failure}`, () =>
     Effect.gen(function* () {
       const roots = failure === "case collision" ? ["Program", "Companion"] : ["Program"];
@@ -91,14 +91,12 @@ for (const [failure, targets] of Object.entries({
       expect(Result.isFailure(result)).toBe(true);
     }),
   );
-}
 
 const commands = (bin: string) =>
   ScriptedSpawner.make((command, args) => {
     expect(command).toBe("swift");
-    if (args.includes("dump-pif")) {
-      return { stdout: JSON.stringify(graph) };
-    }
+    if (args.includes("dump-pif")) return { stdout: JSON.stringify(graph) };
+
     return args.includes("--show-bin-path") ? { stdout: bin } : {};
   });
 

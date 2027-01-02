@@ -98,9 +98,8 @@ const swiftProfile = Effect.scoped(
 
 const nightly = ["run", "nightly", "rustc"];
 const checkBranches = Effect.fn("policy.branches")(function* (raw: string) {
-  if (!raw.includes("BRDA:")) {
-    yield* new EvidenceError({ message: "Missing Rust branch coverage" });
-  }
+  if (!raw.includes("BRDA:")) yield* new EvidenceError({ message: "Missing Rust branch coverage" });
+
   return raw;
 });
 const watchProfile = Effect.scoped(

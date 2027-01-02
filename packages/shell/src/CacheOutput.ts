@@ -34,11 +34,8 @@ export const ensureDirectory = Effect.fn("ensureDirectory")(function* (directory
     (part) =>
       Effect.gen(function* () {
         const existing = yield* entry(part);
-        if (Option.isNone(existing)) {
-          yield* fs.makeDirectory(part);
-        } else if (existing.value.type !== "Directory") {
-          yield* refuse(part);
-        }
+        if (Option.isNone(existing)) yield* fs.makeDirectory(part);
+        else if (existing.value.type !== "Directory") yield* refuse(part);
       }),
     { discard: true },
   );

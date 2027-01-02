@@ -26,9 +26,8 @@ const fold = <Item, Acc>(
   step: (acc: Acc, item: Item, index: number) => Acc,
 ): Acc => {
   let acc = initial;
-  for (const [index, item] of items.entries()) {
-    acc = step(acc, item, index);
-  }
+  for (const [index, item] of items.entries()) acc = step(acc, item, index);
+
   return acc;
 };
 
@@ -69,16 +68,15 @@ type ParenState = {
 };
 
 const stepParen = (state: ParenState, match: RegExpExecArray): ParenState => {
-  if (match[0] === "(") {
+  if (match[0] === "(")
     return {
       depth: state.depth + 1,
       spans: state.spans,
       start: state.depth === 0 ? match.index : state.start,
     };
-  }
-  if (state.depth === 0) {
-    return state;
-  }
+
+  if (state.depth === 0) return state;
+
   const nextDepth = state.depth - 1;
   return {
     depth: nextDepth,
@@ -161,26 +159,25 @@ const stepFence = (
 
 const stepNormal = (state: SourceState, lineNumber: number, rawLine: string): SourceStep => {
   const stripped = rawLine.trim();
-  if (lineNumber === 1 && stripped === "---") {
+  if (lineNumber === 1 && stripped === "---")
     return { line: undefined, state: { _tag: "Frontmatter" } };
-  }
-  if (isFenceLine(stripped)) {
+
+  if (isFenceLine(stripped))
     return {
       line: [lineNumber, ""],
       state: { _tag: "Fence", marker: stripped.slice(0, fenceMarkerLength) },
     };
-  }
+
   return { line: [lineNumber, rawLine], state };
 };
 
 const stepSourceLine = (state: SourceState, lineNumber: number, rawLine: string): SourceStep => {
   const stripped = rawLine.trim();
-  if (state._tag === "Frontmatter") {
+  if (state._tag === "Frontmatter")
     return { line: undefined, state: stripped === "---" ? { _tag: "Normal" } : state };
-  }
-  if (state._tag === "Fence") {
-    return stepFence(state, lineNumber, stripped);
-  }
+
+  if (state._tag === "Fence") return stepFence(state, lineNumber, stripped);
+
   return stepNormal(state, lineNumber, rawLine);
 };
 
@@ -223,9 +220,8 @@ export const proseBlocks = (
     lines,
     { blocks: [], current: [] },
     (acc, entry) => {
-      if (!isBlockBreak(entry[1])) {
-        return { blocks: acc.blocks, current: [...acc.current, entry] };
-      }
+      if (!isBlockBreak(entry[1])) return { blocks: acc.blocks, current: [...acc.current, entry] };
+
       return acc.current.length > 0 ? { blocks: [...acc.blocks, acc.current], current: [] } : acc;
     },
   );
@@ -246,9 +242,8 @@ const buildMask = (text: string): string => {
  * @returns Sentence candidates paired with their starting line number.
  */
 export const splitProse = (lines: readonly NumberedLine[]): readonly NumberedLine[] => {
-  if (lines.length === 0) {
-    return [];
-  }
+  if (lines.length === 0) return [];
+
   const text = lines.map(([, value]) => value.trim()).join(" ");
   const locations = lines.flatMap(([lineNumber, value]) =>
     Array.from({ length: value.trim().length + 1 }, () => lineNumber),
@@ -272,9 +267,8 @@ const splitBlockSentences = (block: readonly NumberedLine[]): readonly NumberedL
     (runs, [lineNumber, raw]): readonly (readonly NumberedLine[])[] => {
       const trimmed = raw.trim();
       const marker = listMarker.exec(trimmed);
-      if (marker !== null) {
-        return [...runs, [[lineNumber, trimmed.slice(marker[0].length)]]];
-      }
+      if (marker !== null) return [...runs, [[lineNumber, trimmed.slice(marker[0].length)]]];
+
       const current = runs.at(lastItem) ?? [];
       return [...runs.slice(0, lastItem), [...current, [lineNumber, trimmed]]];
     },

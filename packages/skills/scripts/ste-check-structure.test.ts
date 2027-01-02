@@ -22,9 +22,8 @@ const runCli = async (
   const child = spawn(process.execPath, [script, ...args], {
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
   });
-  if (input !== undefined && child.stdin !== null) {
-    child.stdin.end(input);
-  }
+  if (input !== undefined && child.stdin !== null) child.stdin.end(input);
+
   const [stdout] = await Promise.all([
     child.stdout === null ? Promise.resolve("") : streamText(child.stdout),
     once(child, "close"),
@@ -64,11 +63,10 @@ const wordCountExamples: readonly (readonly [string, number])[] = [
 ];
 
 void describe("ste-check-structure", () => {
-  for (const [text, expected] of wordCountExamples) {
+  for (const [text, expected] of wordCountExamples)
     void test(`wordCount(${JSON.stringify(text)}) === ${String(expected)}`, () => {
       assert.equal(wordCount(text), expected);
     });
-  }
 
   void test("soft wrap does not change length or paragraph count", () => {
     const text =
@@ -238,11 +236,10 @@ void describe("ste-check-structure", () => {
     "Read (the label.",
     "Read [the label][ref].",
     "Read `the label.",
-  ]) {
+  ])
     void test(`unsupported structure ${JSON.stringify(text)} requires manual review`, () => {
       assert.ok(rules(text).includes("manual"));
     });
-  }
 
   void test("unknown semantics are not silently collapsed", () => {
     assert.equal(wordCount("The unit weighs 20 kgf."), 5);

@@ -20,6 +20,7 @@
         "@universe/isomer",
         "@universe/oxlint-plugin",
         "eslint-plugin-no-relative-import-paths",
+        "eslint-plugin-prefer-arrow-functions",
         // The Git root has no runtime dependencies. Its source imports these from the host.
         "@effect/platform-bun",
         "@effected/schemastore",

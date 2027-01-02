@@ -100,9 +100,9 @@ export const write = Effect.fn("write")(function* (job: {
   if (
     outDir === path.dirname(outDir) ||
     Array.fromIterable(HashMap.keys(job.pages)).some((key) => Option.isNone(pageName(key)))
-  ) {
+  )
     yield* refuse(outDir);
-  }
+
   yield* ensureDirectory(path.dirname(outDir));
   const fresh = `${outDir}.${yield* uniqueNonce}`;
   yield* fs.makeDirectory(fresh);

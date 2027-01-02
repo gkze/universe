@@ -11,6 +11,7 @@ Its rules are named `universe/<rule>`.
 | [`cli-flag-short-and-long`](src/rules/cli-flag-short-and-long.ts) | An `effect/cli` `Flag` missing either a short single-character or a long option name       |
 | [`module-comment-style`](src/rules/module-comment-style.ts)       | Module documentation with inline delimiters or misaligned or missing stars                 |
 | [`no-import-extension`](src/rules/no-import-extension.ts)         | A `#` subpath import written with an extension (`#Script.ts`); the `"imports"` map adds it |
+| [`split-long-strings`](src/rules/split-long-strings.ts)           | An over-width, provably widened string literal that can be safely split with `+`           |
 
 Rules are written with `@oxlint/plugins`' `defineRule` and [Effect](https://effect.website)'s data
 modules (a visitor is called synchronously, so it runs no Effects). Their

@@ -113,28 +113,27 @@ const validateDest = async (
   srcReal: string,
   ctx: ValidateContext,
 ): Promise<RowValidationStep> => {
-  if (row.dst.length === 0 || !path.isAbsolute(row.dst)) {
+  if (row.dst.length === 0 || !path.isAbsolute(row.dst))
     return blockedStep(
       row,
       row.dst.length === 0 ? "empty destination" : "destination is not absolute",
       ctx.shadow,
     );
-  }
+
   const dstReal = await resolveCanonical(row.dst);
   const problem = checkDestRules({ ctx, dstReal, row, sep: path.sep, srcReal });
-  if (problem !== undefined) {
-    return blockedStep(row, problem, ctx.shadow);
-  }
-  if ((await shadowExists(ctx.shadow, dstReal)) && !allowsSuffix(row.reason)) {
+  if (problem !== undefined) return blockedStep(row, problem, ctx.shadow);
+
+  if ((await shadowExists(ctx.shadow, dstReal)) && !allowsSuffix(row.reason))
     return blockedStep(row, "destination exists", ctx.shadow);
-  }
+
   return acceptTransfer(row, ctx.shadow, { dstReal, srcReal });
 };
 
 const validateChmod = (row: PlanRow, srcReal: string): RowValidation => {
-  if (row.dst.length > 0 && row.dst !== "-") {
+  if (row.dst.length > 0 && row.dst !== "-")
     return blocked(row, "destination is not supported for chmod (use '-')");
-  }
+
   const mode = parseOctal(row.mode);
   return mode === undefined
     ? blocked(row, `bad mode ${JSON.stringify(row.mode)}`)
@@ -161,9 +160,8 @@ const segmentsUnderRoot = async (trimmedSrc: string, root: string): Promise<read
       .slice(prefix.length)
       .split(path.sep)
       .filter((seg) => seg.length > 0 && seg !== ".");
-  if (isInsideResolved(trimmedSrc, root, path.sep)) {
-    return splitSuffix(root);
-  }
+  if (isInsideResolved(trimmedSrc, root, path.sep)) return splitSuffix(root);
+
   const parts = trimmedSrc.split(path.sep).filter((seg) => seg.length > 0);
   const prefixes = parts.map(
     (_part, idx) => `${path.sep}${parts.slice(0, idx + 1).join(path.sep)}`,
@@ -174,9 +172,8 @@ const segmentsUnderRoot = async (trimmedSrc: string, root: string): Promise<read
 };
 
 const hasSymlinkUnderRoot = async (trimmedSrc: string, root: string): Promise<boolean> => {
-  if (await isSymlink(trimmedSrc)) {
-    return true;
-  }
+  if (await isSymlink(trimmedSrc)) return true;
+
   const segments = await segmentsUnderRoot(trimmedSrc, root);
   const candidates = segments.map((_seg, idx) => path.join(root, ...segments.slice(0, idx + 1)));
   const flags = await Promise.all(candidates.map((candidate) => isSymlink(candidate)));
@@ -187,13 +184,13 @@ const validateSource = async (
   row: PlanRow,
   ctx: ValidateContext,
 ): Promise<Result<string, RowValidation>> => {
-  if (row.src.length === 0 || !path.isAbsolute(row.src)) {
+  if (row.src.length === 0 || !path.isAbsolute(row.src))
     return err(blocked(row, row.src.length === 0 ? "empty source" : "source is not absolute"));
-  }
+
   const trimmedSrc = stripTrailingSep(row.src, path.sep);
-  if (await hasSymlinkUnderRoot(trimmedSrc, ctx.root)) {
+  if (await hasSymlinkUnderRoot(trimmedSrc, ctx.root))
     return err(blocked(row, "source is a symlink"));
-  }
+
   const srcReal = await resolveCanonical(trimmedSrc);
   const inside = isInsideResolved(srcReal, ctx.root, path.sep);
   return !inside || !(await shadowExists(ctx.shadow, srcReal))
@@ -206,12 +203,10 @@ export const validateRow = async (
   ctx: ValidateContext,
 ): Promise<RowValidationStep> => {
   const srcResult = await validateSource(row, ctx);
-  if (isErr(srcResult)) {
-    return { result: srcResult.error, shadow: ctx.shadow };
-  }
+  if (isErr(srcResult)) return { result: srcResult.error, shadow: ctx.shadow };
+
   const srcReal = srcResult.value;
-  if (row.action === "chmod") {
-    return { result: validateChmod(row, srcReal), shadow: ctx.shadow };
-  }
+  if (row.action === "chmod") return { result: validateChmod(row, srcReal), shadow: ctx.shadow };
+
   return validateDest({ ...row, action: row.action }, srcReal, ctx);
 };

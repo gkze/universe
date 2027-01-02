@@ -48,9 +48,9 @@ export const project = (
     duplicate !== undefined ||
     rest === undefined ||
     generated?.includes("\n[") === true
-  ) {
+  )
     return Effect.fail(new GrammarError({ message: `Expected one bounded ${section} in ${file}` }));
-  }
+
   return Effect.succeed([before, section, ...fields, end].join("\n") + rest);
 };
 
@@ -60,14 +60,13 @@ const update = Effect.fn("grammar.update")(function* (
   write: boolean,
 ) {
   const fs = yield* FileSystem.FileSystem;
-  if ((yield* fs.exists(file)) && (yield* fs.readFileString(file)) === expected) {
-    return;
-  }
-  if (!write) {
+  if ((yield* fs.exists(file)) && (yield* fs.readFileString(file)) === expected) return;
+
+  if (!write)
     yield* new GrammarError({
       message: `Stale ${file}. Run mise run repository-policy:grammars -- --write`,
     });
-  }
+
   yield* fs.writeFileString(file, expected);
 });
 
@@ -79,11 +78,11 @@ const queryFiles = Effect.fn("grammar.files")(function* (directory: string) {
   const stale = (yield* fs.readDirectory(editor)).filter(
     (name) => isQuery(name) && !files.includes(name),
   );
-  if (stale.length > 0 || files.length === 0) {
+  if (stale.length > 0 || files.length === 0)
     return yield* new GrammarError({
       message: `Check obsolete grammar queries in ${editor}: ${stale.join(", ")}`,
     });
-  }
+
   return files;
 });
 const queries = Effect.fn("grammar.queries")(function* (source: string, write: boolean) {

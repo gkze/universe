@@ -32,9 +32,9 @@ Testing.effect("the bundler resolves its own Effect installation and preserves f
     const stamp = new Date("2000-01-01T00:00:00Z");
     yield* Effect.forEach([js, types], (output) => fs.utimes(output, stamp, stamp));
     yield* embedded(root, false);
-    for (const output of [js, types]) {
+    for (const output of [js, types])
       expect((yield* fs.stat(output)).mtime).toEqual(Option.some(stamp));
-    }
+
     yield* fs.writeFileString(types, "stale");
     expect((yield* Effect.flip(embedded(root, true)))._tag).toBe("EffectBundleError");
     expect(yield* fs.readFileString(types)).toBe("stale");

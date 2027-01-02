@@ -63,9 +63,8 @@ export type WalkResult = {
 const currentHome = (): string => process.env["HOME"] ?? os.homedir();
 
 export const expandHome = (raw: string, home = currentHome()): string => {
-  if (raw === "~") {
-    return home;
-  }
+  if (raw === "~") return home;
+
   return raw.startsWith("~/") ? path.join(home, raw.slice("~/".length)) : raw;
 };
 
@@ -77,12 +76,10 @@ export const canStat = (target: string): Promise<boolean> =>
 const safeRealpath = (target: string): Promise<string> => realpath(target).catch(() => target);
 
 const resolveMissing = async (cursor: string, parts: readonly string[]): Promise<string> => {
-  if (cursor === path.dirname(cursor)) {
-    return path.join(cursor, ...parts.toReversed());
-  }
-  if (await canStat(cursor)) {
-    return path.join(await safeRealpath(cursor), ...parts.toReversed());
-  }
+  if (cursor === path.dirname(cursor)) return path.join(cursor, ...parts.toReversed());
+
+  if (await canStat(cursor)) return path.join(await safeRealpath(cursor), ...parts.toReversed());
+
   return resolveMissing(path.dirname(cursor), [...parts, path.basename(cursor)]);
 };
 
@@ -204,9 +201,8 @@ const resolveExistingDir = async (
   raw: string,
   home: string,
 ): Promise<Result<string, RefusedError | IoError>> => {
-  if (raw.trim().length === 0) {
-    return err(refusedError(["no target directory given"]));
-  }
+  if (raw.trim().length === 0) return err(refusedError(["no target directory given"]));
+
   const expanded = expandHome(raw, home);
   try {
     const root = await realpath(expanded);
@@ -270,12 +266,10 @@ const walkDir = async (options: WalkOptions): Promise<WalkResult> => {
       const entry = path.join(options.dir, name);
       try {
         const info = await lstat(entry);
-        if (info.isSymbolicLink()) {
-          return { files: [], symlinks: [entry] };
-        }
-        if (info.isFile()) {
-          return { files: [entry], symlinks: [] };
-        }
+        if (info.isSymbolicLink()) return { files: [], symlinks: [entry] };
+
+        if (info.isFile()) return { files: [entry], symlinks: [] };
+
         return info.isDirectory()
           ? await walkDir({ ...options, dir: entry, isTop: false })
           : EMPTY_WALK;

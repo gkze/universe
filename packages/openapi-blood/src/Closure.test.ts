@@ -47,18 +47,17 @@ const reports = [
 ];
 const script = (deps: readonly (typeof pin)[]) =>
   ScriptedSpawner.make((command, args) => {
-    if (args[0] === "--version" || args[0] === "--show-sdk-build-version") {
+    if (args[0] === "--version" || args[0] === "--show-sdk-build-version")
       return { stdout: command };
-    }
+
     expect(command).toBe("blood");
     if (args[1] === "info") {
       expect(args).toContain("--frozen");
       return { stdout: JSON.stringify(reports.find(({ name }) => name === args[2])) };
     }
     expect(args).toContain("--offline");
-    if (args[1] === "lock") {
-      return {};
-    }
+    if (args[1] === "lock") return {};
+
     expect(args).toContain("--frozen");
     const answer = { ok: true, command: "fetch", frozen: true, deps, count: deps.length };
     return { stdout: JSON.stringify(answer) };
@@ -96,7 +95,7 @@ for (const [reason, deps] of Object.entries({
   "modified hash": [{ ...pin, hash: `blake3:${"e".repeat(64)}` }],
   "different commit": [{ ...pin, rev: "d".repeat(40) }],
   "duplicate pin": [pin, pin],
-})) {
+}))
   Testing.effect(`rejects an isolated Blood lock with ${reason}`, () =>
     Effect.gen(function* () {
       const { workspace, destination, records } = yield* fixture;
@@ -104,7 +103,7 @@ for (const [reason, deps] of Object.entries({
       expect(failed).toMatchObject({ _tag: "InvalidGraph" });
     }).pipe(Effect.provide(script(deps).layer)),
   );
-}
+
 Testing.effect("a substituted cache path cannot select files outside the locked mount", () =>
   Effect.gen(function* () {
     const { workspace, destination, records } = yield* fixture;
@@ -145,13 +144,13 @@ Testing.effect("the generator snapshots transitive sources and excludes unrelate
     yield* fs.writeFileString(recipe, "export const generator = true;");
     const edit = (name: string, body: string) =>
       fs.writeFileString(`${workspace}/packages/${name}/src/lib.blood`, body);
-    for (const { name, source } of reports) {
+    for (const { name, source } of reports)
       if (source.kind === "workspace") {
         yield* fs.makeDirectory(`${workspace}/${source.path}/src`, { recursive: true });
         yield* fs.writeFileString(`${workspace}/${source.path}/package.blood`, name);
         yield* edit(name, "before");
       }
-    }
+
     const initial = yield* prepare(workspace, recipe);
     yield* fs.writeFileString(`${workspace}/workspace.blood`, "Workspace { members: [] }");
     const original = yield* manifests(workspace);

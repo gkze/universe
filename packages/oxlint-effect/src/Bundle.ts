@@ -11,17 +11,17 @@ import type { Source } from "#Inputs";
 const layout = ["package.json", "src"];
 const sourceNames = Effect.fn("oxlint.sourceNames")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
-  if ((yield* fs.lstat(root)).type !== "Directory") {
+  if ((yield* fs.lstat(root)).type !== "Directory")
     return yield* new BuildError({ message: "Expected a package directory" });
-  }
+
   const entries = yield* fs.readDirectory(root);
   if (
     entries.length !== layout.length ||
     !layout.every((name) => entries.includes(name)) ||
     (yield* fs.lstat(`${root}/src`)).type !== "Directory"
-  ) {
+  )
     return yield* new BuildError({ message: "Expected a package manifest and source directory" });
-  }
+
   return yield* fs.readDirectory(`${root}/src`);
 });
 
@@ -31,11 +31,10 @@ export const bundleFiles = Effect.fn("oxlint.bundleFiles")(function* (root: stri
   const fs = yield* FileSystem.FileSystem;
   const names = yield* sourceNames(root);
   const paths = ["package.json", ...names.map((name) => `src/${name}`)];
-  for (const path of paths) {
-    if ((yield* fs.lstat(`${root}/${path}`)).type !== "File") {
+  for (const path of paths)
+    if ((yield* fs.lstat(`${root}/${path}`)).type !== "File")
       return yield* new BuildError({ message: `Expected a regular package file at ${path}` });
-    }
-  }
+
   return yield* fingerprints(root, paths);
 });
 
@@ -57,9 +56,7 @@ const bundleScripts = Effect.fn("oxlint.bundleScripts")(function* (stage: string
     try: () => Bun.build(options),
     catch: (cause) => new BuildError({ message: String(cause) }),
   });
-  if (!result.success) {
-    yield* new BuildError({ message: result.logs.map(String).join("\n") });
-  }
+  if (!result.success) yield* new BuildError({ message: result.logs.map(String).join("\n") });
 });
 const manifest = ({ config, crate }: Source) =>
   JSON.stringify({

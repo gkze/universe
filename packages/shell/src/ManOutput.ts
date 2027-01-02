@@ -20,9 +20,8 @@ const removeEmpty = (dir: string) =>
 const checkTree = Effect.fn("checkTree")(function* (dir: string, clean?: boolean) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  if ((yield* fs.lstat(dir)).type !== "Directory") {
-    yield* refuse(dir);
-  }
+  if ((yield* fs.lstat(dir)).type !== "Directory") yield* refuse(dir);
+
   yield* Effect.forEach(
     yield* fs.readDirectory(dir),
     (name) =>
@@ -33,9 +32,8 @@ const checkTree = Effect.fn("checkTree")(function* (dir: string, clean?: boolean
           yield* clean === true ? fs.remove(section) : Effect.void;
           return;
         }
-        if (!/^man[1-9n]$/u.test(name) || type !== "Directory") {
-          yield* refuse(section);
-        }
+        if (!/^man[1-9n]$/u.test(name) || type !== "Directory") yield* refuse(section);
+
         yield* Effect.forEach(
           yield* fs.readDirectory(section),
           (file) =>
@@ -44,24 +42,18 @@ const checkTree = Effect.fn("checkTree")(function* (dir: string, clean?: boolean
               if (
                 Option.isNone(pageName(path.join(name, file))) ||
                 (yield* fs.lstat(link)).type !== "SymbolicLink"
-              ) {
+              )
                 yield* refuse(link);
-              }
-              if (clean === true) {
-                yield* fs.remove(link);
-              }
+
+              if (clean === true) yield* fs.remove(link);
             }),
           { discard: true },
         );
-        if (clean === true) {
-          yield* removeEmpty(section);
-        }
+        if (clean === true) yield* removeEmpty(section);
       }),
     { discard: true },
   );
-  if (clean === true) {
-    yield* removeEmpty(dir);
-  }
+  if (clean === true) yield* removeEmpty(dir);
 });
 
 export const removeStaging = Effect.fn("removeStaging")(function* (dir: string) {
@@ -78,9 +70,9 @@ const versionPath = Effect.fn("versionPath")(function* (outDir: string) {
   if (
     !target.startsWith(prefix) ||
     !/^\.-?[a-f0-9]+\.-?[a-f0-9]+$/u.test(target.slice(prefix.length))
-  ) {
+  )
     return yield* refuse(outDir);
-  }
+
   return path.join(path.dirname(outDir), target);
 });
 
@@ -89,16 +81,13 @@ export const previousVersion = Effect.fn("previousVersion")(function* (
   fresh: string,
   existing: Option.Option<FileSystem.File.Info>,
 ) {
-  if (Option.isNone(existing)) {
-    return Option.none<string>();
-  }
-  if (existing.value.type !== "SymbolicLink") {
-    return yield* refuse(outDir);
-  }
+  if (Option.isNone(existing)) return Option.none<string>();
+
+  if (existing.value.type !== "SymbolicLink") return yield* refuse(outDir);
+
   const dir = yield* versionPath(outDir);
-  if (dir === fresh || Option.isNone(yield* entry(dir))) {
-    return Option.none<string>();
-  }
+  if (dir === fresh || Option.isNone(yield* entry(dir))) return Option.none<string>();
+
   yield* checkTree(dir);
   return Option.some(dir);
 });

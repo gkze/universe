@@ -6,20 +6,19 @@ import { Run } from "effected/commands/Run";
 
 const unitDepth = 2;
 const tail = -1;
+const generated = /^packages\/(?:oxlint-effect|schema-codegen|tsrs-effect)\/src\/native\.js$/u;
 const exclusion = (file: string) => {
   if (
     /\/(?:[Tt]ests|fixtures)\/|(?:\.test|-test-helpers|_tests?|\/tests|\/VolumeFixture)\.[^.]+$/u.test(
       file,
     )
-  ) {
+  )
     return "test";
-  }
-  if (/\/(?:Package\.swift|package\.blood)$|\.d\.ts$/u.test(file)) {
-    return "manifest or declaration";
-  }
-  if (file === "packages/oxlint-effect/src/native.js") {
-    return "generated";
-  }
+
+  if (/\/(?:Package\.swift|package\.blood)$|\.d\.ts$/u.test(file)) return "manifest or declaration";
+
+  if (generated.test(file)) return "generated";
+
   return "included";
 };
 
@@ -41,9 +40,8 @@ const pair = (lines: readonly string[], prefix: string) => {
   const read = (suffix: string): number | undefined => {
     const fields = lines.filter((line) => line.startsWith(`${prefix + suffix}:`));
     const value = fields[0]?.slice(prefix.length + suffix.length + 1);
-    if (value === undefined) {
-      return value;
-    }
+    if (value === undefined) return value;
+
     return fields.length === 1 && /^\d+$/u.test(value) ? Number(value) : Number.NaN;
   };
   const hit = read("H");
@@ -57,17 +55,17 @@ export const parseProfile = Effect.fn("policy.parseProfile")(function* (
   known: ReadonlySet<string>,
 ) {
   const chunks = source.trim().split(/^end_of_record\r?$/mu);
-  if (chunks.length <= 1 || chunks.at(tail)?.trim() !== "") {
+  if (chunks.length <= 1 || chunks.at(tail)?.trim() !== "")
     return yield* malformed("Empty or truncated LCOV profile");
-  }
+
   const rows = yield* Effect.forEach(chunks.slice(0, tail), (chunk) =>
     Effect.gen(function* () {
       const lines = chunk.trim().split(/\r?\n/u);
       const names = lines.filter((line) => line.startsWith("SF:"));
       const file = names[0]?.slice("SF:".length);
-      if (names.length !== 1 || file === undefined || !known.has(file)) {
+      if (names.length !== 1 || file === undefined || !known.has(file))
         return yield* malformed(`Expected one repository source per record in ${suite}`);
-      }
+
       const metrics = yield* Schema.decodeUnknownEffect(Metrics)({
         lines: pair(lines, "L"),
         functions: pair(lines, "FN"),
@@ -77,15 +75,15 @@ export const parseProfile = Effect.fn("policy.parseProfile")(function* (
         metrics.lines === "unavailable" &&
         metrics.functions === "unavailable" &&
         metrics.branches === "unavailable"
-      ) {
+      )
         return yield* malformed(`Missing coverage counts for ${file}`);
-      }
+
       return { suite, file, metrics };
     }),
   );
-  if (new Set(rows.map(({ file }) => file)).size !== rows.length) {
+  if (new Set(rows.map(({ file }) => file)).size !== rows.length)
     return yield* malformed(`Duplicate source in ${suite}`);
-  }
+
   return rows;
 });
 
@@ -98,9 +96,8 @@ export const summarize = (
     const pairs = eligible
       .map(({ metrics }) => metrics[key])
       .filter((value) => value !== "unavailable");
-    if (pairs.length === 0) {
-      return "unavailable" as const;
-    }
+    if (pairs.length === 0) return "unavailable" as const;
+
     return Array.reduce(pairs, { hit: 0, found: 0 }, (acc, row) => ({
       hit: acc.hit + row.hit,
       found: acc.found + row.found,
@@ -117,9 +114,9 @@ const readArtifact = Effect.fn("policy.readArtifact")(function* (directory: stri
   const path = yield* Path.Path;
   const root = yield* fs.realPath(directory);
   const target = yield* fs.realPath(path.join(root, file));
-  if (!target.startsWith(root + path.sep) || (yield* fs.stat(target)).type !== "File") {
+  if (!target.startsWith(root + path.sep) || (yield* fs.stat(target)).type !== "File")
     yield* malformed("Expected a regular file inside the profile directory");
-  }
+
   return yield* fs.readFileString(target);
 });
 
@@ -127,12 +124,12 @@ const readProfiles = Effect.fn("policy.readProfiles")(function* (directory: stri
   const profiles = yield* Schema.decodeUnknownEffect(
     Schema.fromJsonString(Schema.NonEmptyArray(Profile)),
   )(yield* readArtifact(directory, "profiles.json"));
-  if (new Set(profiles.map(({ suite }) => suite)).size !== profiles.length) {
+  if (new Set(profiles.map(({ suite }) => suite)).size !== profiles.length)
     yield* malformed("Duplicate suite");
-  }
-  if (new Set(profiles.map(({ snapshot }) => snapshot)).size !== 1) {
+
+  if (new Set(profiles.map(({ snapshot }) => snapshot)).size !== 1)
     yield* malformed("Cannot combine different input snapshots");
-  }
+
   return profiles;
 });
 

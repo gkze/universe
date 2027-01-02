@@ -20,9 +20,9 @@ describe("plan", () => {
       ["sudo", "xcodebuild", "-runFirstLaunch"],
       ["xcodebuild", "-downloadPlatform", "iOS"],
     ] as const;
-    for (const selected of [Option.none<string>(), Option.some("/other"), ready.selected]) {
-      for (const licensed of [false, true]) {
-        for (const launched of [false, true]) {
+    for (const selected of [Option.none<string>(), Option.some("/other"), ready.selected])
+      for (const licensed of [false, true])
+        for (const launched of [false, true])
           for (const installed of [false, true]) {
             const platforms = new Set(installed ? ["macOS", "iOS"] : ["macOS"]);
             const done = [selected === ready.selected, licensed, launched, installed];
@@ -30,9 +30,6 @@ describe("plan", () => {
               commands.filter((_command, index) => done[index] === false),
             );
           }
-        }
-      }
-    }
   });
 
   test("does nothing once Xcode is set up", () => {
@@ -104,12 +101,11 @@ describe("readState", () => {
   Testing.effect("reads all probes when commands succeed", () =>
     Effect.gen(function* () {
       const spawner = ScriptedSpawner.make((command) => {
-        if (command === "xcode-select") {
-          return { stdout: `${developerDir}\n` };
-        }
-        if (command === "xcrun") {
+        if (command === "xcode-select") return { stdout: `${developerDir}\n` };
+
+        if (command === "xcrun")
           return { stdout: JSON.stringify({ runtimes: [{ platform: "iOS", isAvailable: true }] }) };
-        }
+
         return {};
       });
 
@@ -140,9 +136,8 @@ describe("setup", () => {
     Effect.gen(function* () {
       const dir = yield* Testing.temporaryDirectory;
       const spawner = ScriptedSpawner.make((command) => {
-        if (command === "xcode-select") {
-          return { stdout: "/Library/Developer/CommandLineTools\n" };
-        }
+        if (command === "xcode-select") return { stdout: "/Library/Developer/CommandLineTools\n" };
+
         return command === "xcrun" ? { stdout: '{"runtimes":[]}' } : {};
       });
 

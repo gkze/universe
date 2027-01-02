@@ -160,9 +160,8 @@ describe("selectTheme", () => {
       expect(Result.isFailure(outcome)).toBe(true);
       if (Result.isFailure(outcome)) {
         expect(outcome.failure._tag).toBe("RexServerError");
-        if (outcome.failure._tag === "RexServerError") {
+        if (outcome.failure._tag === "RexServerError")
           expect(outcome.failure.code).toBe("permission_denied");
-        }
       }
     }),
   );
@@ -173,7 +172,7 @@ describe("applyAll", () => {
     Effect.gen(function* () {
       const calls = yield* Ref.make<readonly RequestCall[]>([]);
       const sdk = fakeSdk((method, payload) => {
-        if (method === "client.list") {
+        if (method === "client.list")
           return Effect.succeed({
             clients: [
               wireClient("client:connected-1", "connected"),
@@ -181,7 +180,7 @@ describe("applyAll", () => {
               wireClient("client:lost-3", "lost"),
             ],
           });
-        }
+
         return Ref.update(calls, (prev) => [...prev, { method, payload }]).pipe(
           Effect.as({ performed_by: "client:connected-1" }),
         );
@@ -230,9 +229,9 @@ describe("applyAll", () => {
     Effect.gen(function* () {
       const calls = yield* Ref.make<readonly RequestCall[]>([]);
       const sdk = fakeSdk((method, payload) => {
-        if (method === "client.list") {
+        if (method === "client.list")
           return Effect.succeed({ clients: [wireClient("client:lost-1", "lost")] });
-        }
+
         return Ref.update(calls, (prev) => [...prev, { method, payload }]).pipe(
           Effect.as({ performed_by: "client:lost-1" }),
         );

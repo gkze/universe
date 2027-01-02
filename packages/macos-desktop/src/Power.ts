@@ -63,7 +63,7 @@ const addEntry = (acc: ParseAcc, section: PowerSource, line: string): ParseAcc =
 
 const parseLine = (acc: ParseAcc, rawLine: string): ParseAcc => {
   const trimmed = rawLine.trim();
-  if (trimmed.endsWith(":")) {
+  if (trimmed.endsWith(":"))
     return Option.match(Record.get(sectionHeader, trimmed), {
       onNone: () => ({ section: Option.none(), result: acc.result }),
       onSome: (section) => ({
@@ -71,10 +71,9 @@ const parseLine = (acc: ParseAcc, rawLine: string): ParseAcc => {
         result: { ...acc.result, [section]: acc.result[section] ?? {} },
       }),
     });
-  }
-  if (trimmed.length === 0) {
-    return acc;
-  }
+
+  if (trimmed.length === 0) return acc;
+
   return Option.match(acc.section, {
     onNone: () => acc,
     onSome: (section) => addEntry(acc, section, trimmed),

@@ -44,9 +44,8 @@ export const fold = <Item, Acc>(
   step: (acc: Acc, item: Item, index: number) => Acc,
 ): Acc => {
   let acc = initial;
-  for (const [index, item] of items.entries()) {
-    acc = step(acc, item, index);
-  }
+  for (const [index, item] of items.entries()) acc = step(acc, item, index);
+
   return acc;
 };
 
@@ -58,11 +57,8 @@ export const groupBy = <Item, Key extends string>(
   for (const item of items) {
     const key = keyOf(item);
     const bucket = groups.get(key);
-    if (bucket === undefined) {
-      groups.set(key, [item]);
-    } else {
-      bucket.push(item);
-    }
+    if (bucket === undefined) groups.set(key, [item]);
+    else bucket.push(item);
   }
   return groups;
 };
@@ -71,9 +67,7 @@ export const sumAll = (values: readonly number[]): number =>
   fold(values, 0, (acc, value) => acc + value);
 
 export const writeLines = (lines: readonly string[]): void => {
-  if (lines.length > 0) {
-    process.stdout.write(`${lines.join("\n")}\n`);
-  }
+  if (lines.length > 0) process.stdout.write(`${lines.join("\n")}\n`);
 };
 
 export const isMainModule = async (metaUrl: string): Promise<boolean> => {
@@ -123,9 +117,8 @@ export const execOutput = async (
   options: SubprocessOptions = {},
 ): Promise<Result<string, IoError>> => {
   const result = await runProcess(argv, options);
-  if (isErr(result)) {
-    return result;
-  }
+  if (isErr(result)) return result;
+
   if (result.value.exitCode !== 0) {
     const detail = result.value.stderr.trim() || `exit code ${String(result.value.exitCode)}`;
     return err({ _tag: "IoError", message: `${argv[0]} failed: ${detail}` });

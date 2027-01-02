@@ -29,9 +29,9 @@ const run = (cwd: string, witness: string) =>
   );
 
 export const probeHit = (log: string, exit: number, location: string): boolean | undefined => {
-  if (exit === 0 && log.includes("picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0")) {
+  if (exit === 0 && log.includes("picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0"))
     return false;
-  }
+
   if (
     exit === 1 &&
     log.includes("picked=1 executed=1 passed=0 failed=1 skipped=0 refused=0") &&
@@ -41,9 +41,9 @@ export const probeHit = (log: string, exit: number, location: string): boolean |
         (line) =>
           line.includes("blood trap: assertion_failed in ") && line.endsWith(` at ${location}`),
       )
-  ) {
+  )
     return true;
-  }
+
   return undefined;
 };
 
@@ -68,9 +68,9 @@ const observe = Effect.fn("policy.observe")(function* (
   const path = `${cwd}/${file}`;
   const source = yield* fs.readFileString(path);
   const clean = yield* run(cwd, witness);
-  if (probeHit(clean.stdout + clean.stderr, clean.exitCode, "") !== false) {
+  if (probeHit(clean.stdout + clean.stderr, clean.exitCode, "") !== false)
     yield* new EvidenceError({ message: `Bad baseline for ${file}` });
-  }
+
   const decisions = yield* Effect.forEach(conditions, (condition) =>
     Effect.gen(function* () {
       const token = `if ${condition} {`;
@@ -79,17 +79,17 @@ const observe = Effect.fn("policy.observe")(function* (
         Effect.gen(function* () {
           // Only pure conditions are eligible. Stop exactly on the requested edge.
           const changed = mutate(source, token, `assert (${condition}) != ${side}\n${token}`);
-          if (changed === undefined) {
+          if (changed === undefined)
             return yield* new EvidenceError({ message: `Ambiguous probe in ${file}` });
-          }
+
           yield* fs.writeFileString(path, changed);
           const result = yield* run(cwd, witness);
           const hit = probeHit(result.stdout + result.stderr, result.exitCode, `${file}:${line}`);
-          if (hit === undefined) {
+          if (hit === undefined)
             return yield* new EvidenceError({
               message: `Unexpected probe result for ${file}:${line}`,
             });
-          }
+
           return { hit, record: `BRDA:${line},0,${index},${hit ? "1" : "-"}` };
         }),
       );

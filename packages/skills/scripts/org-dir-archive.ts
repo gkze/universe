@@ -122,9 +122,8 @@ const inspectEntryTypes = async (
   tool: ArchiveTool,
 ): Promise<Result<void, ArchiveToolError>> => {
   const listing = await tool.listEntries(target.archive, target.format);
-  if (isErr(listing)) {
-    return listing;
-  }
+  if (isErr(listing)) return listing;
+
   const entries = archiveEntryLines(listing.value, target.format);
   return entries.some((line) => !SAFE_ARCHIVE_ENTRY_RE.test(line))
     ? err(planError(`archive contains unsupported entry type: ${target.archive}`))
@@ -136,9 +135,8 @@ export const inspectArchive = async (
   tool: ArchiveTool = nodeArchiveTool,
 ): Promise<Result<void, ArchiveToolError>> => {
   const names = await tool.listNames(target.archive, target.format);
-  if (isErr(names)) {
-    return names;
-  }
+  if (isErr(names)) return names;
+
   const checked = validateArchiveMembers(names.value, target.destination);
   return isErr(checked) ? checked : inspectEntryTypes(target, tool);
 };
@@ -157,9 +155,8 @@ const withCleanupFailure = (
   staging: string,
   cleanupErr: IoError | undefined,
 ): ArchiveToolError => {
-  if (cleanupErr === undefined) {
-    return primary;
-  }
+  if (cleanupErr === undefined) return primary;
+
   const message = `${primary.message}; cleanup of staging dir ${staging} failed: ${cleanupErr.message}`;
   return primary._tag === "PlanError" ? planError(message) : { _tag: "IoError", message };
 };
@@ -188,14 +185,13 @@ export const extractArchive = async (
   destination: string,
   tool: ArchiveTool = nodeArchiveTool,
 ): Promise<Result<void, ArchiveToolError>> => {
-  if (await pathExists(destination)) {
+  if (await pathExists(destination))
     return err(planError(`extract destination already exists: ${destination}`));
-  }
+
   const target: InspectArchiveTarget = { archive, destination, format: archiveFormatOf(archive) };
   const inspected = await inspectArchive(target, tool);
-  if (isErr(inspected)) {
-    return inspected;
-  }
+  if (isErr(inspected)) return inspected;
+
   try {
     const staging = await mkdtemp(
       path.join(path.dirname(destination), `.${path.basename(destination)}.extract.`),

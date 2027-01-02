@@ -90,9 +90,8 @@ const matchDataFirstFlagCombinator = (
   node: ESTree.Node,
   parent: ESTree.Node,
 ): Option.Option<ParentStep> => {
-  if (parent.type !== "CallExpression" || parent.arguments[0] !== node) {
-    return Option.none();
-  }
+  if (parent.type !== "CallExpression" || parent.arguments[0] !== node) return Option.none();
+
   return pipe(
     isFlagMember(parent.callee),
     Option.map((member) => ({
@@ -110,9 +109,8 @@ const matchDataFirstFlagCombinator = (
 
 const collectAliases = (node: ESTree.Node): readonly string[] => {
   const { parent } = node;
-  if (parent === undefined || parent === null) {
-    return [];
-  }
+  if (parent === undefined || parent === null) return [];
+
   const step = pipe(
     matchMethodPipe(node, parent),
     Option.orElse(() => matchFunctionPipe(node, parent)),
@@ -138,12 +136,10 @@ const checkFlagCall = (node: ESTree.CallExpression): Option.Option<Violation> =>
       const names = [primary, ...collectAliases(node)];
       const hasShort = names.some((flagName) => flagName.length === 1);
       const hasLong = names.some((flagName) => flagName.length >= minLongLength);
-      if (!hasShort) {
-        return Option.some<Violation>({ messageId: "missingShort", name: primary });
-      }
-      if (!hasLong) {
-        return Option.some<Violation>({ messageId: "missingLong", name: primary });
-      }
+      if (!hasShort) return Option.some<Violation>({ messageId: "missingShort", name: primary });
+
+      if (!hasLong) return Option.some<Violation>({ messageId: "missingLong", name: primary });
+
       return Option.none();
     }),
   );

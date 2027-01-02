@@ -46,9 +46,9 @@ const pinned = Effect.fn("oxlint.pinned")(function* (
     Schema.decodeUnknownEffect(pin)(value).pipe(Effect.map((item) => ({ name, ...item }))),
   );
   const linter = pins.find(({ name }) => name === "oxc_linter");
-  if (linter === undefined || linter.version !== `=${config.devDependencies.oxlint}`) {
+  if (linter === undefined || linter.version !== `=${config.devDependencies.oxlint}`)
     return yield* new BuildError({ message: "Oxlint and oxc_linter versions must match" });
-  }
+
   const source = `git+${linter.git}?rev=${linter.rev}#${linter.rev}`;
   if (
     !pins.every(
@@ -62,9 +62,9 @@ const pinned = Effect.fn("oxlint.pinned")(function* (
             entry.source === source,
         ),
     )
-  ) {
+  )
     return yield* new BuildError({ message: "All Oxc crates must share one locked Git revision" });
-  }
+
   return { config, crate: crate.package, revision: linter.rev };
 });
 

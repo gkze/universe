@@ -11,7 +11,7 @@ const unrelated = {
   APFSVolumeUUID: "256EA91C-CC44-40FC-906C-FFA9E72A6C76",
 };
 
-for (const scenario of ["success", "reused", "interrupted", "duplicates"]) {
+for (const scenario of ["success", "reused", "interrupted", "duplicates"])
   Testing.effect(`identifies creation from inventory and guards retries: ${scenario}`, () =>
     Effect.gen(function* () {
       const mountPoint = yield* Testing.temporaryDirectory;
@@ -54,4 +54,3 @@ for (const scenario of ["success", "reused", "interrupted", "duplicates"]) {
       expect(fake.spawns.filter(({ command }) => command === "/usr/bin/sudo")).toHaveLength(1);
     }),
   );
-}

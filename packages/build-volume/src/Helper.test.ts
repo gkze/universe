@@ -28,9 +28,9 @@ Testing.effect("a mismatching compiler output cannot reach privileged installati
     const fs = yield* FileSystem.FileSystem;
     const fake = volumeSpawner((call) => {
       const output = call.argv.at(-1);
-      if (call.argv[0] === "swiftc" && output !== undefined) {
+      if (call.argv[0] === "swiftc" && output !== undefined)
         return fs.writeFileString(output, "unapproved").pipe(Effect.as({ exit: 0 }));
-      }
+
       return respondWith({}, call);
     });
     const failure = yield* installHelper.pipe(

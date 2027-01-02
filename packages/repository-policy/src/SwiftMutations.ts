@@ -52,12 +52,11 @@ export const swiftVerdict = (
   if (
     !log.includes(`Test ${witness}() started`) ||
     !log.includes("Test run with 1 test in 1 suite")
-  ) {
+  )
     return "invalid";
-  }
-  if (exit === 0 && log.includes(`Test ${witness}() passed`)) {
-    return "survived";
-  }
+
+  if (exit === 0 && log.includes(`Test ${witness}() passed`)) return "survived";
+
   return exit === 1 &&
     log.includes(`Test ${witness}() recorded an issue at ${test}:`) &&
     log.includes(`Test ${witness}() failed`) &&
@@ -153,7 +152,6 @@ export const swiftMutations = Effect.fn("policy.swiftMutations")(function* () {
     results,
     durationMs: (yield* Clock.currentTimeMillis) - began,
   });
-  if (results.some(({ outcome }) => outcome !== "killed")) {
+  if (results.some(({ outcome }) => outcome !== "killed"))
     yield* new MutationFailure({ message: "Review the Meerkat mutation outcomes" });
-  }
 });

@@ -80,9 +80,7 @@ Testing.effect("SSH resolves the managed defaults with only a synthetic agent in
       expect(settings).toContain("forwardagent no");
       expect(settings).toContain("forwardx11 no");
       expect(settings.includes("identityagent /fixture/agent")).toBe(host === "sample.invalid");
-      if (host === "github.com") {
-        expect(settings).toContain("user git");
-      }
+      if (host === "github.com") expect(settings).toContain("user git");
     }
   }),
 );

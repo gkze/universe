@@ -17,9 +17,9 @@ export const matchesV8 = (lock: unknown): boolean => {
     lock === null ||
     !("package" in lock) ||
     !Array.isArray(lock.package)
-  ) {
+  )
     return false;
-  }
+
   const crates: readonly unknown[] = lock.package;
   const versions = crates.filter((entry) => isV8(entry));
   return versions.length === 1 && versions[0]?.version === v8.version;

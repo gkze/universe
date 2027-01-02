@@ -49,7 +49,7 @@ export const invoke = Effect.fn("BuildVolume.invoke")(function* (
   const { operation, argument } = request;
   const command = [binary, operation, spec.mountPoint, identity.volumeUUID, argument] as const;
   yield* assertMounted(spec, identity);
-  if (operation === "inspect") {
+  if (operation === "inspect")
     return yield* capture(["/usr/bin/sudo", "-n", ...command]).pipe(
       Effect.catchTag("CommandFailedError", (failure) =>
         Effect.fail(
@@ -64,7 +64,7 @@ export const invoke = Effect.fn("BuildVolume.invoke")(function* (
       ),
       Effect.flatMap(decode),
     );
-  }
+
   const output = yield* capture(
     operation === "hide" ||
       operation === "metadata" ||
@@ -72,10 +72,10 @@ export const invoke = Effect.fn("BuildVolume.invoke")(function* (
       ? command
       : ["/usr/bin/sudo", ...command],
   );
-  if (!(yield* decode(output))) {
+  if (!(yield* decode(output)))
     return yield* Effect.fail(
       new ProbeError({ message: `Incomplete marker operation: ${operation}` }),
     );
-  }
+
   return true;
 });

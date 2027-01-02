@@ -25,19 +25,16 @@ export const checkRecord = Effect.fn("BuildVolume.checkRecord")(function* (
   const saved = yield* fs
     .readFileString(path)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
-  if (saved === undefined) {
-    return;
-  }
-  if (saved === "pending") {
+  if (saved === undefined) return;
+
+  if (saved === "pending")
     yield* Effect.fail(
       new ProbeError({
         message: `Creation unconfirmed. Inspect APFS and ${path} before retrying.`,
       }),
     );
-  }
-  if (!("volumeUUID" in selected) || selected.volumeUUID !== saved) {
-    yield* Effect.fail(changed());
-  }
+
+  if (!("volumeUUID" in selected) || selected.volumeUUID !== saved) yield* Effect.fail(changed());
 });
 
 const begin = Effect.fn("BuildVolume.begin")(function* (spec: VolumeSpec) {
@@ -62,9 +59,9 @@ const knownIds = Schema.decodeUnknownEffect(Schema.Array(uuid));
 
 const previous = Effect.fn("BuildVolume.previous")(function* (spec: VolumeSpec, container: string) {
   const before = yield* inventory(spec);
-  if (before.match !== undefined || before.container !== container) {
+  if (before.match !== undefined || before.container !== container)
     return yield* Effect.fail(changed());
-  }
+
   return yield* knownIds(before.volumes.map((item) => item.APFSVolumeUUID));
 });
 
@@ -88,11 +85,11 @@ export const create = Effect.fn("BuildVolume.create")(function* (
     actual !== container ||
     match?.APFSVolumeUUID === undefined ||
     known.some((id) => id.toUpperCase() === match.APFSVolumeUUID?.toUpperCase())
-  ) {
+  )
     return yield* Effect.fail(
       new ProbeError({ message: "Cannot identify newly created APFS volume" }),
     );
-  }
+
   yield* commit(path, match.APFSVolumeUUID.toUpperCase());
   return {
     container,

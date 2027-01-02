@@ -62,12 +62,11 @@ const directoryId = Effect.fn("BuildVolume.directoryId")(function* (directory: s
   const info = yield* fs
     .lstat(directory)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.void));
-  if (info === undefined) {
-    return "absent";
-  }
-  if (info.type !== "Directory" || Option.isNone(info.ino)) {
+  if (info === undefined) return "absent";
+
+  if (info.type !== "Directory" || Option.isNone(info.ino))
     return yield* Effect.fail(new ProbeError({ message: `Unexpected directory at ${directory}` }));
-  }
+
   return String(info.ino.value);
 });
 
@@ -77,14 +76,12 @@ const probeEvents = Effect.fn("BuildVolume.probeEvents")(function* (
   allowInspection: boolean,
 ) {
   const absent = { eventsDirectory: "absent", fseventsNoLogPresent: false };
-  if (!spec.disableFseventsLog) {
-    return absent;
-  }
+  if (!spec.disableFseventsLog) return absent;
+
   const directory = `${spec.mountPoint}/.fseventsd`;
   const eventsDirectory = yield* directoryId(directory);
-  if (eventsDirectory === "absent") {
-    return absent;
-  }
+  if (eventsDirectory === "absent") return absent;
+
   const check = marker(`${directory}/no_log`);
   const fseventsNoLogPresent = yield* allowInspection
     ? check.pipe(

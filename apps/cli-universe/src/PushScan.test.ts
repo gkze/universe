@@ -145,7 +145,7 @@ Testing.effect("independent ranges cover each outgoing ancestor in a real merge 
       [right, [root, right]],
       [merge, [root, left, right, merge]],
     ] as const;
-    for (const [from, excluded] of histories) {
+    for (const [from, excluded] of histories)
       for (const [to, included] of histories) {
         const ranges = yield* pushRanges(
           `HEAD ${to} refs/heads/one ${from}\nHEAD ${from} refs/heads/two ${to}`,
@@ -159,7 +159,7 @@ Testing.effect("independent ranges cover each outgoing ancestor in a real merge 
           new Set(expected),
         );
       }
-    }
+
     // A synthetic rule makes the oracle independent of changes in the
     // built-in detector set. Exercise the actual hook and Git log flags.
     const config = yield* Testing.writeFile(

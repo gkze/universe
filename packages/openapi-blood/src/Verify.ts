@@ -55,14 +55,14 @@ export const exercise = Effect.fn("generator.exercise")(function* (path: string)
   const fs = yield* FileSystem.FileSystem;
   const { cwd, source, report, run } = yield* sample(path);
   yield* Schema.decodeEffect(inventory)(report);
-  if (!source.includes("namespace probe") || !source.includes("call_sample(")) {
+  if (!source.includes("namespace probe") || !source.includes("call_sample("))
     return yield* failure("Generated client omitted its namespace or expected operation");
-  }
+
   yield* fs.writeFileString(`${cwd}/client.blood`, "stale");
   const stale = yield* Run.collect(run("client.blood", "--check"));
-  if (stale.exitCode !== 1 || !stale.stderr.includes("generated client is stale")) {
+  if (stale.exitCode !== 1 || !stale.stderr.includes("generated client is stale"))
     return yield* failure("Generator failed to reject stale client output");
-  }
+
   return {
     contract: digest(contract),
     source: digest(source),
@@ -102,12 +102,12 @@ type Build = Pick<
 >;
 
 export const reproduce = Effect.fn("generator.reproduce")(function* (first: Build, repeat: Build) {
-  if (first.path === repeat.path || first.action !== repeat.action) {
+  if (first.path === repeat.path || first.action !== repeat.action)
     return yield* failure("Expected independent generator builds of the same action");
-  }
-  if (repeat.identity !== first.identity) {
+
+  if (repeat.identity !== first.identity)
     return yield* failure(`Generator action ${first.action} did not reproduce`);
-  }
+
   return {
     purpose: "reproducibility",
     workspace: "projected",
@@ -123,13 +123,13 @@ export const verifyGenerator = Effect.fn("generator.verify")(function* (options:
   const generated = yield* exercise(first.path);
   const repeat = yield* buildGenerator(options);
   const projected = yield* reproduce(first, repeat);
-  if (JSON.stringify(generated) !== JSON.stringify(yield* exercise(repeat.path))) {
+  if (JSON.stringify(generated) !== JSON.stringify(yield* exercise(repeat.path)))
     return yield* failure("Generator behavior changed between clean projected builds");
-  }
+
   const reference = yield* clean(options.workspace);
-  if (JSON.stringify(generated) !== JSON.stringify(reference.generated)) {
+  if (JSON.stringify(generated) !== JSON.stringify(reference.generated))
     return yield* failure("Packaged client, inventory or diagnostics differ from direct Blood");
-  }
+
   return {
     action: first.action,
     identity: first.identity,

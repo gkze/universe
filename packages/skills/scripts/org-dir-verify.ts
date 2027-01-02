@@ -46,17 +46,14 @@ type RowReport = {
 
 const decodeLoggedRow = (raw: Readonly<Record<string, string>>): Result<LoggedRow, string> => {
   const action = raw["action"] ?? "";
-  if (!isPlanAction(action)) {
-    return err(`invalid action ${JSON.stringify(action)}`);
-  }
+  if (!isPlanAction(action)) return err(`invalid action ${JSON.stringify(action)}`);
+
   const sizeStr = raw["size"] ?? "";
-  if (!NON_NEGATIVE_INT_RE.test(sizeStr)) {
-    return err(`invalid size ${JSON.stringify(sizeStr)}`);
-  }
+  if (!NON_NEGATIVE_INT_RE.test(sizeStr)) return err(`invalid size ${JSON.stringify(sizeStr)}`);
+
   const status = raw["status"] ?? "";
-  if (status.length === 0) {
-    return err("empty status");
-  }
+  if (status.length === 0) return err("empty status");
+
   return ok({
     action,
     dst: raw["dst"] ?? "",
@@ -96,9 +93,8 @@ const safeStat = async (target: string): Promise<Stats | undefined> => {
 };
 
 const isModeBad = (info: Stats | undefined, modeStr: string, required: boolean): boolean => {
-  if (!required && !hasExplicitMode(modeStr)) {
-    return false;
-  }
+  if (!required && !hasExplicitMode(modeStr)) return false;
+
   const expected = parseOctal(modeStr);
   return expected === undefined || info === undefined ? true : info.mode % MODE_MODULO !== expected;
 };
@@ -196,9 +192,8 @@ const buildVerifyContext = (rows: readonly LoggedRow[], root: string): VerifyCon
     if (isOkMove(row)) {
       next.delete(row.src);
       next.add(row.dst);
-    } else if (row.action === "extract" && row.status === "ok") {
-      next.add(row.dst);
-    }
+    } else if (row.action === "extract" && row.status === "ok") next.add(row.dst);
+
     return next;
   }),
   root,
@@ -218,9 +213,8 @@ const readAppliedRows = async (
   planPath: string,
 ): Promise<Result<readonly LoggedRow[], PlanError | IoError>> => {
   const logPath = appliedLogPath(await resolveCanonical(planPath));
-  if (!(await pathExists(logPath))) {
-    return err(planError(`no applied log at ${logPath}`));
-  }
+  if (!(await pathExists(logPath))) return err(planError(`no applied log at ${logPath}`));
+
   try {
     return parseLoggedRows(await readFile(logPath, "utf8"), logPath);
   } catch (error) {
@@ -252,9 +246,8 @@ export const runVerify = async (
   planPath: string,
 ): Promise<Result<void, PlanError | VerifyError | IoError>> => {
   const rootResult = await resolveTargetRoot(target);
-  if (isErr(rootResult)) {
-    return rootResult;
-  }
+  if (isErr(rootResult)) return rootResult;
+
   const rowsResult = await readAppliedRows(planPath);
   return isErr(rowsResult) ? rowsResult : verifyRows(rowsResult.value, rootResult.value);
 };

@@ -76,13 +76,12 @@ for (const event of [
   { commits: unrelated, forced: true },
   { commits: unrelated, size: 2 },
   { commits: [] },
-]) {
+])
   void test(`resolve current main on replay or incomplete history ${JSON.stringify(event)}`, async () => {
     const { deliver, writes } = await fixture([Response.json({ sha })]);
     assert.equal(await deliver({ ...main, ...event, after: "b".repeat(40) }), 204);
     assert.partialDeepStrictEqual(writes, [[{ value: sha }]]);
   });
-}
 
 void test("duplicate and reordered pushes always resolve the current tip", async () => {
   const latest = "c".repeat(40);

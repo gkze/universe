@@ -74,9 +74,9 @@ const fixture = Effect.gen(function* () {
       Effect.gen(function* () {
         const clean = target !== undefined;
         calls.push(clean ? "clean" : "build");
-        for (const name of generated) {
+        for (const name of generated)
           yield* fs.writeFileString(`${out}/${name}`, clean && options.stale ? "stale" : name);
-        }
+
         yield* fs.writeFileString(
           `${out}/${binary}`,
           clean && options.binaryDrift
@@ -89,11 +89,11 @@ const fixture = Effect.gen(function* () {
       Effect.gen(function* () {
         calls.push("test");
         expect(path).not.toBe(cwd);
-        if (!options.binaryDrift) {
+        if (!options.binaryDrift)
           expect(yield* fs.readFileString(`${path}/src/${binary}`)).toBe(
             yield* fs.readFileString(`${cwd}/src/native.rs`),
           );
-        }
+
         expect(yield* fs.readFileString(`${path}/src/index.ts`)).toBe(
           yield* fs.readFileString(`${cwd}/src/index.ts`),
         );
@@ -185,9 +185,9 @@ describe("Oxlint Effect recipe", () => {
       for (const wrong of [
         lock.replaceAll(revision, "a".repeat(40)),
         lock.replace("1.0.0", "1.0.1"),
-      ]) {
+      ])
         yield* Effect.flip(resolve(packageJson, crate, wrong));
-      }
+
       yield* Effect.flip(resolve(packageJson, crate.replace(revision, "main"), lock));
     }),
   );
