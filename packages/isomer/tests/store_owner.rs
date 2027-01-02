@@ -1070,17 +1070,20 @@ fn prior_sync_fixtures_survive_continuation() -> Result {
     Ok(())
 }
 
-// Blood 0.0.20 grants the full host only to the declared package entry.
-// Use the same modules, manifest, and archive, replacing only that entry in
-// an isolated workspace. The production executable has no crash controls.
-fn blood(root: &Path, store: &str) -> Command {
+// Blood 0.0.30 grants the full host only to the declared package entry and
+// rejects cache directories inside the workspace checkout. Keep the Blood
+// workspace in a child directory (`workspace`) while placing the compiler
+// store and cache in sibling paths under `root`.
+fn blood(workspace: &Path, root: &Path, store: &str) -> Command {
+    let store_dir = root.join(store);
     let mut command = Command::new("blood");
     let _ = command
-        .current_dir(root)
-        .env("BLOOD_CACHE_DIR", root.join(store).join("cache"))
+        .current_dir(workspace)
+        .env("BLOOD_CACHE_DIR", store_dir.join("cache"))
         .env("BLOOD_NO_VERDICT_CACHE", "1")
         .env("BLOOD_OBJ_CACHE", "0")
-        .args(["--db", store]);
+        .arg("--db")
+        .arg(&store_dir);
     command
 }
 
@@ -1128,9 +1131,11 @@ fn isolate_workspace(root: &Path) -> Result {
 // Build the exact production engine entry against the local archive in an
 // isolated workspace.
 fn production_binary(root: &Path) -> Result<PathBuf> {
-    isolate_workspace(root)?;
+    let workspace = root.join("workspace");
+    fs::create_dir_all(&workspace)?;
+    isolate_workspace(&workspace)?;
     let binary = root.join("owner");
-    let status = blood(root, "compiler")
+    let status = blood(&workspace, root, "compiler")
         .args(["build", "isomer.main", "-o"])
         .arg(&binary)
         .status()?;
@@ -1540,13 +1545,15 @@ fn production_owner_rejects_future_format_and_backup_restore() -> Result {
 
 fn crash_binary(root: &Path) -> Result<PathBuf> {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"));
-    isolate_workspace(root)?;
+    let workspace = root.join("workspace");
+    fs::create_dir_all(&workspace)?;
+    isolate_workspace(&workspace)?;
     let _ = fs::copy(
         package.join("tests/owner_crash_entry.blood"),
-        root.join("isomer/src/main.blood"),
+        workspace.join("isomer/src/main.blood"),
     )?;
     let binary = root.join("owner-crash");
-    let status = blood(root, "compiler")
+    let status = blood(&workspace, root, "compiler")
         .args(["build", "isomer.main", "-o"])
         .arg(&binary)
         .status()?;

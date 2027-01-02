@@ -166,7 +166,6 @@ const nonIsomer = [
   "appearance",
   "cli-tools",
   "coding-agents",
-  "display-notify",
   "git",
   "gnu-userland",
   "macos-desktop",
