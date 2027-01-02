@@ -3,7 +3,8 @@
 This device profile sets up an Apple silicon Mac for terminal work.
 [The package links](mise-config/conf.d) select the shared shell,
 [Git](https://git-scm.com/), [Neovim](https://neovim.io/), command-line
-tools, language runtimes and coding agents.
+tools, language runtimes, coding agents and shared light/dark themes
+([appearance](../../packages/appearance)).
 [The settings](mise-config/config.toml) keep [Rust](https://www.rust-lang.org/)
 under the home directory
 and disable the graphical Git client. No personal account, signing key,

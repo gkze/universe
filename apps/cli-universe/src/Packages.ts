@@ -4,9 +4,9 @@
  */
 /* oxlint-disable import/max-dependencies -- This registry mounts every package CLI. */
 import { command as antfly } from "@universe/antfly/Cli";
+import { command as appearance } from "@universe/appearance/Cli";
 import { command as bloodEffect } from "@universe/blood-effect/Cli";
 import { command as buildVolume } from "@universe/build-volume/Cli";
-import { command as catppuccin } from "@universe/catppuccin/Cli";
 import { command as isomer } from "@universe/isomer/Cli";
 import { command as macosDesktop } from "@universe/macos-desktop/Cli";
 import { command as meerkat } from "@universe/meerkat/Cli";
@@ -22,9 +22,9 @@ import { command as xdg } from "@universe/xdg/Cli";
 /** The package commands `universe` mounts. */
 export const commands = [
   antfly,
+  appearance,
   bloodEffect,
   buildVolume,
-  catppuccin,
   isomer,
   macosDesktop,
   meerkat,

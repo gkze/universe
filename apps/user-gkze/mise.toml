@@ -95,8 +95,8 @@ allow_low_downloads = true
 # OpenCode CLI themes per Catppuccin flavor, switched by packages/catppuccin
 # via OPENCODE_CLI_CONFIG_CONTENT in packages/shell's .zshrc (OpenCode's
 # built-in "catppuccin" theme pairs Latte with Mocha rather than Frappé).
-"~/.config/catppuccin/latte/opencode-cli.json" = { source = "files/opencode/latte.json" }
-"~/.config/catppuccin/frappe/opencode-cli.json" = { source = "files/opencode/frappe.json" }
+"~/.local/state/appearance/light/opencode-cli.json" = { source = "files/opencode/latte.json" }
+"~/.local/state/appearance/dark/opencode-cli.json" = { source = "files/opencode/frappe.json" }
 # Berkeley Mono (U.S. Graphics, licensed, not in git). Source of truth is
 # $XDG_DATA_HOME/fonts/berkeley-mono, downloaded from the U.S. Graphics account;
 # copied (not linked) so macOS registers them. Fingerprints:
@@ -268,4 +268,4 @@ apps = [
 # files/devin/settings.json's Catppuccin Latte / Frappé themes resolve.
 [bootstrap.hooks.final]
 description = "Install Catppuccin theme in Devin"
-run = "{{ vars.run_bun }} {{ config_root }}/../../packages/catppuccin/src/Bin.ts editor-theme devin"
+run = "{{ vars.run_bun }} {{ config_root }}/../../packages/appearance/src/Bin.ts editor-theme devin"

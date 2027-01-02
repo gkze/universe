@@ -1,0 +1,23 @@
+# appearance — one switch for every tool's Catppuccin flavor: Latte in light
+# mode, Frappé in dark. Other packages deploy their per-appearance files into
+# ~/.local/state/appearance/light and ~/.local/state/appearance/dark and read
+# them through ~/.local/state/appearance/current, which (on macOS) the rule
+# below links to the flavor for the appearance. Standard XDG paths
+# (~/.config/starship.toml, ~/.config/bat/config, etc.) are symlinked to
+# ~/.local/state/appearance/current/... by src/Bridges.ts.
+
+# Meerkat rule (packages/meerkat): subscribes to `appearance.theme` (backed by
+# NSApplication.shared.effectiveAppearance, so Auto appearance works) and runs
+# `src/Bin.ts flavor` at login and on every light/dark switch to point
+# `~/.local/state/appearance/current` at the matching flavor and update
+# `$CODEX_HOME/config.toml`, `$CLAUDE_CONFIG_DIR/settings.json`, and
+# `$CLAUDE_CONFIG_DIR/.claude.json` (or their legacy ~/ locations) when
+# present.
+[dotfiles]
+"~/.config/meerkat/rules/catppuccin-flavor.ts" = { source = "files/meerkat/rules/catppuccin-flavor.ts" }
+
+# Initialize the default flavor link and standard XDG bridges after dotfiles
+# deploy the per-flavor files. Devices without Meerkat keep this default until
+# an explicit flavor is selected.
+[bootstrap.hooks]
+post-dotfiles = '{{ vars.run_bun }} {{ config_root }}/src/Bin.ts ensure "${XDG_STATE_HOME:-$HOME/.local/state}/appearance"'

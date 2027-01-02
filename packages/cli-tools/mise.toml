@@ -111,8 +111,8 @@ catppuccin_yazi = "{{ env.HOME }}/.local/share/catppuccin/yazi"
 "{{ vars.catppuccin_yazi }}" = { url = "https://github.com/yazi-rs/flavors", ref = "38c08d8eb9ea0d28c8c911a249a08f27ba2151ac" }
 
 [dotfiles]
-"~/.config/catppuccin/latte/bat.conf" = { content = '--theme="Catppuccin Latte"' }
-"~/.config/catppuccin/frappe/bat.conf" = { content = '--theme="Catppuccin Frappe"' }
+"~/.local/state/appearance/light/bat.conf" = { content = '--theme="Catppuccin Latte"' }
+"~/.local/state/appearance/dark/bat.conf" = { content = '--theme="Catppuccin Frappe"' }
 "~/.config/environment.d/20-cli-tools.conf" = { source = "files/environment.d/20-cli-tools.conf" }
 # skips the steps that would upgrade mise-owned tools
 "~/.config/topgrade.toml" = { source = "files/topgrade.toml" }
@@ -122,8 +122,7 @@ catppuccin_yazi = "{{ env.HOME }}/.local/share/catppuccin/yazi"
 "~/.config/yazi/theme.toml" = { source = "files/yazi/theme.toml" }
 "~/.config/yazi/flavors/catppuccin-latte.yazi" = { source = "~/.local/share/catppuccin/yazi/catppuccin-latte.yazi" }
 "~/.config/yazi/flavors/catppuccin-frappe.yazi" = { source = "~/.local/share/catppuccin/yazi/catppuccin-frappe.yazi" }
-# eza's colors, one theme per Catppuccin flavor, in the flavor directories
-# packages/catppuccin switches between; .zshrc (packages/shell) points
-# EZA_CONFIG_DIR at current/eza.
-"~/.config/catppuccin/latte/eza/theme.yml" = { source = "~/.local/share/catppuccin/eza/themes/latte/catppuccin-latte-mauve.yml" }
-"~/.config/catppuccin/frappe/eza/theme.yml" = { source = "~/.local/share/catppuccin/eza/themes/frappe/catppuccin-frappe-mauve.yml" }
+# eza's colors, one theme per appearance mode; packages/appearance links
+# ~/.config/eza/theme.yml -> current/eza/theme.yml.
+"~/.local/state/appearance/light/eza/theme.yml" = { source = "~/.local/share/catppuccin/eza/themes/latte/catppuccin-latte-mauve.yml" }
+"~/.local/state/appearance/dark/eza/theme.yml" = { source = "~/.local/share/catppuccin/eza/themes/frappe/catppuccin-frappe-mauve.yml" }

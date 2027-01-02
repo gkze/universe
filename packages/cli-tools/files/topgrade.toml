@@ -40,5 +40,5 @@ disable = [
   "pip3",
   "rustup",
   "skills",
-  "uv"
+  "uv",
 ]

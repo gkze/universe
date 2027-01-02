@@ -27,9 +27,9 @@
       },
       "dependencies": {
         "@universe/antfly": "workspace:*",
+        "@universe/appearance": "workspace:*",
         "@universe/blood-effect": "workspace:*",
         "@universe/build-volume": "workspace:*",
-        "@universe/catppuccin": "workspace:*",
         "@universe/isomer": "workspace:*",
         "@universe/macos-desktop": "workspace:*",
         "@universe/meerkat": "workspace:*",
@@ -67,6 +67,16 @@
         "@universe/isomer": "workspace:*",
       },
     },
+    "packages/appearance": {
+      "name": "@universe/appearance",
+      "bin": {
+        "universe-appearance": "./src/Bin.ts",
+      },
+      "dependencies": {
+        "effect": "4.2.1",
+        "effected": "catalog:",
+      },
+    },
     "packages/blood-effect": {
       "name": "@universe/blood-effect",
       "bin": {
@@ -83,16 +93,6 @@
       "name": "@universe/build-volume",
       "bin": {
         "universe-build-volume": "./src/Bin.ts",
-      },
-      "dependencies": {
-        "effect": "4.2.1",
-        "effected": "catalog:",
-      },
-    },
-    "packages/catppuccin": {
-      "name": "@universe/catppuccin",
-      "bin": {
-        "universe-catppuccin": "./src/Bin.ts",
       },
       "dependencies": {
         "effect": "4.2.1",
@@ -390,11 +390,11 @@
 
     "@universe/antfly": ["@universe/antfly@workspace:packages/antfly"],
 
+    "@universe/appearance": ["@universe/appearance@workspace:packages/appearance"],
+
     "@universe/blood-effect": ["@universe/blood-effect@workspace:packages/blood-effect"],
 
     "@universe/build-volume": ["@universe/build-volume@workspace:packages/build-volume"],
-
-    "@universe/catppuccin": ["@universe/catppuccin@workspace:packages/catppuccin"],
 
     "@universe/cli": ["@universe/cli@workspace:apps/cli-universe"],
 

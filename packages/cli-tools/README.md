@@ -27,15 +27,17 @@ JSON, a file manager and a one-shot upgrader.
 - **[Catppuccin](https://catppuccin.com) themes** for [Yazi](https://yazi-rs.github.io) and eza: Yazi's
   [`files/yazi/theme.toml`](files/yazi/theme.toml) selects Latte in light mode
   and Frappé in dark from [`yazi-rs/flavors`](https://github.com/yazi-rs/flavors), and eza's `theme.yml` files from
-  [`catppuccin/eza`](https://github.com/catppuccin/eza) land in `~/.config/catppuccin/{latte,frappe}/eza/` for
-  [catppuccin](../catppuccin) to switch between via `EZA_CONFIG_DIR`.
+  [`catppuccin/eza`](https://github.com/catppuccin/eza) land in
+  `~/.local/state/appearance/{light,dark}/eza/theme.yml`, which
+  [appearance](../appearance) links at `~/.config/eza/theme.yml`.
 - **Environment** ([`files/environment.d/20-cli-tools.conf`](files/environment.d/20-cli-tools.conf)):
   Topgrade's self-updater off, so mise stays its updater; `ov` as the default
   terminal pager (`PAGER`); [bat](https://github.com/sharkdp/bat) as the man
   page viewer (`MANPAGER`), highlighting pages with its man syntax after
-  `col -bx` strips mandoc's overstriking. Bat reads `BAT_CONFIG_PATH` through
-  `~/.config/catppuccin/current/bat.conf` on each invocation. The two
-  [inline configs](mise.toml) select its built-in Latte and Frappé themes.
+  `col -bx` strips mandoc's overstriking. Bat reads its config through
+  `~/.config/bat/config`, bridged to `~/.local/state/appearance/current/bat.conf`
+  by [appearance](../appearance). The two [inline configs](mise.toml) select
+  its built-in Latte and Frappé themes.
 - **Zsh completions** for the tools zsh doesn't ship, in
   [`completions.toml`](completions.toml).
 

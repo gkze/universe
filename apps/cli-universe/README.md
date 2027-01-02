@@ -7,7 +7,7 @@ workspace package's exported `./Cli` command as a subcommand under `universe`.
 
 - **Composable root command** ([`src/index.ts`](src/index.ts)): mounts
   `@universe/build-volume/Cli` (`universe build-volume status|ensure`),
-  [Catppuccin](../../packages/catppuccin) (`universe catppuccin flavor|editor-theme`),
+  [Appearance](../../packages/appearance) (`universe appearance flavor|editor-theme`),
   [macOS desktop](../../packages/macos-desktop) (`universe macos-desktop hostname <name>` and
   `universe macos-desktop power`),
   [Shell](../../packages/shell) (`universe shell zsh-completions|man-pages`),

@@ -435,11 +435,11 @@ still be unavailable to a plugin or a later hook.
   [`packages/coding-agents`](../packages/coding-agents) sets
   `CLAUDE_CONFIG_DIR` to `$XDG_CONFIG_HOME/claude`; Claude then stores its
   settings, sessions, plugins and `.claude.json` inside that directory.
-  [`packages/catppuccin`](../packages/catppuccin) reads the same variable when
+  [`packages/appearance`](../packages/appearance) reads the same variable when
   it updates the theme.
 - **OpenAI Codex CLI (`codex`) defaults to `~/.codex`.** `CODEX_HOME` moves
   its config, auth, sessions and caches under `$XDG_DATA_HOME/codex`;
-  [`packages/catppuccin`](../packages/catppuccin) reads it when updating the
+  [`packages/appearance`](../packages/appearance) reads it when updating the
   Codex TUI theme. Codex's `config.toml` stores absolute paths (`notify`,
   bundled marketplaces, `node_repl` and hook state), so rewriting them is part
   of changing `CODEX_HOME`. Plugin MCP servers sanitize their environment; the

@@ -1686,7 +1686,7 @@ Smaller tool, configuration, and platform decisions, grouped by area.
       installed tarball would have it.
     - Downloading `man/man1/mise.1` from the release tag or tarball: a fetch
       to pin per version, for a page the binary can already describe.
-- [Bat](https://github.com/sharkdp/bat) follows the [shared flavor](../packages/catppuccin)
+- [Bat](https://github.com/sharkdp/bat) follows the [shared flavor](../packages/appearance)
   (2026-12-12). Its previous `BAT_THEME=auto:system` selected Latte while
   the shared link pointed to Frappé. [The session environment](../packages/cli-tools/files/environment.d/20-cli-tools.conf)
   sets `BAT_CONFIG_PATH` through that link so each invocation reads the
@@ -1796,7 +1796,7 @@ Smaller tool, configuration, and platform decisions, grouped by area.
   palette).
 - One link switches every tool's Catppuccin flavor (2026-11-22):
   `~/.config/catppuccin/current` points at `latte/` or `frappe/`, each package
-  deploys its flavor files into those two directories, and [`packages/catppuccin`](../packages/catppuccin)
+  deploys its flavor files into those two directories, and [`packages/catppuccin`](../packages/appearance)
   holds dark-notify, the agent and the script that renames the link.
   `$STARSHIP_CONFIG` names `current/starship.toml` and `$FZF_DEFAULT_OPTS_FILE`
   names `current/fzfrc`. It came with [fzf](https://github.com/junegunn/fzf)'s colors, the second tool to follow

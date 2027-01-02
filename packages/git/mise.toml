@@ -42,6 +42,6 @@ catppuccin_delta = "{{ env.HOME }}/.local/share/catppuccin/delta"
 # generic; a user app links ~/.config/git/user
 "~/.config/git/config" = { source = "files/git/config" }
 # Delta's active Catppuccin flavor, switched by packages/catppuccin via
-# ~/.config/catppuccin/current/delta.gitconfig (included by git/config).
-"~/.config/catppuccin/latte/delta.gitconfig" = { source = "files/git/delta/latte" }
-"~/.config/catppuccin/frappe/delta.gitconfig" = { source = "files/git/delta/frappe" }
+# ~/.local/state/appearance/current/delta.gitconfig (included by git/config).
+"~/.local/state/appearance/light/delta.gitconfig" = { source = "files/git/delta/latte" }
+"~/.local/state/appearance/dark/delta.gitconfig" = { source = "files/git/delta/frappe" }

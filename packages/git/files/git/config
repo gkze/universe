@@ -31,7 +31,7 @@
 [include]
 	path = ~/.local/share/catppuccin/delta/catppuccin.gitconfig
 [include]
-	path = ~/.config/catppuccin/current/delta.gitconfig
+	path = ~/.local/state/appearance/current/delta.gitconfig
 
 # The user's identity, signing and per-forge profiles, linked by their user
 # app (apps/user-<name>). Keep this last so it overrides everything above;

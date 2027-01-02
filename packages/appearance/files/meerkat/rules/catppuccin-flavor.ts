@@ -15,7 +15,7 @@ export const catppuccinFlavor = rule({
         path: "/bin/zsh",
         args: [
           "-lc",
-          'bun "$XDG_CONFIG_HOME/mise/conf.d/catppuccin/src/Bin.ts" flavor "$XDG_CONFIG_HOME/catppuccin" "$1"',
+          'bun "$XDG_CONFIG_HOME/mise/conf.d/appearance/src/Bin.ts" flavor "${XDG_STATE_HOME:-$HOME/.local/state}/appearance" "$1"',
           "_",
           mode,
         ],

@@ -78,7 +78,7 @@
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },
-    "packages/catppuccin": {
+    "packages/appearance": {
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },

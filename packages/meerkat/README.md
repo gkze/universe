@@ -175,7 +175,7 @@ and symbolic links are always refused.
 Devices on macOS link this package into `mise-config/conf.d/` (for example
 [`apps/device-zeus`](../../apps/device-zeus)). Feature packages deploy their own
 Meerkat rules into `~/.config/meerkat/rules` via `[dotfiles]`
-([`packages/catppuccin`](../catppuccin) for appearance theme switching,
+([`packages/appearance`](../appearance) for appearance theme switching,
 [`packages/macos-desktop`](../macos-desktop) for BetterDisplay on external
 monitors and FlashSpace on battery power), replacing standalone watcher
 LaunchAgents.

@@ -113,7 +113,7 @@ osascript -l JavaScript -e 'ObjC.import("Foundation"); ObjC.import("unistd"); $.
 # Islands Latte/Frappé themes are available for Sync with OS.
 [bootstrap.hooks.final]
 description = "Install Catppuccin theme in DataGrip"
-run = "{{ vars.run_bun }} {{ config_root }}/../catppuccin/src/Bin.ts editor-theme datagrip"
+run = "{{ vars.run_bun }} {{ config_root }}/../appearance/src/Bin.ts editor-theme datagrip"
 
 # Caps Lock -> Escape on every keyboard, re-applied at each login.
 # HID usage IDs: 0x700000039 = Caps Lock, 0x700000029 = Escape.

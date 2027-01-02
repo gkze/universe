@@ -40,20 +40,18 @@ bin_allow_shell = "mise"
 "~/.config/zsh/.zprofile" = { source = "files/zprofile" }
 "~/.config/zsh/.zshrc" = { source = "files/zshrc" }
 "~/.config/sheldon/plugins.toml" = { source = "files/sheldon/plugins.toml" }
-"~/.config/atuin/config.toml" = { source = "files/atuin/config.toml" }
 # Atuin's Catppuccin themes (read from $XDG_DATA_HOME/atuin/themes) and
-# per-flavor configs in the flavor directories packages/catppuccin switches
-# between; .zshrc points ATUIN_CONFIG_DIR at current/atuin.
+# per-appearance configs exposed at Atuin's standard XDG path
+# ~/.config/atuin/config.toml via ~/.local/state/appearance/current.
 "~/.local/share/atuin/themes/catppuccin-latte-mauve.toml" = { source = "~/.local/share/catppuccin/atuin/themes/latte/catppuccin-latte-mauve.toml" }
 "~/.local/share/atuin/themes/catppuccin-frappe-mauve.toml" = { source = "~/.local/share/catppuccin/atuin/themes/frappe/catppuccin-frappe-mauve.toml" }
-"~/.config/catppuccin/latte/atuin/config.toml" = { source = "files/atuin/latte.toml.tera", mode = "template" }
-"~/.config/catppuccin/frappe/atuin/config.toml" = { source = "files/atuin/frappe.toml.tera", mode = "template" }
-# fzf's colors, one options file per Catppuccin flavor, in the flavor
-# directories packages/catppuccin switches between; .zshrc names
-# current/fzfrc in FZF_DEFAULT_OPTS_FILE. (Sources aren't templated, hence
-# vars.catppuccin_fzf spelled out.)
-"~/.config/catppuccin/latte/fzfrc" = { source = "~/.local/share/catppuccin/fzf/themes/catppuccin-fzf-latte.rc" }
-"~/.config/catppuccin/frappe/fzfrc" = { source = "~/.local/share/catppuccin/fzf/themes/catppuccin-fzf-frappe.rc" }
+"~/.local/state/appearance/light/atuin/config.toml" = { source = "files/atuin/latte.toml.tera", mode = "template" }
+"~/.local/state/appearance/dark/atuin/config.toml" = { source = "files/atuin/frappe.toml.tera", mode = "template" }
+# fzf's colors, one options file per appearance mode; packages/appearance links
+# ~/.config/fzf/fzfrc -> current/fzfrc (fzf has no default XDG config path, so
+# .zshrc sets FZF_DEFAULT_OPTS_FILE).
+"~/.local/state/appearance/light/fzfrc" = { source = "~/.local/share/catppuccin/fzf/themes/catppuccin-fzf-latte.rc" }
+"~/.local/state/appearance/dark/fzfrc" = { source = "~/.local/share/catppuccin/fzf/themes/catppuccin-fzf-frappe.rc" }
 # fast-syntax-highlighting's Catppuccin themes; .zshrc points FAST_WORK_DIR at
 # a per-flavor cache dir and compiles each flavor once on first use.
 "~/.config/fsh/catppuccin-latte.ini" = { source = "~/.local/share/catppuccin/zsh-fsh/themes/catppuccin-latte.ini" }

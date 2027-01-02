@@ -3,7 +3,7 @@
  * installed and the theme isn't already present. A missing CLI is a clean
  * no-op; an install failure propagates so bootstrap surfaces it.
  *
- * Usage: universe catppuccin editor-theme <datagrip|devin>
+ * Usage: universe appearance editor-theme <datagrip|devin>
  */
 import { Argument, Command } from "effect/cli";
 import { Config, Effect, FileSystem, Match, Path, Struct } from "effect";
@@ -101,12 +101,10 @@ export const ensureEditorTheme = Effect.fn("ensureEditorTheme")(function* (
   const path = yield* Path.Path;
   const editor = editors[target];
   const cli = path.join(home, ...editor.cliPath);
-  if (!(yield* isExecutable(cli))) {
-    return;
-  }
-  if (yield* isInstalled(editor.check, home, cli)) {
-    return;
-  }
+  if (!(yield* isExecutable(cli))) return;
+
+  if (yield* isInstalled(editor.check, home, cli)) return;
+
   yield* Run.terminal([cli, ...editor.installArgs]);
 });
 

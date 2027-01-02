@@ -22,29 +22,29 @@ const setup = Effect.gen(function* () {
   const path = yield* Path.Path;
   const dir = yield* Testing.temporaryDirectory;
   yield* Effect.forEach(
-    ["latte", "frappe"],
-    Effect.fnUntraced(function* (flavor) {
-      yield* fs.makeDirectory(path.join(dir, flavor));
-      yield* fs.writeFileString(path.join(dir, flavor, "fzfrc"), flavor);
+    ["light", "dark"],
+    Effect.fnUntraced(function* (mode) {
+      yield* fs.makeDirectory(path.join(dir, mode));
+      yield* fs.writeFileString(path.join(dir, mode, "fzfrc"), mode);
     }),
   );
   return { fs, path, dir, link: path.join(dir, "current") };
 });
 
 describe("pointAt", () => {
-  Testing.effect("links current to Latte in light mode", () =>
+  Testing.effect("links current to light in light mode", () =>
     Effect.gen(function* () {
       const { fs, dir, link } = yield* setup;
       yield* pointAt(dir, "light");
-      expect(yield* fs.readLink(link)).toBe("latte");
+      expect(yield* fs.readLink(link)).toBe("light");
     }),
   );
 
-  Testing.effect("links current to Frappé in dark mode", () =>
+  Testing.effect("links current to dark in dark mode", () =>
     Effect.gen(function* () {
       const { fs, dir, link } = yield* setup;
       yield* pointAt(dir, "dark");
-      expect(yield* fs.readLink(link)).toBe("frappe");
+      expect(yield* fs.readLink(link)).toBe("dark");
     }),
   );
 
@@ -53,10 +53,10 @@ describe("pointAt", () => {
       const { fs, path, dir, link } = yield* setup;
       yield* pointAt(dir, "light");
       yield* pointAt(dir, "dark");
-      expect(yield* fs.readLink(link)).toBe("frappe");
-      expect(yield* fs.readFileString(path.join(link, "fzfrc"))).toBe("frappe");
-      expect((yield* fs.readDirectory(dir)).toSorted()).toEqual(["current", "frappe", "latte"]);
-      expect(yield* fs.readDirectory(path.join(dir, "latte"))).toEqual(["fzfrc"]);
+      expect(yield* fs.readLink(link)).toBe("dark");
+      expect(yield* fs.readFileString(path.join(link, "fzfrc"))).toBe("dark");
+      expect((yield* fs.readDirectory(dir)).toSorted()).toEqual(["current", "dark", "light"]);
+      expect(yield* fs.readDirectory(path.join(dir, "light"))).toEqual(["fzfrc"]);
     }),
   );
 });

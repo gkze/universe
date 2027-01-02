@@ -25,8 +25,8 @@ config.
   interactive diff filter (`zdiff3` merge conflicts, navigation, side-by-side
   view, and line numbers). It includes [Catppuccin](https://catppuccin.com)'s pinned
   [`catppuccin/delta`](https://github.com/catppuccin/delta)
-  palettes and `~/.config/catppuccin/current/delta.gitconfig` (switched by
-  [catppuccin](../catppuccin) between
+  palettes and `~/.local/state/appearance/current/delta.gitconfig` (switched by
+  [appearance](../appearance) between
   [`files/git/delta/latte`](files/git/delta/latte) and
   [`files/git/delta/frappe`](files/git/delta/frappe)), then
   `~/.config/git/user`, which a user app links with its identity, signing and

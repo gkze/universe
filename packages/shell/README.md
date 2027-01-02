@@ -21,7 +21,7 @@ man pages of mise's tools.
   [zoxide](https://github.com/ajeetdsouza/zoxide) and
   [fzf](https://github.com/junegunn/fzf), with Atuin, fzf and
   `fast-syntax-highlighting` [Catppuccin](https://catppuccin.com) colors per
-  flavor (see [catppuccin](../catppuccin)). `.zshrc` also points
+  flavor (see [appearance](../appearance)). `.zshrc` also points
   `EZA_CONFIG_DIR`, `PGCLIRC` and `OPENCODE_CLI_CONFIG_CONTENT` at the active
   flavor when those files exist, and caches `LS_COLORS` per flavor via
   [vivid](https://github.com/sharkdp/vivid).

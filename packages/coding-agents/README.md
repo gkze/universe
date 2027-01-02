@@ -19,7 +19,7 @@ Coding-agent command-line tools and desktop apps.
   provenance verified, on Node. Nanocode is built from Git at a pinned commit.
 - **Terminal and app themes.** [mise](mise.toml) links the Catppuccin Latte and
   Frappé custom themes for Claude Code (`$CLAUDE_CONFIG_DIR/themes/catppuccin-{latte,frappe}.json`,
-  switched dynamically by [catppuccin](../catppuccin)), links the pinned
+  switched dynamically by [appearance](../appearance)), links the pinned
   [Catppuccin themes for Pi](https://github.com/otahontas/pi-coding-agent-catppuccin)
   and merges only the [theme setting](files/pi/settings.json). Pi chooses
   Latte or Frappé from the terminal background. For CodeGraff desktop, it

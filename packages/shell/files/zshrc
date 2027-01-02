@@ -131,15 +131,14 @@ _cached_source() {
   source "$cache"
 }
 
-# Colors: Catppuccin Latte in light mode, Frappé in dark. Each package puts
-# its flavor files in ~/.config/catppuccin/latte and frappe, and on macOS the
-# catppuccin-flavor agent (packages/catppuccin) keeps `current` linked to the
-# one for the appearance. Resolve the active flavor early so Sheldon's
-# fast-syntax-highlighting sees its per-flavor FAST_WORK_DIR.
-# Elsewhere, or before the agent first runs: Frappé.
-_universe_flavor=$XDG_CONFIG_HOME/catppuccin/current
-[[ -e $_universe_flavor ]] || _universe_flavor=$XDG_CONFIG_HOME/catppuccin/frappe
-_universe_flavor_name=${_universe_flavor:A:t}
+# Appearance: light (Catppuccin Latte) or dark (Catppuccin Frappé). Packages
+# put per-appearance configs in ~/.local/state/appearance/{light,dark} and
+# expose standard XDG paths through ~/.local/state/appearance/current, which
+# packages/catppuccin flips on macOS appearance changes. Fallback: dark.
+_universe_flavor=$XDG_STATE_HOME/appearance/current
+[[ -e $_universe_flavor ]] || _universe_flavor=$XDG_STATE_HOME/appearance/dark
+_universe_appearance=${_universe_flavor:A:t}
+_universe_flavor_name=$([[ $_universe_appearance == light ]] && print latte || print frappe)
 FAST_WORK_DIR=$XDG_CACHE_HOME/fsh/$_universe_flavor_name
 [[ -d $FAST_WORK_DIR ]] || mkdir -p "$FAST_WORK_DIR"
 
@@ -410,10 +409,10 @@ _defer _universe_regenerate man-pages "$XDG_CACHE_HOME/man"
 # all follow $_universe_flavor (resolved above).
 # fzf everywhere (Ctrl-T, Alt-C, zi) and fzf-tab's completion menu, which
 # drops FZF_DEFAULT_OPTS but not the options file.
-[[ -e $_universe_flavor/fzfrc ]] && export FZF_DEFAULT_OPTS_FILE=$_universe_flavor/fzfrc
-[[ -e $_universe_flavor/atuin/config.toml ]] && export ATUIN_CONFIG_DIR=$_universe_flavor/atuin
-[[ -e $_universe_flavor/eza/theme.yml ]] && export EZA_CONFIG_DIR=$_universe_flavor/eza
-[[ -e $_universe_flavor/pgclirc ]] && export PGCLIRC=$_universe_flavor/pgclirc
+# fzf has no default XDG config path, so point FZF_DEFAULT_OPTS_FILE at its
+# standard XDG bridge symlink; opencode reads inline JSON content. Starship,
+# bat, eza, atuin, and pgcli read their standard XDG paths directly.
+[[ -e $XDG_CONFIG_HOME/fzf/fzfrc ]] && export FZF_DEFAULT_OPTS_FILE=$XDG_CONFIG_HOME/fzf/fzfrc
 [[ -r $_universe_flavor/opencode-cli.json ]] && export OPENCODE_CLI_CONFIG_CONTENT="$(<$_universe_flavor/opencode-cli.json)"
 
 # LS_COLORS for fd, GNU ls and zsh completion menus, cached per flavor via
@@ -440,9 +439,8 @@ _universe_fsh_theme() {
 }
 _defer _universe_fsh_theme
 
-# Prompt
+# Prompt (Starship reads its standard XDG path ~/.config/starship.toml)
 if _has starship; then
-  export STARSHIP_CONFIG=$_universe_flavor/starship.toml
   # `starship init zsh` only prints a line that runs this second command. Its
   # last line forks starship for the continuation prompt (~5 ms in every
   # shell), which only the config can change: put the result in the cache
@@ -454,13 +452,13 @@ if _has starship; then
     cont=$(STARSHIP_SHELL=zsh starship prompt --continuation) || return
     print -r -- "${init/PROMPT2=\"\$\(*prompt --continuation\)\"/PROMPT2=${(qq)cont}}"
   }
-  _cached_source "starship-$_universe_flavor_name" "$STARSHIP_CONFIG" -- _universe_starship_init
+  _cached_source "starship-$_universe_flavor_name" "$XDG_CONFIG_HOME/starship.toml" -- _universe_starship_init
   unfunction _universe_starship_init
   # No right_format is configured, so skip the fork that renders it (~5 ms on
   # every prompt). Remove this line when adding one.
   RPROMPT=
 fi
-unset _universe_flavor
+unset _universe_flavor _universe_appearance
 
 # Rex puts its own versioned CLI dir on PATH in terminals it opens; keep it
 # out of PATH while hashing/activating mise so Rex updates don't churn the

@@ -15,9 +15,9 @@
   },
   "dependencies": {
     "@universe/antfly": "workspace:*",
+    "@universe/appearance": "workspace:*",
     "@universe/blood-effect": "workspace:*",
     "@universe/build-volume": "workspace:*",
-    "@universe/catppuccin": "workspace:*",
     "@universe/isomer": "workspace:*",
     "@universe/macos-desktop": "workspace:*",
     "@universe/meerkat": "workspace:*",

@@ -98,10 +98,10 @@ bundle_id = "com.town.TownAssistantMac"
 app = "Town.app"
 
 [dotfiles]
-# pgcli's Pygments style per Catppuccin flavor, switched by packages/catppuccin
-# via PGCLIRC in packages/shell's .zshrc.
-"~/.config/catppuccin/latte/pgclirc" = { source = "files/pgcli/latte" }
-"~/.config/catppuccin/frappe/pgclirc" = { source = "files/pgcli/frappe" }
+# pgcli's Pygments style per appearance mode; packages/appearance links
+# ~/.config/pgcli/config -> current/pgclirc.
+"~/.local/state/appearance/light/pgclirc" = { source = "files/pgcli/latte" }
+"~/.local/state/appearance/dark/pgclirc" = { source = "files/pgcli/frappe" }
 # Device-specific MDM and known-keep TCC identities for packages/macos-tcc.
 "~/.config/tcctool/config.json" = { source = "files/tcctool/config.json" }
 # Environment for device-local apps installed outside the package set.
