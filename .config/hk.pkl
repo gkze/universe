@@ -424,7 +424,11 @@ steps {
   }
   ["oxlint"] {
     glob = List("**/*.ts", "**/*.tsx", "**/*.js", "**/*.mjs", "**/*.cjs")
-    exclude = List("packages/*/files/meerkat/rules/**")
+    exclude =
+      List(
+        "packages/*/files/meerkat/rules/**",
+        "packages/{oxlint-effect,schema-codegen,tsrs-effect}/src/native.{js,d.ts}",
+      )
     depends = "oxfmt"
     check = "oxlint --max-warnings 0 {{files}}"
     fix = "oxlint --fix {{files}}"

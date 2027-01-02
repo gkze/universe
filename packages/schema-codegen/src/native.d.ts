@@ -10,7 +10,7 @@
 export declare const __napiBindingTarget: "native" | "wasm32-wasi" | "wasm32-wasip1";
 
 /**
- * Emit a TypeScript module defining Effect Schemas from a JSON-encoded
+ * Emit a TypeScript module defining `Effect` Schemas from a JSON-encoded
  * `SchemaPlan` using `oxc_ast::builder::AstBuilder` and `oxc_codegen`.
  *
  * # Errors

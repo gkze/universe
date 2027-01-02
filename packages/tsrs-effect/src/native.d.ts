@@ -16,8 +16,9 @@ export declare const __napiBindingTarget: "native" | "wasm32-wasi" | "wasm32-was
  *
  * # Errors
  *
- * Fails when the working directory cannot be determined or the diagnostic
- * mutex is poisoned.
+ * Fails when the working directory cannot be determined, a lock is poisoned,
+ * `tsrs` exits with a failure status, or a requested virtual file was not
+ * included by the project configuration.
  */
 export declare function checkFiles(
   files: Array<VirtualFile>,
@@ -42,16 +43,11 @@ export interface Diagnostic {
 }
 
 /** Severity category reported by `tsrs`. */
-export declare const enum DiagnosticCategory {
-  Error = "error",
-  Warning = "warning",
-  Suggestion = "suggestion",
-  Message = "message",
-}
+export type DiagnosticCategory = "error" | "warning" | "suggestion" | "message";
 
 /** One virtual file to overlay in memory during type-checking. */
 export interface VirtualFile {
-  /** Absolute or cwd-relative file path. */
+  /** Absolute or cwd-relative filepath. */
   fileName: string;
   /** In-memory UTF-8 source text. */
   sourceText: string;
