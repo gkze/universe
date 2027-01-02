@@ -604,6 +604,7 @@ url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/relea
 
 [tools.agy."platforms.macos-arm64"]
 checksum = "sha256:b73ec87ea168deea833c903494dfb0db6b5cbf8c0611f9525ccaabd604d801b8"
+checksum_source = "mise-versions"
 url = "https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.7/agy_cli_mac_arm64.tar.gz"
 url_api = "https://api.github.com/repos/google-antigravity/antigravity-cli/releases/assets/975642042"
 
@@ -2406,6 +2407,7 @@ url_api = "https://api.github.com/repos/bona-sh/bloodjs/releases/assets/97455785
 
 [tools."github:bona-sh/bloodjs"."platforms.macos-arm64"]
 checksum = "sha256:f724c71e4501df9997d4824b7b12499092e5203ebb1494cb1e5eb58e794420b5"
+checksum_source = "mise-versions"
 url = "https://github.com/bona-sh/bloodjs/releases/download/v0.7.1/bloodjs-darwin-arm64"
 url_api = "https://api.github.com/repos/bona-sh/bloodjs/releases/assets/974557865"
 
@@ -2493,6 +2495,7 @@ url_api = "https://api.github.com/repos/gambit-agent/Gambit/releases/assets/9801
 
 [tools."github:gambit-agent/Gambit"."platforms.macos-arm64"]
 checksum = "sha256:fd98aa91e90e52d3605d6a16e62e90e1158fd5c521f16aea9ac00872e3fd7ad6"
+checksum_source = "mise-versions"
 url = "https://github.com/gambit-agent/Gambit/releases/download/v0.33.0/gambit-darwin-arm64"
 url_api = "https://api.github.com/repos/gambit-agent/Gambit/releases/assets/980196073"
 
@@ -2718,128 +2721,128 @@ checksum = "sha256:9bfb401536356cae73068f098fb5f45c22a7f7bf03c50549d57b982010cf1
 url = "https://static.ampcode.com/cli/0.0.1798833632-g0d2a81/amp-linux-x64"
 
 [tools."http:amp"."platforms.macos-arm64"]
-checksum = "blake3:4092cb19f47a74f1d9a0ca56686f76cb6333fbddfda5f737ce65a727351bd193"
+checksum = "sha256:7c0d9624b1e5bacec29797b0f55346fafdef8da8f8d07b899825dac438710de7"
 url = "https://static.ampcode.com/cli/0.0.1798833632-g0d2a81/amp-darwin-arm64"
 
 [[tools."http:bawk"]]
-version = "0.1.3"
+version = "0.2.0"
 backend = "http:bawk"
 specifiers = ["latest"]
 
 [tools."http:bawk"."platforms.linux-x64"]
-checksum = "sha256:49ce3d651b142fc0a16c5d56e4fbb58f33e96eda275df0b1e77d1195aadc63b9"
+checksum = "sha256:55768ff9d5d4cc376e48464ea220cecbe9779fd498882d4cc6124b1099cdb8fd"
 url = "https://anoma.ly/release/bawk/cli/stable/linux-x64"
 
 [tools."http:bawk"."platforms.macos-arm64"]
-checksum = "sha256:d47811d41c48125616fde528cb0f9cc1172ab47b4be0c96d68512afa0ab580ec"
+checksum = "sha256:d02a412d2e4ab5dade6fa2a35244f452ccb4bd457821b48f4cbf9dfa8af1bafb"
 url = "https://anoma.ly/release/bawk/cli/stable/macos-arm64"
 
 [[tools."http:bcsv"]]
-version = "0.1.3"
+version = "0.1.4"
 backend = "http:bcsv"
 specifiers = ["latest"]
 
 [tools."http:bcsv"."platforms.linux-x64"]
-checksum = "sha256:49186f32b2f9a02099d48db4cfa400084dfccde5af4890a33d19b8f0e632ee97"
+checksum = "sha256:65ab830c1387baa7f7b12dc72f1608c9253b39de1130de6515dfd72840af5651"
 url = "https://anoma.ly/release/bcsv/cli/stable/linux-x64"
 
 [tools."http:bcsv"."platforms.macos-arm64"]
-checksum = "sha256:380b14cd9c5bdb16c53ca6564516753bd97ffd3a98d26edcbc34f46fd14676e8"
+checksum = "sha256:5f3cf8bcad0bc94d35fabf2efcd9efabdaad8df5b2a663357800df61adb6f72e"
 url = "https://anoma.ly/release/bcsv/cli/stable/macos-arm64"
 
 [[tools."http:bdiff"]]
-version = "0.2.3"
+version = "0.2.4"
 backend = "http:bdiff"
 specifiers = ["latest"]
 
 [tools."http:bdiff"."platforms.linux-x64"]
-checksum = "sha256:92367abea7a68dbb9edf1ae4f6e6d8b837afddb7a297a1764a532da2a3359eb4"
+checksum = "sha256:3ff934a0b47b0dbdfcf104d7ffa6e2472489152f39ae23b7139d108ddb79675c"
 url = "https://anoma.ly/release/bdiff/cli/stable/linux-x64"
 
 [tools."http:bdiff"."platforms.macos-arm64"]
-checksum = "sha256:7c450f7bcfaa6114b34a739760f8db919687e616243263a175ca1d3cadf923ee"
+checksum = "sha256:752230e9a8eff24030ac51896cf5bf67937a7f36ec1dbd20e72a1cfba2c91ecd"
 url = "https://anoma.ly/release/bdiff/cli/stable/macos-arm64"
 
 [[tools."http:bdu"]]
-version = "0.1.3"
+version = "0.1.4"
 backend = "http:bdu"
 specifiers = ["latest"]
 
 [tools."http:bdu"."platforms.linux-x64"]
-checksum = "sha256:f71f66a55a413dc58d6f110ac93d5b9003d0582fa21769a921f28d7a392589b9"
+checksum = "sha256:a5af7ca5ec5e1347796ebdaa43351e83d77c5bb2d2980473ba90ff8b1c577530"
 url = "https://anoma.ly/release/bdu/cli/stable/linux-x64"
 
 [tools."http:bdu"."platforms.macos-arm64"]
-checksum = "sha256:6682382cf00cdbe4f873b40e0b258a0c89f85728498218e5222bca872b7f0594"
+checksum = "sha256:ce88200dcaca65d0f1410576fc2d5a9785a3346a9a90b3e82e1ca601cd786f58"
 url = "https://anoma.ly/release/bdu/cli/stable/macos-arm64"
 
 [[tools."http:bfd"]]
-version = "0.1.5"
+version = "0.1.6"
 backend = "http:bfd"
 specifiers = ["latest"]
 
 [tools."http:bfd"."platforms.linux-x64"]
-checksum = "sha256:24678737810d733349fb859d10bc9365d0c903a0b89f4a674df3fc1b7a86306d"
+checksum = "sha256:1401e57e6faffb45069f20724a7daac9d8eb24bc8f835cb4cb987085c53bce57"
 url = "https://anoma.ly/release/bfd/cli/stable/linux-x64"
 
 [tools."http:bfd"."platforms.macos-arm64"]
-checksum = "sha256:f9a70153ac93bd2ad71ae68bff830117fbd78c62e0a64cb697902459f2bd5ac7"
+checksum = "sha256:e9b04d6431906c1e513b7b2ed2d1c650b913690c9fdc9e9d48440f5d0daf5114"
 url = "https://anoma.ly/release/bfd/cli/stable/macos-arm64"
 
 [[tools."http:bgrep"]]
-version = "0.1.9"
+version = "0.1.10"
 backend = "http:bgrep"
 specifiers = ["latest"]
 
 [tools."http:bgrep"."platforms.linux-x64"]
-checksum = "sha256:329abdc0d96467cb97d56cbfdc4f8c64dff051c97ae284deccbf1e81ac6d37fb"
+checksum = "sha256:b477dbabfda824286126ef0ed7a30c7c1de538077ebd3ce8fd22e9ad1c42a38d"
 url = "https://anoma.ly/release/bgrep/cli/stable/linux-x64"
 
 [tools."http:bgrep"."platforms.macos-arm64"]
-checksum = "sha256:dee688d0274f37107aac96eafc5f37cba7df2dbac00aa06e11bc685c518c37d1"
+checksum = "sha256:0c436e279add15a3bb5e9a547312d3ff6b9034467e99aa0b59855079631b0e14"
 url = "https://anoma.ly/release/bgrep/cli/stable/macos-arm64"
 
 [[tools."http:bjq"]]
-version = "0.1.2"
+version = "0.1.3"
 backend = "http:bjq"
 specifiers = ["latest"]
 
 [tools."http:bjq"."platforms.linux-x64"]
-checksum = "sha256:8757312032b4f1be78102a0773683cab7369937d70bacd451622c1c1d7fa939e"
+checksum = "sha256:d8bc76d277973e0d9cf15b3c65f3771820480a6422407b29c4d8afb5404dac4c"
 url = "https://anoma.ly/release/bjq/cli/stable/linux-x64"
 
 [tools."http:bjq"."platforms.macos-arm64"]
-checksum = "sha256:ea9528183c53e4bb60ba76dd9eb252dc458e75fdb2a05eee6ed27a3794bd94e1"
+checksum = "sha256:8120a633307457102322a87215815844ac6736c58e367a4726dba7664df2b084"
 url = "https://anoma.ly/release/bjq/cli/stable/macos-arm64"
 
 [[tools."http:blood-tools"]]
-version = "0.2.1"
+version = "0.3.0"
 backend = "http:blood-tools"
 specifiers = ["latest"]
 
 [tools."http:blood-tools"."platforms.linux-x64"]
-checksum = "sha256:68f30b45c687f32ee030c7a5ea9a73f1b4c641477d9ea76afbfe3021d35759a8"
+checksum = "sha256:a375f5b5017a12d12e3465c1d4dc61c5853cf322dcd2b58ca4302d9759563173"
 url = "https://anoma.ly/release/blood-tools/cli/stable/linux-x64"
 
 [tools."http:blood-tools"."platforms.macos-arm64"]
-checksum = "sha256:c70f90fb4babcf4e23041797fcc5b76398ce48a55fea044169d2110606923854"
+checksum = "sha256:1a4a436b82b130dbb230cb91ff6416dfc3d864c1857f486845133b71a99c3035"
 url = "https://anoma.ly/release/blood-tools/cli/stable/macos-arm64"
 
 [[tools."http:bpm"]]
-version = "0.1.3"
+version = "0.1.4"
 backend = "http:bpm"
 specifiers = ["latest"]
 
 [tools."http:bpm"."platforms.linux-x64"]
-checksum = "sha256:454b1e1f9c23f0010a2c45c746ab4bc1435a67b75b00b970d136d6163e161814"
+checksum = "sha256:d024c61b74e7e10ce871d162d6c7887ca30bbb605d807d860786eeb03002dd1f"
 url = "https://anoma.ly/release/bpm/cli/stable/linux-x64"
 
 [tools."http:bpm"."platforms.macos-arm64"]
-checksum = "sha256:3a9383444e01ffa1a2a6a014c8121d3191c236f4e696e2044284a90bf814b248"
+checksum = "sha256:e0c0579cf6be8bcde29d0eb740a02d6e19fc58d276ee10581cf2588853f58aff"
 url = "https://anoma.ly/release/bpm/cli/stable/macos-arm64"
 
 [[tools."http:bsort"]]
-version = "0.1.1"
+version = "0.1.2"
 backend = "http:bsort"
 specifiers = ["latest"]
 
@@ -2852,16 +2855,16 @@ checksum = "sha256:1b9d559635fdd11547d8cdd24a8bd80f575551ebe4a2a1e2b4e1c5a4aadd0
 url = "https://anoma.ly/release/bsort/cli/stable/macos-arm64"
 
 [[tools."http:btoml"]]
-version = "0.2.0"
+version = "0.2.1"
 backend = "http:btoml"
 specifiers = ["latest"]
 
 [tools."http:btoml"."platforms.linux-x64"]
-checksum = "sha256:afb619df9cd35dfbcdf5f9132835abb0229ba74c9a7ddff85bf43b6b8687a760"
+checksum = "sha256:aeb6b228c4a8846b44c3a0924dff25ed182eed91ca158ba078aad6325fff8c58"
 url = "https://anoma.ly/release/btoml/cli/stable/linux-x64"
 
 [tools."http:btoml"."platforms.macos-arm64"]
-checksum = "sha256:bdba98b2de223b731b684d6dc95eee3ff5a49a2703a23502cc9fd245bd7b2b71"
+checksum = "sha256:4d0166fe7a53046a2a534116eefe2cd6fa216b16370d1943360eea7a7eba84a0"
 url = "https://anoma.ly/release/btoml/cli/stable/macos-arm64"
 
 [[tools."http:droid"]]
@@ -2932,6 +2935,7 @@ url_api = "https://api.github.com/repos/Infisical/cli/releases/assets/976616403"
 
 [tools.infisical."platforms.macos-arm64"]
 checksum = "sha256:35390580c9e86ee8d93a99f29753c8f726c2888760132739737b8b65ccc163ec"
+checksum_source = "mise-versions"
 url = "https://github.com/Infisical/cli/releases/download/v0.46.5/cli_0.46.5_darwin_arm64.tar.gz"
 url_api = "https://api.github.com/repos/Infisical/cli/releases/assets/976575030"
 
@@ -3108,8 +3112,8 @@ specifiers = ["latest"]
 repository = "github.com/openai/codex"
 
 [[tools."npm:@pmndre/pine"]]
-version = "0.112.0"
-aube = { path = "locks/npm-pmndre-pine/0.112.0~3279cc72", digest = "sha256:1b083347c0a94f4d8855f4b0fbf7aabdd9815998efef4901c4955f9bb18fbf69" }
+version = "0.113.0"
+aube = { path = "locks/npm-pmndre-pine/0.113.0~3279cc72", digest = "sha256:6c7ac6b3fbab0b64052f72c429e766ff015307e8993afeba98d5d6662ea7c691" }
 backend = "npm:@pmndre/pine"
 specifiers = ["latest"]
 

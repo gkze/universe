@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@pmndre/pine':
-        specifier: 0.112.0
-        version: 0.112.0(@smithy/signature-v4@5.8.0)(google-auth-library@10.9.1)
+        specifier: 0.113.0
+        version: 0.113.0(@smithy/signature-v4@5.8.0)(google-auth-library@10.9.1)
 
 packages:
 
@@ -210,8 +210,8 @@ packages:
     engines: {node: '>=20'}
     hasBin: true
 
-  '@pmndre/pine@0.112.0':
-    resolution: {integrity: sha512-BINeSwPpajOnzTWld/w4cAkvRTeTy43vHsTAdymapW5lYq5fyCkUcCaaEx0JIHpxJrBpaWHw2I5nHdhBwe1uSg==}
+  '@pmndre/pine@0.113.0':
+    resolution: {integrity: sha512-Ifh0UTXOmzFAp9tYXPWa18xW7WGzXvFxoc8frBN81A3ZCpsGPjNZm1AryC5yudXio/P2p+QPjkf1F23IwWgJlg==}
     engines: {node: '>=24'}
     hasBin: true
 
@@ -1121,7 +1121,7 @@ snapshots:
       playwright: 1.67.0-alpha-2026-12-17
       playwright-core: 1.67.0-alpha-2026-12-17
 
-  '@pmndre/pine@0.112.0(@smithy/signature-v4@5.8.0)(google-auth-library@10.9.1)':
+  '@pmndre/pine@0.113.0(@smithy/signature-v4@5.8.0)(google-auth-library@10.9.1)':
     dependencies:
       '@earendil-works/pi-ai': 1.12.0(@smithy/signature-v4@5.8.0)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.4)
       '@earendil-works/pi-coding-agent': 1.12.0(@smithy/signature-v4@5.8.0)(google-auth-library@10.9.1)(ws@8.23.4)
