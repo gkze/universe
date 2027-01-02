@@ -8,8 +8,8 @@ importers:
   .:
     dependencies:
       "@moonshot-ai/kimi-code":
-        specifier: 2.11.1
-        version: 2.11.1
+        specifier: 2.12.0
+        version: 2.12.0
 
 packages:
   "@mariozechner/clipboard-darwin-arm64@0.3.9":
@@ -113,10 +113,10 @@ packages:
       }
     engines: { node: ">= 10" }
 
-  "@moonshot-ai/kimi-code@2.11.1":
+  "@moonshot-ai/kimi-code@2.12.0":
     resolution:
       {
-        integrity: sha512-uNtYZ1jlPOm6cpFPFUdMmFKkkFys4Jdsv88tZWSzRl+oQq0ambL6p9woCEcxg5dM6+FVnUEPeGwFmigLCsPgZg==,
+        integrity: sha512-CwzKpU2oH05kj9FBQhbhbTJ6ggLFL09WgaCucv0wxQOc+0KerQaGlv+051R5cU/ryfjlFbMBi9uQzV3V8JNcGw==,
       }
     engines: { node: ">=24.15.0" }
     hasBin: true
@@ -166,6 +166,6 @@ snapshots:
       "@mariozechner/clipboard-win32-x64-msvc": 0.3.9
     optional: true
 
-  "@moonshot-ai/kimi-code@2.11.1":
+  "@moonshot-ai/kimi-code@2.12.0":
     optionalDependencies:
       "@mariozechner/clipboard": 0.3.9

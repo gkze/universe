@@ -2,6 +2,6 @@
   "name": "mise-npm-install",
   "private": true,
   "dependencies": {
-    "@moonshot-ai/kimi-code": "2.11.1"
+    "@qwen-code/qwen-code": "0.35.1"
   }
 }
