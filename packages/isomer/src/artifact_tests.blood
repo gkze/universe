@@ -361,7 +361,7 @@ test "tree publication preserves executable bits and symlinks and rejects tamper
         ]
         let dot_hop = tree(.Stage { root: root.clone() }, mut dot_hop_entries)?
         assert (try walk_tree(root, dot_hop, "", .Verify)) is .Err(.Storage)
-        // Case-insensitive volume alias: `hop -> .` + `link -> HOP/../outside` must fail.
+        // Case-mismatched symlink target: `hop -> .` + `link -> HOP/../outside` must fail.
         let case_hop_entries: Vec<Member> = [
             Member { name: "hop", child: .Symlink { target: "." } },
             Member { name: "link", child: .Symlink { target: "HOP/../outside" } },
@@ -390,5 +390,36 @@ test "tree publication preserves executable bits and symlinks and rejects tamper
         ]
         let deep = tree(.Stage { root: root.clone() }, mut deep_entries)?
         assert (try walk_tree(root, deep, "", .Verify)) is .Err(.Storage)
+    }
+}
+
+test "multi-chunk objects stream through hashing, staging and file copy with the same digest" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let payload: Vec<u8> = []
+        for i in 0..150000u64 { payload.push((i % 251).to_u8()) }
+        let expected = object_ref(payload[..])
+        assert expected.length == payload.len()
+        assert expected.digest == std.enc.hex_32(std.crypto.sha256(payload[..]))
+        let staged = stage_object(root, payload[..])?
+        assert staged == expected
+        verify_object(root, staged)?
+        assert verified_object(root, staged)?[..] == payload[..]
+        // Stage from a regular file through the streaming copy path.
+        let source = "$root/source.bin"
+        std.sys.Fs.write(source, payload.clone()) ?? fail Error.Storage
+        assert stage_file(root, source)? == expected
+        let second: Vec<u8> = []
+        for i in 0..70000u64 { second.push(((i * 3) % 251).to_u8()) }
+        let second_source = "$root/second.bin"
+        std.sys.Fs.write(second_source, second.clone()) ?? fail Error.Storage
+        let second_ref = stage_file(root, second_source)?
+        assert second_ref.length == second.len()
+        assert second_ref.digest == std.enc.hex_32(std.crypto.sha256(second[..]))
+        assert verified_object(root, second_ref)?[..] == second[..]
+        assert std.sys.Fs.exists(object_path(root, second_ref)?)?
+        assert (try verified_bytes(root, expected, expected.length - 1)) is .Err(.InvalidData)
     }
 }

@@ -29,11 +29,24 @@ struct CheckedProposal {
 const MAX_STEPS: u64 = 256
 const MAX_DEPTH: u64 = 32
 
+// Identify the host execution platform from the running OS and architecture.
+// Unsupported hosts fail closed so admission never guesses a platform.
+priv fn host_platform() -> Platform
+    fails { Error }
+{
+    if std.os.macos() {
+        if std.os.host_arch_raw() == .Some(.Aarch64) { return .MacOSARM64 }
+    } else if std.os.linux() {
+        if std.os.host_arch_raw() == .Some(.Aarch64) { return .LinuxARM64 }
+        if std.os.host_arch_raw() == .Some(.X86_64) { return .LinuxX86_64 }
+    }
+    fail Error.Unavailable
+}
+
 fn validate_job(proposal: Proposal) -> Vec<Step>
     fails { Error }
 {
-    if !std.os.macos() || std.os.host_arch_raw() != .Some(.Aarch64) ||
-        proposal.platforms.execution != .MacOSARM64 { fail Error.Unavailable }
+    if host_platform()? != proposal.platforms.execution { fail Error.Unavailable }
     if proposal.instructions.len() > MAX_STEPS { fail Error.Limit }
     let steps = plan(proposal)?
     let depths: Vec<u64> = []

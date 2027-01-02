@@ -65,7 +65,7 @@ same negative controls. Minimality remains open.
 | Algebra operation (`isomer-algebra.md`) | Contract operation (`isomer-contracts.md`) | Requirement label (`plan.blood`) |
 | --------------------------------------- | ------------------------------------------ | -------------------------------- |
 | **Pure**                                | Value construction & transformation        | `Pure`                           |
-| **Bind**                                | Dynamic demand & graph composition         | *(graph edge)*                   |
+| **Bind**                                | Dynamic demand & graph composition         | _(graph edge)_                   |
 | **Observe**                             | Observation under a capability grant       | `Observe`                        |
 | **Run**                                 | Qualified execution (with isolation)       | `Isolate`                        |
 | **Reconcile**                           | Live state verification & publication      | `Reconcile`                      |

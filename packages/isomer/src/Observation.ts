@@ -31,9 +31,9 @@ const hash = (value: unknown) => digest(JSON.stringify(value));
 const file = Effect.fn("Isomer.observeFile")(function* (path: string) {
   const fs = yield* FileSystem.FileSystem;
   const info = yield* fs.lstat(path);
-  if (info.type !== "File" || !Option.contains(info.nlink, 1n)) {
+  if (info.type !== "File" || !Option.contains(info.nlink, 1n))
     return yield* new Unobserved({ name: path });
-  }
+
   return digest(yield* fs.readFile(path));
 });
 
@@ -42,9 +42,9 @@ export const observeFiles = Effect.fn("Isomer.observeFiles")(function* (
   names: readonly string[],
 ) {
   const fs = yield* FileSystem.FileSystem;
-  if ((yield* fs.lstat(directory)).type !== "Directory") {
+  if ((yield* fs.lstat(directory)).type !== "Directory")
     return yield* new Unobserved({ name: directory });
-  }
+
   const records = yield* Effect.forEach(names.toSorted(), (name) =>
     file(`${directory}/${name}`).pipe(Effect.map((value) => [name, value] as const)),
   );
@@ -68,14 +68,12 @@ const membership = Effect.fn("Isomer.membership")(function* (
 const tool = Effect.fn("Isomer.observeTool")(function* (name: string, path: string) {
   const fs = yield* FileSystem.FileSystem;
   const entry = Bun.which(name, { PATH: path });
-  if (entry === null) {
-    return yield* new Unobserved({ name });
-  }
+  if (entry === null) return yield* new Unobserved({ name });
+
   const resolved = yield* fs.realPath(entry);
   const info = yield* fs.stat(resolved);
-  if (info.type !== "File") {
-    return yield* new Unobserved({ name });
-  }
+  if (info.type !== "File") return yield* new Unobserved({ name });
+
   return [name, entry, resolved, info.mode, digest(yield* fs.readFile(resolved))] as const;
 });
 

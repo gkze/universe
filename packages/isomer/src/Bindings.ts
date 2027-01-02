@@ -68,9 +68,8 @@ const project = Effect.fn("Isomer.project")(function* (
       { declarations, output: schema, provenance: origins.schema },
     ],
   });
-  if (candidate !== undefined || !options.check) {
-    yield* inputs.certify;
-  }
+  if (candidate !== undefined || !options.check) yield* inputs.certify;
+
   const worker = selected.mode === "incremental" ? selected.workerEmissions() : 0;
   return { mode, projections, worker };
 });
@@ -78,13 +77,11 @@ const project = Effect.fn("Isomer.project")(function* (
 // Observe direct children at the Effect boundary without retaining paths or
 // arguments. Only the engine can report the emissions it launched itself.
 const tool = (command: ChildProcess.Command) => {
-  if (command._tag !== "StandardCommand") {
-    return "other";
-  }
+  if (command._tag !== "StandardCommand") return "other";
+
   const name = command.command.split("/").pop();
-  if (name === "blood-effect") {
-    return command.args[0] === "observe" ? "observe" : "direct";
-  }
+  if (name === "blood-effect") return command.args[0] === "observe" ? "observe" : "direct";
+
   return name === "engine" || name === "clang" || name === "mise" ? name : "other";
 };
 

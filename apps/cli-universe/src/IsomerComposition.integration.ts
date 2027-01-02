@@ -74,15 +74,13 @@ const ownersOf = (plan: DevicePlan) =>
 
 const checkInventory = (plan: DevicePlan, appRoot: string) => {
   const owners = ownersOf(plan);
-  for (const dotfile of plan.dotfiles) {
-    expect(owners.has(dotfile.owner)).toBeTrue();
-  }
-  for (const tool of plan.tools) {
-    expect(tool.owners.every((owner) => owners.has(owner))).toBeTrue();
-  }
-  for (const variable of plan.vars) {
+  for (const dotfile of plan.dotfiles) expect(owners.has(dotfile.owner)).toBeTrue();
+
+  for (const tool of plan.tools) expect(tool.owners.every((owner) => owners.has(owner))).toBeTrue();
+
+  for (const variable of plan.vars)
     expect(variable.owners.every((owner) => owners.has(owner))).toBeTrue();
-  }
+
   for (const pkg of plan.packages) {
     const expectedTargets = plan.dotfiles
       .filter((item) => item.owner === pkg.name)
@@ -104,7 +102,7 @@ Testing.effect("composes device-macos deterministically and matches its conf.d l
       source: "files/zshenv",
     });
     expect(
-      plan.dotfiles.find((item) => item.target === "~/.config/catppuccin/latte/bat.conf"),
+      plan.dotfiles.find((item) => item.target === "~/.local/state/appearance/light/bat.conf"),
     ).toMatchObject({
       owner: "cli-tools",
       content: '--theme="Catppuccin Latte"',
@@ -158,7 +156,7 @@ Testing.effect(
       expect(reasons).toContain("unsupported-mode");
       expect(reasons).toContain("unsupported-merge");
       expect(first.unsupported).toContainEqual({
-        target: "~/.config/catppuccin/latte/atuin/config.toml",
+        target: "~/.local/state/appearance/light/atuin/config.toml",
         reason: "unsupported-mode",
       });
       expect(first.unsupported).toContainEqual({
@@ -166,15 +164,14 @@ Testing.effect(
         reason: "unsupported-merge",
       });
       expect(first.unsupported).toContainEqual({
-        target: "~/.config/catppuccin/latte/fzfrc",
+        target: "~/.local/state/appearance/light/fzfrc",
         reason: "external-source",
       });
       const skipped = new Set(first.unsupported.map((item) => item.target));
       for (const dotfile of plan.dotfiles) {
         const destination = path.join(target, ...dotfile.path.split("/"));
-        if (skipped.has(dotfile.target)) {
-          expect(yield* fs.exists(destination)).toBe(false);
-        } else {
+        if (skipped.has(dotfile.target)) expect(yield* fs.exists(destination)).toBe(false);
+        else {
           const info = yield* fs.lstat(destination);
           expect(["SymbolicLink", "Directory"]).toContain(info.type);
         }
@@ -185,9 +182,9 @@ Testing.effect(
       const orgDir = path.join(target, ".local/bin/org-dir");
       const orgDirInfo = yield* fs.stat(orgDir);
       expect(isExecutable(orgDirInfo.mode)).toBeTrue();
-      for (const text of yield* fileContents(target)) {
+      for (const text of yield* fileContents(target))
         expect(text.includes("Isomer placeholder")).toBe(false);
-      }
+
       yield* fs.writeFileString(path.join(target, ".user-note"), "keep\n");
       const again = yield* materializeDevicePlan(
         yield* composeDevice(path.join(root, "apps/device-zeus")),

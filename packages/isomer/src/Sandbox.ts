@@ -174,9 +174,8 @@ export const requiredControls = (policy: SandboxPolicy): readonly Control[] => {
 
 const canonicalEnv = (vars: readonly EnvVar[]): readonly EnvVar[] => {
   const byKey = new Map<string, string>();
-  for (const entry of vars) {
-    byKey.set(entry.key, entry.value);
-  }
+  for (const entry of vars) byKey.set(entry.key, entry.value);
+
   return [...byKey.entries()]
     .toSorted(([left], [right]) => compareCodeUnits(left, right))
     .map(([key, value]) => ({ key, value }));
@@ -216,9 +215,9 @@ export const policyFingerprint = (profile: ProfileKind, policy: SandboxPolicy): 
 
 const currentHostOS = (): Effect.Effect<HostOS, SandboxError> => {
   const { platform } = process;
-  if (platform === "darwin" || platform === "linux" || platform === "win32") {
+  if (platform === "darwin" || platform === "linux" || platform === "win32")
     return Effect.succeed(platform);
-  }
+
   return Effect.fail(
     new SandboxError({
       reason: "UnsupportedPlatform",
@@ -234,7 +233,7 @@ const checkControls = (
   const offered = offeredControls(profile);
   const required = requiredControls(policy);
   const missing = required.find((control) => !offered.includes(control));
-  if (missing !== undefined) {
+  if (missing !== undefined)
     return Effect.fail(
       new SandboxError({
         reason: "MissingControl",
@@ -242,7 +241,7 @@ const checkControls = (
         message: `Sandbox profile ${profile} does not enforce required control ${missing}`,
       }),
     );
-  }
+
   return Effect.succeed({
     profile,
     fingerprint: policyFingerprint(profile, policy),
@@ -258,18 +257,18 @@ export const probePolicy = (
 ): Effect.Effect<SandboxOffer, SandboxError> =>
   Effect.gen(function* () {
     const resolvedOS = hostOS ?? (yield* currentHostOS());
-    if (!profileHostOS[profile].includes(resolvedOS)) {
+    if (!profileHostOS[profile].includes(resolvedOS))
       return yield* new SandboxError({
         reason: "UnsupportedPlatform",
         message: `Sandbox profile ${profile} is not supported on ${resolvedOS}`,
       });
-    }
-    if (!Number.isFinite(policy.limits.timeoutMs) || policy.limits.timeoutMs <= 0) {
+
+    if (!Number.isFinite(policy.limits.timeoutMs) || policy.limits.timeoutMs <= 0)
       return yield* new SandboxError({
         reason: "InvalidPolicy",
         message: "Sandbox timeoutMs must be a positive finite number",
       });
-    }
+
     return yield* checkControls(profile, policy);
   });
 

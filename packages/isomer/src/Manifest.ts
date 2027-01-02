@@ -50,9 +50,8 @@ const boundedRead = (root: string, path: Path.Path) => {
   return (file: string) =>
     AtomicFile.readBytes(path.join(root, file), { maxBytes: remaining, confineTo: root }).pipe(
       Effect.flatMap(({ bytes, truncated }) => {
-        if (truncated) {
-          return Effect.fail(invalid("Project declaration byte budget exceeded"));
-        }
+        if (truncated) return Effect.fail(invalid("Project declaration byte budget exceeded"));
+
         remaining -= bytes.length;
         return Effect.succeed(bytes);
       }),
@@ -88,24 +87,21 @@ const snapshot = Effect.fn(function* (directory: string) {
     Effect.gen(function* () {
       yield* checkScope;
       const data = yield* imports(yield* read("package.json"));
-      if (Object.keys(data.imports).some((key) => key.includes("*") && key !== "#*")) {
+      if (Object.keys(data.imports).some((key) => key.includes("*") && key !== "#*"))
         return yield* invalid("Ambiguous project import scope");
-      }
+
       return data;
     }),
   );
   // Recheck the exact observations after discovery, including the missing
   // nested config. A changed helper invalidates even an equal selected value.
   const verify = Effect.gen(function* () {
-    if (files.has("package.json")) {
-      yield* checkScope;
-    }
+    if (files.has("package.json")) yield* checkScope;
+
     const reread = boundedRead(root, path);
-    for (const [file, expected] of files) {
-      if (digest(yield* reread(file)) !== expected) {
+    for (const [file, expected] of files)
+      if (digest(yield* reread(file)) !== expected)
         yield* invalid("Project changed during declaration loading");
-      }
-    }
   });
   return { root, files, modules: new Map<string, Names>(), read, config, verify, charge: budget() };
 });
@@ -121,9 +117,9 @@ const syntax = (source: string, file: string) =>
 // Reject unusable generated helpers before publication. Their importing
 // project still shares a single budget across all modules at load time.
 export const checkHelper = Effect.fn("Isomer.checkHelper")(function* (source: string) {
-  if (new TextEncoder().encode(source).length > maxBytes) {
+  if (new TextEncoder().encode(source).length > maxBytes)
     return yield* invalid("Project declaration byte budget exceeded");
-  }
+
   const program = yield* syntax(source, "generated helper");
   return yield* interpret(program, budget(), () =>
     Effect.fail(invalid("Unexpected helper import")),
@@ -136,9 +132,8 @@ const provider = (state: Snapshot, specifier: string) =>
       Effect.mapError(() => invalid("Invalid project imports")),
     );
     const file = resolveAlias(config.imports, specifier);
-    if (file === undefined) {
-      return yield* invalid(`Unsupported project import ${specifier}`);
-    }
+    if (file === undefined) return yield* invalid(`Unsupported project import ${specifier}`);
+
     return file;
   });
 
@@ -155,12 +150,11 @@ const load = (
 ): Effect.Effect<Names, InvalidManifest, Services> =>
   Effect.gen(function* () {
     const saved = state.modules.get(file);
-    if (saved) {
-      return saved;
-    }
-    if (state.files.has(file) || depth >= maxDepth || state.files.size >= maxModules) {
+    if (saved) return saved;
+
+    if (state.files.has(file) || depth >= maxDepth || state.files.size >= maxModules)
       return yield* invalid(`Cyclic or oversized project import at ${file}`);
-    }
+
     const program = yield* moduleSyntax(state, file);
     const names = yield* interpret(program, state.charge, (specifier) =>
       provider(state, specifier).pipe(Effect.flatMap((child) => load(state, child, depth + 1))),
@@ -200,9 +194,8 @@ export const manifest = Effect.fn("Isomer.manifest")(function* (directory: strin
   const state = yield* snapshot(directory);
   const names = yield* load(state, "Isomer.ts");
   const value = names.get(name);
-  if (!selected(value)) {
-    return yield* invalid("Missing or invalid named goal");
-  }
+  if (!selected(value)) return yield* invalid("Missing or invalid named goal");
+
   const evidence = {
     name,
     files: Object.fromEntries(state.files),

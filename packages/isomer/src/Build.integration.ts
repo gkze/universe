@@ -32,9 +32,8 @@ const concurrent = Effect.fn(function* (build: string) {
   yield* fs.remove(`${build}/blood-effect.receipt`);
   const pair = yield* Effect.all([overlapping("never"), overlapping("never")], { concurrency: 2 });
   expect(pair.filter((item) => item.cargoShared)).toHaveLength(1);
-  for (const item of pair) {
-    checkOwner(item);
-  }
+  for (const item of pair) checkOwner(item);
+
   const mixed = yield* Effect.all([overlapping("never"), overlapping("always")], {
     concurrency: 2,
   });
@@ -95,9 +94,8 @@ const inspect = Effect.fn(function* ({ build, active, run }: Reference, expected
     },
     bloodReused: expected.libraryReused && expected.engineReused,
   });
-  for (const name of ["engine", "isomer.h", "isomer.dylib"]) {
+  for (const name of ["engine", "isomer.h", "isomer.dylib"])
     yield* run("cmp", [`${build}/candidate/${name}`, `${active}/${name}`]);
-  }
 });
 
 // Hold a second link so the filesystem cannot recycle an inode.

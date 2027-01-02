@@ -154,7 +154,7 @@ priv fn evaluate_child(
     let key_digest = node_key_digest(shared_child_key(branch, scope))
     let cached = cache_lookup(cache, key_digest)
     if cached is .Some(entry) {
-        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, |kind, asked_authority, question| {
+        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, [scope.authority.clone()], |kind, asked_authority, question| {
             observe_world(world, scope.authority, kind, asked_authority, question)
         })
         if valid {
@@ -252,7 +252,7 @@ priv fn evaluate_rule(
     if cached is .Some(entry) {
         let child_key = child.key_digest.clone()
         let child_hash = child.value_hash.clone()
-        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, |kind, asked_authority, question| {
+        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, [scope.authority.clone()], |kind, asked_authority, question| {
             observe_world_with_child(world, scope.authority, child_key, child_hash, kind, asked_authority, question)
         })
         if valid {
@@ -325,7 +325,7 @@ priv fn evaluate_transform(
     if cached is .Some(entry) {
         let child_key = child.key_digest.clone()
         let child_hash = child.value_hash.clone()
-        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, |kind, asked_authority, question| {
+        let valid = validate_trace(entry, scope.policy_digest, scope.producer_contract, [scope.authority.clone()], |kind, asked_authority, question| {
             observe_world_with_child(world, scope.authority, child_key, child_hash, kind, asked_authority, question)
         })
         if valid {
@@ -424,7 +424,7 @@ priv fn validates(
     child_key: str,
     child_hash: str,
 ) -> bool {
-    validate_trace(entry, policy, producer, |kind, asked, question| {
+    validate_trace(entry, policy, producer, [authority.clone()], |kind, asked, question| {
         observe_world_with_child(world, authority, child_key, child_hash, kind, asked, question)
     })
 }
@@ -549,6 +549,19 @@ test "tagged value digests include kind payload and executable flag and validate
     assert validate_value(Value.File { digest: digest_text("payload"), length: 7, executable: true })
     assert !validate_value(Value.File { digest: "", length: 0, executable: false })
     assert !validate_value(Value.File { digest: "zz", length: 0, executable: false })
+    // A digest is a full SHA-256. Shorter or longer hex is not an identity.
+    assert !validate_value(Value.File { digest: "00ff", length: 0, executable: false })
+    assert !validate_value(Value.File { digest: "ab".repeat(31), length: 0, executable: false })
+    assert !validate_value(Value.File { digest: "ab".repeat(33), length: 0, executable: false })
+    assert !validate_value(Value.File { digest: "AB".repeat(32), length: 0, executable: false })
+    assert validate_value(Value.File { digest: "ab".repeat(32), length: 0, executable: false })
+    assert !validate_value(Value.Directory { digest: "00ff", length: 0, entries: [] })
+    assert validate_value(Value.Directory { digest: "ab".repeat(32), length: 0, entries: [] })
+    assert !validate_value(Value.Directory {
+        digest: "ab".repeat(32),
+        length: 0,
+        entries: [ManifestEntry { name: "x", kind: .File, digest: "00ff", length: 0, executable: false }],
+    })
     assert validate_value(Value.Symlink { target_hex: "00ff", length: 2 })
     assert !validate_value(Value.Symlink { target_hex: "00ff", length: 3 })
     assert !validate_value(Value.Symlink { target_hex: "0", length: 0 })
@@ -601,11 +614,27 @@ test "validate_trace checks policy producer authority order and child evidence" 
     assert !validates(entry, world, ISOLATED_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
     assert !validates(entry, world, HOST_POLICY, ISOLATED_PRODUCER, scope.authority, child_key, child_hash)
     assert !validates(entry, world, HOST_POLICY, HOST_PRODUCER, "isolated", child_key, child_hash)
-    assert !validate_trace(entry, HOST_POLICY, HOST_PRODUCER, |_, _, _| .None)
-    assert !validate_trace(entry, HOST_POLICY, HOST_PRODUCER, |kind, asked, question| {
+    assert !validate_trace(entry, HOST_POLICY, HOST_PRODUCER, [scope.authority.clone()], |_, _, _| .None)
+    assert !validate_trace(entry, HOST_POLICY, HOST_PRODUCER, [scope.authority.clone()], |kind, asked, question| {
         if kind == .Membership { .Some(observation_digest("wrong")) }
         else { observe_world_with_child(world, scope.authority, child_key, child_hash, kind, asked, question) }
     })
+    // The validator itself refuses an authority the caller does not accept,
+    // even when the oracle would answer every question.
+    assert validate_trace(entry, HOST_POLICY, HOST_PRODUCER, [scope.authority.clone()], |kind, _, question| {
+        observe_world_with_child(world, scope.authority, child_key, child_hash, kind, scope.authority, question)
+    })
+    assert !validate_trace(entry, HOST_POLICY, HOST_PRODUCER, ["isolated"], |kind, _, question| {
+        observe_world_with_child(world, scope.authority, child_key, child_hash, kind, scope.authority, question)
+    })
+    assert !validate_trace(entry, HOST_POLICY, HOST_PRODUCER, [], |kind, _, question| {
+        observe_world_with_child(world, scope.authority, child_key, child_hash, kind, scope.authority, question)
+    })
+    // A child observation must ask for the key it names.
+    let split_child_trace = entry.trace.clone()
+    split_child_trace[1].question = observation_digest("another child")
+    let split_child = PublishedEvaluation { trace: split_child_trace, ..entry.clone() }
+    assert !valid_published(split_child)
     let bad_answer_trace = entry.trace.clone()
     bad_answer_trace[0].answer_digest = observation_digest("wrong")
     let bad_answer = PublishedEvaluation { trace: bad_answer_trace, ..entry.clone() }
@@ -638,6 +667,8 @@ test "validate_trace checks policy producer authority order and child evidence" 
     assert !validates(bad_hash, world, HOST_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
     let bad_version = PublishedEvaluation { version: 2, ..entry.clone() }
     assert !validates(bad_version, world, HOST_POLICY, HOST_PRODUCER, scope.authority, child_key, child_hash)
+    let short_key = PublishedEvaluation { key_digest: "00ff", ..entry.clone() }
+    assert !valid_published(short_key)
 }
 
 test "shared cache publishes atomically and round-trips through JSON" {
@@ -874,5 +905,5 @@ test "negative lookup and executable flag changes force downstream recomputation
     let fresh_transform = fresh_transform(world, scope)
     assert transform_override.value == fresh_transform.value
     assert transform_override.value_hash == fresh_transform.value_hash
-    assert !validate_trace(child_after_override, HOST_POLICY, HOST_PRODUCER, |_, _, _| .None)
+    assert !validate_trace(child_after_override, HOST_POLICY, HOST_PRODUCER, [scope.authority.clone()], |_, _, _| .None)
 }

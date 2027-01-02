@@ -92,17 +92,43 @@ on replay. Keep builds and file transfer outside transactions.
 **Relations.** Require `NOT NULL` on every component of each unique key.
 Reference rows committed earlier or written in the same transaction.
 
-| Relation   | Key                          | Contents                                                                    |
-| ---------- | ---------------------------- | --------------------------------------------------------------------------- |
-| Job        | Snapshot ID                  | Revision and current attempt                                                |
-| Attempt    | Job, generation, number      | Unique ticket nonce, state and owner epoch                                  |
-| Request    | Request ID                   | Payload digest, job and durable outcome                                     |
-| Value      | Kind, canonical value digest | Verified object reference, length and file executable flag where applicable |
-| Evaluation | Evaluation ID                | Node, attempt and value                                                     |
-| Read       | Evaluation, ordinal          | Question, authority, answer or child value                                  |
-| Head       | Node key                     | Revision and committed evaluation                                           |
-| Claim      | Canonical destination        | Revision and active attempt                                                 |
-| Delivery   | Request, destination         | Value and verified receipt                                                  |
+| Relation    | Key                          | Contents                                                                                   |
+| ----------- | ---------------------------- | ------------------------------------------------------------------------------------------ |
+| Job         | Snapshot ID                  | Revision and current attempt                                                               |
+| Attempt     | Job, generation, number      | Unique ticket nonce, state and owner epoch                                                 |
+| Request     | Request ID                   | Payload digest, job and durable outcome                                                    |
+| Value       | Kind, canonical value digest | Verified object reference, length and file executable flag where applicable                |
+| Evaluation  | Evaluation ID                | Node, attempt and value                                                                    |
+| Read        | Evaluation, ordinal          | Question, authority, answer or child value                                                 |
+| Head        | Node key                     | Revision and committed evaluation                                                          |
+| Claim       | Canonical destination        | Revision and active attempt                                                                |
+| Delivery    | Request, destination         | Value and verified receipt                                                                 |
+| GcRoot      | root ID                      | Kind, target digest, updated time (active/rollback generations, lock scopes, offline pins) |
+| GcLease     | lease ID                     | Holder PID, target digest, acquired time (in-flight staged work)                           |
+| ArtifactRef | From digest, to digest, kind | Transitive closure edge (`TreeChild`, `PrefixRef` or `RuntimeDep`)                         |
+
+**Execution lock and GC.** `execution.lock` is a per-root advisory file in
+the private owner directory. A live `Sealed` attempt holds it shared for the
+whole attempt so owner startup cannot sweep its live `sealed-*` workspace
+and independent keys may execute concurrently via 64 striped `slot-XX.lock`
+files. Owner startup takes `execution.lock` exclusively on a non-blocking
+probe to remove abandoned `stage-*`, `sealed-*` and `.object-*` leftovers
+and reaps stale `gc_lease` rows only when that exclusive acquisition
+succeeds. All owner metadata mutations follow the strict lock order
+`execution.lock` → `coordinator.lock`: `owner_acquire_lease` acquires
+`execution.lock` (`SharedNonBlocking`), inserts the lease row under
+`coordinator.lock` and returns a scoped `OwnerLease` handle released via
+`owner_release_lease(root, move lease)` (succeeding when uncontended or
+shared, and failing closed when held exclusively). `owner_gc_plan` acquires
+`execution.lock` (`ExclusiveNonBlocking`, failing closed with
+`Error.Unavailable` while executions or leases are active) and holds
+`coordinator.lock` across its `BEGIN CONCURRENT` snapshot, disk-digest scan,
+database queries and fail-closed manifest expansion. GC roots (`gc_root`),
+leases (`gc_lease`), `Complete` slot/journal results and reference edges
+(`artifact_ref`, with `TreeChild`, `PrefixRef` and `RuntimeDep` kinds) feed
+`owner_gc_plan` reachability; the physical sweep plus eviction policy is
+owned by [owner.blood](../packages/isomer/src/owner.blood) as recorded in
+[decisions.md](decisions.md#close-isomer-m5m10-locally-inside-universe-with-a-mise-provisioning-seam-2026-12-31).
 
 Keep [file identity](decisions.md#separate-artifact-identity-from-filesystem-projection-2026-12-29)
 distinct from the blob it references. Two file values can differ only in

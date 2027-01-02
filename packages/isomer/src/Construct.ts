@@ -87,9 +87,8 @@ export const construct = (
         1,
       )
     : 1;
-  if (!charge(cost)) {
-    return Effect.fail("Declaration expansion budget exceeded");
-  }
+  if (!charge(cost)) return Effect.fail("Declaration expansion budget exceeded");
+
   const make = Object.hasOwn(constructors, name) ? constructors[name] : undefined;
   return make === undefined ? Effect.fail(unsupported) : make(value);
 };

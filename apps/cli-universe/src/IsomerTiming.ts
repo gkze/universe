@@ -116,9 +116,8 @@ const run = Effect.fn(function* (sample: Sample, direct: boolean, prime?: "prime
     stdout,
     sample.environment.CARGO_TARGET_DIR,
   );
-  if (prime === undefined) {
-    expect(cargo).toEqual({ addonFresh: true, rebuilt: 0 });
-  }
+  if (prime === undefined) expect(cargo).toEqual({ addonFresh: true, rebuilt: 0 });
+
   return { seconds, ...cargo };
 });
 

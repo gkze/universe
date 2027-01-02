@@ -8,6 +8,7 @@ import {
   fileInput,
   macPlatform,
   makeBunRequest,
+  resolveBloodToolchain,
   sealedTimeout,
   setupSealedRoot,
   stageBytes,
@@ -156,6 +157,92 @@ Testing.effect("Target 3: mise-territory config and tool bundle generation in Se
       r2Reused: false,
       invalidated: true,
       hasConfigAndLink: true,
+    });
+  }).pipe(Effect.timeout(sealedTimeout)),
+);
+
+const bloodPackageManifest = [
+  "Package {",
+  '    name: "sealedfixture"',
+  '    version: "0.1.0"',
+  '    src: "src"',
+  "}",
+  "",
+].join("\n");
+
+const bloodSource = (lhs: string, rhs: string, sum: string) =>
+  [
+    "namespace sealedfixture",
+    "",
+    "fn add(a: i64, b: i64) -> i64 { a + b }",
+    "",
+    'test "add works" {',
+    `    assert add(${lhs}, ${rhs}) == ${sum}`,
+    "}",
+    "",
+  ].join("\n");
+
+const bloodRunnerScript = [
+  "#!/bin/sh",
+  "set -eu",
+  'mkdir -p "$ISOMER_TMP/db"',
+  'HOME="$ISOMER_TMP" XDG_CACHE_HOME="$ISOMER_TMP/cache" "$BLOOD_BIN" --db "$ISOMER_TMP/db" test sealedfixture --engine vm > "$ISOMER_OUT/report.txt" 2>&1',
+].join("\n");
+
+const makeBloodVmRequest = (
+  blood: { readonly bloodPath: string; readonly stdStoreFiles: readonly string[] },
+  staged: { readonly runner: StagedRef; readonly pkg: StagedRef; readonly src: StagedRef },
+) => ({
+  operation: "m5-blood-vm-test",
+  semantics_version: 1,
+  tool: { Staged: { relative_path: "bin/run-blood" } },
+  arguments: [],
+  env: [
+    { key: "BLOOD_BIN", value: blood.bloodPath },
+    { key: "NO_COLOR", value: "1" },
+  ],
+  inputs: [
+    fileInput("bin/run-blood", staged.runner, true),
+    fileInput("package.blood", staged.pkg),
+    fileInput("src/math.blood", staged.src),
+  ],
+  read_only_grants: ["/System", "/usr/lib", ...blood.stdStoreFiles],
+  executable_grants: ["/bin", "/usr/bin", blood.bloodPath],
+  declared_outputs: [{ path: "report.txt", kind: "File" }],
+  timeout_ms: buildTimeoutMs,
+  platforms: macPlatform,
+  extra_trace: [],
+});
+
+Testing.effect("Target 4: real Blood package tests run offline in Seatbelt and hit cache", () =>
+  Effect.gen(function* () {
+    const trial = yield* setupSealedRoot;
+    const blood = yield* resolveBloodToolchain;
+    const [runner, pkg, srcV1, srcV2] = yield* Effect.all([
+      stageBytes(trial.root, bloodRunnerScript),
+      stageBytes(trial.root, bloodPackageManifest),
+      stageBytes(trial.root, bloodSource("20", "22", "42")),
+      stageBytes(trial.root, bloodSource("20", "23", "43")),
+    ]);
+    const r1 = yield* trial.run(makeBloodVmRequest(blood, { runner, pkg, src: srcV1 }));
+    const r1Cached = yield* trial.run(makeBloodVmRequest(blood, { runner, pkg, src: srcV1 }));
+    const r2 = yield* trial.run(makeBloodVmRequest(blood, { runner, pkg, src: srcV2 }));
+    const [repEntry] = r1.value.Directory.entries;
+    const report = yield* trial.fs.readFileString(`${trial.root}/sha256-${repEntry?.digest}`);
+    expect({
+      r1Reused: r1.reused,
+      r1CachedReused: r1Cached.reused,
+      r2Reused: r2.reused,
+      differentDigest: r1.key_digest !== r2.key_digest,
+      sameOutput: r1.value_hash === r2.value_hash,
+      passed: report.includes("add works") || report.includes("1 passed"),
+    }).toEqual({
+      r1Reused: false,
+      r1CachedReused: true,
+      r2Reused: false,
+      differentDigest: true,
+      sameOutput: true,
+      passed: true,
     });
   }).pipe(Effect.timeout(sealedTimeout)),
 );

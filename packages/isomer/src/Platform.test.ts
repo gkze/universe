@@ -58,9 +58,7 @@ const supported = [macos, linuxArm64, linuxX86] as const;
 describe("detectPlatform", () => {
   Testing.effect("maps every supported operating system and architecture to its descriptor", () =>
     Effect.gen(function* () {
-      for (const spec of supported) {
-        expect(yield* detectPlatform(spec.os, spec.arch)).toEqual(spec);
-      }
+      for (const spec of supported) expect(yield* detectPlatform(spec.os, spec.arch)).toEqual(spec);
     }),
   );
 
@@ -109,9 +107,7 @@ describe("artifact names and targets", () => {
     expect(linuxArm64.sharedLibraryName).toBe("isomer.so");
     expect(linuxX86.sharedLibraryExt).toBe("so");
     expect(linuxX86.sharedLibraryName).toBe("isomer.so");
-    for (const spec of supported) {
-      expect(spec.staticLibraryName).toBe("libisomer_turso.a");
-    }
+    for (const spec of supported) expect(spec.staticLibraryName).toBe("libisomer_turso.a");
   });
 
   test("joins the shared library name to the build directory", () => {
@@ -126,13 +122,12 @@ describe("artifact names and targets", () => {
       supportsSeatbelt: true,
       supportsSwiftPM: true,
     });
-    for (const spec of [linuxArm64, linuxX86]) {
+    for (const spec of [linuxArm64, linuxX86])
       expect(spec).toMatchObject({
         supportsFullFsync: false,
         supportsSeatbelt: false,
         supportsSwiftPM: false,
       });
-    }
   });
 });
 
@@ -155,14 +150,13 @@ describe("advisoryLockStrategy", () => {
   });
 
   test("uses flock on an open descriptor on Linux", () => {
-    for (const spec of [linuxArm64, linuxX86]) {
+    for (const spec of [linuxArm64, linuxX86])
       expect(advisoryLockStrategy(spec)).toEqual({
         kind: "linux-flock",
         syscall: "flock",
         shared: "LOCK_SH",
         exclusive: "LOCK_EX",
       });
-    }
   });
 });
 
@@ -170,9 +164,8 @@ describe("HostPlatform schema", () => {
   Testing.effect("accepts complete descriptors and rejects mismatched platform fields", () =>
     Effect.gen(function* () {
       const decode = Schema.decodeUnknownEffect(HostPlatform, { onExcessProperty: "error" });
-      for (const spec of supported) {
-        expect(yield* decode(spec)).toEqual(spec);
-      }
+      for (const spec of supported) expect(yield* decode(spec)).toEqual(spec);
+
       for (const invalid of [
         { ...macos, arch: "x64" },
         { ...linuxArm64, os: "darwin" },

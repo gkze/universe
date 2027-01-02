@@ -1,0 +1,855 @@
+// Exercise Isomer.lock v1 canonical encoding, strict decoding, graph checks,
+// closure slicing, node-key inputs, mirrors and cross-lock agreement.
+namespace isomer
+
+priv fn lock_test_hex(letter: str) -> str {
+    letter.repeat(64)
+}
+
+priv fn lock_test_prefix(letter: str) -> str {
+    letter.repeat(32)
+}
+
+priv fn lock_test_pin_full(
+    slot: str,
+    target: ResolutionTarget,
+    state: TargetState,
+    fetch: Option<str>,
+    tree: Option<str>,
+    prefix: Option<str>,
+    dependencies: Vec<str>,
+    provenance: Option<str>,
+) -> LockPin {
+    LockPin {
+        slot: slot.clone(),
+        target,
+        state,
+        fetch_digest: fetch.clone(),
+        tree_digest: tree.clone(),
+        prefix_id: prefix.clone(),
+        r#requires: dependencies.clone(),
+        provider_provenance: provenance.clone(),
+    }
+}
+
+priv fn lock_test_pin(
+    slot: str,
+    target: ResolutionTarget,
+    state: TargetState,
+    fetch: Option<str>,
+    tree: Option<str>,
+) -> LockPin {
+    lock_test_pin_full(slot, target, state, fetch, tree, .None, [], .None)
+}
+
+priv fn lock_test_mirror(
+    ecosystem: MirrorEcosystem,
+    path: str,
+    manifest: str,
+    tree: str,
+) -> LockMirror {
+    LockMirror {
+        ecosystem,
+        manifest_rel_path: path.clone(),
+        manifest_digest: manifest.clone(),
+        tree_digest: tree.clone(),
+        supported_targets: [.MacOSARM64, .Portable],
+    }
+}
+
+priv fn lock_test_lock(
+    targets: Vec<ResolutionTarget>,
+    pins: Vec<LockPin>,
+    mirrors: Vec<LockMirror>,
+) -> LockV1 {
+    LockV1 {
+        schema_version: 1,
+        ingest_semantics_version: 1,
+        supported_targets: targets.clone(),
+        pins: pins.clone(),
+        mirrors: mirrors.clone(),
+    }
+}
+
+priv fn lock_test_base_lock() -> LockV1 {
+    let pins: Vec<LockPin> = [
+        lock_test_pin_full(
+            "base",
+            .Portable,
+            .Realized,
+            .Some(lock_test_hex("a")),
+            .Some(lock_test_hex("b")),
+            .Some(lock_test_prefix("c")),
+            [],
+            .Some("mise:cargo"),
+        ),
+        lock_test_pin_full(
+            "tool",
+            .MacOSARM64,
+            .Resolved,
+            .Some(lock_test_hex("d")),
+            .None,
+            .None,
+            ["base"],
+            .None,
+        ),
+        lock_test_pin_full("tool", .Portable, .Unsupported, .None, .None, .None, ["base"], .None),
+    ]
+    let mirrors: Vec<LockMirror> = [
+        lock_test_mirror(.CargoVendor, "packages/meerkat", lock_test_hex("e"), lock_test_hex("f")),
+        lock_test_mirror(
+            .CargoVendor,
+            "packages/sequoia-keystore",
+            lock_test_hex("a"),
+            lock_test_hex("b"),
+        ),
+        lock_test_mirror(.SwiftGitCache, ".", lock_test_hex("c"), lock_test_hex("d")),
+    ]
+    lock_test_lock([.MacOSARM64, .LinuxARM64, .Portable], pins, mirrors)
+}
+
+priv fn lock_test_parity_lock() -> LockV1 {
+    let pins: Vec<LockPin> = [
+        lock_test_pin_full(
+            "base",
+            .MacOSARM64,
+            .Realized,
+            .Some(lock_test_hex("a")),
+            .Some(lock_test_hex("b")),
+            .Some("0123456789abcdef0123456789abcdef"),
+            [],
+            .Some("mise@2027.01"),
+        ),
+        lock_test_pin_full(
+            "base",
+            .Portable,
+            .Resolved,
+            .Some(lock_test_hex("c")),
+            .None,
+            .None,
+            [],
+            .None,
+        ),
+        lock_test_pin_full(
+            "tool",
+            .MacOSARM64,
+            .Resolved,
+            .Some(lock_test_hex("d")),
+            .None,
+            .None,
+            ["base"],
+            .None,
+        ),
+        lock_test_pin("tool", .Portable, .Unsupported, .None, .None),
+    ]
+    let cargo = lock_test_mirror(.CargoVendor, ".", lock_test_hex("e"), lock_test_hex("f"))
+    let bun = lock_test_mirror(
+        .BunNodeModules,
+        "packages/isomer",
+        lock_test_hex("0"),
+        lock_test_hex("a"),
+    )
+    bun.supported_targets = [.MacOSARM64]
+    let lock = lock_test_lock([.MacOSARM64, .LinuxARM64, .Portable], pins, [cargo, bun])
+    lock.schema = .Some("./packages/isomer/schemas/isomer-lock.v1.schema.json")
+    lock
+}
+
+priv fn lock_test_golden_parity_lock() -> str {
+    r#"{
+  "$schema": "./packages/isomer/schemas/isomer-lock.v1.schema.json",
+  "ingest_semantics_version": 1,
+  "mirrors": [
+    {
+      "ecosystem": "CargoVendor",
+      "manifest_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "manifest_rel_path": ".",
+      "supported_targets": [
+        "MacOSARM64",
+        "Portable"
+      ],
+      "tree_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
+      "ecosystem": "BunNodeModules",
+      "manifest_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "manifest_rel_path": "packages/isomer",
+      "supported_targets": [
+        "MacOSARM64"
+      ],
+      "tree_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "pins": [
+    {
+      "fetch_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "prefix_id": "0123456789abcdef0123456789abcdef",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "base",
+      "state": "Realized",
+      "target": "MacOSARM64",
+      "tree_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "fetch_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "requires": [],
+      "slot": "base",
+      "state": "Resolved",
+      "target": "Portable"
+    },
+    {
+      "fetch_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "requires": [
+        "base"
+      ],
+      "slot": "tool",
+      "state": "Resolved",
+      "target": "MacOSARM64"
+    },
+    {
+      "requires": [],
+      "slot": "tool",
+      "state": "Unsupported",
+      "target": "Portable"
+    }
+  ],
+  "schema_version": 1,
+  "supported_targets": [
+    "MacOSARM64",
+    "LinuxARM64",
+    "Portable"
+  ]
+}
+"#
+}
+
+test "LockV1 canonical roundtrip keeps sorted keys and omits None fields" {
+    let lock = lock_test_base_lock()
+    check_lock(lock)?
+    let encoded = encode_lock_canonical(lock)
+    assert encoded.ends_with("\n")
+    assert encoded.starts_with("{\n  \"ingest_semantics_version\": 1,\n  \"mirrors\": [\n")
+    assert encoded.contains("\"schema_version\": 1")
+    assert !encoded.contains("null")
+    let decoded = decode_lock_canonical(encoded)?
+    assert decoded == lock
+    assert encode_lock_canonical(decoded) == encoded
+
+    let bare_pins: Vec<LockPin> = [
+        lock_test_pin("bare", .Portable, .Unsupported, .None, .None),
+    ]
+    let bare = lock_test_lock([.Portable], bare_pins, [])
+    let bare_text = encode_lock_canonical(bare)
+    assert !bare_text.contains("\"fetch_digest\"")
+    assert !bare_text.contains("\"tree_digest\"")
+    assert !bare_text.contains("\"prefix_id\"")
+    assert !bare_text.contains("\"provider_provenance\"")
+    assert decode_lock_canonical(bare_text)? == bare
+}
+
+test "LockV1 supports optional $schema in canonical key order" {
+    let lock = lock_test_base_lock()
+    lock.schema = .Some("./packages/isomer/schemas/isomer-lock.v1.schema.json")
+    check_lock(lock)?
+    let encoded = encode_lock_canonical(lock)
+    assert encoded.starts_with(
+        r#"{
+  "$schema": "./packages/isomer/schemas/isomer-lock.v1.schema.json",
+  "ingest_semantics_version": 1,"#,
+    )
+    let decoded = decode_lock_canonical(encoded)?
+    assert decoded == lock
+    assert decoded.schema is .Some(value) && value == "./packages/isomer/schemas/isomer-lock.v1.schema.json"
+    assert !encode_lock_canonical(lock_test_base_lock()).contains(r"$schema")
+}
+
+test "LockV1 strict decode rejects unknown keys, bad spacing and null options" {
+    let encoded = encode_lock_canonical(lock_test_base_lock())
+    assert (try decode_lock_canonical(encoded.replace(
+        "\"schema_version\": 1,",
+        "\"schema_version\": 1,\n  \"unknown_key\": 0,",
+    ))) is .Err(.InvalidRequest)
+    assert (try decode_lock_canonical(encoded.replace("\n  \"", "\n    \""))) is .Err(.InvalidRequest)
+    assert (try decode_lock_canonical(encoded.trim_end())) is .Err(.InvalidRequest)
+    let leading = " $encoded"
+    assert (try decode_lock_canonical(leading)) is .Err(.InvalidRequest)
+
+    let bare_pins: Vec<LockPin> = [
+        lock_test_pin("bare", .Portable, .Unsupported, .None, .None),
+    ]
+    let bare = lock_test_lock([.Portable], bare_pins, [])
+    let with_null = encode_lock_canonical(bare).replace(
+        "\"requires\": []",
+        "\"prefix_id\": null,\n      \"requires\": []",
+    )
+    assert (try decode_lock_canonical(with_null)) is .Err(.InvalidRequest)
+}
+
+test "LockV1 validation rejects unsorted, duplicate and malformed entries" {
+    let descending_pins: Vec<LockPin> = [
+        lock_test_pin("zeta", .Portable, .Unsupported, .None, .None),
+        lock_test_pin("alpha", .Portable, .Unsupported, .None, .None),
+    ]
+    assert (try check_lock(lock_test_lock([.Portable], descending_pins, []))) is .Err(.InvalidRequest)
+
+    let duplicate_pins: Vec<LockPin> = [
+        lock_test_pin("alpha", .Portable, .Unsupported, .None, .None),
+        lock_test_pin("alpha", .Portable, .Unsupported, .None, .None),
+    ]
+    assert (try check_lock(lock_test_lock([.Portable], duplicate_pins, []))) is .Err(.InvalidRequest)
+
+    let good_pins: Vec<LockPin> = [
+        lock_test_pin("alpha", .Portable, .Unsupported, .None, .None),
+    ]
+    assert (try check_lock(lock_test_lock([.Portable, .MacOSARM64], good_pins.clone(), []))) is
+    .Err(.InvalidRequest)
+    assert (try check_lock(lock_test_lock([], good_pins.clone(), []))) is .Err(.InvalidRequest)
+
+    let unsorted_mirrors: Vec<LockMirror> = [
+        lock_test_mirror(.SwiftGitCache, ".", lock_test_hex("a"), lock_test_hex("b")),
+        lock_test_mirror(.CargoVendor, "packages/a", lock_test_hex("c"), lock_test_hex("d")),
+    ]
+    assert (try check_lock(lock_test_lock([.MacOSARM64, .Portable], good_pins.clone(), unsorted_mirrors))) is
+    .Err(.InvalidRequest)
+
+    let duplicate_mirrors: Vec<LockMirror> = [
+        lock_test_mirror(.CargoVendor, "packages/a", lock_test_hex("a"), lock_test_hex("b")),
+        lock_test_mirror(.CargoVendor, "packages/a", lock_test_hex("c"), lock_test_hex("d")),
+    ]
+    assert (try check_lock(lock_test_lock([.MacOSARM64, .Portable], good_pins.clone(), duplicate_mirrors))) is
+    .Err(.InvalidRequest)
+
+    let bad_path = lock_test_mirror(.CargoVendor, "packages/a", lock_test_hex("a"), lock_test_hex("b"))
+    bad_path.manifest_rel_path = "../escape"
+    assert (try check_lock(lock_test_lock([.MacOSARM64, .Portable], good_pins.clone(), [bad_path]))) is
+    .Err(.InvalidRequest)
+
+    let bad_digest = lock_test_mirror(.CargoVendor, "packages/a", lock_test_hex("a"), lock_test_hex("b"))
+    bad_digest.tree_digest = "abc"
+    assert (try check_lock(lock_test_lock([.MacOSARM64, .Portable], good_pins.clone(), [bad_digest]))) is
+    .Err(.InvalidRequest)
+
+    let bad_target = lock_test_mirror(.CargoVendor, "packages/a", lock_test_hex("a"), lock_test_hex("b"))
+    bad_target.supported_targets = [.LinuxX86_64]
+    assert (try check_lock(lock_test_lock([.MacOSARM64, .Portable], good_pins.clone(), [bad_target]))) is
+    .Err(.InvalidRequest)
+
+    let empty_mirror_targets = lock_test_mirror(
+        .CargoVendor,
+        "packages/a",
+        lock_test_hex("a"),
+        lock_test_hex("b"),
+    )
+    empty_mirror_targets.supported_targets = []
+    assert (try check_lock(lock_test_lock(
+        [.MacOSARM64, .Portable],
+        good_pins.clone(),
+        [empty_mirror_targets],
+    ))) is .Err(.InvalidRequest)
+
+    let bad_schema = lock_test_lock([.Portable], good_pins.clone(), [])
+    bad_schema.schema_version = 2
+    assert (try check_lock(bad_schema)) is .Err(.InvalidRequest)
+    let bad_ingest = lock_test_lock([.Portable], good_pins.clone(), [])
+    bad_ingest.ingest_semantics_version = 2
+    assert (try check_lock(bad_ingest)) is .Err(.InvalidRequest)
+
+    let bad_slot = lock_test_pin("alpha", .Portable, .Unsupported, .None, .None)
+    bad_slot.slot = "bad\nslot"
+    assert (try check_lock(lock_test_lock([.Portable], [bad_slot], []))) is .Err(.InvalidRequest)
+
+    let unsorted_requires = lock_test_pin_full(
+        "alpha",
+        .Portable,
+        .Unsupported,
+        .None,
+        .None,
+        .None,
+        ["b", "a"],
+        .None,
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [unsorted_requires], []))) is
+    .Err(.InvalidRequest)
+}
+
+test "LockV1 state and digest invariants are enforced" {
+    let good_tree = lock_test_hex("b")
+    let good_fetch = lock_test_hex("a")
+    let realized = lock_test_pin(
+        "slot",
+        .Portable,
+        .Realized,
+        .Some(good_fetch.clone()),
+        .Some(good_tree.clone()),
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [realized], []))) is .Ok(_)
+
+    let short_fetch = lock_test_pin(
+        "slot",
+        .Portable,
+        .Realized,
+        .Some("abc"),
+        .Some(good_tree.clone()),
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [short_fetch], []))) is .Err(.InvalidRequest)
+    let short_tree = lock_test_pin(
+        "slot",
+        .Portable,
+        .Realized,
+        .Some(good_fetch.clone()),
+        .Some("abc"),
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [short_tree], []))) is .Err(.InvalidRequest)
+    let upper_fetch = lock_test_pin(
+        "slot",
+        .Portable,
+        .Realized,
+        .Some("A".repeat(64)),
+        .Some(good_tree.clone()),
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [upper_fetch], []))) is .Err(.InvalidRequest)
+    let realized_without_tree = lock_test_pin(
+        "slot",
+        .Portable,
+        .Realized,
+        .Some(good_fetch.clone()),
+        .None,
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [realized_without_tree], []))) is
+    .Err(.InvalidRequest)
+    let realized_without_fetch = lock_test_pin(
+        "slot",
+        .Portable,
+        .Realized,
+        .None,
+        .Some(good_tree.clone()),
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [realized_without_fetch], []))) is
+    .Err(.InvalidRequest)
+
+    let resolved = lock_test_pin(
+        "slot",
+        .Portable,
+        .Resolved,
+        .Some(good_fetch.clone()),
+        .None,
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [resolved], []))) is .Ok(_)
+    let resolved_with_tree = lock_test_pin(
+        "slot",
+        .Portable,
+        .Resolved,
+        .Some(good_fetch.clone()),
+        .Some(good_tree.clone()),
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [resolved_with_tree], []))) is
+    .Err(.InvalidRequest)
+    let resolved_without_fetch = lock_test_pin("slot", .Portable, .Resolved, .None, .None)
+    assert (try check_lock(lock_test_lock([.Portable], [resolved_without_fetch], []))) is
+    .Err(.InvalidRequest)
+
+    let unsupported = lock_test_pin("slot", .Portable, .Unsupported, .None, .None)
+    assert (try check_lock(lock_test_lock([.Portable], [unsupported], []))) is .Ok(_)
+    let unsupported_fetch = lock_test_pin(
+        "slot",
+        .Portable,
+        .Unsupported,
+        .Some(good_fetch.clone()),
+        .None,
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [unsupported_fetch], []))) is
+    .Err(.InvalidRequest)
+    let unsupported_tree = lock_test_pin(
+        "slot",
+        .Portable,
+        .Unsupported,
+        .None,
+        .Some(good_tree.clone()),
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [unsupported_tree], []))) is
+    .Err(.InvalidRequest)
+    let unsupported_prefix = lock_test_pin_full(
+        "slot",
+        .Portable,
+        .Unsupported,
+        .None,
+        .None,
+        .Some(lock_test_prefix("c")),
+        [],
+        .None,
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [unsupported_prefix], []))) is
+    .Err(.InvalidRequest)
+
+    let bad_prefix = lock_test_pin_full(
+        "slot",
+        .Portable,
+        .Realized,
+        .Some(good_fetch.clone()),
+        .Some(good_tree.clone()),
+        .Some("c".repeat(31)),
+        [],
+        .None,
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [bad_prefix], []))) is .Err(.InvalidRequest)
+    let upper_prefix = lock_test_pin_full(
+        "slot",
+        .Portable,
+        .Realized,
+        .Some(good_fetch),
+        .Some(good_tree),
+        .Some("C".repeat(32)),
+        [],
+        .None,
+    )
+    assert (try check_lock(lock_test_lock([.Portable], [upper_prefix], []))) is .Err(.InvalidRequest)
+}
+
+test "LockV1 requires edges reject missing pins and cycles via graph.blood" {
+    let missing = lock_test_pin_full(
+        "tool",
+        .Portable,
+        .Unsupported,
+        .None,
+        .None,
+        .None,
+        ["missing"],
+        .None,
+    )
+    let missing_lock = lock_test_lock([.Portable], [missing], [])
+    assert (try check_lock(missing_lock)) is .Err(.InvalidRequest)
+    assert (try decode_lock_canonical(encode_lock_canonical(missing_lock))) is .Err(.InvalidRequest)
+
+    let cycle_pins: Vec<LockPin> = [
+        lock_test_pin_full("alpha", .Portable, .Unsupported, .None, .None, .None, ["beta"], .None),
+        lock_test_pin_full("beta", .Portable, .Unsupported, .None, .None, .None, ["alpha"], .None),
+    ]
+    let cycle_lock = lock_test_lock([.Portable], cycle_pins, [])
+    assert (try check_lock(cycle_lock)) is .Err(.InvalidRequest)
+    assert (try decode_lock_canonical(encode_lock_canonical(cycle_lock))) is .Err(.InvalidRequest)
+    assert (try pin_closure(cycle_lock, "alpha", .Portable)) is .Err(.InvalidRequest)
+    assert (try pin_closure_key_input(cycle_lock, "alpha", .Portable)) is .Err(.InvalidRequest)
+
+    let target_only_pins: Vec<LockPin> = [
+        lock_test_pin_full(
+            "consumer",
+            .MacOSARM64,
+            .Unsupported,
+            .None,
+            .None,
+            .None,
+            ["dep"],
+            .None,
+        ),
+        lock_test_pin("dep", .LinuxARM64, .Unsupported, .None, .None),
+    ]
+    assert (try check_lock(lock_test_lock([.MacOSARM64, .LinuxARM64], target_only_pins, []))) is
+    .Err(.InvalidRequest)
+}
+
+test "LockV1 pin_closure slices compatible forward dependencies" {
+    let pins: Vec<LockPin> = [
+        lock_test_pin_full(
+            "base",
+            .Portable,
+            .Realized,
+            .Some(lock_test_hex("a")),
+            .Some(lock_test_hex("b")),
+            .None,
+            [],
+            .None,
+        ),
+        lock_test_pin_full(
+            "mid",
+            .MacOSARM64,
+            .Resolved,
+            .Some(lock_test_hex("c")),
+            .None,
+            .None,
+            ["base"],
+            .None,
+        ),
+        lock_test_pin("other", .Portable, .Unsupported, .None, .None),
+        lock_test_pin_full(
+            "top",
+            .MacOSARM64,
+            .Resolved,
+            .Some(lock_test_hex("d")),
+            .None,
+            .None,
+            ["mid"],
+            .None,
+        ),
+    ]
+    let lock = lock_test_lock([.MacOSARM64, .Portable], pins, [])
+    check_lock(lock)?
+    let top = pin_closure(lock, "top", .MacOSARM64)?
+    assert top.len() == 3
+    assert top[0].slot == "base"
+    assert top[1].slot == "mid"
+    assert top[2].slot == "top"
+    let mid = pin_closure(lock, "mid", .MacOSARM64)?
+    assert mid.len() == 2
+    assert mid[0].slot == "base"
+    assert mid[1].slot == "mid"
+    let base = pin_closure(lock, "base", .Portable)?
+    assert base.len() == 1
+    assert base[0].slot == "base"
+    assert (try pin_closure(lock, "missing", .Portable)) is .Err(.InvalidRequest)
+    assert (try pin_closure(lock, "top", .Portable)) is .Err(.InvalidRequest)
+}
+
+test "LockV1 pin_node_key_input excludes provider provenance and Portable target" {
+    let portable = lock_test_pin_full(
+        "tool",
+        .Portable,
+        .Resolved,
+        .Some(lock_test_hex("a")),
+        .None,
+        .Some(lock_test_prefix("b")),
+        ["base"],
+        .Some("mise:cargo"),
+    )
+    let changed_provider = portable.clone()
+    changed_provider.provider_provenance = .Some("another-provider")
+    let absent_provider = portable.clone()
+    absent_provider.provider_provenance = .None
+    let key = pin_node_key_input(portable)
+    assert key == pin_node_key_input(changed_provider)
+    assert key == pin_node_key_input(absent_provider)
+    assert !key.contains("mise:cargo")
+    assert !key.contains("target")
+
+    let other_target = portable.clone()
+    other_target.target = .MacOSARM64
+    let target_key = pin_node_key_input(other_target)
+    assert target_key != key
+    assert target_key.contains("target")
+
+    let other_fetch = portable.clone()
+    other_fetch.fetch_digest = .Some(lock_test_hex("c"))
+    assert pin_node_key_input(other_fetch) != key
+    let other_slot = portable.clone()
+    other_slot.slot = "other"
+    assert pin_node_key_input(other_slot) != key
+    let other_requires = portable.clone()
+    other_requires.r#requires = ["base", "z"]
+    assert pin_node_key_input(other_requires) != key
+    let other_prefix = portable.clone()
+    other_prefix.prefix_id = .Some(lock_test_prefix("d"))
+    assert pin_node_key_input(other_prefix) != key
+}
+
+test "LockV1 rejects a usable pin that requires an Unsupported pin" {
+    let base = lock_test_pin("base", .Portable, .Unsupported, .None, .None)
+    let realized = lock_test_pin_full(
+        "tool",
+        .Portable,
+        .Realized,
+        .Some(lock_test_hex("a")),
+        .Some(lock_test_hex("b")),
+        .None,
+        ["base"],
+        .None,
+    )
+    let lock = lock_test_lock([.Portable], [base.clone(), realized], [])
+    assert (try check_lock(lock)) is .Err(.InvalidRequest)
+    assert (try pin_closure(lock, "tool", .Portable)) is .Err(.InvalidRequest)
+    let resolved = lock_test_pin_full("tool", .Portable, .Resolved, .Some(lock_test_hex("a")), .None, .None, ["base"], .None)
+    assert (try check_lock(lock_test_lock([.Portable], [base.clone(), resolved], []))) is .Err(.InvalidRequest)
+    // The exact target wins over the Portable fallback, usable or not.
+    let exact = lock_test_pin("base", .MacOSARM64, .Unsupported, .None, .None)
+    let usable_base = lock_test_pin("base", .Portable, .Resolved, .Some(lock_test_hex("c")), .None)
+    let mac_tool = lock_test_pin_full("tool", .MacOSARM64, .Resolved, .Some(lock_test_hex("a")), .None, .None, ["base"], .None)
+    let shadowed = lock_test_lock([.MacOSARM64, .Portable], [exact, usable_base, mac_tool], [])
+    assert (try check_lock(shadowed)) is .Err(.InvalidRequest)
+    // An Unsupported pin may name what it would have needed.
+    let idle = lock_test_pin_full("tool", .Portable, .Unsupported, .None, .None, .None, ["base"], .None)
+    assert (try check_lock(lock_test_lock([.Portable], [base, idle], []))) is .Ok(_)
+}
+
+test "LockV1 rejects a pin for a target the lock does not support" {
+    let pin = lock_test_pin("tool", .LinuxX86_64, .Resolved, .Some(lock_test_hex("a")), .None)
+    assert (try check_lock(lock_test_lock([.MacOSARM64, .Portable], [pin.clone()], []))) is .Err(.InvalidRequest)
+    assert (try check_lock(lock_test_lock([.LinuxX86_64], [pin], []))) is .Ok(_)
+    let portable = lock_test_pin("tool", .Portable, .Resolved, .Some(lock_test_hex("a")), .None)
+    assert (try check_lock(lock_test_lock([.MacOSARM64], [portable], []))) is .Err(.InvalidRequest)
+}
+
+test "LockV1 pin_closure_key_input changes with any pin in the closure" {
+    let leaf = lock_test_pin("leaf", .Portable, .Resolved, .Some(lock_test_hex("a")), .None)
+    let middle = lock_test_pin_full("middle", .Portable, .Resolved, .Some(lock_test_hex("b")), .None, .None, ["leaf"], .None)
+    let top = lock_test_pin_full("top", .Portable, .Resolved, .Some(lock_test_hex("c")), .None, .None, ["middle"], .Some("mise:cargo"))
+    let aside = lock_test_pin("aside", .Portable, .Resolved, .Some(lock_test_hex("d")), .None)
+    let lock = lock_test_lock([.Portable], [aside.clone(), leaf.clone(), middle.clone(), top.clone()], [])
+    let key = pin_closure_key_input(lock, "top", .Portable)?
+    // The pin's own key input cannot see a changed transitive dependency.
+    let moved_leaf = leaf.clone()
+    moved_leaf.fetch_digest = .Some(lock_test_hex("e"))
+    let moved = lock_test_lock([.Portable], [aside.clone(), moved_leaf, middle.clone(), top.clone()], [])
+    assert pin_node_key_input(moved.pins[3]) == pin_node_key_input(lock.pins[3])
+    assert pin_closure_key_input(moved, "top", .Portable)? != key
+    // Pins outside the closure and provider provenance do not enter it.
+    let moved_aside = aside.clone()
+    moved_aside.fetch_digest = .Some(lock_test_hex("f"))
+    let other_provider = top.clone()
+    other_provider.provider_provenance = .None
+    let unrelated = lock_test_lock([.Portable], [moved_aside, leaf.clone(), middle.clone(), other_provider], [])
+    assert pin_closure_key_input(unrelated, "top", .Portable)? == key
+    // Different roots over an overlapping closure stay distinct.
+    assert pin_closure_key_input(lock, "middle", .Portable)? != key
+    assert (try pin_closure_key_input(lock, "missing", .Portable)) is .Err(.InvalidRequest)
+}
+
+test "LockV1 mirrors span multiple workspaces and ecosystems" {
+    let pins: Vec<LockPin> = [
+        lock_test_pin("alpha", .Portable, .Unsupported, .None, .None),
+    ]
+    let cargo = lock_test_mirror(
+        .CargoVendor,
+        "packages/meerkat",
+        lock_test_hex("a"),
+        lock_test_hex("b"),
+    )
+    cargo.supported_targets = [.MacOSARM64, .LinuxARM64, .Portable]
+    let swift = lock_test_mirror(
+        .SwiftGitCache,
+        ".",
+        lock_test_hex("c"),
+        lock_test_hex("d"),
+    )
+    swift.supported_targets = [.MacOSARM64]
+    let bun = lock_test_mirror(
+        .BunNodeModules,
+        "packages/meerkat",
+        lock_test_hex("e"),
+        lock_test_hex("f"),
+    )
+    let blood = lock_test_mirror(
+        .BloodPackages,
+        "apps/cli-universe",
+        lock_test_hex("a"),
+        lock_test_hex("c"),
+    )
+    let mirrors: Vec<LockMirror> = [cargo, swift, bun, blood]
+    let lock = lock_test_lock([.MacOSARM64, .LinuxARM64, .Portable], pins, mirrors)
+    check_lock(lock)?
+    let text = encode_lock_canonical(lock)
+    let decoded = decode_lock_canonical(text)?
+    assert decoded == lock
+    assert decoded.mirrors.len() == 4
+    assert decoded.mirrors[0].ecosystem == .CargoVendor
+    assert decoded.mirrors[0].manifest_rel_path == "packages/meerkat"
+    assert decoded.mirrors[1].ecosystem == .SwiftGitCache
+    assert decoded.mirrors[1].manifest_rel_path == "."
+    assert decoded.mirrors[2].ecosystem == .BunNodeModules
+    assert decoded.mirrors[3].ecosystem == .BloodPackages
+    assert decoded.mirrors[2].manifest_rel_path == "packages/meerkat"
+}
+
+test "LockV1 cross-lock agreement requires shared effective pins unless overridden" {
+    let workspace = lock_test_base_lock()
+    let device = lock_test_base_lock()
+    check_lock_agreement(workspace, device, [])?
+
+    let device_pins = workspace.pins.clone()
+    device_pins[1].fetch_digest = .Some(lock_test_hex("e"))
+    let diverged = lock_test_lock(
+        workspace.supported_targets.clone(),
+        device_pins,
+        workspace.mirrors.clone(),
+    )
+    check_lock(diverged)?
+    assert (try check_lock_agreement(workspace, diverged, [])) is .Err(.InvalidRequest)
+    check_lock_agreement(workspace, diverged, ["tool"])?
+    assert (try check_lock_agreement(workspace, diverged, ["base"])) is .Err(.InvalidRequest)
+
+    let extra_pin = lock_test_pin(
+        "other",
+        .LinuxARM64,
+        .Resolved,
+        .Some(lock_test_hex("e")),
+        .None,
+    )
+    let additions_pins: Vec<LockPin> = [
+        workspace.pins[0].clone(),
+        extra_pin,
+        workspace.pins[1].clone(),
+        workspace.pins[2].clone(),
+    ]
+    let device_additions = lock_test_lock(
+        workspace.supported_targets.clone(),
+        additions_pins,
+        workspace.mirrors.clone(),
+    )
+    check_lock(device_additions)?
+    check_lock_agreement(workspace, device_additions, [])?
+    assert (try check_lock_agreement(workspace, device_additions, [""])) is .Err(.InvalidRequest)
+
+    let shadow_portable = lock_test_pin(
+        "shadow",
+        .Portable,
+        .Resolved,
+        .Some(lock_test_hex("a")),
+        .None,
+    )
+    let shadow_workspace = lock_test_lock([.MacOSARM64, .Portable], [shadow_portable], [])
+    let shadow_concrete = lock_test_pin(
+        "shadow",
+        .MacOSARM64,
+        .Resolved,
+        .Some(lock_test_hex("b")),
+        .None,
+    )
+    let shadow_device = lock_test_lock([.MacOSARM64, .Portable], [shadow_concrete], [])
+    check_lock(shadow_workspace)?
+    check_lock(shadow_device)?
+    assert (try check_lock_agreement(shadow_workspace, shadow_device, [])) is .Err(.InvalidRequest)
+    assert (try check_lock_agreement(shadow_device, shadow_workspace, [])) is .Err(.InvalidRequest)
+    check_lock_agreement(shadow_workspace, shadow_device, ["shadow"])?
+    let shadow_matching_pin = lock_test_pin(
+        "shadow",
+        .MacOSARM64,
+        .Resolved,
+        .Some(lock_test_hex("a")),
+        .None,
+    )
+    let shadow_matching = lock_test_lock([.MacOSARM64, .Portable], [shadow_matching_pin], [])
+    check_lock_agreement(shadow_workspace, shadow_matching, [])?
+
+    let prefix_pins = workspace.pins.clone()
+    prefix_pins[0].prefix_id = .Some(lock_test_prefix("e"))
+    let prefix_drift = lock_test_lock(
+        workspace.supported_targets.clone(),
+        prefix_pins,
+        workspace.mirrors.clone(),
+    )
+    check_lock(prefix_drift)?
+    assert (try check_lock_agreement(workspace, prefix_drift, [])) is .Err(.InvalidRequest)
+    check_lock_agreement(workspace, prefix_drift, ["base"])?
+
+    let requires_pins = workspace.pins.clone()
+    requires_pins[1].r#requires = []
+    let requires_drift = lock_test_lock(
+        workspace.supported_targets.clone(),
+        requires_pins,
+        workspace.mirrors.clone(),
+    )
+    check_lock(requires_drift)?
+    assert (try check_lock_agreement(workspace, requires_drift, [])) is .Err(.InvalidRequest)
+    check_lock_agreement(workspace, requires_drift, ["tool"])?
+}
+
+test "LockV1 golden vectors match Lock.ts canonical bytes and prefix ids" {
+    let lock = lock_test_parity_lock()
+    check_lock(lock)?
+    let golden = lock_test_golden_parity_lock()
+    assert encode_lock_canonical(lock) == golden
+    let decoded = decode_lock_canonical(golden)?
+    assert decoded == lock
+    assert compute_prefix_id(.MacOSARM64, "toolchain=blood-0.0.20\nplatform=MacOSARM64") ==
+        "7fc0fa4eda988b9f41733d85a9f44013"
+    assert compute_prefix_id(.Portable, "slot=base\ndigest=abc") ==
+        "51e70edcd06ce58716dafb9f15deed8f"
+}

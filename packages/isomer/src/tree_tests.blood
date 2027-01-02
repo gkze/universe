@@ -1,0 +1,188 @@
+// Exercise TreeV1 widening, indexed validation, symlink handling and canonical
+// digest compatibility against temporary directories and object stores.
+namespace isomer
+
+test "TreeV1 accepts widened filenames and rejects unsafe names and ASCII case collisions" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let data = stage_object(root, "payload")?
+        let names = ["@scope", "c++", "with space", "a=b,c~d"]
+        let entries: Vec<Member> = []
+        for name in names {
+            entries.push(Member { name: name.clone(), child: .File { data: data.clone(), executable: false } })
+        }
+        let widened = tree(.Stage { root: root.clone() }, mut entries)?
+        walk_tree(root, widened, "", .Verify)?
+        let written = "$root/widened"
+        walk_tree(root, widened, written, .Write)?
+        walk_tree(root, widened, written, .Compare)?
+        for name in names {
+            assert std.sys.Fs.read_text("$written/$name")? == "payload"
+        }
+        for bad in [
+            "", ".", "..", "a/b", "line\nbreak", "del\x7f", "nul\x00x", "x".repeat(256),
+            "日本語", "c\u{0061}f\u{00e9}", "cafe\u{0301}", "Stra\u{00df}e",
+        ] {
+            let bad_entries: Vec<Member> = [Member { name: bad.clone(), child: .File { data: data.clone(), executable: false } }]
+            let bad_tree = tree(.Stage { root: root.clone() }, mut bad_entries)?
+            assert (try walk_tree(root, bad_tree, "", .Verify)) is .Err(.Storage)
+        }
+        let collision_entries: Vec<Member> = [
+            Member { name: "Readme", child: .File { data: data.clone(), executable: false } },
+            Member { name: "README", child: .File { data: data.clone(), executable: false } },
+        ]
+        let collision = tree(.Stage { root: root.clone() }, mut collision_entries)?
+        assert (try walk_tree(root, collision, "", .Verify)) is .Err(.Storage)
+    }
+}
+
+test "TreeV1 rejects symlink targets whose case differs from an indexed tree entry" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let mismatch_entries: Vec<Member> = [
+            Member { name: "hop", child: .Symlink { target: "." } },
+            Member { name: "link", child: .Symlink { target: "HOP/../inside" } },
+        ]
+        let mismatch = tree(.Stage { root: root.clone() }, mut mismatch_entries)?
+        assert (try walk_tree(root, mismatch, "", .Verify)) is .Err(.Storage)
+        let exact_entries: Vec<Member> = [
+            Member { name: "hop", child: .Symlink { target: "." } },
+            Member { name: "link", child: .Symlink { target: "hop/inside" } },
+        ]
+        let exact = tree(.Stage { root: root.clone() }, mut exact_entries)?
+        walk_tree(root, exact, "", .Verify)?
+        let written = "$root/case"
+        walk_tree(root, exact, written, .Write)?
+        walk_tree(root, exact, written, .Compare)?
+        assert std.sys.Fs.read_link("$written/link")? == "hop/inside"
+    }
+}
+
+test "TreeV1 rejects non-ASCII symlink target segments" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let entries: Vec<Member> = [
+            Member { name: "link", child: .Symlink { target: "d/\u{212A}/../.." } },
+        ]
+        let bad = tree(.Stage { root: root.clone() }, mut entries)?
+        assert (try walk_tree(root, bad, "", .Verify)) is .Err(.Storage)
+        let no_links: Vec<(Vec<str>, str)> = []
+        let start: Vec<str> = []
+        assert (try resolve_symlink_chain(no_links, start, "d/\u{212A}/../..")) is .Err(.Storage)
+    }
+}
+
+test "versioned symlink normalization rewrites internal absolute targets without changing untouched trees" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let root_prefix = "/opt/isomer/p/abc"
+        let tool = stage_object(root, "tool")?
+        let bin_entries: Vec<Member> = [Member { name: "tool", child: .File { data: tool.clone(), executable: true } }]
+        let bin = tree(.Stage { root: root.clone() }, mut bin_entries)?
+        let raw_entries: Vec<Member> = [
+            Member { name: "bin", child: bin },
+            Member { name: "link", child: .Symlink { target: "$root_prefix/bin/tool" } },
+        ]
+        let raw = tree(.Stage { root: root.clone() }, mut raw_entries)?
+        assert (try walk_tree(root, raw, "", .Verify)) is .Err(.Storage)
+        let normalized = normalize_internal_symlinks(root, .Stage { root: root.clone() }, root_prefix, raw)?
+        assert normalized.version == SYMLINK_NORM_VERSION
+        assert normalized.changed
+        walk_tree(root, normalized.node, "", .Verify)?
+        let written = "$root/normalized"
+        walk_tree(root, normalized.node, written, .Write)?
+        assert std.sys.Fs.read_link("$written/link")? == "bin/tool"
+        let repeated = normalize_internal_symlinks(root, .Identify, root_prefix, normalized.node)?
+        assert repeated.version == SYMLINK_NORM_VERSION
+        assert !repeated.changed
+        let .Directory { manifest: raw_manifest } = raw else { fail Error.Storage }
+        let .Directory { manifest: normalized_manifest } = normalized.node else { fail Error.Storage }
+        let .Directory { manifest: repeated_manifest } = repeated.node else { fail Error.Storage }
+        assert raw_manifest != normalized_manifest
+        assert repeated_manifest == normalized_manifest
+        // Nested links use their actual parent depth.
+        let lib_entries: Vec<Member> = [Member { name: "data", child: .File { data: tool.clone(), executable: false } }]
+        let lib = tree(.Stage { root: root.clone() }, mut lib_entries)?
+        let nested_bin_entries: Vec<Member> = [Member { name: "link", child: .Symlink { target: "$root_prefix/lib/data" } }]
+        let nested_bin = tree(.Stage { root: root.clone() }, mut nested_bin_entries)?
+        let nested_raw_entries: Vec<Member> = [
+            Member { name: "bin", child: nested_bin },
+            Member { name: "lib", child: lib },
+        ]
+        let nested_raw = tree(.Stage { root: root.clone() }, mut nested_raw_entries)?
+        let nested_normalized = normalize_internal_symlinks(root, .Stage { root: root.clone() }, root_prefix, nested_raw)?
+        assert nested_normalized.changed
+        let nested_written = "$root/nested"
+        walk_tree(root, nested_normalized.node, nested_written, .Write)?
+        assert std.sys.Fs.read_link("$nested_written/bin/link")? == "../lib/data"
+        // A prefix outside root_prefix is left untouched and keeps its identity.
+        let external_entries: Vec<Member> = [Member { name: "link", child: .Symlink { target: "/opt/isomer/p/other/bin/tool" } }]
+        let external_raw = tree(.Stage { root: root.clone() }, mut external_entries)?
+        let external_normalized = normalize_internal_symlinks(root, .Identify, root_prefix, external_raw)?
+        assert !external_normalized.changed
+        let .Directory { manifest: external_raw_manifest } = external_raw else { fail Error.Storage }
+        let .Directory { manifest: external_manifest } = external_normalized.node else { fail Error.Storage }
+        assert external_raw_manifest == external_manifest
+        // Targets containing `..` are never lexically collapsed across symlinks.
+        let dotdot_entries: Vec<Member> = [Member { name: "link", child: .Symlink { target: "/opt/isomer/p/abc/bin/../bin/tool" } }]
+        let dotdot_raw = tree(.Stage { root: root.clone() }, mut dotdot_entries)?
+        let dotdot_normalized = normalize_internal_symlinks(root, .Identify, root_prefix, dotdot_raw)?
+        assert !dotdot_normalized.changed
+        let .Directory { manifest: dotdot_raw_manifest } = dotdot_raw else { fail Error.Storage }
+        let .Directory { manifest: dotdot_manifest } = dotdot_normalized.node else { fail Error.Storage }
+        assert dotdot_raw_manifest == dotdot_manifest
+    }
+}
+
+test "TreeV1 canonical bytes and digest remain compatible with the existing encoding" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let canonical = "{\"TreeV1\":{\"entries\":[{\"name\":\"README\",\"child\":{\"File\":{\"data\":{\"digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"length\":5},\"executable\":false}}},{\"name\":\"bin\",\"child\":{\"Directory\":{\"manifest\":{\"digest\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"length\":123}}}},{\"name\":\"current\",\"child\":{\"Symlink\":{\"target\":\"bin/tool\"}}}]}}"
+        let expected = object_ref(canonical)
+        assert expected.length == 378
+        assert expected.digest == "c8c443c6699f6c5cc81fe49fa212c007bf2b58da0c7a8c8af4367ea47f43e437"
+        let manifest = stage_object(root, canonical)?
+        assert manifest == expected
+        let entries = members(root, manifest)?
+        assert manifest_bytes(entries) == canonical
+        let rebuilt = tree(.Identify, mut entries)?
+        let .Directory { manifest: identified } = rebuilt else { fail Error.Storage }
+        assert identified == expected
+    }
+}
+
+test "TreeV1 streams multi-chunk file objects through Write, Expand and Compare" {
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move dir)
+        let root = std.sys.Fs.resolve(dir.path())?
+        let payload: Vec<u8> = []
+        for i in 0..140000u64 { payload.push(((i * 7) % 251).to_u8()) }
+        let data = stage_object(root, payload[..])?
+        let entries: Vec<Member> = [
+            Member { name: "large.bin", child: .File { data: data.clone(), executable: true } },
+        ]
+        let node = tree(.Stage { root: root.clone() }, mut entries)?
+        walk_tree(root, node, "", .Verify)?
+        let written = "$root/stream-written"
+        walk_tree(root, node, written, .Write)?
+        walk_tree(root, node, written, .Compare)?
+        let expanded = "$root/stream-expanded"
+        walk_tree(root, node, expanded, .Expand)?
+        walk_tree(root, node, expanded, .Compare)?
+        assert std.sys.Fs.read("$written/large.bin")?[..] == payload[..]
+        assert std.sys.Fs.read("$expanded/large.bin")?[..] == payload[..]
+        let stat = std.os.lstat("$written/large.bin")?
+        assert (std.sys.stat_mode(stat) & 0o100) != 0
+    }
+}

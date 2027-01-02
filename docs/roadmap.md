@@ -45,24 +45,160 @@ the [user](../apps/user-gkze/README.md#account-maintenance).
   and [choose ownership independently](isomer-design.md#choose-ownership-independently)
   at each step.
 
-  1. Replace the privileged self-build declaration with composable library
-     goals as each operation gains a checked provider. Qualify pure helper
-     composition and tracked discovery before stabilizing the public API.
-  2. Compose [packages and environments](isomer-design.md#packages-and-environments)
-     across native ecosystems. Exercise conflicting compilers. Introduce
-     [portable pins](isomer-design.md#portable-resolution) for Isomer-owned
-     inputs. Test offline replay, changed bytes and separate write authority.
-  3. Generalize native adapters and execute the complete
-     [Meerkat](../packages/meerkat) graph. Qualify Linux ARM64 and x86-64
-     separately from macOS ARM64, including isolation and restore tests.
-  4. Extend [storage and execution](isomer-design.md#storage-and-execution-contract)
-     to distributed workers and verified external objects. Deepen
-     [ownership per dependency](isomer-incrementality.md#choose-ownership-per-dependency)
-     toward source-built toolchains and an explicit minimal seed.
-  5. Qualify [leases and installation generations](isomer-design.md#installation-and-live-services)
-     under cancellation, crash, lost replies and broken upgrades. Preserve
-     mutable data and rollback roots before expanding from local supervisors
-     and device activation to distributed reconciliation.
+  With M1–M4 complete (unified `owner.blood` MVCC store and `tree.blood`
+  projections, Blood-owned `Sealed` execution in
+  [sealed.blood](../packages/isomer/src/sealed.blood), initial `Sealed`
+  Bun/config targets, and `LinuxNamespaces` qualification on Linux ARM64),
+  follow the
+  [M5–M10 local completion plan](decisions.md#close-isomer-m5m10-locally-inside-universe-with-a-mise-provisioning-seam-2026-12-31):
+
+  1. **M5a · 3-platform parity (parallel hardware qualification track):**
+     Provision [Blood](https://blood-lang.org) 0.0.30's official `linux-arm64`
+     release binary, fix Linux `/proc` mounting and `.isomer-newroot`
+     placement in [sandbox.rs](../packages/isomer/src/sandbox.rs), wire the
+     Linux `Sealed` bridge in
+     [sealed.blood](../packages/isomer/src/sealed.blood), and qualify
+     `flock(2)` FFI and full Bun/Effect E2E across `MacOSARM64`,
+     `LinuxX86_64` and `LinuxARM64`. Native Linux x86-64 and ARM64 hardware
+     qualification runs as a **parallel track** with the per-host evidence
+     table below; missing Linux hardware evidence never blocks macOS
+     milestones. Owner: [Platform.ts](../packages/isomer/src/Platform.ts)
+     descriptors and the Linux qualification suite. Budget: `0.80×` warm /
+     `1.10×` edit wall and CPU per host.
+  2. **M6a · Streaming `TreeV1` widening, `Sealed` completeness, `graph.blood`
+     & GC:** Widen `TreeV1` with streaming chunked I/O and $O(N \log N)$
+     validation; close `Sealed` key completeness (OS build, canonical work
+     root/prefix remapping, nonce-leak scan, per-key locks); introduce
+     `graph.blood` (pure directed-graph algorithms + `StaticDAG` view while
+     keeping [evaluate.blood](../packages/isomer/src/evaluate.blood) dynamic);
+     add runtime reference edges and lease-pinned GC roots to
+     [owner.blood](../packages/isomer/src/owner.blood) and unify
+     [ActivationStore.ts](../packages/isomer/src/ActivationStore.ts) under
+     `$XDG_STATE_HOME/isomer/` + the single user CAS. Owners: `FRAME_LIMIT`
+     bypass — [protocol.blood](../packages/isomer/src/protocol.blood),
+     [entry.blood](../packages/isomer/src/entry.blood),
+     [coordinator.blood](../packages/isomer/src/coordinator.blood),
+     [projection.blood](../packages/isomer/src/projection.blood) and
+     [Frame.ts](../packages/isomer/src/Frame.ts); GC physical sweep and
+     eviction policy — [owner.blood](../packages/isomer/src/owner.blood)
+     (`gc_root`, `gc_lease`, `artifact_ref`, `owner_gc_plan`) with device
+     collection in [ActivationStore.ts](../packages/isomer/src/ActivationStore.ts).
+     Budget: `0.80×` warm / `1.10×` edit wall and CPU.
+  3. **M6b · Canonical `Isomer.lock` v1, multi-workspace mirrors & minimal
+     `MiseImporter`:** Ship canonical 2-space pretty-JSON `Isomer.lock` v1
+     (workspace-declared scopes, Effect `Schema` + strict Blood checker over
+     `graph.blood`, `requires` edges without speculative solver hooks),
+     multi-workspace offline `mirrors` keyed by `(ecosystem,
+     manifest_rel_path)`, and initial repo toolchain/linter `pins` with a
+     real unprivileged `conda:`/`pypi:` prefix-relocation feasibility proof.
+     Owner for `Isomer.lock` editor and `hk` wiring:
+     [Lock.ts](../packages/isomer/src/Lock.ts),
+     [lock.blood](../packages/isomer/src/lock.blood),
+     [LockScope.ts](../packages/isomer/src/LockScope.ts), with
+     [`.config/hk.pkl`](../.config/hk.pkl),
+     [`.zed/settings.json`](../.zed/settings.json) and
+     [`.nvim.lua`](../.nvim.lua) wired in M8. Budget: `0.80×` warm / `1.10×`
+     edit wall and CPU.
+  4. **M6c-1 · First authoritative relocatable driver (`bun`) and invoke
+     wiring (Steps 3–7 partial):** Promote **one** explicitly named small
+     relocatable driver, `bun`, using `TreeV1` CAS inputs with byte-identical
+     clean output and `NoNetwork` reuse proofs; explicitly own wiring
+     `Goals.invoke` from [Goals.ts](../packages/isomer/src/Goals.ts) through
+     [sealed.blood](../packages/isomer/src/sealed.blood) and moving internal
+     worker verbs behind `--internal <op>` in
+     [Cli.ts](../packages/isomer/src/Cli.ts) and
+     [main.blood](../packages/isomer/src/main.blood). M6c-1 must land before
+     M5b starts. Budget: `0.80×` warm / `1.10×` edit wall and CPU.
+  5. **M5b · Hardened host-attested `/opt/isomer` prefix & toolchain store
+     (Q2):** Implement the stateless root-owned immutable store on macOS
+     (same Data volume preserving `clonefile(2)` COW, exclusions and `uchg`)
+     and Linux (`fs-verity` + `composefs`/EROFS where supported, fallback
+     `FS_IMMUTABLE_FL` + `MS_RDONLY` bind mount). The root helper copies into
+     root-owned `0700` staging, strips setuid/setgid and capability xattrs,
+     applies immutability (`uchg` / `FS_IMMUTABLE_FL` / EROFS), re-hashes
+     `TreeV1` from the immutable copy, writes per-prefix
+     `/opt/isomer/p/<prefix_id>/.isomer-seal`, and publishes atomically.
+     Require `(dev, ino)` or `/proc/self/fd/<fd>` binding between the held
+     `DirFd` and sandbox path, bind Linux attestation mode into the `Sealed`
+     policy digest (no silent downgrade), and require explicit user approval
+     before installing a new root helper. Before starting M5b, require a
+     causal component latency breakdown of
+     [Bindings.ts](../packages/isomer/src/Bindings.ts) so Q2's
+     `bindings ≤0.80×` warm target addresses the real bottleneck. Budget:
+     `0.80×` warm / `1.10×` edit wall and CPU.
+  6. **M6c-2 · Remaining `Sealed` native drivers (`cargo`, `swift`, `napi`):**
+     After M5b, promote `cargo`, `swift` and `napi` individually across
+     `oxlint-effect`, `meerkat` filter, `macos-tcc`, `openapi-blood` and
+     `antfly`, proving byte-identical clean output and `NoNetwork` reuse over
+     verified CAS inputs and `/opt/isomer` prefix grants. Budget: `0.80×`
+     warm / `1.10×` edit wall and CPU.
+  7. **M7a / M7b · 2-stage self-hosting & Meerkat reproducibility
+     (Steps 2, 8–9):** Independently qualify **M7a**'s pinned-seed self-host
+     fixed point (`seed → engine₁ → engine₂`, retiring
+     [bootstrap.blood](../packages/isomer/src/bootstrap.blood)), explicitly
+     including the bundled [QuickJS](../packages/isomer/src/host.rs)
+     declaration host and pinned seed closure, canonical work roots (fixing
+     nonce-bearing paths), and named target platforms (`MacOSARM64` first,
+     then `LinuxARM64`/`LinuxX86_64` after M5a). Qualify **M7b**'s
+     [Meerkat](../packages/meerkat) determinism (explicit `--build-version`,
+     V8 snapshot and `actool` qualification, unsigned `.app` split from
+     `macos-host` signing); if `actool` cannot run deterministically and
+     hermetically under Seatbelt, take the documented fallback (pin
+     precompiled `.car`/`.icns` with provenance or isolate `actool` in
+     `macos-host` as a recorded deviation). Budget: `0.80×` warm / `1.10×`
+     edit wall and CPU.
+  8. **M8 · Authoritative repository checks & `hk` retirement (Step 10):**
+     Establish a bidirectional `hk.pkl == Checks.ts` inventory covering all
+     steps and hooks in [`.config/hk.pkl`](../.config/hk.pkl) (110 defined
+     `steps` via `pkl eval`, 111 with the hook-only `conventional-commit`,
+     plus `gitleaks-outgoing`/`PushScan.ts` and `check-all`), classifying
+     `Sealed` offline vs. network/host gates (`lychee`, `osv-scanner`,
+     nested-sandbox integration tests, run post-retirement through the named
+     `universe checks --host` runner). Fix
+     [Checks.ts](../packages/isomer/src/Checks.ts) to hash full matched file
+     closures, fail closed on partially staged files during autofix
+     (check-only without write-back, or require clean staging), evaluate
+     `pre-commit` from the complete Git index tree, add an independent
+     full-gate oracle comparing actual `hk` execution on identical index
+     snapshots (at least 50 pre-commit and 25 pre-push snapshots over 14+
+     days, zero misses/wrong skips; pre-commit p95 `≤1.0×`, p99 `≤2.0×`
+     current `hk` latency), and after approval cut over `mise run
+     lint`/`check` and git hooks (keeping `--fresh`). Budget: `0.80×` warm /
+     `1.10×` edit wall and CPU.
+  9. **M9 · Full `MiseImporter` breadth & pure/merged dotfiles:** Cover
+     remaining device backends (and explicit ownership for `brew-cask:`,
+     `mas:`, `bootstrap.files`, `bootstrap.remote`), migrate templated
+     dotfiles to pure Isomer-generated artifacts, and add declarative
+     partial-JSON key reconciliation for `merge = true` user settings with
+     JSONC handling (preserve comments/formatting, edit only managed keys,
+     fail closed on unparsable input), a managed-key ledger in receipts,
+     and CAS drift checks before every write. Budget: `0.80×` warm / `1.10×`
+     edit wall and CPU.
+  10. **M10 · Recoverable device convergence & `mise` activation retirement
+      (Steps 12–13):** Converge full workstation generations via a durable
+      saga in [Activation.ts](../packages/isomer/src/Activation.ts) and
+      [Composition.ts](../packages/isomer/src/Composition.ts): durable saga
+      WAL, absence-vs-value `defaults` snapshots, conditional rollback that
+      never blindly overwrites intervening user edits or self-updated
+      `~/Applications/*.app` bundles, safe LaunchAgent restart ordering that
+      protects `openpgp-card-ssh-agent`, a defined fresh-machine bootstrap
+      source for the first Isomer binary, and unified `owner.blood` `gc_root`
+      registration before live `$HOME` cutover. Prove bootstrap, crashes and
+      TCC in a clean [Tart](https://tart.run) VM, and after approval cut over
+      `device-zeus` and `user-gkze`. Budget: `0.80×` warm / `1.10×` edit wall
+      and CPU.
+
+  **M5a parallel hardware qualification evidence:**
+
+  | Host        | Qualification scope                                                                               | Evidence and owner                                                                                                                                                                                  | Blocks macOS milestones? |
+  | ----------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+  | MacOSARM64  | Baseline host; seated Seatbelt and Bun/Effect E2E                                                 | Argus, Rocinante, Zeus evidence in [isomer.md](isomer.md#per-host-qualification-evidence)                                                                                                           | No                       |
+  | LinuxARM64  | Official Blood 0.0.30 `linux-arm64` binary, Linux `Sealed` bridge, `flock(2)` FFI, Bun/Effect E2E | Native Linux 7.2.12 aarch64 via OrbStack on Argus: 7 `LinuxNamespaces` controls + Rust/store suites; Blood/Sealed/E2E open (owner: [Platform.ts](../packages/isomer/src/Platform.ts) + Linux suite) | No — parallel            |
+  | LinuxX86_64 | Same as LinuxARM64 plus native hardware qualification                                             | Rosetta-translated probe only (`libisomer_turso.a` + Rust tests); native hardware qualification pending (owner: Linux qualification suite)                                                          | No — parallel            |
+
+  Multi-host / remote execution transport
+  ([Remote.ts](../packages/isomer/src/Remote.ts)) is deferred beyond local
+  v1 closure for a dedicated design pass.
 
 - **Install macOS apps without [Homebrew](https://brew.sh).** Publish
   [mise-sparkle](../packages/mise-sparkle) as a signed packslip release

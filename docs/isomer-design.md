@@ -749,13 +749,16 @@ sequenceDiagram
 
 The [storage experiment](../packages/isomer/src/artifact_tests.blood)
 uses one known action key, one binary file and one trace under a single
-owner. It reopens the database for each transition. It bounds whole-object
-reads at 64 MiB. The [model](../packages/isomer/src/evaluation.qnt) checks
-stale and cancelled attempts and all subsets of the old and new objects.
-See the [restart results](isomer.md#storage-and-worker-experiments).
-The [tree implementation](../packages/isomer/src/tree.blood) extends this
-to directory manifests and verifies each referenced object. Streaming I/O,
-automatic recovery, concurrent collection and power-loss testing remain open.
+owner. It reopens the database for each transition. It streams object reads
+and writes through 64 KiB chunks under a 512 MiB per-object limit, and
+exercises multi-chunk hashing, staging and file copy. The
+[tree implementation](../packages/isomer/src/tree.blood) extends this to
+directory manifests (`TreeV1`), verifies each referenced object, and streams
+multi-chunk file objects through `Write`, `Expand` and `Compare`. The
+[model](../packages/isomer/src/evaluation.qnt) checks stale and cancelled
+attempts and all subsets of the old and new objects. See the
+[restart results](isomer.md#storage-and-worker-experiments). Automatic
+recovery, concurrent collection and power-loss testing remain open.
 
 ## Replacing a sandbox backend
 

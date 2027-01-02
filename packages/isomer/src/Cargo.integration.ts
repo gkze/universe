@@ -33,9 +33,8 @@ Testing.effect("Cargo defaults remap only dependency paths without overriding ca
       { ...home, CARGO_HOME: "/path\u001F-C" },
       { ...home, CARGO_BUILD_RUSTFLAGS: "-C opt-level=1" },
       { ...home, CARGO_BUILD_RUSTFLAGS: "" },
-    ]) {
+    ])
       expect(yield* settings(env)).not.toHaveProperty("CARGO_BUILD_RUSTFLAGS");
-    }
   }),
 );
 

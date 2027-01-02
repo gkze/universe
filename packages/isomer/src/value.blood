@@ -102,8 +102,8 @@ priv fn Value.kind(item: Value) -> ValueKind {
     }
 }
 
-// Canonical digests are lowercase hexadecimal. Validation checks the shape,
-// not a particular digest length, so small test identities remain usable.
+// Lowercase hexadecimal of any even length. Symlink targets are hex-encoded
+// bytes of arbitrary length; digests use `is_sha256_hex`.
 priv fn is_hex_digest(value: str) -> bool {
     if value.len() == 0 || value.len() % 2 != 0 { return false }
     let bytes: [u8] = value
@@ -115,9 +115,15 @@ priv fn is_hex_digest(value: str) -> bool {
     true
 }
 
+// Every content, key and observation digest is a SHA-256 in lowercase hex,
+// the same 64 characters the owner store's CHECK constraints require.
+priv fn is_sha256_hex(value: str) -> bool {
+    value.len() == 64 && is_hex_digest(value)
+}
+
 priv fn valid_manifest_entry(entry: ManifestEntry) -> bool {
     if entry.name.len() == 0 { return false }
-    if !is_hex_digest(entry.digest) { return false }
+    if !is_sha256_hex(entry.digest) { return false }
     match entry.kind {
         .File => true,
         .Directory | .Symlink => !entry.executable,
@@ -132,9 +138,9 @@ priv fn validate_value(item: Value) -> bool {
         .Bool { .. } => true,
         .Int { .. } => true,
         .Text { .. } => true,
-        .File { digest, .. } => is_hex_digest(digest),
+        .File { digest, .. } => is_sha256_hex(digest),
         .Directory { digest, entries, .. } => {
-            if !is_hex_digest(digest) { return false }
+            if !is_sha256_hex(digest) { return false }
             for i in 1..entries.len() {
                 if entries[i].name <= entries[i - 1].name { return false }
             }
@@ -275,57 +281,50 @@ priv fn observation_digest(answer: str) -> str {
     e.digest()
 }
 
+// One trace entry at its position. A child observation asks for the child's
+// key, so the question and `child_key` must be the same digest; no other
+// kind may carry a child key.
+priv fn valid_trace_entry(item: TraceEntry, position: u64) -> bool {
+    if item.position != position || item.answer_digest.len() == 0 { return false }
+    if item.kind == .ChildValue {
+        let .Some(key) = item.child_key else { return false }
+        is_sha256_hex(key) && item.question == key
+    } else {
+        item.child_key is .None
+    }
+}
+
 // A published record is internally consistent when its value hash matches its
 // tagged value and its trace positions are a dense ascending prefix.
 priv fn valid_published(entry: PublishedEvaluation) -> bool {
     if entry.version != RECORD_VERSION { return false }
-    if entry.key_digest.len() == 0 { return false }
+    if !is_sha256_hex(entry.key_digest) { return false }
     if !validate_value(entry.value) { return false }
     if entry.value_hash != value_digest(entry.value) { return false }
     for i in 0..entry.trace.len() {
-        let item = entry.trace[i]
-        if item.position != i { return false }
-        if item.answer_digest.len() == 0 { return false }
-        if item.kind == .ChildValue {
-            if item.child_key is .Some(key) {
-                if key.len() == 0 { return false }
-            } else {
-                return false
-            }
-        } else if item.child_key is .Some(_) {
-            return false
-        }
+        if !valid_trace_entry(entry.trace[i], i) { return false }
     }
     true
 }
 
 // Re-observes every trace entry in strict position order for the caller's
-// policy, producer and authority. A mismatched policy or producer refuses the
-// record before any observation is requested, and a missing oracle answer
+// policy, producer and authorities. A mismatched policy or producer, or an
+// entry answered by an authority the caller does not accept, refuses the
+// record before any observation is requested. A missing oracle answer
 // refuses it immediately.
 priv fn validate_trace(
     entry: PublishedEvaluation,
     expected_policy: str,
     expected_producer: str,
+    authorities: Vec<str>,
     observe: |ObservationKind, str, str| -> Option<str>,
 ) -> bool {
-    if entry.version != RECORD_VERSION { return false }
+    if !valid_published(entry) { return false }
     if entry.policy_digest != expected_policy || entry.producer_contract != expected_producer { return false }
-    if !validate_value(entry.value) { return false }
-    if entry.value_hash != value_digest(entry.value) { return false }
-    for i in 0..entry.trace.len() {
-        let item = entry.trace[i]
-        if item.position != i { return false }
-        if item.answer_digest.len() == 0 { return false }
-        if item.kind == .ChildValue {
-            if item.child_key is .Some(key) {
-                if key.len() == 0 { return false }
-            } else {
-                return false
-            }
-        } else if item.child_key is .Some(_) {
-            return false
-        }
+    for item in entry.trace {
+        if !authorities.any(|accepted| accepted == item.authority) { return false }
+    }
+    for item in entry.trace {
         let current = observe(item.kind, item.authority, item.question) ?? return false
         if current != item.answer_digest { return false }
     }

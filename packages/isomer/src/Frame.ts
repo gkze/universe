@@ -21,12 +21,10 @@ const result = Schema.Union([Schema.String, Fault]);
 const failure = (cause: unknown) => new BloodError({ operation: "worker", cause });
 
 const decodeExit = (value: unknown, code: number): string | BloodError => {
-  if (!Schema.is(result)(value)) {
-    return failure(`Worker exited without a valid result (${code})`);
-  }
-  if (typeof value !== "string") {
-    return new BloodError(value);
-  }
+  if (!Schema.is(result)(value)) return failure(`Worker exited without a valid result (${code})`);
+
+  if (typeof value !== "string") return new BloodError(value);
+
   return code === 0 ? value : failure(`Worker failed during shutdown (${code})`);
 };
 
@@ -91,9 +89,8 @@ const single = Effect.fn("Isomer.single")(
       yield* reader;
       return yield* submit(operation, payload);
     }
-    if (!operation.root.isWellFormed()) {
-      return yield* failure("Invalid Unicode in root");
-    }
+    if (!operation.root.isWellFormed()) return yield* failure("Invalid Unicode in root");
+
     return yield* submit(
       { Evaluate: { root: operation.root, engine: yield* enginePath } },
       payload,

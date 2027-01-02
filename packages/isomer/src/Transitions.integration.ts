@@ -45,9 +45,8 @@ const copyMember = Effect.fn(function* (source: string, target: string) {
   yield* fs.makeDirectory(target, { recursive: true });
   yield* Effect.forEach(manifests, (file) => fs.copyFile(`${source}/${file}`, `${target}/${file}`));
   yield* fs.copy(`${source}/src`, `${target}/src`);
-  if (yield* fs.exists(`${source}/build.rs`)) {
+  if (yield* fs.exists(`${source}/build.rs`))
     yield* fs.copyFile(`${source}/build.rs`, `${target}/build.rs`);
-  }
 });
 
 const copyMembers = Effect.fn(function* (checkout: string, cwd: string) {
@@ -212,15 +211,14 @@ const compare = Effect.fn(function* (control: Control, pair: number) {
   const directFirst = pair % period === 1;
   for (const fresh of [directFirst, !directFirst]) {
     const first = pair === 0 && !fresh;
-    if (!first && control.other !== undefined) {
+    if (!first && control.other !== undefined)
       // A third result evicts the edit, leaving both slots populated.
       yield* missAndRevert(control, control.other, "edit");
-    }
+
     yield* measure(control, pair, fresh);
-    if (first) {
+    if (first)
       // The first restoration must also leave an ordinary warm hit.
       yield* warm(control.trial, control.revert);
-    }
   }
 });
 
@@ -274,9 +272,8 @@ Testing.effect("engine edits and reverts match independent products in both mode
     const count = Number(yield* pairs);
     const control = yield* prepare;
     // Pair zero warms both modes. Every arm starts and ends at A.
-    for (let pair = 0; pair <= count; pair += 1) {
-      yield* compare(control, pair);
-    }
+    for (let pair = 0; pair <= count; pair += 1) yield* compare(control, pair);
+
     yield* wrongEngine(control);
     yield* declarationChange(control);
   }),

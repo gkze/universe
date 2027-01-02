@@ -142,12 +142,11 @@ const verifyCompeting = (trial: Fixture) =>
 const verifyDisjoint = (trial: Fixture) =>
   Effect.gen(function* () {
     const replies = yield* submitAll(trial, independentJobs);
-    for (const [index, item] of independentJobs.entries()) {
+    for (const [index, item] of independentJobs.entries())
       yield* finishAndDeliver(trial, item, parseTicket(replies[index] ?? ""));
-    }
-    for (const item of [job("out-a", "out"), job("out-b", "out")]) {
+
+    for (const item of [job("out-a", "out"), job("out-b", "out")])
       yield* finishAndDeliver(trial, item, (yield* submitTicket(trial, item, item.name)).ticket);
-    }
   });
 Testing.effect("competing destinations conflict while independent ones finish", () =>
   Effect.gen(function* () {

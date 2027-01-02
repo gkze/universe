@@ -35,9 +35,8 @@ const trusted = Effect.fn(function* (trial: Trial) {
     live.spawn(command).pipe(
       Effect.tap(() =>
         Effect.sync(() => {
-          if (command._tag === "StandardCommand") {
+          if (command._tag === "StandardCommand")
             starts.push(command.command === process.execPath ? "bun" : command.command);
-          }
         }),
       ),
     ),
@@ -56,9 +55,7 @@ const checkPrediction = (
 ) => {
   if (!decision.launch && prior !== undefined) {
     expect(actual.cargo).toEqual({ addonFresh: true, rebuilt: 0 });
-    if (!decision.wrapperChanged) {
-      expect(actual.diagnostics).toBe(prior.diagnostics);
-    }
+    if (!decision.wrapperChanged) expect(actual.diagnostics).toBe(prior.diagnostics);
   }
 };
 

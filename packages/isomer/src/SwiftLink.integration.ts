@@ -125,9 +125,8 @@ const compare = Effect.fn(function* (
   // The fixed-path control may be stale. Record what this driver did
   // without requiring future toolchains to reproduce that failure.
   const control = yield* build(`${root}/fixed`, `${root}/control`);
-  if (name === "initial" || name === "repeat") {
-    expect(control.output).toBe(clean.output);
-  }
+  if (name === "initial" || name === "repeat") expect(control.output).toBe(clean.output);
+
   const selected = yield* build(directory, `${root}/selected`);
   yield* Console.log(JSON.stringify({ name, key: value.key, clean, control, selected }));
   expect(links(clean.jobs)).toHaveLength(1);
@@ -148,9 +147,8 @@ Testing.effect("verified archive paths invalidate the link without recompiling t
     const [initial, repeat, edit, revert] = yield* Effect.forEach(
       yield* changes,
       Effect.fn(function* (trial: Trial) {
-        if (trial.link) {
-          yield* probe.install(`${probe.root}/fixed`, trial.value.bytes);
-        }
+        if (trial.link) yield* probe.install(`${probe.root}/fixed`, trial.value.bytes);
+
         const receipt = yield* deliver(probe.root, trial);
         yield* Console.log(JSON.stringify({ name: trial.name, receipt }));
         yield* compare(probe, trial, receipt.destination);

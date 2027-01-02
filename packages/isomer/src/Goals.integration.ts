@@ -199,16 +199,12 @@ Testing.effect("restore requires a current absence witness, even for a dangling 
 
 Testing.effect("only the worker family can satisfy the generator on every target", () =>
   Effect.gen(function* () {
-    for (const pair of pairs) {
+    for (const pair of pairs)
       for (const platform of families) {
         const query = evaluate(plan(generator(platform), pair));
-        if (platform === pair.execution) {
-          expect((yield* query).proposal.platforms).toEqual(pair);
-        } else {
-          expect(yield* Effect.flip(query)).toMatchObject({ error: "InvalidRequest" });
-        }
+        if (platform === pair.execution) expect((yield* query).proposal.platforms).toEqual(pair);
+        else expect(yield* Effect.flip(query)).toMatchObject({ error: "InvalidRequest" });
       }
-    }
   }),
 );
 
@@ -231,9 +227,8 @@ Testing.effect("admission refuses exponential expansion before serializing the g
   Effect.gen(function* () {
     const levels = 40;
     let tree = Files.tree({});
-    for (let level = 0; level < levels; level += 1) {
-      tree = Files.tree({ left: tree, right: tree });
-    }
+    for (let level = 0; level < levels; level += 1) tree = Files.tree({ left: tree, right: tree });
+
     const huge = plan(tree, mac);
     expect(yield* Effect.flip(evaluate(huge))).toMatchObject({ error: "Limit" });
   }),

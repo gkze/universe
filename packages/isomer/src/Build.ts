@@ -46,14 +46,12 @@ export const cargoEnvironment = Effect.fn("Isomer.cargoEnvironment")(function* (
   const spec = yield* currentHostPlatform;
   const fixed = reproducible(spec.os);
   const flags = yield* Config.option(Config.String("CARGO_BUILD_RUSTFLAGS")).parse(provider);
-  if (Option.isSome(flags)) {
-    return fixed;
-  }
+  if (Option.isSome(flags)) return fixed;
+
   const root = yield* cargoRoot(provider);
   const path = yield* Path.Path;
-  if (!path.isAbsolute(root) || /\s/u.test(root) || root.includes("\u001F")) {
-    return fixed;
-  }
+  if (!path.isAbsolute(root) || /\s/u.test(root) || root.includes("\u001F")) return fixed;
+
   // Omit debug paths at link time with each host linker's strip flag while
   // retaining the release image (the Darwin linker derives its UUID first).
   return {
@@ -156,9 +154,9 @@ const inactive = Effect.fn("Isomer.inactive")(function* (current: string) {
       () => Effect.void,
     ),
   );
-  if (prior !== undefined && prior !== "a" && prior !== "b") {
+  if (prior !== undefined && prior !== "a" && prior !== "b")
     return yield* new OwnershipError({ cause: "Unknown active Isomer directory" });
-  }
+
   return prior === "a" ? "b" : "a";
 });
 
@@ -177,9 +175,8 @@ const completion = Effect.fn("Isomer.completion")(function* (build: string) {
 const claimWriter = Effect.fn("Isomer.claimWriter")(function* (build: string, fresh: boolean) {
   const before = fresh ? undefined : yield* completion(build);
   yield* claim(build, "exclusive");
-  if (before === undefined) {
-    return "fresh" as const;
-  }
+  if (before === undefined) return "fresh" as const;
+
   const after = yield* completion(build);
   return after !== "" && after !== before ? ("overlap" as const) : ("reuse" as const);
 });
@@ -192,9 +189,9 @@ const publishCompletion = Effect.fn("Isomer.publishCompletion")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const proposals = yield* fs.readDirectory(temp);
-  if (proposals.includes("next.cargo")) {
+  if (proposals.includes("next.cargo"))
     yield* fs.rename(`${temp}/next.cargo`, `${build}/cargo-completed`);
-  }
+
   // Commit all receipts together. A missing acknowledgement forces
   // the next writer to discard the interrupted attempt's evidence.
   yield* fs.remove(`${build}/unconfirmed`);

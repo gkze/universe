@@ -157,9 +157,8 @@ export const readConfig = Effect.fn("Composition.readConfig")(function* (ctx: Ct
 });
 
 const normalizeTarget = (target: string): string | Absent => {
-  if (!target.startsWith(homePrefix)) {
-    return absent;
-  }
+  if (!target.startsWith(homePrefix)) return absent;
+
   const relative = target.slice(homePrefix.length);
   const segments = relative.split("/");
   const valid =
@@ -179,21 +178,21 @@ export const parseDotfile = Effect.fn("Composition.parseDotfile")(function* (
   }: { readonly source: Source; readonly target: string; readonly value: DotfileValue },
 ) {
   const relative = normalizeTarget(target);
-  if (isAbsent(relative)) {
+  if (isAbsent(relative))
     return yield* fail(
       "InvalidDotfileTarget",
       `Invalid dotfile target ${target} in ${source.owner}`,
       [source.owner],
     );
-  }
+
   const entry = typeof value === "string" ? { source: value } : value;
-  if ((entry.source === undefined) === (entry.content === undefined)) {
+  if ((entry.source === undefined) === (entry.content === undefined))
     return yield* fail(
       "InvalidConfig",
       `Dotfile ${target} needs exactly one of source or content`,
       [source.owner],
     );
-  }
+
   const external =
     entry.source === undefined ||
     entry.source.startsWith(homePrefix) ||

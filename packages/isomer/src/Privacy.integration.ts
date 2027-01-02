@@ -203,11 +203,8 @@ const check = (trial: Trial, actual: Result, clean: Result) => {
   expect(output.ids.some((id) => id.includes("/refreshedRows()/"))).toBeTrue();
   expect(output.ids.some((id) => id.includes("/isomerSelection()/"))).toBeTrue();
   checkCold(clean);
-  if (trial.name === "baseline") {
-    checkCold(actual);
-  } else {
-    checkWarm(trial.name, actual);
-  }
+  if (trial.name === "baseline") checkCold(actual);
+  else checkWarm(trial.name, actual);
 };
 
 const summary = ({ compiled, emitted, linked }: SwiftTrace) => ({

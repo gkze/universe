@@ -74,9 +74,9 @@ const substitute = Effect.fn(function* (
   const started = yield* Deferred.make<ChildProcessSpawner.ChildProcessHandle>();
   const spawner = ChildProcessSpawner.make((command) => {
     // A direct fallback still needs the real emitter and its exit status.
-    if (command._tag !== "StandardCommand" || !command.command.endsWith("/engine")) {
+    if (command._tag !== "StandardCommand" || !command.command.endsWith("/engine"))
       return live.spawn(command);
-    }
+
     return live.spawn(command).pipe(
       Effect.tap((child) => Deferred.succeed(started, child)),
       Effect.map((child) =>

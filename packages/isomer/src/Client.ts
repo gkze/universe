@@ -58,9 +58,8 @@ type Evaluation = Checked<
 
 const realizeRequest = (request: RealizeRequest) => {
   const captured = Result.try(() => realize(request.plan, request));
-  if (Result.isFailure(captured)) {
-    return Effect.fail(new InvalidRequest());
-  }
+  if (Result.isFailure(captured)) return Effect.fail(new InvalidRequest());
+
   const { plan, state, sources } = captured.success;
   return plan?.target === "plan" && typeof state === "string" && typeof sources === "string"
     ? evaluateRealize(captured.success)
@@ -73,14 +72,11 @@ export function evaluate(request: RulesRequest): ReturnType<typeof evaluateRules
 export function evaluate(request: EvaluationRequest): Evaluation;
 export function evaluate(request: EvaluationRequest): Evaluation {
   const { target } = request;
-  if (target === "realize") {
-    return realizeRequest(request);
-  }
-  if (target === "plan") {
-    return evaluatePlan(request);
-  }
-  if (target === "rules") {
-    return evaluateRules(request);
-  }
+  if (target === "realize") return realizeRequest(request);
+
+  if (target === "plan") return evaluatePlan(request);
+
+  if (target === "rules") return evaluateRules(request);
+
   return Effect.fail(new InvalidRequest());
 }

@@ -48,9 +48,8 @@ const declare = (
   entries: Entries,
   { path, kind }: Entries[number],
 ): ReturnType<typeof Files.tree> | ReturnType<typeof Files.source> => {
-  if (kind === "file") {
-    return Files.source(path);
-  }
+  if (kind === "file") return Files.source(path);
+
   const prefix = `${path}/`;
   return Files.tree(
     Object.fromEntries(
@@ -108,11 +107,10 @@ type Installed = Effect.Success<ReturnType<typeof install>>;
 
 const restoreModes = Effect.fn(function* (root: string, entries: Entries) {
   const fs = yield* FileSystem.FileSystem;
-  for (const { path, kind, mode } of entries) {
-    if (kind === "file" && mode === "0555") {
+  for (const { path, kind, mode } of entries)
+    if (kind === "file" && mode === "0555")
       yield* fs.chmod(`${root}/${path}`, Number.parseInt(mode, 8));
-    }
-  }
+
   yield* mountModes(root, true);
 });
 
@@ -125,9 +123,9 @@ const assemble = Effect.fn(function* (
   for (const {
     part: { path, prefix },
     first,
-  } of outputs) {
+  } of outputs)
     yield* fs.copy(`${first.destination}/${path.slice(prefix.length)}`, `${root}/${path}`);
-  }
+
   yield* restoreModes(root, entries);
   const actual = yield* inspect(root);
   expect(actual).toEqual(entries);
@@ -147,9 +145,8 @@ const compareEdit = Effect.fn(function* (
   if (part.path === product) {
     expect(result.id).not.toBe(first.id);
     expect(result.artifact).not.toBe(first.artifact);
-  } else {
-    expect(result).toEqual({ ...first, reused: true });
-  }
+  } else expect(result).toEqual({ ...first, reused: true });
+
   yield* check(entries, part, first.destination);
 });
 

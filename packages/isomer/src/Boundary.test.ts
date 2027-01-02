@@ -35,8 +35,9 @@ const dependencies = {
   Evaluate: [...runtime, "#Frame"],
   Native: ["@universe/blood-effect/Runtime", "bun:ffi"],
   Platform: [],
+  FileLock: ["node:fs/promises", "bun:ffi", "#Platform"],
   Scorecard: [],
-  Generation: ["node:fs/promises", "bun:ffi", "effected/files/AtomicFile", "#Platform"],
+  Generation: ["effected/files/AtomicFile", "#Platform", "#FileLock"],
   Bootstrap: [],
   Build: [
     ...commands,
@@ -88,9 +89,12 @@ const imports = (source: string) => {
   const words = tokens(source);
   return words.flatMap(({ word }, index) => {
     const next = words[index + 1];
-    if ((word === "import" || word === "require") && next?.word === "(") {
+    if ((word === "import" || word === "require") && next?.word === "(")
       return [words[index + 3]?.word === ")" ? words[index + 2]?.literal : undefined];
-    }
+
+    if (word === "getBuiltinModule" && next?.word === "(")
+      return [words[index + 3]?.word === ")" ? words[index + 2]?.literal : undefined];
+
     return (word === "from" || word === "import") && next?.literal !== undefined
       ? [next.literal]
       : [];
@@ -130,6 +134,18 @@ test("rejects adapters, re-exports and indirect bootstrap imports before type er
   ]);
   expect(unexpected('import { buildGoal } from "#Build"', dependencies.Client)).toEqual(["#Build"]);
   expect(unexpected('import { bootstrap } from "#Bootstrap"', dependencies.Construct)).toEqual([]);
+  expect(
+    unexpected(
+      'const fs = process.getBuiltinModule("node:fs/promises");',
+      dependencies.ActivationStore,
+    ),
+  ).toEqual(["node:fs/promises"]);
+  expect(
+    unexpected('const os = process.getBuiltinModule("node:os");', dependencies.ActivationStore),
+  ).toEqual([]);
+  expect(unexpected("const name = process.getBuiltinModule(specifier);", [])).toEqual([
+    "<computed import>",
+  ]);
 });
 
 test("the composition and request APIs expose separate primitives", () => {

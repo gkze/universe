@@ -32,13 +32,12 @@ const serialize = Effect.fn("Isomer.serialize")(function* (
   request: PlanRequest,
   reads?: RealizeRequest["reads"],
 ) {
-  if (!(request.artifact instanceof Declaration)) {
+  if (!(request.artifact instanceof Declaration))
     return yield* new EvaluationError({ error: "InvalidRequest" });
-  }
+
   const proposal = Declaration.request(request, yield* frameLimit);
-  if (proposal === undefined) {
-    return yield* new EvaluationError({ error: "Limit" });
-  }
+  if (proposal === undefined) return yield* new EvaluationError({ error: "Limit" });
+
   const text = reads === undefined ? yield* encode(proposal) : yield* checked({ proposal, reads });
   return new TextEncoder().encode(text);
 });
@@ -59,9 +58,8 @@ const engine = Effect.fn("Isomer.engine")(function* (
       Effect.gen(function* () {
         if (failure.stdout !== undefined) {
           const reply = yield* decodeReply(failure.stdout).pipe(Effect.option);
-          if (reply._tag === "Some" && "Failure" in reply.value) {
+          if (reply._tag === "Some" && "Failure" in reply.value)
             return yield* new EvaluationError({ error: reply.value.Failure.error });
-          }
         }
         return yield* failure;
       }),
@@ -75,20 +73,16 @@ export const project = Effect.fn("Isomer.project")(function* (state: string, tre
   const fs = yield* FileSystem.FileSystem;
   const parent = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
   const digest = yield* engine(["project", Redacted.make(state), tree, Redacted.make(parent)]);
-  if (digest !== tree) {
-    return yield* new EvaluationError({ error: "InvalidRequest" });
-  }
+  if (digest !== tree) return yield* new EvaluationError({ error: "InvalidRequest" });
+
   return `${parent}/project`;
 });
 
 export const execute = Effect.fn("Isomer.execute")(function* (request: RealizeRequest) {
   const { snapshot, reads } = request;
-  if (
-    snapshot !== undefined &&
-    (typeof snapshot !== "string" || !/^[a-f0-9]{64}$/u.test(snapshot))
-  ) {
+  if (snapshot !== undefined && (typeof snapshot !== "string" || !/^[a-f0-9]{64}$/u.test(snapshot)))
     return yield* new EvaluationError({ error: "InvalidRequest" });
-  }
+
   const payload = yield* serialize(request.plan, reads);
   const result = yield* engine(
     [
@@ -107,9 +101,8 @@ export const execute = Effect.fn("Isomer.execute")(function* (request: RealizeRe
 export const inspect = Effect.fn("Isomer.inspect")(function* (request: PlanRequest) {
   const payload = yield* serialize(request);
   const reply = yield* decode(yield* planFrame(payload));
-  if ("Failure" in reply) {
-    return yield* new EvaluationError({ error: reply.Failure.error });
-  }
+  if ("Failure" in reply) return yield* new EvaluationError({ error: reply.Failure.error });
+
   return reply.Success;
 });
 
@@ -118,8 +111,7 @@ export const rules = Effect.fn("Isomer.rules")(function* (request: Request, root
   const payload = yield* encodeRequest(request);
   const response = yield* evaluateFrame(new TextEncoder().encode(payload), root);
   const reply = yield* decodeReply(response);
-  if ("Failure" in reply) {
-    return yield* new EvaluationError({ error: reply.Failure.error });
-  }
+  if ("Failure" in reply) return yield* new EvaluationError({ error: reply.Failure.error });
+
   return reply.Success;
 });

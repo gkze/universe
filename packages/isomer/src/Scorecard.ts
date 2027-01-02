@@ -145,13 +145,11 @@ const decodeWorkload = Schema.decodeUnknownResult(WorkloadClass);
 const decodeScorecardInput = Schema.decodeUnknownResult(ScorecardInput);
 const decodeCohort = (ratios: readonly number[]): Result.Result<Cohort, ScorecardError> => {
   const count = ratios.length;
-  if (!isSampleSize(count)) {
-    return sampleCountFailure(count);
-  }
+  if (!isSampleSize(count)) return sampleCountFailure(count);
+
   const decoded = mapSchemaResult(decodeRatios(ratios), "InvalidRatio");
-  if (Result.isFailure(decoded)) {
-    return Result.fail(decoded.failure);
-  }
+  if (Result.isFailure(decoded)) return Result.fail(decoded.failure);
+
   return Result.succeed({
     count,
     sorted: decoded.success.toSorted((left, right) => left - right),
@@ -165,9 +163,9 @@ const orderStatistics = (
   const lower = sorted[indices.lower];
   const median = sorted[indices.median];
   const upper = sorted[indices.upper];
-  if (lower === undefined || median === undefined || upper === undefined) {
+  if (lower === undefined || median === undefined || upper === undefined)
     return sampleCountFailure(count);
-  }
+
   return Result.succeed({ lower, median, upper });
 };
 const toMicroseconds = (milliseconds: number): number =>
@@ -212,12 +210,10 @@ export const evaluatePairs = (
     return { wall, cpu };
   });
 const compareUnits = (left: string, right: string): number => {
-  if (left < right) {
-    return sortBefore;
-  }
-  if (left > right) {
-    return sortAfter;
-  }
+  if (left < right) return sortBefore;
+
+  if (left > right) return sortAfter;
+
   return 0;
 };
 const uniqueSorted = (units: readonly string[]): readonly string[] =>

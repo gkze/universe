@@ -148,14 +148,14 @@ Testing.effect("a cancelled peer cannot split a cold wave or merge different req
       () => wave(trial),
       () => signalOwner(trial.owner.pid, "-CONT").pipe(Effect.orDie),
     );
-    for (const peer of peers) {
+    for (const peer of peers)
       expect(yield* peer.response).toMatchObject({
         Success: {
           evaluation: { answer: true },
           reused: 0,
         },
       });
-    }
+
     expect(yield* different.response).toMatchObject({ Success: { evaluation: { answer: false } } });
     const warm = yield* trial.client;
     expect(warm).toMatchObject({ evaluation: { answer: true }, reused: 1 });

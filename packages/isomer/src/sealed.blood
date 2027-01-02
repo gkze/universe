@@ -8,6 +8,13 @@ namespace isomer
 
 const SEALED_TIMEOUT_LIMIT_MS: u64 = 600000
 const SEALED_OUTCOME_LIMIT: u64 = 65536
+const SEALED_VIRTUAL_WORK_ROOT: str = "/work"
+// The authorities whose answers this executor checks for itself: the pinned
+// tool, the staged inputs verified in the object store, and child results
+// read back from the owner store. It accepts no other authority.
+const SEALED_ADMISSION_AUTHORITY: str = "sealed-admission"
+const SEALED_INPUT_AUTHORITY: str = "staged-closure"
+const SEALED_CHILD_AUTHORITY: str = "owner-store"
 
 @derive(Eq, std.Json)
 enum SealedTool {
@@ -58,6 +65,7 @@ struct SealedRunSpec {
     executable: Vec<str>,
     read_write: Vec<str>,
     timeout_ms: u64,
+    virtual_work_root: str,
 }
 
 @derive(Eq, std.Json)
@@ -99,10 +107,11 @@ priv fn encode_sealed_run_frame(helper_path: str, spec: SealedRunSpec) -> Vec<u8
     for arg in spec.arguments { push_nul_field(mut buf, arg) }
     push_nul_field(mut buf, "${spec.env.len()}")
     for item in spec.env { push_nul_field(mut buf, "${item.key}=${item.value}") }
+    push_nul_field(mut buf, spec.virtual_work_root)
     buf
 }
 
-priv fn run_sealed_seatbelt(helper_path: str, spec: SealedRunSpec) -> SealedRunOutcome
+priv fn run_sealed_host(helper_path: str, spec: SealedRunSpec) -> SealedRunOutcome
     needs { SeatbeltHost }
     fails { Error }
 {
@@ -110,7 +119,13 @@ priv fn run_sealed_seatbelt(helper_path: str, spec: SealedRunSpec) -> SealedRunO
     let frame = encode_sealed_run_frame(helper_path, spec)
     let out = std.Vec.filled<u8>(SEALED_OUTCOME_LIMIT, 0u8)
     let out_len: [u64; 1] = [0u64]
-    let rc = SeatbeltHost.run_sealed(frame[..], mut out[..], mut out_len)
+    let rc = if std.os.macos() {
+        SeatbeltHost.run_sealed(frame[..], mut out[..], mut out_len)
+    } else if std.os.linux() {
+        SeatbeltHost.run_sealed_linux_ns(frame[..], mut out[..], mut out_len)
+    } else {
+        fail Error.Unavailable
+    }
     if rc == 1 { fail Error.InvalidRequest }
     if rc == 2 || rc == 3 { fail Error.Unavailable }
     if rc == 4 { fail Error.Cancelled }
@@ -123,62 +138,535 @@ priv fn valid_env_var(item: EnvVar) -> bool {
     item.key.len() > 0 && !item.key.contains("=") && !item.key.contains("\x00") && !item.value.contains("\x00")
 }
 
+priv fn is_reserved_sealed_env(key: str) -> bool {
+    key == "ISOMER_IN" || key == "ISOMER_OUT" || key == "ISOMER_TMP" || key == "TMPDIR"
+}
+
 priv fn valid_grant_path(path: str) -> bool {
-    path.len() > 0 && path.starts_with("/") && !path.contains("\x00")
+    if path.len() == 0 || !path.starts_with("/") || path.contains("\x00") { return false }
+    let parts = path.split("/")
+    if parts.len() < 2 { return false }
+    for i in 1..parts.len() {
+        let part = parts[i]
+        if part.len() == 0 || part == "." || part == ".." { return false }
+    }
+    true
 }
 
+priv fn valid_sealed_relative(path: str) -> bool {
+    if path.len() == 0 { return false }
+    let parts = path.split("/")
+    if parts.len() > MAX_DEPTH { return false }
+    !parts.any(|name| !valid_tree_name(name))
+}
+
+// Only macOS system roots are treated as host-immutable path exemptions. On
+// Linux `/usr` and `/bin` live on mutable filesystems and must be hashed as
+// exact regular files; the macOS exemption is paired with the host OS build
+// identity in the policy digest so a kernel/userspace update invalidates.
 priv fn is_immutable_os_root(path: str) -> bool {
-    path == "/System" || path == "/usr/lib" || path == "/bin" || path == "/usr/bin"
+    std.os.macos() && (path == "/System" || path == "/usr/lib" || path == "/bin" || path == "/usr/bin")
 }
 
-priv fn hash_grant_list(mut buf: Vec<u8>, grants: Vec<str>)
+priv const OPT_ISOMER_ROOT: str = "/opt/isomer"
+priv const OPT_ISOMER_SEAL_LIMIT: u64 = 65536
+
+priv fn is_opt_isomer_path(path: str) -> bool {
+    path == OPT_ISOMER_ROOT || path.starts_with("$OPT_ISOMER_ROOT/")
+}
+
+// Bind the host OS build identity into every Sealed key on macOS. Hash the
+// primary system version plist and, when present, the preboot cryptex copy so
+// both roots cover kernel/userspace updates on the host.
+priv fn host_os_build_identity() -> str
+    needs { std.sys.Fs }
+    fails { Error }
+{
+    if !std.os.macos() { fail Error.Unavailable }
+    let primary = std.sys.Fs.read_text("/System/Library/CoreServices/SystemVersion.plist") ?? fail Error.Unavailable
+    let primary_digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(primary)))
+    let cryptex = "/System/Volumes/Preboot/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist"
+    if std.sys.Fs.exists(cryptex) ?? false {
+        let preboot = std.sys.Fs.read_text(cryptex) ?? fail Error.Unavailable
+        let preboot_digest = std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(preboot)))
+        "macos-build:$primary_digest:$preboot_digest"
+    } else {
+        "macos-build:$primary_digest:absent"
+    }
+}
+
+// `.isomer-seal` uses one canonical encoding: exactly 64 lowercase hexadecimal
+// characters naming the root-provisioned TreeV1 digest, with no whitespace or
+// JSON wrapper.
+priv fn parse_opt_isomer_seal(bytes: [u8]) -> str
+    fails { Error }
+{
+    if bytes.len() != 64 { fail Error.Unavailable }
+    let text = std.bytes.to_str(bytes) ?? fail Error.Unavailable
+    if !canonical_hex_32(text) { fail Error.Unavailable }
+    text.clone()
+}
+
+priv fn opt_component_ok(info: std.sys.CStat, allow_file: bool) -> bool {
+    let mode = std.sys.stat_mode(info)
+    let kind = mode & 0o170000
+    let kind_ok = if allow_file { kind == 0o040000 || kind == 0o100000 } else { kind == 0o040000 }
+    let nlink_ok = kind != 0o100000 || std.sys.stat_nlink(info) == 1
+    kind_ok && nlink_ok && std.sys.stat_uid(info) == 0 && (mode & 0o022) == 0
+}
+
+// Name the held directory whose `.isomer-seal` attests a grant. Prefix grants
+// under `/opt/isomer/p/<prefix_id>` use that prefix's own seal so provisioning
+// another prefix never changes unrelated keys; all other grants use the store
+// root seal.
+priv fn opt_attestation_root(path: str) -> str {
+    if valid_grant_path(path) {
+        let parts = path.split("/")
+        if parts.len() >= 5 && parts[1] == "opt" && parts[2] == "isomer" && parts[3] == "p" && parts[4].len() > 0 {
+            return "/opt/isomer/p/${parts[4]}"
+        }
+    }
+    OPT_ISOMER_ROOT
+}
+
+priv fn opt_path_matches(info: std.sys.CStat, path: str) -> bool
+    needs { std.sys.Fs, std.os.Libc }
+{
+    let on_path = try { std.os.lstat(path)? } catch {
+        std.os.Errno { .. } => { return false }
+    }
+    std.sys.stat_dev(on_path) == std.sys.stat_dev(info) &&
+        std.sys.stat_ino(on_path) == std.sys.stat_ino(info)
+}
+
+priv fn opt_dir_matches(dir: std.os.DirFd, path: str) -> bool
+    needs { std.sys.Fs, std.os.Libc }
+{
+    let info = try { std.os.DirFd.borrow(dir).fstat()? } catch {
+        std.os.Errno { .. } => { return false }
+    }
+    opt_component_ok(info, false) && opt_path_matches(info, path)
+}
+
+priv fn opt_dir_ok(dir: std.os.DirFd) -> bool
+    needs { std.os.Libc }
+{
+    let info = try { std.os.DirFd.borrow(dir).fstat()? } catch {
+        std.os.Errno { .. } => { return false }
+    }
+    opt_component_ok(info, false)
+}
+
+// Open `/`, `opt` and `isomer` one no-follow component at a time, checking the
+// root owner and non-writability of every component. Callers keep the returned
+// `/opt/isomer` DirFd open for the lifetime of the attestation.
+priv fn open_opt_isomer_root() -> std.os.DirFd
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
-    buf.push_str("${grants.len()}\x00")
-    for p in grants {
+    let root_dir = std.os.DirFd.open_dir_nofollow("/") ?? fail Error.Unavailable
+    defer std.os.DirFd.close_quiet(move root_dir)
+    if !opt_dir_matches(root_dir, "/") { fail Error.Unavailable }
+    let opt_dir = root_dir.open_dir_at_nofollow("opt") ?? fail Error.Unavailable
+    defer std.os.DirFd.close_quiet(move opt_dir)
+    if !opt_dir_matches(opt_dir, "/opt") { fail Error.Unavailable }
+    let isomer_dir = opt_dir.open_dir_at_nofollow("isomer") ?? fail Error.Unavailable
+    if !opt_dir_matches(isomer_dir, OPT_ISOMER_ROOT) {
+        std.os.DirFd.close_quiet(move isomer_dir)
+        fail Error.Unavailable
+    }
+    isomer_dir
+}
+
+priv fn open_opt_prefix_dir(dir: std.os.DirFd, prefix_root: str) -> std.os.DirFd
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let parts = prefix_root.split("/")
+    if parts.len() != 5 || parts[1] != "opt" || parts[2] != "isomer" || parts[3] != "p" || parts[4].len() == 0 {
+        fail Error.Unavailable
+    }
+    let p_dir = dir.open_dir_at_nofollow("p") ?? fail Error.Unavailable
+    defer std.os.DirFd.close_quiet(move p_dir)
+    if !opt_dir_matches(p_dir, "/opt/isomer/p") { fail Error.Unavailable }
+    let prefix_dir = p_dir.open_dir_at_nofollow(parts[4]) ?? fail Error.Unavailable
+    if !opt_dir_matches(prefix_dir, prefix_root) {
+        std.os.DirFd.close_quiet(move prefix_dir)
+        fail Error.Unavailable
+    }
+    prefix_dir
+}
+
+// Read and verify `.isomer-seal` from the held directory, returning the
+// root-owned `TreeV1` digest recorded by the root provisioning helper.
+priv fn attest_opt_isomer_seal(dir: std.os.DirFd, base_path: str) -> str
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let seal_name: [u8] = ".isomer-seal"
+    let flags: i32 = std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_CLOEXEC
+    let seal_fd = dir.open_at_bytes(seal_name, flags, 0) ?? fail Error.Unavailable
+    defer std.sys.Fs.close_quiet(move seal_fd)
+    let seal_info = seal_fd.fstat() ?? fail Error.Unavailable
+    let seal_mode = std.sys.stat_mode(seal_info)
+    if (seal_mode & 0o170000) != 0o100000 || std.sys.stat_uid(seal_info) != 0 ||
+        (seal_mode & 0o022) != 0 || std.sys.stat_nlink(seal_info) != 1 {
+        fail Error.Unavailable
+    }
+    if !opt_path_matches(seal_info, "$base_path/.isomer-seal") { fail Error.Unavailable }
+    let size = std.sys.stat_size(seal_info)
+    if size != 64 { fail Error.Unavailable }
+    let bytes = std.Vec.filled<u8>(65, 0u8)
+    let n: u64 = 0
+    while n < bytes.len() {
+        let read = seal_fd.read(mut bytes[n..]) ?? fail Error.Unavailable
+        if read == 0 { break }
+        n += read
+    }
+    if n != size.to_u64() { fail Error.Unavailable }
+    parse_opt_isomer_seal(bytes[..n])?
+}
+
+priv fn verify_opt_final_component(parent: std.os.DirFd, name: str) -> std.sys.CStat
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let name_bytes: [u8] = name
+    let flags = std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow()
+    let fd = parent.open_at_bytes(name_bytes, flags, 0) ?? fail Error.Unavailable
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = fd.fstat() ?? fail Error.Unavailable
+    if !opt_component_ok(info, true) { fail Error.Unavailable }
+    info
+}
+
+// Walk every relative component of a `/opt/isomer/...` grant from the held
+// `/opt/isomer` DirFd with O_NOFOLLOW and fstat ownership/mode checks, then
+// verify the path passed to the sandbox still names the same `(dev, ino)` as
+// the opened descriptor.
+priv fn verify_opt_isomer_grant(dir: std.os.DirFd, path: str)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    if !valid_grant_path(path) || !is_opt_isomer_path(path) { fail Error.InvalidRequest }
+    if !opt_dir_matches(dir, OPT_ISOMER_ROOT) { fail Error.Unavailable }
+    let parts = path.split("/")
+    if parts.len() <= 3 { return }
+    let last = parts.len() - 1
+    if last == 3 {
+        let info = verify_opt_final_component(dir, parts[3])?
+        if !opt_path_matches(info, path) { fail Error.Unavailable }
+        return
+    }
+    let cur = dir.open_dir_at_nofollow(parts[3]) ?? fail Error.Unavailable
+    let cur_path = "/opt/isomer/${parts[3]}"
+    if !opt_dir_matches(cur, cur_path) {
+        std.os.DirFd.close_quiet(move cur)
+        fail Error.Unavailable
+    }
+    let i: u64 = 4
+    while i < last {
+        let next_res = try cur.open_dir_at_nofollow(parts[i])
+        std.os.DirFd.close_quiet(move cur)
+        cur = match move next_res {
+            .Ok(next) => {
+                let next_path = "$cur_path/${parts[i]}"
+                if !opt_dir_matches(next, next_path) {
+                    std.os.DirFd.close_quiet(move next)
+                    fail Error.Unavailable
+                }
+                cur_path = next_path
+                next
+            }
+            .Err(_) => { fail Error.Unavailable }
+        }
+        i += 1
+    }
+    let final_res = try verify_opt_final_component(cur, parts[last])
+    std.os.DirFd.close_quiet(move cur)
+    let info = match move final_res {
+        .Ok(value) => value,
+        .Err(error) => fail error,
+    }
+    if !opt_path_matches(info, path) { fail Error.Unavailable }
+}
+
+priv fn opt_isomer_grants(req: SealedRequest) -> bool {
+    req.read_only_grants.any(|p| is_opt_isomer_path(p)) ||
+        req.executable_grants.any(|p| is_opt_isomer_path(p))
+}
+
+priv fn opt_isomer_requested(req: SealedRequest) -> bool {
+    if opt_isomer_grants(req) { return true }
+    match req.tool {
+        .Executable { path, .. } => is_opt_isomer_path(path),
+        _ => false,
+    }
+}
+
+priv fn opt_request_paths(req: SealedRequest) -> Vec<str> {
+    let paths: Vec<str> = []
+    for p in req.read_only_grants {
+        if is_opt_isomer_path(p) { paths.push(p.clone()) }
+    }
+    for p in req.executable_grants {
+        if is_opt_isomer_path(p) { paths.push(p.clone()) }
+    }
+    match req.tool {
+        .Executable { path, .. } => {
+            if is_opt_isomer_path(path) { paths.push(path.clone()) }
+        }
+        _ => {}
+    }
+    paths
+}
+
+priv fn verify_opt_isomer_request_paths(dir: std.os.DirFd, req: SealedRequest)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    for p in opt_request_paths(req) { verify_opt_isomer_grant(dir, p)? }
+}
+
+priv fn attest_opt_isomer_root_seal(dir: std.os.DirFd, root_path: str) -> str
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    if root_path == OPT_ISOMER_ROOT {
+        if !opt_dir_matches(dir, OPT_ISOMER_ROOT) { fail Error.Unavailable }
+        let digest = attest_opt_isomer_seal(dir, OPT_ISOMER_ROOT)?
+        return digest
+    }
+    let prefix_dir = open_opt_prefix_dir(dir, root_path)?
+    defer std.os.DirFd.close_quiet(move prefix_dir)
+    attest_opt_isomer_seal(prefix_dir, root_path)?
+}
+
+priv fn attest_opt_isomer_tree() -> str
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let dir = open_opt_isomer_root()?
+    defer std.os.DirFd.close_quiet(move dir)
+    attest_opt_isomer_seal(dir, OPT_ISOMER_ROOT)?
+}
+
+priv fn attest_opt_isomer_grant(path: str) -> str
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let dir = open_opt_isomer_root()?
+    defer std.os.DirFd.close_quiet(move dir)
+    verify_opt_isomer_grant(dir, path)?
+    attest_opt_isomer_root_seal(dir, opt_attestation_root(path))?
+}
+
+priv fn attest_opt_isomer_request_with(dir: std.os.DirFd, req: SealedRequest) -> Vec<(str, str)>
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let seals: Vec<(str, str)> = []
+    if !opt_isomer_requested(req) { return seals }
+    verify_opt_isomer_request_paths(dir, req)?
+    let roots: Vec<str> = []
+    for p in opt_request_paths(req) { roots.push(opt_attestation_root(p)) }
+    roots.sort()
+    roots.dedup()
+    for root in roots {
+        let digest = attest_opt_isomer_root_seal(dir, root.clone())?
+        seals.push((root.clone(), digest))
+    }
+    seals
+}
+
+priv fn attest_opt_isomer_request(req: SealedRequest) -> Vec<(str, str)>
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let seals: Vec<(str, str)> = []
+    if !opt_isomer_requested(req) { return seals }
+    let dir = open_opt_isomer_root()?
+    defer std.os.DirFd.close_quiet(move dir)
+    attest_opt_isomer_request_with(dir, req)?
+}
+
+priv fn opt_seal_for(seals: Vec<(str, str)>, root: str) -> Option<str> {
+    for pair in seals {
+        if pair.0 == root { return .Some(pair.1.clone()) }
+    }
+    .None
+}
+
+priv fn opt_seals_equal(a: Vec<(str, str)>, b: Vec<(str, str)>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i].0 != b[i].0 || a[i].1 != b[i].1 { return false }
+    }
+    true
+}
+
+priv fn sealed_mutable_stat(path: str) -> std.sys.CStat
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let resolved = std.sys.Fs.resolve(path) ?? fail Error.Unavailable
+    let info = std.os.lstat(resolved) ?? fail Error.Unavailable
+    let mode = std.sys.stat_mode(info)
+    if (mode & 0o170000) != 0o100000 { fail Error.InvalidRequest }
+    if std.sys.stat_nlink(info) != 1 { fail Error.InvalidRequest }
+    info
+}
+
+priv fn sealed_mutable_exec_bit(path: str) -> bool
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let info = sealed_mutable_stat(path)?
+    (std.sys.stat_mode(info) & 0o111) != 0
+}
+
+priv fn sealed_mutable_file_info(path: str) -> (str, bool)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let info = sealed_mutable_stat(path)?
+    let resolved = std.sys.Fs.resolve(path) ?? fail Error.Unavailable
+    let fd = std.sys.Fs.open(resolved, .ReadNonBlockNoFollow) ?? fail Error.Unavailable
+    defer std.sys.Fs.close_quiet(move fd)
+    let opened = fd.fstat() ?? fail Error.Unavailable
+    let mode = std.sys.stat_mode(opened)
+    if (mode & 0o170000) != 0o100000 || std.sys.stat_nlink(opened) != 1 ||
+        std.sys.stat_dev(opened) != std.sys.stat_dev(info) ||
+        std.sys.stat_ino(opened) != std.sys.stat_ino(info) {
+        fail Error.Unavailable
+    }
+    let size = std.sys.stat_size(opened)
+    if size < 0 || size.to_u64() > OBJECT_LIMIT { fail Error.Unavailable }
+    let digest = std.crypto.Sha256.new()
+    let chunk = std.Vec.filled<u8>(STREAM_CHUNK, 0)
+    let total: u64 = 0
+    while true {
+        let n = fd.read(mut chunk[..]) ?? fail Error.Unavailable
+        if n == 0 { break }
+        if n > OBJECT_LIMIT - total { fail Error.Unavailable }
+        digest.update(chunk[..n])
+        total += n
+    }
+    if total != size.to_u64() { fail Error.Unavailable }
+    (std.enc.hex_32(digest.finish()), (mode & 0o111) != 0)
+}
+
+priv fn hash_grant_list(mut buf: Vec<u8>, grants: Vec<str>, opt_seals: Vec<(str, str)>)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let sorted = grants.clone()
+    sorted.sort()
+    sorted.dedup()
+    buf.push_str("${sorted.len()}\x00")
+    for p in sorted {
         buf.push_str("$p\x00")
-        if !is_immutable_os_root(p) {
-            // Non-OS grants must be exact regular files whose content digest enters the key.
-            let hash = executable_id(p)?
-            buf.push_str("file:$hash\x00")
+        if is_opt_isomer_path(p) {
+            let root = opt_attestation_root(p)
+            let digest = opt_seal_for(opt_seals, root) ?? fail Error.Unavailable
+            if digest.len() != 64 { fail Error.Unavailable }
+            buf.push_str("opt-isomer:$root:$digest\x00")
+        } else if !is_immutable_os_root(p) {
+            // Non-OS grants must be exact regular files whose content digest
+            // and executable mode bit enter the key.
+            let (hash, executable) = sealed_mutable_file_info(p)?
+            buf.push_str("file:$hash:")
+            buf.push_str(if executable { "x" } else { "-" })
+            buf.push_str("\x00")
         }
     }
 }
 
 priv fn validate_grant_list(grants: Vec<str>)
-    needs { std.os.Libc }
+    needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
     for p in grants {
         if !valid_grant_path(p) { fail Error.InvalidRequest }
-        if !is_immutable_os_root(p) {
-            let info = std.os.lstat(p) ?? fail Error.Unavailable
-            if (std.sys.stat_mode(info) & 0o170000) != 0o100000 { fail Error.InvalidRequest }
+        if is_opt_isomer_path(p) {
+            let _ = attest_opt_isomer_grant(p)?
+        } else if !is_immutable_os_root(p) {
+            let _ = sealed_mutable_stat(p)?
         }
     }
 }
 
-priv fn check_unique_non_overlapping_path(path: str, prev: str, mut seen: Vec<str>) -> str
+// Validate relative, strictly sorted, case-insensitively unique and
+// non-overlapping paths in O(N log N): sort once by folded name so every
+// case-insensitive duplicate, ancestor overlap, or case-colliding ancestor
+// segment appears between adjacent entries.
+priv fn validate_unique_sorted_paths(paths: Vec<str>)
     fails { Error }
 {
-    if !relative(path) || path <= prev { fail Error.InvalidRequest }
-    let lower = std.text.ascii_lower_str(path)
-    let parts = path.split("/")
-    for existing in seen {
-        let e_lower = std.text.ascii_lower_str(existing)
-        if e_lower == lower || lower.starts_with("$e_lower/") || e_lower.starts_with("$lower/") {
+    let prev = ""
+    let entries: Vec<(str, str, str)> = []
+    for path in paths {
+        if !valid_sealed_relative(path) || path <= prev { fail Error.InvalidRequest }
+        prev = path.clone()
+        let folded = std.text.ascii_lower_str(path)
+        entries.push((folded.replace("/", "\x00"), folded, path.clone()))
+    }
+    entries.sort_by(|a, b| {
+        if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater }
+        else if a.1 < b.1 { .Less } else if a.1 > b.1 { .Greater }
+        else if a.2 < b.2 { .Less } else if a.2 > b.2 { .Greater } else { .Equal }
+    })
+    let i: u64 = 1
+    while i < entries.len() {
+        let prev_folded = entries[i - 1].1
+        let prev_path = entries[i - 1].2
+        let cur_folded = entries[i].1
+        let cur_path = entries[i].2
+        if cur_folded == prev_folded || cur_folded.starts_with("$prev_folded/") {
             fail Error.InvalidRequest
         }
-        let e_parts = existing.split("/")
-        let limit = if parts.len() < e_parts.len() { parts.len() } else { e_parts.len() }
-        for i in 0..limit {
-            if std.text.ascii_lower_str(parts[i]) != std.text.ascii_lower_str(e_parts[i]) { break }
-            if parts[i] != e_parts[i] { fail Error.InvalidRequest }
+        let prev_parts = prev_path.split("/")
+        let cur_parts = cur_path.split("/")
+        let limit = if prev_parts.len() < cur_parts.len() { prev_parts.len() } else { cur_parts.len() }
+        for j in 0..limit {
+            if std.text.ascii_lower_str(prev_parts[j]) != std.text.ascii_lower_str(cur_parts[j]) { break }
+            if prev_parts[j] != cur_parts[j] { fail Error.InvalidRequest }
         }
+        i += 1
     }
-    seen.push(path.clone())
-    path.clone()
+}
+
+priv fn sealed_policy_digest_with(req: SealedRequest, opt_seals: Vec<(str, str)>) -> str
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+    ensures { d => d.len() == 64 }
+{
+    let buf: Vec<u8> = []
+    buf.push_str("isomer.sealed-policy/v1\x00$ISOLATED_POLICY\x00net:deny\x00env:clear\x00")
+    if std.os.macos() {
+        buf.push_str("os-build:")
+        buf.push_str(host_os_build_identity()?)
+        buf.push_str("\x00")
+    }
+    match req.tool {
+        .Executable { path, digest } => {
+            if is_opt_isomer_path(path) {
+                let root = opt_attestation_root(path)
+                let seal = opt_seal_for(opt_seals.clone(), root.clone()) ?? fail Error.Unavailable
+                if seal.len() != 64 { fail Error.Unavailable }
+                buf.push_str("opt-tool:$root:$seal:$path:$digest\x00")
+            } else if valid_grant_path(path) && !is_immutable_os_root(path) {
+                let executable = sealed_mutable_exec_bit(path)?
+                buf.push_str("tool-exec:")
+                buf.push_str(if executable { "x" } else { "-" })
+                buf.push_str("\x00")
+            }
+        }
+        _ => {}
+    }
+    hash_grant_list(mut buf, req.read_only_grants, opt_seals.clone())?
+    hash_grant_list(mut buf, req.executable_grants, opt_seals)?
+    std.enc.hex_32(std.crypto.sha256(buf.view_of()))
 }
 
 priv fn sealed_policy_digest(req: SealedRequest) -> str
@@ -186,11 +674,8 @@ priv fn sealed_policy_digest(req: SealedRequest) -> str
     fails { Error }
     ensures { d => d.len() == 64 }
 {
-    let buf: Vec<u8> = []
-    buf.push_str("isomer.sealed-policy/v1\x00$ISOLATED_POLICY\x00net:deny\x00env:clear\x00")
-    hash_grant_list(mut buf, req.read_only_grants)?
-    hash_grant_list(mut buf, req.executable_grants)?
-    std.enc.hex_32(std.crypto.sha256(buf.view_of()))
+    let opt_seals = attest_opt_isomer_request(req)?
+    sealed_policy_digest_with(req, opt_seals)?
 }
 
 priv fn push_nul_field(mut buf: Vec<u8>, field: str) {
@@ -236,7 +721,11 @@ fn sealed_node_key(req: SealedRequest, policy_digest: str) -> NodeKey
     let children: Vec<str> = []
     for obs in req.extra_trace {
         let okind = obs_kind_name(obs.kind)
-        args.push(present_argument("obs:$okind:${obs.authority}:${obs.question}:${obs.answer_digest}"))
+        // Authority and question are free text that may contain `:`. Length
+        // prefixes keep `a:b` + `c` distinct from `a` + `b:c`.
+        args.push(present_argument(
+            "obs:$okind:${obs.authority.len()}:${obs.authority}:${obs.question.len()}:${obs.question}:${obs.answer_digest}",
+        ))
         if obs.child_key is .Some(ck) { children.push(ck.clone()) }
     }
     NodeKey {
@@ -257,32 +746,53 @@ priv fn validate_sealed_request(root: str, req: SealedRequest)
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
-    if req.platforms.execution != owner_host_platform() { fail Error.Unavailable }
+    if req.platforms.execution != host_platform()? { fail Error.Unavailable }
     if req.operation.len() == 0 || req.semantics_version == 0 || req.timeout_ms == 0 ||
         req.timeout_ms > SEALED_TIMEOUT_LIMIT_MS || req.declared_outputs.is_empty() {
         fail Error.InvalidRequest
     }
     if req.arguments.any(|a| a.contains("\x00")) { fail Error.InvalidRequest }
-    if req.env.any(|e| !valid_env_var(e)) { fail Error.InvalidRequest }
+    if req.env.any(|e| !valid_env_var(e) || is_reserved_sealed_env(e.key)) { fail Error.InvalidRequest }
+    // The key sorts variables by name only. A repeated name would make the
+    // key depend on which value the sort placed first.
+    let env_names: Vec<str> = [item.key.clone() for item in req.env]
+    env_names.sort()
+    for i in 1..env_names.len() {
+        if env_names[i] == env_names[i - 1] { fail Error.InvalidRequest }
+    }
     validate_grant_list(req.read_only_grants)?
     validate_grant_list(req.executable_grants)?
     for obs in req.extra_trace {
-        if obs.authority.len() == 0 || obs.question.len() == 0 || !is_hex_digest(obs.answer_digest) {
+        if obs.authority.len() == 0 || obs.question.len() == 0 || !is_sha256_hex(obs.answer_digest) {
             fail Error.InvalidRequest
         }
-        if obs.child_key is .Some(ck) && !is_hex_digest(ck) { fail Error.InvalidRequest }
+        if obs.child_key is .Some(ck) && !is_sha256_hex(ck) { fail Error.InvalidRequest }
+        // A caller's own observation (environment, lookup, membership, tool
+        // choice) has no oracle here, and an unchecked answer must not decide
+        // reuse. Only a child result can be read back, from the owner store.
+        if obs.kind != .ChildValue || obs.authority != SEALED_CHILD_AUTHORITY { fail Error.Unavailable }
+        let .Some(child) = obs.child_key else { fail Error.InvalidRequest }
+        if obs.question != child { fail Error.InvalidRequest }
     }
     // Validate inputs: relative, strictly sorted, case-insensitively unique,
     // non-overlapping (no file/symlink ancestor), verified in store.
-    let prev_in = ""
-    let in_aliases: Vec<str> = []
+    let input_paths: Vec<str> = []
+    for inp in req.inputs { input_paths.push(inp.path.clone()) }
+    validate_unique_sorted_paths(input_paths)?
     for inp in req.inputs {
-        prev_in = check_unique_non_overlapping_path(inp.path, prev_in, mut in_aliases)?
         match inp.kind {
             .File => {
                 if inp.target.len() != 0 { fail Error.InvalidRequest }
                 let obj = ObjectRef { digest: inp.digest.clone(), length: inp.length }
-                let _ = verified_object(root, obj) ?? fail Error.Storage
+                verify_object(root, obj) ?? fail Error.Storage
+            }
+            .Directory => {
+                if inp.executable || inp.target.len() != 0 || !canonical_hex_32(inp.digest) {
+                    fail Error.InvalidRequest
+                }
+                let manifest = ObjectRef { digest: inp.digest.clone(), length: inp.length }
+                let _ = members(root, manifest) ?? fail Error.Storage
+                walk_tree(root, Node.Directory { manifest }, "", .Verify)?
             }
             .Symlink => {
                 if inp.executable || inp.digest.len() != 0 || inp.length != 0 { fail Error.InvalidRequest }
@@ -294,22 +804,25 @@ priv fn validate_sealed_request(root: str, req: SealedRequest)
         }
     }
     // Validate declared outputs: relative, strictly sorted, case-insensitively unique, non-overlapping.
-    let prev_out = ""
-    let out_aliases: Vec<str> = []
+    let output_paths: Vec<str> = []
     for out in req.declared_outputs {
         if out.kind != .File && out.kind != .Executable && out.kind != .Directory { fail Error.InvalidRequest }
-        prev_out = check_unique_non_overlapping_path(out.path, prev_out, mut out_aliases)?
+        output_paths.push(out.path.clone())
     }
+    validate_unique_sorted_paths(output_paths)?
     // Validate declared tool. Unmet RequiredTool always fails closed with Error.Unavailable.
     match req.tool {
         .Required { .. } => { fail Error.Unavailable }
         .Executable { path, digest } => {
             if !valid_grant_path(path) || !canonical_hex_32(digest) { fail Error.InvalidRequest }
-            let actual = executable_id(path)?
+            if is_opt_isomer_path(path) {
+                let _ = attest_opt_isomer_grant(path)?
+            }
+            let (actual, _) = sealed_mutable_file_info(path)?
             if actual != digest { fail Error.Unavailable }
         }
         .Staged { relative_path } => {
-            if !relative(relative_path) { fail Error.InvalidRequest }
+            if !valid_sealed_relative(relative_path) { fail Error.InvalidRequest }
             let found = req.inputs.any(|inp| inp.path == relative_path && inp.kind == .File && inp.executable)
             if !found { fail Error.InvalidRequest }
         }
@@ -335,26 +848,39 @@ priv fn stage_sealed_inputs(root: str, in_dir: str, inputs: Vec<SealedInput>)
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
-    // Verify symlink chain containment across all input symlinks before touching disk.
+    // Verify symlink chain containment across explicit symlinks and every
+    // symlink contained in a TreeV1 directory input before touching disk.
+    // Build one composed index once; keep exact path case so `tree.blood`'s
+    // case-sensitive index resolves exact symlink keys and rejects folded aliases.
     let links: Vec<(Vec<str>, str)> = []
+    let link_budget = tree_budget()
     for inp in inputs {
-        if inp.kind == .Symlink {
-            let lowered = [std.text.ascii_lower_str(p) for p in inp.path.split("/")]
-            links.push((lowered, inp.target.clone()))
+        if inp.kind == .Directory {
+            let manifest = ObjectRef { digest: inp.digest.clone(), length: inp.length }
+            let parts = inp.path.split("/")
+            collect_symlinks(root, Node.Directory { manifest }, parts, parts.len(), mut link_budget, mut links)?
+        } else if inp.kind == .Symlink {
+            links.push((inp.path.split("/"), inp.target.clone()))
         }
     }
-    for (link_parts, target) in links {
-        let parent = if link_parts.len() > 0 { link_parts[..link_parts.len() - 1].to_vec() } else { [] }
-        resolve_symlink_chain(links, parent, target)?
+    if links.len() > 0 {
+        let index = build_link_index(links)
+        for (link_parts, target) in links {
+            let parent = if link_parts.len() > 0 { link_parts[..link_parts.len() - 1].to_vec() } else { [] }
+            resolve_symlink_chain_indexed(index, parent, target)?
+        }
     }
     for inp in inputs {
         ensure_parent_dirs(in_dir, inp.path)?
         let dst = "$in_dir/${inp.path}"
         match inp.kind {
             .File => {
-                let bytes = verified_object(root, ObjectRef { digest: inp.digest.clone(), length: inp.length }) ?? fail Error.Storage
-                std.sys.Fs.write_durable(dst, bytes[..], .Stable) ?? fail Error.Storage
-                if inp.executable { set_executable(dst)? }
+                let obj = ObjectRef { digest: inp.digest.clone(), length: inp.length }
+                stream_write_object(root, obj, dst, inp.executable, true)?
+            }
+            .Directory => {
+                let manifest = ObjectRef { digest: inp.digest.clone(), length: inp.length }
+                walk_tree(root, Node.Directory { manifest }, dst, .Expand)?
             }
             .Symlink => {
                 std.sys.Fs.symlink(inp.target, dst) ?? fail Error.Storage
@@ -364,7 +890,27 @@ priv fn stage_sealed_inputs(root: str, in_dir: str, inputs: Vec<SealedInput>)
     }
 }
 
-priv fn read_regular_file_fd(path: str) -> (Vec<u8>, bool)
+priv fn copy_fd_to_new_file(source: std.os.Fd, dest: str)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let dst = std.sys.Fs.open(dest, .CreateNew) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move dst)
+    let chunk = std.Vec.filled<u8>(STREAM_CHUNK, 0)
+    let total: u64 = 0
+    while true {
+        let n = source.read(mut chunk[..]) ?? fail Error.Storage
+        if n == 0 { break }
+        if n > OBJECT_LIMIT - total { fail Error.Limit }
+        std.sys.Fs.write_all(dst, chunk[..n]) ?? fail Error.Storage
+        total += n
+    }
+}
+
+// Stage one regular output file into the content-addressed store without
+// buffering it in memory. Hard-linked files (nlink > 1, common for Cargo final
+// binaries) are streamed into a private single-link copy before `stage_file`.
+priv fn stage_captured_file(root: str, scratch_dir: str, path: str, require_exec: bool, charge_nodes: bool, mut budget: VisitBudget) -> (ObjectRef, bool)
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
@@ -372,21 +918,33 @@ priv fn read_regular_file_fd(path: str) -> (Vec<u8>, bool)
     defer std.sys.Fs.close_quiet(move fd)
     let info = fd.fstat() ?? fail Error.Storage
     let mode = std.sys.stat_mode(info)
-    if (mode & 0o170000) != 0o100000 || std.sys.stat_nlink(info) != 1 { fail Error.Storage }
+    if (mode & 0o170000) != 0o100000 || std.sys.stat_nlink(info) == 0 { fail Error.Storage }
+    let executable = (mode & 0o100) != 0
+    if require_exec && !executable { fail Error.Storage }
     let size = std.sys.stat_size(info)
     if size < 0 || size.to_u64() > OBJECT_LIMIT { fail Error.Limit }
-    let bytes = std.Vec.filled<u8>(size.to_u64() + 1, 0u8)
-    let n: u64 = 0
-    while n < bytes.len() {
-        let read = fd.read(mut bytes[n..]) ?? fail Error.Storage
-        if read == 0 { break }
-        n += read
+    let length = size.to_u64()
+    if charge_nodes {
+        charge_output_file_budget(mut budget, length)?
+    } else {
+        if length > budget.bytes { fail Error.Limit }
+        budget.bytes -= length
     }
-    if n != size.to_u64() { fail Error.Storage }
-    (bytes[..n].to_vec(), (mode & 0o100) != 0)
+    let id = if std.sys.stat_nlink(info) == 1 {
+        stage_file(root, path) ?? fail Error.Storage
+    } else {
+        let (pid, seed) = std.sys.Fs.temp_seed("$scratch_dir/hardlink")
+        let temp = "$scratch_dir/hardlink-$pid-$seed"
+        copy_fd_to_new_file(fd, temp)?
+        let tracked = stage_file(root, temp) ?? fail Error.Storage
+        let _ = std.sys.Fs.remove(temp) ?? ()
+        tracked
+    }
+    if id.length != length { fail Error.Storage }
+    (id, executable)
 }
 
-priv fn capture_dir_node(root: str, path: str, depth: u64, mut budget: VisitBudget) -> Node
+priv fn capture_dir_node(root: str, scratch_dir: str, path: str, depth: u64, mut budget: VisitBudget) -> Node
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
@@ -394,18 +952,16 @@ priv fn capture_dir_node(root: str, path: str, depth: u64, mut budget: VisitBudg
     budget.nodes -= 1
     let dir_info = std.os.lstat(path) ?? fail Error.Storage
     if (std.sys.stat_mode(dir_info) & 0o170000) != 0o040000 { fail Error.Storage }
-    let listed = std.sys.Fs.list(path) ?? fail Error.Storage
+    let listing = std.sys.Fs.list_lossless(path) ?? fail Error.Storage
+    if listing.invalid.len() != 0 { fail Error.Storage }
     let entries: Vec<Member> = []
-    for item in listed {
-        if !component(item.name) { fail Error.Storage }
+    for item in listing.entries {
+        if !valid_tree_name(item.name) { fail Error.Storage }
         let leaf = "$path/${item.name}"
         let info = std.os.lstat(leaf) ?? fail Error.Storage
         let kind_bits = std.sys.stat_mode(info) & 0o170000
         let child = if kind_bits == 0o100000 {
-            let (bytes, exec) = read_regular_file_fd(leaf)?
-            if bytes.len() > budget.bytes { fail Error.Limit }
-            budget.bytes -= bytes.len()
-            let obj = stage_object(root, bytes[..]) ?? fail Error.Storage
+            let (obj, exec) = stage_captured_file(root, scratch_dir, leaf, false, false, mut budget)?
             Node.File { data: obj, executable: exec }
         } else if kind_bits == 0o120000 {
             let target = std.sys.Fs.read_link(leaf) ?? fail Error.Storage
@@ -413,7 +969,7 @@ priv fn capture_dir_node(root: str, path: str, depth: u64, mut budget: VisitBudg
             budget.bytes -= target.len()
             Node.Symlink { target }
         } else if kind_bits == 0o040000 {
-            capture_dir_node(root, leaf, depth + 1, mut budget)?
+            capture_dir_node(root, scratch_dir, leaf, depth + 1, mut budget)?
         } else {
             // Reject FIFOs, sockets, and device nodes fail-closed.
             fail Error.Storage
@@ -476,7 +1032,7 @@ priv fn charge_output_file_budget(mut budget: VisitBudget, byte_len: u64)
 // and canonical TreeV1 manifests. Fails closed if any declared output is
 // missing, has a symlink ancestor, exceeds VisitBudget, has the wrong kind, or
 // contains an escaping/cyclic symlink.
-priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputSpec>, mut budget: VisitBudget) -> (ObjectRef, Value)
+priv fn capture_sealed_outputs(root: str, out_dir: str, scratch_dir: str, specs: Vec<SealedOutputSpec>, mut budget: VisitBudget) -> (ObjectRef, Value)
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
@@ -490,9 +1046,7 @@ priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputS
         let (node, v_entry) = match spec.kind {
             .File => {
                 if kind_bits != 0o100000 { fail Error.Storage }
-                let (bytes, exec) = read_regular_file_fd(full)?
-                charge_output_file_budget(mut budget, bytes.len())?
-                let obj = stage_object(root, bytes[..]) ?? fail Error.Storage
+                let (obj, exec) = stage_captured_file(root, scratch_dir, full, false, true, mut budget)?
                 (
                     Node.File { data: obj.clone(), executable: exec },
                     ManifestEntry { name: spec.path.clone(), kind: .File, digest: obj.digest.clone(), length: obj.length, executable: exec },
@@ -500,10 +1054,7 @@ priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputS
             }
             .Executable => {
                 if kind_bits != 0o100000 { fail Error.Storage }
-                let (bytes, exec) = read_regular_file_fd(full)?
-                if !exec { fail Error.Storage }
-                charge_output_file_budget(mut budget, bytes.len())?
-                let obj = stage_object(root, bytes[..]) ?? fail Error.Storage
+                let (obj, _) = stage_captured_file(root, scratch_dir, full, true, true, mut budget)?
                 (
                     Node.File { data: obj.clone(), executable: true },
                     ManifestEntry { name: spec.path.clone(), kind: .File, digest: obj.digest.clone(), length: obj.length, executable: true },
@@ -511,7 +1062,7 @@ priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputS
             }
             .Directory => {
                 if kind_bits != 0o040000 { fail Error.Storage }
-                let dir_node = capture_dir_node(root, full, 0, mut budget)?
+                let dir_node = capture_dir_node(root, scratch_dir, full, 0, mut budget)?
                 let .Directory { manifest } = dir_node else { fail Error.Storage }
                 (
                     dir_node,
@@ -535,6 +1086,90 @@ priv fn capture_sealed_outputs(root: str, out_dir: str, specs: Vec<SealedOutputS
     (manifest, value)
 }
 
+priv fn scan_object_for_needle(root: str, data: ObjectRef, needle: str)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    if needle.len() == 0 { return }
+    let fd = open_object(root, data) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move fd)
+    let needle_bytes: [u8] = needle
+    let chunk = std.Vec.filled<u8>(STREAM_CHUNK, 0)
+    let tail = std.bytes.Bytes.new()
+    let scan = std.bytes.Bytes.new()
+    let total: u64 = 0
+    while true {
+        let n = fd.read(mut chunk[..]) ?? fail Error.Storage
+        if n == 0 { break }
+        if n > OBJECT_LIMIT - total { fail Error.Storage }
+        total += n
+        scan.clear()
+        scan.push_bytes(tail.view_of())
+        scan.push_bytes(chunk[..n])
+        let view = scan.view_of()
+        if std.bytes.find(view, 0, view.len(), needle_bytes) < view.len() { fail Error.InvalidRequest }
+        let keep: u64 = if needle.len() > 1 { needle.len() - 1 } else { 0 }
+        let skip = if view.len() > keep { view.len() - keep } else { 0 }
+        tail.clear()
+        tail.push_bytes(view[skip..])
+    }
+    if total != data.length { fail Error.Storage }
+}
+
+priv fn scan_sealed_node_for_needle(root: str, node: Node, needle: str, depth: u64, mut budget: VisitBudget)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    if depth > MAX_DEPTH || budget.nodes == 0 { fail Error.Limit }
+    budget.nodes -= 1
+    match node {
+        .File { data, .. } => {
+            if data.length > budget.bytes { fail Error.Limit }
+            budget.bytes -= data.length
+            scan_object_for_needle(root, data, needle)?
+        }
+        .Symlink { target } => {
+            if target.contains(needle) { fail Error.InvalidRequest }
+            if target.len() > budget.bytes { fail Error.Limit }
+            budget.bytes -= target.len()
+        }
+        .Directory { manifest } => {
+            let entries = members(root, manifest)?
+            for entry in entries {
+                if entry.name.contains(needle) { fail Error.InvalidRequest }
+                scan_sealed_node_for_needle(root, entry.child, needle, depth + 1, mut budget)?
+            }
+        }
+    }
+}
+
+// Warm hits verify cached objects under single-owner CAS by manifest closure
+// and exact object presence/size (`open_object` checks regular file, nlink and
+// length without reading bytes). Full byte re-hashing stays reserved for
+// explicit scrub/repair.
+priv fn verify_sealed_cached_node_presence(root: str, node: Node, depth: u64)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    if depth > MAX_DEPTH { fail Error.Limit }
+    match node {
+        .File { data, .. } => {
+            let fd = open_object(root, data) ?? fail Error.Storage
+            std.sys.Fs.close_quiet(move fd)
+        }
+        .Symlink { target } => {
+            let parent_depth = if depth > 0 { depth - 1 } else { 0 }
+            if !valid_symlink_target(target, parent_depth) { fail Error.Storage }
+        }
+        .Directory { manifest } => {
+            let entries = members(root, manifest)?
+            for entry in entries {
+                verify_sealed_cached_node_presence(root, entry.child, depth + 1)?
+            }
+        }
+    }
+}
+
 priv fn verify_sealed_outcome(outcome: SealedRunOutcome)
     fails { Error }
 {
@@ -555,14 +1190,14 @@ priv fn build_sealed_trace(req: SealedRequest) -> Vec<TraceEntry> {
     trace.push(TraceEntry {
         position: pos,
         kind: .ToolSelection,
-        authority: "sealed-admission",
+        authority: SEALED_ADMISSION_AUTHORITY.clone(),
         question: "tool",
         answer_digest: tool_ans,
         child_key: .None,
     })
     pos += 1
     for inp in req.inputs {
-        let ans = if inp.kind == .File {
+        let ans = if inp.kind == .File || inp.kind == .Directory {
             inp.digest.clone()
         } else {
             std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(inp.target)))
@@ -570,7 +1205,7 @@ priv fn build_sealed_trace(req: SealedRequest) -> Vec<TraceEntry> {
         trace.push(TraceEntry {
             position: pos,
             kind: .Input,
-            authority: "staged-closure",
+            authority: SEALED_INPUT_AUTHORITY.clone(),
             question: inp.path.clone(),
             answer_digest: ans,
             child_key: .None,
@@ -591,6 +1226,30 @@ priv fn build_sealed_trace(req: SealedRequest) -> Vec<TraceEntry> {
     trace
 }
 
+// Answer a stored trace entry from the current request's expected trace.
+// Admission verified the tool and inputs, and the caller of this function
+// has read every child result back from the owner store.
+priv fn sealed_expected_answer(expected: Vec<TraceEntry>, kind: ObservationKind, authority: str, question: str) -> Option<str> {
+    for item in expected {
+        if item.kind == kind && item.authority == authority && item.question == question {
+            return .Some(item.answer_digest.clone())
+        }
+    }
+    .None
+}
+
+priv fn sealed_lock_slot(key_digest: str) -> u64 {
+    let hi = match std.enc.hex_nibble(key_digest.byte(0)) {
+        .Some(value) => value.to_u64(),
+        .None => 0u64,
+    }
+    let lo = match std.enc.hex_nibble(key_digest.byte(1)) {
+        .Some(value) => value.to_u64(),
+        .None => 0u64,
+    }
+    (hi * 16 + lo) % 64
+}
+
 // Execute a Sealed action with full admission, cache lookup in owner.blood,
 // private per-attempt staging, kernel sandbox execution, fail-closed output
 // capture, atomic publication, and guaranteed scratch cleanup.
@@ -600,48 +1259,101 @@ fn execute_sealed(root: str, req: SealedRequest, budget: VisitBudget, run_sandbo
     fails { Error, E }
 {
     validate_sealed_request(root, req)?
-    let policy_digest = sealed_policy_digest(req)?
+    let needs_opt = opt_isomer_requested(req)
+    let opt_dir = if needs_opt {
+        open_opt_isomer_root()?
+    } else {
+        std.os.DirFd.open_dir_nofollow("/") ?? fail Error.Unavailable
+    }
+    defer std.os.DirFd.close_quiet(move opt_dir)
+    let opt_seals = if needs_opt {
+        attest_opt_isomer_request_with(opt_dir, req)?
+    } else {
+        let empty: Vec<(str, str)> = []
+        empty
+    }
+    let policy_digest = sealed_policy_digest_with(req, opt_seals.clone())?
     let key = sealed_node_key(req, policy_digest)
     let key_digest = node_key_digest(key)
     let expected_trace = build_sealed_trace(req)
 
-    // 1. Serialize Sealed execution under execution.lock (matching work.blood)
-    //    and check owner.blood evaluation cache under coordinator.lock.
-    let executor = std.sys.Fs.open("$root/execution.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    // 1. Coalesce single-flight work per key with a bounded striped lock pool.
+    //    Hold a shared execution.lock across the whole attempt so owner startup
+    //    still refuses to sweep live sealed-* workspaces while independent keys
+    //    execute concurrently. Then check the owner.blood cache under coordinator.lock.
+    let lock_dir = "$root/locks"
+    if !(std.sys.Fs.exists(lock_dir) ?? false) {
+        let created = try std.sys.Fs.create_dir_mode(lock_dir, 0o700)
+        if created is .Err(err) && err.kind != .Exists { fail Error.Storage }
+    }
+    let slot = sealed_lock_slot(key_digest)
+    let executor = std.sys.Fs.open("$lock_dir/slot-${std.text.fmt_hex_u64(slot, 2)}.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
     defer std.sys.Fs.close_quiet(move executor)
     std.sys.Fs.lock(executor, .Exclusive) ?? fail Error.Unavailable
+    let shared_guard = std.sys.Fs.open("$root/execution.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move shared_guard)
+    std.sys.Fs.lock(shared_guard, .Shared) ?? fail Error.Unavailable
     let lock = std.sys.Fs.open("$root/coordinator.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
     defer std.sys.Fs.close_quiet(move lock)
     database_lock(root, lock)?
     let reader = owner_state(root)
     owner_open_store(mut reader)?
     let cached = try owner_load_shared_cache(reader.connection, [key_digest.clone()])
+    let child_keys: Vec<str> = []
+    for obs in req.extra_trace {
+        if obs.child_key is .Some(child) { child_keys.push(child.clone()) }
+    }
+    let observed = try owner_load_shared_cache(reader.connection, child_keys)
     owner_close(mut reader)
     let entries = match cached { .Ok(v) => v, .Err(err) => fail err }
-    if entries.len() == 1 {
-        let hit = entries[0]
-        if hit.policy_digest == key.policy_digest && hit.producer_contract == key.producer_contract &&
-            hit.trace == expected_trace && hit.value is .Directory { digest, length, .. } {
-            let manifest = ObjectRef { digest: digest.clone(), length }
-            if (try walk_tree(root, Node.Directory { manifest: manifest.clone() }, "", .Verify)) is .Ok(_) {
-                return SealedResult {
-                    key_digest,
-                    value_hash: hit.value_hash.clone(),
-                    manifest,
-                    value: hit.value.clone(),
-                    reused: true,
-                    fingerprint: "cached",
-                    exit_code: 0,
-                }
-            }
+    let children = match observed { .Ok(v) => v, .Err(err) => fail err }
+    // Re-observe each child before a hit or a run can rely on it. A child
+    // that is absent or now has another value makes the request stale.
+    for obs in req.extra_trace {
+        let .Some(child) = obs.child_key else { fail Error.InvalidRequest }
+        if !children.any(|entry| entry.key_digest == child && entry.value_hash == obs.answer_digest) {
+            fail Error.Unavailable
         }
     }
-    // Release coordinator.lock while staging and executing inside the sandbox.
+    let cached_hit: Option<SealedResult> = .None
+    if entries.len() == 1 {
+        let hit = entries[0]
+        let accepted: Vec<str> = [SEALED_ADMISSION_AUTHORITY.clone(), SEALED_INPUT_AUTHORITY.clone(), SEALED_CHILD_AUTHORITY.clone()]
+        let valid = hit.trace == expected_trace &&
+            validate_trace(hit, key.policy_digest, key.producer_contract, accepted, |kind, authority, question| {
+            sealed_expected_answer(expected_trace, kind, authority, question)
+            })
+        if valid && hit.value is .Directory { digest, length, .. } {
+            let manifest = ObjectRef { digest: digest.clone(), length }
+            cached_hit = .Some(SealedResult {
+                key_digest: key_digest.clone(),
+                value_hash: hit.value_hash.clone(),
+                manifest,
+                value: hit.value.clone(),
+                reused: true,
+                fingerprint: "cached",
+                exit_code: 0,
+            })
+        }
+    }
+    // Release coordinator.lock before verifying cached output presence,
+    // staging, and executing inside the sandbox.
     std.sys.Fs.lock(lock, .Unlock) ?? fail Error.Storage
+    match cached_hit {
+        .Some(result) => {
+            if (try verify_sealed_cached_node_presence(root, Node.Directory { manifest: result.manifest.clone() }, 0)) is .Ok(_) {
+                return result
+            }
+        }
+        .None => {}
+    }
 
-    // 2. Stage inputs into a private per-attempt directory, always cleaned up on exit.
-    let nonce = fresh_nonce()?
-    let work_dir = "$root/sealed-$nonce"
+    // 2. Stage inputs into a deterministic per-key workspace, always cleaned up
+    //    on exit. Per-key locking prevents concurrent execution for this key.
+    let work_dir = "$root/sealed-$key_digest"
+    if std.sys.Fs.exists(work_dir) ?? false {
+        std.sys.Fs.remove_tree(work_dir) ?? fail Error.Storage
+    }
     let in_dir = "$work_dir/in"
     let out_dir = "$work_dir/out"
     let tmp_dir = "$work_dir/tmp"
@@ -684,18 +1396,40 @@ fn execute_sealed(root: str, req: SealedRequest, budget: VisitBudget, run_sandbo
         executable,
         read_write: [out_dir.clone(), tmp_dir.clone()],
         timeout_ms: req.timeout_ms,
+        virtual_work_root: if std.os.linux() { SEALED_VIRTUAL_WORK_ROOT.clone() } else { "" },
     }
     let outcome = run_sandbox(run_spec)?
     verify_sealed_outcome(outcome)?
     if outcome.exit_code != 0 { fail Error.InvalidRequest }
 
-    // 4. Move `out` to `captured` (outside Seatbelt's write grant `[out_dir, tmp_dir]`)
+    // 4. Recheck the held /opt/isomer seal and re-hash mutable tool and grant
+    //    paths after the sandbox run. Fail closed before publish on any drift.
+    if needs_opt {
+        let post_seals = attest_opt_isomer_request_with(opt_dir, req)?
+        if !opt_seals_equal(opt_seals.clone(), post_seals) { fail Error.Unavailable }
+    }
+    let post_policy_digest = sealed_policy_digest_with(req, opt_seals.clone())?
+    if post_policy_digest != policy_digest { fail Error.Unavailable }
+    match req.tool {
+        .Executable { path, digest } => {
+            let (actual, _) = sealed_mutable_file_info(path)?
+            if actual != digest { fail Error.Unavailable }
+        }
+        _ => {}
+    }
+
+    // 5. Move `out` to `captured` (outside Seatbelt's write grant `[out_dir, tmp_dir]`)
     //    before capturing, preventing any surviving background descendant from
     //    racing capture via path-based writes or symlink swaps.
     let captured_dir = "$work_dir/captured"
     std.sys.Fs.rename(out_dir, captured_dir) ?? fail Error.Storage
+    let scratch_dir = "$work_dir/capture"
+    std.sys.Fs.create_dir_mode(scratch_dir, 0o700) ?? fail Error.Storage
     let capture_budget = budget
-    let (manifest, value) = capture_sealed_outputs(root, captured_dir, req.declared_outputs, mut capture_budget)?
+    let (manifest, value) = capture_sealed_outputs(root, captured_dir, scratch_dir, req.declared_outputs, mut capture_budget)?
+    let needle = "sealed-$key_digest"
+    let scan_budget = tree_budget()
+    scan_sealed_node_for_needle(root, Node.Directory { manifest: manifest.clone() }, needle, 0, mut scan_budget)?
     let value_hash = value_digest(value)
     let entry = PublishedEvaluation {
         version: RECORD_VERSION,
@@ -708,7 +1442,7 @@ fn execute_sealed(root: str, req: SealedRequest, budget: VisitBudget, run_sandbo
     }
     if !valid_published(entry) { fail Error.Storage }
 
-    // 5. Re-acquire coordinator.lock and publish value + manifest + trace atomically.
+    // 6. Re-acquire coordinator.lock and publish value + manifest + trace atomically.
     database_lock(root, lock)?
     let writer = owner_state(root)
     owner_open_store(mut writer)?
@@ -744,6 +1478,6 @@ fn sealed_cli(root: str) -> str
     let req = std.json.decode<SealedRequest>(text) ?? fail Error.InvalidRequest
     let helper = std.os.self_path() ?? fail Error.Unavailable
     let resolved_root = std.sys.Fs.resolve(root) ?? fail Error.InvalidRequest
-    let result = execute_sealed(resolved_root, req, tree_budget(), |spec| { run_sealed_seatbelt(helper, spec)? })?
+    let result = execute_sealed(resolved_root, req, tree_budget(), |spec| { run_sealed_host(helper, spec)? })?
     std.json.encode(result)
 }

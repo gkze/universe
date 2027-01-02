@@ -100,9 +100,8 @@ Testing.effect(
         run("-f"),
         run("-c"),
         command(...bare, "-s", yield* Testing.temporaryDirectory),
-      ]) {
+      ])
         expect(yield* Run.exitCode(attempt)).not.toBe(0);
-      }
     }),
 );
 

@@ -1,9 +1,15 @@
 /-
 Independent specification of the successful, tracked tree fragment of
-evaluate.blood and reuse.blood (`Isomer` namespace) and the cross-evaluator
+evaluate.blood and reuse.blood (`Isomer` namespace), an indexed finite-
+environment DAG with a finite-rank acyclicity witness and memoized
+evaluation soundness (`Isomer.Dag` namespace), and the cross-evaluator
 shared-reuse contract (`SharedReuse` namespace). One immutable revision
-supplies every read. Scope limit: `Isomer.Rule` models acyclic rules as
-inductive trees rather than shared DAGs; per-request DAG deduplication
+supplies every read. `Isomer.Rule` models acyclic rules as inductive trees;
+`Isomer.Dag.RuleEnv := Fin n → Rule` models a shared indexed DAG under a
+well-founded rank witness. `Isomer.Dag` proves single-revision static-DAG
+memoization soundness under a global rank witness, which is distinct from
+cross-revision dynamic-DAG `Snapshot` reuse where dormant cycles may live in
+unselected `select` branches. Dynamic per-request DAG deduplication
 (evaluating each shared goal at most once per request) and cycle/untracked
 handling are verified in Blood (`reuse_tests.blood`, `verify_tests.blood`).
 -/
@@ -189,6 +195,380 @@ def samples : List Sample :=
 #guard samples.map (fun s => s.trace.map Prod.fst) ==
   [[0, 1, 3, 4], [0, 2, 3, 4], [0, 2, 3, 4], [0, 2, 3, 4],
     [0, 2, 3, 4], [0, 1, 3, 4], [0, 1, 3, 4], [0, 2, 3, 4]]
+
+namespace Dag
+
+/-- Indexed rule references over a finite environment. `RuleEnv n` is the
+shared DAG: each node index names one rule and child fields are node indices. -/
+inductive Rule where
+  | flag (slot : Nat)
+  | present (slot : Nat)
+  | negate (child : Nat)
+  | select (condition yes no : Nat)
+  deriving DecidableEq
+
+def Rule.children : Rule → List Nat
+  | .flag _ => []
+  | .present _ => []
+  | .negate c => [c]
+  | .select c y z => [c, y, z]
+
+-- The indexed finite environment required by the shared-DAG model.
+abbrev RuleEnv (n : Nat) := Fin n → Rule
+
+/-- A finite-rank witness that the indexed environment is acyclic. Every
+syntactic child reference, including dormant `select` branches, stays in range
+and decreases rank. -/
+structure Witness {n : Nat} (env : RuleEnv n) where
+  rank : Fin n → Nat
+  child_lt : ∀ (i : Fin n) (j : Nat), j ∈ (env i).children → j < n
+  rank_lt : ∀ (i : Fin n) (j : Nat) (h : j ∈ (env i).children),
+    rank ⟨j, child_lt i j h⟩ < rank i
+
+-- Fresh evaluation over the indexed DAG, using the rank witness for
+-- termination rather than an ordered traversal.
+def fresh {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision) (i : Fin n) : Bool :=
+  match hRule : env i with
+  | .flag k => v.flag k
+  | .present k => (v.file k).isSome
+  | .negate c =>
+      let j : Fin n := ⟨c, w.child_lt i c (by simp [hRule, Rule.children])⟩
+      !fresh env w v j
+  | .select c y z =>
+      have hc : c ∈ (env i).children := by simp [hRule, Rule.children]
+      have hy : y ∈ (env i).children := by simp [hRule, Rule.children]
+      have hz : z ∈ (env i).children := by simp [hRule, Rule.children]
+      let jc : Fin n := ⟨c, w.child_lt i c hc⟩
+      let jy : Fin n := ⟨y, w.child_lt i y hy⟩
+      let jz : Fin n := ⟨z, w.child_lt i z hz⟩
+      if fresh env w v jc then fresh env w v jy else fresh env w v jz
+termination_by w.rank i
+decreasing_by
+  all_goals
+    simp_wf
+    first
+    | exact w.rank_lt i c (by simp [hRule, Rule.children])
+    | exact w.rank_lt i y (by simp [hRule, Rule.children])
+    | exact w.rank_lt i z (by simp [hRule, Rule.children])
+
+private theorem fresh_flag {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (k : Nat) (h : env i = Rule.flag k) :
+    fresh env w v i = v.flag k := by
+  rw [fresh.eq_def]
+  split
+  · rename_i k' hRule; simp [h] at hRule; subst hRule; rfl
+  · rename_i k' hRule; simp [h] at hRule
+  · rename_i c hRule; simp [h] at hRule
+  · rename_i c y z hRule; simp [h] at hRule
+
+private theorem fresh_present {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (k : Nat) (h : env i = Rule.present k) :
+    fresh env w v i = (v.file k).isSome := by
+  rw [fresh.eq_def]
+  split
+  · rename_i k' hRule; simp [h] at hRule
+  · rename_i k' hRule; simp [h] at hRule; subst hRule; rfl
+  · rename_i c hRule; simp [h] at hRule
+  · rename_i c y z hRule; simp [h] at hRule
+
+private theorem fresh_negate {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (c : Nat) (h : env i = Rule.negate c) :
+    fresh env w v i = !fresh env w v ⟨c, w.child_lt i c (by simp [h, Rule.children])⟩ := by
+  rw [fresh.eq_def]
+  split
+  · rename_i k hRule; simp [h] at hRule
+  · rename_i k hRule; simp [h] at hRule
+  · rename_i c' hRule; simp [h] at hRule; subst hRule; rfl
+  · rename_i c' y z hRule; simp [h] at hRule
+
+private theorem fresh_select {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (c y z : Nat) (h : env i = Rule.select c y z)
+    (hc : c ∈ (env i).children) (hy : y ∈ (env i).children) (hz : z ∈ (env i).children) :
+    fresh env w v i =
+      if fresh env w v ⟨c, w.child_lt i c hc⟩ then
+        fresh env w v ⟨y, w.child_lt i y hy⟩
+      else fresh env w v ⟨z, w.child_lt i z hz⟩ := by
+  rw [fresh.eq_def]
+  split
+  · rename_i k hRule; simp [h] at hRule
+  · rename_i k hRule; simp [h] at hRule
+  · rename_i c' hRule; simp [h] at hRule
+  · rename_i c' y' z' hRule
+    simp [h] at hRule
+    obtain ⟨rfl, rfl, rfl⟩ := hRule
+    rfl
+
+abbrev Cache (n : Nat) := Fin n → Option Bool
+
+def cacheSet {n : Nat} (cache : Cache n) (i : Fin n) (b : Bool) : Cache n :=
+  fun j => if j = i then some b else cache j
+
+private theorem cacheSet_same {n : Nat} (cache : Cache n) (i : Fin n) (b : Bool) :
+    cacheSet cache i b i = some b := by
+  simp [cacheSet]
+
+private theorem cacheSet_other {n : Nat} (cache : Cache n) {i j : Fin n} (h : j ≠ i) (b : Bool) :
+    cacheSet cache i b j = cache j := by
+  simp [cacheSet, h]
+
+def CacheValid {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (cache : Cache n) : Prop :=
+  ∀ (i : Fin n) (b : Bool), cache i = some b → b = fresh env w v i
+
+private theorem cacheValid_empty {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision) :
+    CacheValid env w v (fun _ => none) := by
+  intro i b h
+  simp at h
+
+private theorem cacheValid_set {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    {cache : Cache n} {i : Fin n} {b : Bool}
+    (hInv : CacheValid env w v cache) (hVal : b = fresh env w v i) :
+    CacheValid env w v (cacheSet cache i b) := by
+  intro j b' h
+  unfold cacheSet at h
+  by_cases hj : j = i
+  · subst hj
+    simp at h
+    subst h
+    exact hVal
+  · simp [hj] at h
+    exact hInv j b' h
+
+-- Memoized evaluation over one request. A cache hit returns the saved answer
+-- without recomputing its children; a miss computes demanded children and
+-- stores the result under its node index.
+def memo {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (cache : Cache n) : Bool × Cache n :=
+  match cache i with
+  | some b => (b, cache)
+  | none =>
+      match hRule : env i with
+      | .flag k =>
+          let b := v.flag k
+          (b, cacheSet cache i b)
+      | .present k =>
+          let b := (v.file k).isSome
+          (b, cacheSet cache i b)
+      | .negate c =>
+          let j : Fin n := ⟨c, w.child_lt i c (by simp [hRule, Rule.children])⟩
+          let result := memo env w v j cache
+          let b := !result.fst
+          (b, cacheSet result.snd i b)
+      | .select c y z =>
+          have hc : c ∈ (env i).children := by simp [hRule, Rule.children]
+          have hy : y ∈ (env i).children := by simp [hRule, Rule.children]
+          have hz : z ∈ (env i).children := by simp [hRule, Rule.children]
+          let jc : Fin n := ⟨c, w.child_lt i c hc⟩
+          let jy : Fin n := ⟨y, w.child_lt i y hy⟩
+          let jz : Fin n := ⟨z, w.child_lt i z hz⟩
+          let condition := memo env w v jc cache
+          if condition.fst then
+            let branch := memo env w v jy condition.snd
+            (branch.fst, cacheSet branch.snd i branch.fst)
+          else
+            let branch := memo env w v jz condition.snd
+            (branch.fst, cacheSet branch.snd i branch.fst)
+termination_by w.rank i
+decreasing_by
+  all_goals
+    simp_wf
+    first
+    | exact w.rank_lt i c (by simp [hRule, Rule.children])
+    | exact w.rank_lt i y (by simp [hRule, Rule.children])
+    | exact w.rank_lt i z (by simp [hRule, Rule.children])
+
+theorem memo_hit {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (cache : Cache n) (b : Bool) (h : cache i = some b) :
+    memo env w v i cache = (b, cache) := by
+  rw [memo.eq_def]
+  simp [h]
+
+private theorem memo_miss_flag {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (cache : Cache n) (hNone : cache i = none)
+    (k : Nat) (hRule : env i = Rule.flag k) :
+    memo env w v i cache = (v.flag k, cacheSet cache i (v.flag k)) := by
+  rw [memo.eq_def]
+  simp only [hNone]
+  split
+  · rename_i k' h'; simp [hRule] at h'; subst h'; rfl
+  · rename_i k' h'; simp [hRule] at h'
+  · rename_i c h'; simp [hRule] at h'
+  · rename_i c y z h'; simp [hRule] at h'
+
+private theorem memo_miss_present {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (cache : Cache n) (hNone : cache i = none)
+    (k : Nat) (hRule : env i = Rule.present k) :
+    memo env w v i cache = ((v.file k).isSome, cacheSet cache i (v.file k).isSome) := by
+  rw [memo.eq_def]
+  simp only [hNone]
+  split
+  · rename_i k' h'; simp [hRule] at h'
+  · rename_i k' h'; simp [hRule] at h'; subst h'; rfl
+  · rename_i c h'; simp [hRule] at h'
+  · rename_i c y z h'; simp [hRule] at h'
+
+private theorem memo_miss_negate {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (cache : Cache n) (hNone : cache i = none)
+    (c : Nat) (hRule : env i = Rule.negate c) :
+    memo env w v i cache =
+      let j : Fin n := ⟨c, w.child_lt i c (by simp [hRule, Rule.children])⟩
+      let result := memo env w v j cache
+      let b := !result.fst
+      (b, cacheSet result.snd i b) := by
+  rw [memo.eq_def]
+  simp only [hNone]
+  split
+  · rename_i k h'; simp [hRule] at h'
+  · rename_i k h'; simp [hRule] at h'
+  · rename_i c' h'; simp [hRule] at h'; subst h'; rfl
+  · rename_i c' y z h'; simp [hRule] at h'
+
+private theorem memo_miss_select {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (cache : Cache n) (hNone : cache i = none)
+    (c y z : Nat) (hRule : env i = Rule.select c y z)
+    (hc : c ∈ (env i).children) (hy : y ∈ (env i).children) (hz : z ∈ (env i).children) :
+    memo env w v i cache =
+      let jc : Fin n := ⟨c, w.child_lt i c hc⟩
+      let jy : Fin n := ⟨y, w.child_lt i y hy⟩
+      let jz : Fin n := ⟨z, w.child_lt i z hz⟩
+      let condition := memo env w v jc cache
+      if condition.fst then
+        let branch := memo env w v jy condition.snd
+        (branch.fst, cacheSet branch.snd i branch.fst)
+      else
+        let branch := memo env w v jz condition.snd
+        (branch.fst, cacheSet branch.snd i branch.fst) := by
+  rw [memo.eq_def]
+  simp only [hNone]
+  split
+  · rename_i k h'; simp [hRule] at h'
+  · rename_i k h'; simp [hRule] at h'
+  · rename_i c' h'; simp [hRule] at h'
+  · rename_i c' y' z' h'
+    simp [hRule] at h'
+    obtain ⟨rfl, rfl, rfl⟩ := h'
+    rfl
+
+-- Memoized evaluation is sound against fresh evaluation and preserves the
+-- cache invariant for the remaining children of the same request.
+theorem memo_sound {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (cache : Cache n) (hInv : CacheValid env w v cache) :
+    (memo env w v i cache).1 = fresh env w v i ∧
+    CacheValid env w v (memo env w v i cache).2 := by
+  revert hInv
+  induction i, cache using memo.induct env w v with
+  | case1 i cache b hHit =>
+      intro hInv
+      have hb : b = fresh env w v i := hInv i b hHit
+      rw [memo_hit env w v i cache b hHit]
+      exact ⟨hb, hInv⟩
+  | case2 i cache hNone k hRule =>
+      intro hInv
+      have hf : fresh env w v i = v.flag k := fresh_flag env w v i k hRule
+      rw [memo_miss_flag env w v i cache hNone k hRule]
+      constructor
+      · exact hf.symm
+      · exact cacheValid_set env w v hInv hf.symm
+  | case3 i cache hNone k hRule =>
+      intro hInv
+      have hf : fresh env w v i = (v.file k).isSome := fresh_present env w v i k hRule
+      rw [memo_miss_present env w v i cache hNone k hRule]
+      constructor
+      · exact hf.symm
+      · exact cacheValid_set env w v hInv hf.symm
+  | case4 i cache hNone c hRule j ihChild =>
+      intro hInv
+      have hf : fresh env w v i = !fresh env w v j := by
+        have h := fresh_negate env w v i c hRule
+        simpa [j] using h
+      obtain ⟨hChildVal, hChildInv⟩ := ihChild hInv
+      simp only [j] at hChildVal hChildInv
+      have hVal : (!(memo env w v ⟨c, w.child_lt i c (by simp [hRule, Rule.children])⟩ cache).fst) =
+          fresh env w v i := by
+        rw [hChildVal]
+        exact hf.symm
+      rw [memo_miss_negate env w v i cache hNone c hRule]
+      constructor
+      · exact hVal
+      · exact cacheValid_set env w v hChildInv hVal
+  | case5 i cache hNone c y z hRule hc hy hz jc jy condition hCond ihC ihB =>
+      intro hInv
+      obtain ⟨hCVal, hCInv⟩ := ihC hInv
+      obtain ⟨hBVal, hBInv⟩ := ihB hCInv
+      have hFreshCond : fresh env w v jc = true := by
+        dsimp only [condition] at hCond
+        exact hCVal.symm.trans hCond
+      have hf : fresh env w v i = fresh env w v jy := by
+        rw [fresh_select env w v i c y z hRule hc hy hz]
+        change (if fresh env w v jc = true then fresh env w v jy else fresh env w v ⟨z, w.child_lt i z hz⟩) =
+          fresh env w v jy
+        rw [hFreshCond]
+        simp only [ite_true]
+      simp only [jc, jy, condition] at hCVal hBVal hBInv hFreshCond ⊢
+      rw [memo_miss_select env w v i cache hNone c y z hRule hc hy hz]
+      dsimp only
+      rw [hCVal, hFreshCond]
+      simp only [ite_true]
+      have hVal : (memo env w v ⟨y, w.child_lt i y hy⟩ (memo env w v ⟨c, w.child_lt i c hc⟩ cache).snd).fst =
+          fresh env w v i := hBVal.trans hf.symm
+      constructor
+      · exact hVal
+      · exact cacheValid_set env w v hBInv hVal
+  | case6 i cache hNone c y z hRule hc hy hz jc jz condition hCond ihC ihB =>
+      intro hInv
+      obtain ⟨hCVal, hCInv⟩ := ihC hInv
+      obtain ⟨hBVal, hBInv⟩ := ihB hCInv
+      have hFreshCond : fresh env w v jc = false := by
+        dsimp only [condition] at hCond
+        have hFalse : (memo env w v jc cache).fst = false := by
+          simpa using hCond
+        exact hCVal.symm.trans hFalse
+      have hf : fresh env w v i = fresh env w v jz := by
+        rw [fresh_select env w v i c y z hRule hc hy hz]
+        change (if fresh env w v jc = true then fresh env w v ⟨y, w.child_lt i y hy⟩ else fresh env w v jz) =
+          fresh env w v jz
+        rw [hFreshCond]
+        simp only [Bool.false_eq_true, ite_false]
+      simp only [jc, jz, condition] at hCVal hBVal hBInv hFreshCond ⊢
+      rw [memo_miss_select env w v i cache hNone c y z hRule hc hy hz]
+      dsimp only
+      rw [hCVal, hFreshCond]
+      simp only [Bool.false_eq_true, ite_false]
+      have hVal : (memo env w v ⟨z, w.child_lt i z hz⟩ (memo env w v ⟨c, w.child_lt i c hc⟩ cache).snd).fst =
+          fresh env w v i := hBVal.trans hf.symm
+      constructor
+      · exact hVal
+      · exact cacheValid_set env w v hBInv hVal
+
+theorem memo_answer {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (cache : Cache n) (hInv : CacheValid env w v cache) :
+    (memo env w v i cache).1 = fresh env w v i :=
+  (memo_sound env w v i cache hInv).1
+
+theorem memo_preserves {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) (cache : Cache n) (hInv : CacheValid env w v cache) :
+    CacheValid env w v (memo env w v i cache).2 :=
+  (memo_sound env w v i cache hInv).2
+
+theorem memo_cold_answer {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) :
+    (memo env w v i (fun _ => none)).1 = fresh env w v i :=
+  memo_answer env w v i (fun _ => none) (cacheValid_empty env w v)
+
+theorem memo_cold_valid {n : Nat} (env : RuleEnv n) (w : Witness env) (v : Revision)
+    (i : Fin n) :
+    CacheValid env w v (memo env w v i (fun _ => none)).2 :=
+  memo_preserves env w v i (fun _ => none) (cacheValid_empty env w v)
+
+-- Reject changes in the new DAG proof's transitive axiom dependencies too.
+/-- info: 'Isomer.Dag.memo_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms memo_sound
+/-- info: 'Isomer.Dag.memo_hit' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms memo_hit
+
+end Dag
 
 end Isomer
 
@@ -1342,6 +1722,194 @@ theorem equalOutputEarlyCutoff (env₁ env₂ : Environment)
     hSecondChildRecomputed, hParentHit.1, ?_⟩
   exact hParentHit.2.trans hParentValue₂
 
+-- The theorems above take `CacheInvariant` for one environment as a
+-- hypothesis. The rest of this section discharges it: every cache the
+-- evaluators can build from the empty cache, in any sequence of environments,
+-- satisfies the invariant in every coherent environment. A stored entry is
+-- reused only where its trace matches, and a matching trace fixes every
+-- answer the value was computed from.
+def CacheSound (child : ChildSpec) (rule : RuleSpec) (transform : TransformSpec)
+    (cache : Cache) : Prop :=
+  ∀ env, Coherent env child → CacheInvariant env child rule transform cache
+
+theorem traceOfInputsFrom_agree (envTrace envValid : Environment)
+    (authority : Authority) (start : Nat) (names : List String)
+    (h : traceMatchesFrom envValid authority start
+      (traceOfInputsFrom envTrace authority start names) = true) :
+    names.map (fun name => envValid.observe (.input name)) =
+      names.map (fun name => envTrace.observe (.input name)) := by
+  induction names generalizing start with
+  | nil => rfl
+  | cons name rest ih =>
+    simp [traceOfInputsFrom, traceMatchesFrom] at h
+    simp [h.1, ih (start + 1) h.2]
+
+theorem freshChildEntry_sound (envTrace envValid : Environment)
+    (policy : Policy) (authority : Authority) (child : ChildSpec)
+    (h : traceValid envValid policy authority
+      ⟨freshChildValue envTrace child, freshChildTrace envTrace authority child,
+        policy, authority⟩ = true) :
+    freshChildValue envTrace child = freshChildValue envValid child := by
+  simp [traceValid, traceMatches, freshChildTrace, traceOfInputs] at h
+  unfold freshChildValue
+  rw [traceOfInputsFrom_agree envTrace envValid authority 0 child.inputs h]
+
+theorem evalChild_preservesSound (env : Environment) (callerPolicy : Policy)
+    (callerAuthority : Authority) (cache : Cache) (child : ChildSpec)
+    (rule : RuleSpec) (transform : TransformSpec)
+    (hSound : CacheSound child rule transform cache) :
+    CacheSound child rule transform
+      (evalChild env callerPolicy callerAuthority cache child).cache := by
+  intro other hCoherent
+  have hInv := hSound other hCoherent
+  have hFresh : CacheInvariant other child rule transform
+      (cache.insert child.key
+        ⟨freshChildValue env child, freshChildTrace env callerAuthority child,
+          callerPolicy, callerAuthority⟩) := by
+    apply cacheInvariant_insert
+    · exact hInv
+    · intro hValid
+      rw [freshForKey_child]
+      exact freshChildEntry_sound env other callerPolicy callerAuthority child hValid
+  unfold evalChild
+  cases hlookup : cache.lookup child.key with
+  | none => simpa [freshChild] using hFresh
+  | some entry =>
+    by_cases hvalid : traceValid env callerPolicy callerAuthority entry = true
+    · simp only [hvalid, ite_true]
+      exact hInv
+    · simp only [hvalid]
+      simpa [freshChild] using hFresh
+
+theorem parentTrace_agree (envTrace envValid : Environment)
+    (policy : Policy) (authority : Authority) (child : ChildSpec)
+    (value childValue : Value) (inputName : String)
+    (hCoherent : Coherent envValid child)
+    (h : traceValid envValid policy authority
+      ⟨value, parentTrace envTrace authority child childValue inputName,
+        policy, authority⟩ = true) :
+    freshChildValue envValid child = childValue ∧
+      envValid.observe (.input inputName) = envTrace.observe (.input inputName) := by
+  simp [traceValid, traceMatches, traceMatchesFrom, parentTrace] at h
+  exact ⟨hCoherent.symm.trans h.1, h.2⟩
+
+theorem finishRule_preservesSound (env : Environment) (callerPolicy : Policy)
+    (callerAuthority : Authority) (child : ChildSpec) (rule : RuleSpec)
+    (transform : TransformSpec) (childWork : ChildWork)
+    (hSound : CacheSound child rule transform childWork.cache)
+    (hRuleNe : rule.key ≠ child.key) :
+    CacheSound child rule transform
+      (finishRule env callerPolicy callerAuthority child rule childWork).cache := by
+  intro other hCoherent
+  have hInv := hSound other hCoherent
+  have hFresh : CacheInvariant other child rule transform
+      (childWork.cache.insert rule.key
+        ⟨applyRule rule.mode childWork.value (env.observe (.input rule.flagInput)),
+          parentTrace env callerAuthority child childWork.value rule.flagInput,
+          callerPolicy, callerAuthority⟩) := by
+    apply cacheInvariant_insert
+    · exact hInv
+    · intro hValid
+      obtain ⟨hChild, hInput⟩ := parentTrace_agree env other callerPolicy
+        callerAuthority child _ childWork.value rule.flagInput hCoherent hValid
+      rw [freshForKey_rule other child rule transform hRuleNe]
+      simp [freshRule, hChild, hInput]
+  unfold finishRule
+  cases hlookup : childWork.cache.lookup rule.key with
+  | none => exact hFresh
+  | some entry =>
+    by_cases hvalid : traceValid env callerPolicy callerAuthority entry = true
+    · simp only [hvalid, ite_true]
+      exact hInv
+    · simp only [hvalid]
+      exact hFresh
+
+theorem finishTransform_preservesSound (env : Environment)
+    (callerPolicy : Policy) (callerAuthority : Authority) (child : ChildSpec)
+    (rule : RuleSpec) (transform : TransformSpec) (childWork : ChildWork)
+    (hSound : CacheSound child rule transform childWork.cache)
+    (hKeys : KeysDistinct child rule transform) :
+    CacheSound child rule transform
+      (finishTransform env callerPolicy callerAuthority child transform childWork).cache := by
+  intro other hCoherent
+  have hInv := hSound other hCoherent
+  have hFresh : CacheInvariant other child rule transform
+      (childWork.cache.insert transform.key
+        ⟨applyTransform transform.mode childWork.value
+            (env.observe (.input transform.headerInput)),
+          parentTrace env callerAuthority child childWork.value transform.headerInput,
+          callerPolicy, callerAuthority⟩) := by
+    apply cacheInvariant_insert
+    · exact hInv
+    · intro hValid
+      obtain ⟨hChild, hInput⟩ := parentTrace_agree env other callerPolicy
+        callerAuthority child _ childWork.value transform.headerInput hCoherent hValid
+      rw [freshForKey_transform other child rule transform hKeys.2.1 hKeys.2.2]
+      simp [freshTransform, hChild, hInput]
+  unfold finishTransform
+  cases hlookup : childWork.cache.lookup transform.key with
+  | none => exact hFresh
+  | some entry =>
+    by_cases hvalid : traceValid env callerPolicy callerAuthority entry = true
+    · simp only [hvalid, ite_true]
+      exact hInv
+    · simp only [hvalid]
+      exact hFresh
+
+-- Caches the evaluators can build, starting empty. The environment, policy
+-- and authority may differ at every step.
+inductive Reachable (child : ChildSpec) (rule : RuleSpec)
+    (transform : TransformSpec) : Cache → Prop where
+  | empty : Reachable child rule transform []
+  | child (env : Environment) (policy : Policy) (authority : Authority)
+      {cache : Cache} : Reachable child rule transform cache →
+      Reachable child rule transform (evalChild env policy authority cache child).cache
+  | rule (env : Environment) (policy : Policy) (authority : Authority)
+      {cache : Cache} : Reachable child rule transform cache →
+      Reachable child rule transform (evalRule env policy authority cache child rule).cache
+  | transform (env : Environment) (policy : Policy) (authority : Authority)
+      {cache : Cache} : Reachable child rule transform cache →
+      Reachable child rule transform
+        (evalTransform env policy authority cache child transform).cache
+
+theorem reachable_sound (child : ChildSpec) (rule : RuleSpec)
+    (transform : TransformSpec) (hKeys : KeysDistinct child rule transform)
+    {cache : Cache} (hReach : Reachable child rule transform cache) :
+    CacheSound child rule transform cache := by
+  induction hReach with
+  | empty => exact fun env _ => cacheInvariant_empty env child rule transform
+  | child env policy authority _ ih =>
+    exact evalChild_preservesSound env policy authority _ child rule transform ih
+  | rule env policy authority _ ih =>
+    exact finishRule_preservesSound env policy authority child rule transform _
+      (evalChild_preservesSound env policy authority _ child rule transform ih) hKeys.1
+  | transform env policy authority _ ih =>
+    exact finishTransform_preservesSound env policy authority child rule transform _
+      (evalChild_preservesSound env policy authority _ child rule transform ih) hKeys
+
+-- Soundness with no assumption about the cache beyond how it was built.
+theorem reachableSoundnessRule (env : Environment) (callerPolicy : Policy)
+    (callerAuthority : Authority) (cache : Cache) (child : ChildSpec)
+    (rule : RuleSpec) (transform : TransformSpec)
+    (hKeys : KeysDistinct child rule transform)
+    (hReach : Reachable child rule transform cache)
+    (hCoherent : Coherent env child) :
+    (evalRule env callerPolicy callerAuthority cache child rule).value =
+      freshRule env child rule :=
+  evalRule_value env callerPolicy callerAuthority cache child rule transform
+    (reachable_sound child rule transform hKeys hReach env hCoherent) hKeys.1
+
+theorem reachableSoundnessTransform (env : Environment) (callerPolicy : Policy)
+    (callerAuthority : Authority) (cache : Cache) (child : ChildSpec)
+    (rule : RuleSpec) (transform : TransformSpec)
+    (hKeys : KeysDistinct child rule transform)
+    (hReach : Reachable child rule transform cache)
+    (hCoherent : Coherent env child) :
+    (evalTransform env callerPolicy callerAuthority cache child transform).value =
+      freshTransform env child transform :=
+  evalTransform_value env callerPolicy callerAuthority cache child rule transform
+    (reachable_sound child rule transform hKeys hReach env hCoherent) hKeys.2.1 hKeys.2.2
+
 -- The shared-cache theorems depend only on Lean's standard axioms.
 /-- info: 'SharedReuse.sharedSoundnessRule' depends on axioms: [propext] -/
 #guard_msgs in
@@ -1358,6 +1926,15 @@ theorem equalOutputEarlyCutoff (env₁ env₂ : Environment)
 /-- info: 'SharedReuse.policyMismatchRefusesReuse' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms policyMismatchRefusesReuse
+/-- info: 'SharedReuse.reachable_sound' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms reachable_sound
+/-- info: 'SharedReuse.reachableSoundnessRule' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms reachableSoundnessRule
+/-- info: 'SharedReuse.reachableSoundnessTransform' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms reachableSoundnessTransform
 
 end SharedReuse
 

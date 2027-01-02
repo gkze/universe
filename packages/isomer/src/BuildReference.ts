@@ -97,16 +97,14 @@ export const compileBlood = Effect.fn(function* (temp: string, cwd: string) {
       extendEnv: true,
       env: {
         BLOOD_CACHE_DIR: `${store}/cache`,
-        BLOOD_DAEMON: "0",
         BLOOD_OBJ_CACHE: "0",
         MACOSX_DEPLOYMENT_TARGET: "15.0",
         SOURCE_DATE_EPOCH: "0",
       },
     });
     const { stderr, exitCode } = yield* Run.collect(command);
-    if (exitCode !== 0) {
-      yield* Effect.fail(new InvalidReference({ message: stderr }));
-    }
+    if (exitCode !== 0) yield* Effect.fail(new InvalidReference({ message: stderr }));
+
     const profile = yield* coldProfile(stderr);
     yield* Console.log(JSON.stringify({ reference: args[0], profile }));
   }
@@ -114,9 +112,8 @@ export const compileBlood = Effect.fn(function* (temp: string, cwd: string) {
 
 export const products = Effect.fn(function* ({ active, temp, run, cwd }: Reference) {
   yield* compileBlood(temp, cwd);
-  for (const name of nativeProducts) {
-    yield* run("cmp", [`${temp}/${name}`, `${active}/${name}`]);
-  }
+  for (const name of nativeProducts) yield* run("cmp", [`${temp}/${name}`, `${active}/${name}`]);
+
   const declarations = yield* run(`${temp}/engine`, ["schema"]);
   yield* generate({
     check: true,

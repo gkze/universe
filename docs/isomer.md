@@ -168,6 +168,17 @@ For each candidate, check the finite model against a mutation that removes
 the relevant guard. Pair that evidence with an independent consumer test.
 A model of lease ownership cannot establish that an actual process exited.
 
+**Step-to-milestone correspondence.** The local M5–M10 plan aligns with
+this ladder as follows: Steps 3–7 map to M6c-1 (`bun`, including `Goals.invoke`
+wiring and `--internal <op>`) followed by M6c-2 (`cargo`, `swift`, `napi`)
+after M5b; Steps 8–9 (Meerkat runtime and app) map to M7b plus the M6c-2
+native drivers; Step 10 (Universe CLI, repository policy and hooks) maps to
+M8; Step 11 (shared builds on two hosts) remains deferred beyond local v1
+with [Remote.ts](../packages/isomer/src/Remote.ts) intact; M9 supplies the
+provider and pure/merged-dotfile prerequisites, and M10 covers Steps 12–13.
+M5a's native Linux x86-64/ARM64 hardware qualification runs in parallel and
+does not block these correspondences.
+
 ## Scorecard for every step
 
 **Correctness gates every comparison.** Require zero incorrect omissions,
@@ -2284,11 +2295,14 @@ containers ran `rustc 1.101.0`.
   and (b) the standalone binding-only 0.80× warm target remains open.
 - **Platform qualification.** [Platform.ts](../packages/isomer/src/Platform.ts)
   is wired into
-  [Generation.ts](../packages/isomer/src/Generation.ts) (Darwin
-  `O_SHLOCK`/`O_EXLOCK`; the Linux `flock(2)` FFI path is statically
-  checked and unexecuted on Linux),
+  [Generation.ts](../packages/isomer/src/Generation.ts),
   [Bindings.ts](../packages/isomer/src/Bindings.ts) and
-  [Build.ts](../packages/isomer/src/Build.ts). Verification covers
+  [Build.ts](../packages/isomer/src/Build.ts). [FileLock.ts](../packages/isomer/src/FileLock.ts)
+  implements Darwin `O_SHLOCK`/`O_EXLOCK` and Linux libc `flock(2)` for
+  pre-bootstrap build ownership; the
+  Linux path fails closed when `flock(2)` is unavailable, is statically
+  checked, and is not yet executed on native Linux (M5a parallel track).
+  Verification covers
   3-target `cargo-deny`, Rust library and `store_owner` suites, Blood
   lint and native test suites (including `owner_tests.blood`,
   `sealed_tests.blood`, and `verify_tests.blood`), Quint, Lean
@@ -2347,21 +2361,49 @@ containers ran `rustc 1.101.0`.
   [bootstrap.blood](../packages/isomer/src/bootstrap.blood) selects
   `isomer.so`, `rustc -vV` and the GNU `stat -c` link/ownership fields on
   non-macOS hosts (unexecuted on Linux). [mise.lock](../mise.lock) pins
-  Blood 0.0.20's `linux-x64` release asset; no `linux-arm64` release asset
-  exists yet. A Linux Wasm isolation backend remains open.
+  Blood 0.0.30's `linux-x64` and `macos-arm64` release assets (Blood 0.0.30
+  also publishes an official `linux-arm64` release asset, removing the earlier
+  0.0.20 source-build gap). A Linux Wasm isolation backend remains open.
 
-| Platform     | Evidence                                                                                      | Status                                                                                                                                                                                                                                                                                                                                                                                                         |
-| ------------ | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ARM64 macOS  | Rocinante / Argus / Zeus verification (`hk`, `isomer:integration`, Rust, Blood, Lean, Quint)  | Production store cutover (`OWNER_FORMAT = 1`), Blood-owned `Sealed` execution on macOS Seatbelt (`Sealed.integration.ts`, `SealedTargets.integration.ts`), production `SIGKILL` owner tests, Lean (`Reuse.lean` finite tree fragment + `SharedReuse`), Quint, and Bun/Effect integration suites                                                                                                                |
-| ARM64 Linux  | Native aarch64 GNU/Linux via [OrbStack](https://orbstack.dev) on Argus (Linux 7.2.12 aarch64) | `LinuxNamespaces` sandbox layer qualified for 7 controls (`pivot_root`, recursive `MS_RDONLY` bind mounts, `PR_SET_NO_NEW_PRIVS` + capability drop, `close_range`, `CLONE_NEWPID`, `CLONE_NEWNET`, `CLONE_NEWIPC`); Rust library and `store_owner` suites pass. Blood-owned `Sealed` execution on Linux, ARM64 Blood compiler (`linux-arm64` release asset), Linux Wasm sandbox and Bun/Effect E2E remain open |
-| x86-64 Linux | Rosetta-translated x86_64 GNU/Linux probe via OrbStack Docker on Argus                        | Translated probe only (`libisomer_turso.a` + Rust tests); native hardware qualification remains open                                                                                                                                                                                                                                                                                                           |
+### Per-host qualification evidence
 
-Open gaps remain ARM64 Linux Blood qualification (Blood 0.0.20 publishes a
-`linux-x64` release asset, with no `linux-arm64` release asset yet),
+M5a's native Linux x86-64/ARM64 hardware qualification is a **parallel
+track** and does not block macOS milestones. Evidence is recorded per host
+and mirrored in [roadmap.md](roadmap.md#in-progress):
+
+| Platform     | M5a qualification scope                                                                                  | Evidence and status                                                                                                                                                                                                                                                                                                                                                                                                                | Track         |
+| ------------ | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| ARM64 macOS  | Baseline host: Seatbelt `Sealed`, Bun/Effect E2E, Rust/Blood/Lean/Quint                                  | Rocinante / Argus / Zeus verification (`hk`, `isomer:integration`, Rust, Blood, Lean, Quint); production store cutover (`OWNER_FORMAT = 1`), production `SIGKILL` owner tests, Lean (`Reuse.lean`), Quint and Bun/Effect integration suites                                                                                                                                                                                        | Host baseline |
+| ARM64 Linux  | Official Blood 0.0.30 `linux-arm64` binary, Linux `Sealed` bridge, `flock(2)` FFI, native Bun/Effect E2E | Native aarch64 GNU/Linux via [OrbStack](https://orbstack.dev) on Argus (Linux 7.2.12 aarch64): `LinuxNamespaces` qualified for 7 controls (`pivot_root`, recursive `MS_RDONLY` bind mounts, `PR_SET_NO_NEW_PRIVS` + capability drop, `close_range`, `CLONE_NEWPID`, `CLONE_NEWNET`, `CLONE_NEWIPC`); Rust library and `store_owner` suites pass. Blood/Linux `Sealed` execution, Linux Wasm sandbox and Bun/Effect E2E remain open | M5a parallel  |
+| x86-64 Linux | Official Blood 0.0.30 `linux-x64` binary, Linux `Sealed` bridge, `flock(2)` FFI, native Bun/Effect E2E   | Rosetta-translated x86_64 GNU/Linux probe via OrbStack Docker on Argus: translated probe only (`libisomer_turso.a` + Rust tests); native hardware qualification remains open                                                                                                                                                                                                                                                       | M5a parallel  |
+
+**M5–M10 ownership and budgets.** Every milestone carries the existing
+[comparison targets](#comparison-targets): warm unchanged or unrelated
+requests `≤0.80×` direct wall and CPU; required edit or revert `≤1.10×`
+direct wall and CPU. Explicit owners for previously unowned prerequisites:
+`FRAME_LIMIT` bypass — [protocol.blood](../packages/isomer/src/protocol.blood),
+[entry.blood](../packages/isomer/src/entry.blood),
+[coordinator.blood](../packages/isomer/src/coordinator.blood),
+[projection.blood](../packages/isomer/src/projection.blood) and
+[Frame.ts](../packages/isomer/src/Frame.ts) under M6a; GC physical sweep and
+eviction policy — [owner.blood](../packages/isomer/src/owner.blood) with
+[ActivationStore.ts](../packages/isomer/src/ActivationStore.ts) under
+M6a/M5b/M10; `Isomer.lock` editor and `hk` wiring — [Lock.ts](../packages/isomer/src/Lock.ts),
+[lock.blood](../packages/isomer/src/lock.blood),
+[LockScope.ts](../packages/isomer/src/LockScope.ts) with
+[`.config/hk.pkl`](../.config/hk.pkl),
+[`.zed/settings.json`](../.zed/settings.json) and [`.nvim.lua`](../.nvim.lua)
+under M6b/M8.
+
+Open gaps remain ARM64 Linux Blood qualification (Blood 0.0.30 now publishes
+an official `linux-arm64` release asset alongside `linux-x64`),
 Linux Landlock and Windows backends, native Linux Bun/Effect end-to-end
-tests, native x86-64 Linux hardware qualification, the Linux `flock(2)`
-FFI path unexecuted on Linux, wiring `Goals.invoke` declarations onto
-`sealed.blood`, and the standalone binding-only warm 0.80× target. Cargo
+tests, native x86-64 Linux hardware qualification (M5a parallel track), the
+Linux `flock(2)` FFI path in [FileLock.ts](../packages/isomer/src/FileLock.ts)
+statically checked but unexecuted on native Linux, wiring `Goals.invoke`
+declarations onto `sealed.blood` (owned by M6c-1 with `bun`), and the
+standalone binding-only warm 0.80× target (owned by M5b after its
+`Bindings.ts` causal latency breakdown). Cargo
 shadow prediction stays retired (an open plan deviation requiring user
 awareness), and power-loss durability remains unqualified. Current
 M1–M4 implementation status: **M1** production store cutover is active
@@ -2375,6 +2417,12 @@ Seatbelt today with hostile isolation and early cut-off
 and `mise`-territory config targets under Seatbelt
 (`SealedTargets.integration.ts`); and **M4** qualifies the
 `LinuxNamespaces` sandbox layer in [sandbox.rs](../packages/isomer/src/sandbox.rs)
-on Linux 7.2.12 aarch64 for its 7 enforced controls. User approval gates
-that remain held back are live `$HOME` switchover and live `hk`
+on Linux 7.2.12 aarch64 for its 7 enforced controls. The
+[M5–M10 local completion plan](decisions.md#close-isomer-m5m10-locally-inside-universe-with-a-mise-provisioning-seam-2026-12-31)
+(tracked in [roadmap.md](roadmap.md#in-progress)) carries this forward
+through 3-platform parity, split M6c-1/M5b/M6c-2 `Sealed` native drivers,
+2-stage self-hosting, `hk` retirement, the `MiseImporter` provisioning seam,
+and transactional device convergence; multi-host remote transport is
+deferred for a separate design pass. User approval gates that remain held
+back are root-helper installation, live `$HOME` switchover and live `hk`
 replacement.

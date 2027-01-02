@@ -3,9 +3,12 @@
 // and idempotent invalid transition recording.
 namespace isomer
 
-priv fn owner_test_proposal(content: str, name: str, destination: str) -> Proposal {
+priv fn owner_test_proposal(content: str, name: str, destination: str) -> Proposal
+    fails { Error }
+{
+    let execution = host_platform()?
     Proposal {
-        platforms: Platforms { execution: .MacOSARM64, target: .MacOSARM64 },
+        platforms: Platforms { execution: execution, target: execution },
         instructions: [
             Instruction.Text { content: content.clone() },
             Instruction.Tree { names: [name.clone()] },
@@ -25,6 +28,23 @@ priv fn owner_test_ticket(reply: str) -> (str, str)
     let parts = reply.split("/")
     if parts.len() != 2 || !canonical_hex_32(parts[0]) || !canonical_hex_32(parts[1]) { fail Error.Storage }
     (parts[0].clone(), parts[1].clone())
+}
+
+priv fn owner_test_digest(label: str) -> str {
+    std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(label)))
+}
+
+priv fn owner_test_lease_rows(root: str) -> i64
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let params = sql_params()
+    let rows = sql_query(owner.connection, c"SELECT COUNT(*) FROM gc_lease", mut params)?
+    if rows.rows != 1 || rows.cols != 1 { fail Error.Storage }
+    rows.next_int()?
 }
 
 priv fn owner_test_shared_eval(
@@ -117,7 +137,7 @@ test "production owner busy drain latches gate stopped and closes next request" 
         let frame = owner_test_frame(OwnerRequest.Submit {
             request_id: "drain-submit",
             base: base.clone(),
-            proposal: owner_test_proposal("drain-payload", "drain", "drain"),
+            proposal: owner_test_proposal("drain-payload", "drain", "drain")?,
         })
         assert owner_handle(mut owner, frame) == "unavailable"
         assert owner.gate.state == .Stopped
@@ -147,8 +167,8 @@ test "production owner destination claim excludes concurrent snapshot and releas
         let owner = owner_state(root)
         defer { owner_close(mut owner) }
         owner_open(mut owner)?
-        let proposal_a = owner_test_proposal("out-a-payload", "out-a", "out")
-        let proposal_b = owner_test_proposal("out-b-payload", "out-b", "out")
+        let proposal_a = owner_test_proposal("out-a-payload", "out-a", "out")?
+        let proposal_b = owner_test_proposal("out-b-payload", "out-b", "out")?
         let submitted_a = owner_handle(mut owner, owner_test_frame(OwnerRequest.Submit { request_id: "submit-a", base: base.clone(), proposal: proposal_a.clone() }))
         let (id_a, nonce_a) = owner_test_ticket(submitted_a)?
         assert owner_handle(mut owner, owner_test_frame(OwnerRequest.Finish { request_id: "finish-a", id: id_a.clone(), nonce: nonce_a.clone() })) == "committed"
@@ -165,9 +185,9 @@ test "production owner destination claim excludes concurrent snapshot and releas
         let (renewed_id_b, renewed_nonce_b) = owner_test_ticket(renewed_b)?
         assert renewed_id_b == id_b
         assert owner_handle(mut owner, owner_test_frame(OwnerRequest.Deliver { request_id: "deliver-b", id: id_b.clone(), nonce: renewed_nonce_b.clone() })) == "delivered"
-        let pending_c = owner_handle(mut owner, owner_test_frame(OwnerRequest.Submit { request_id: "same-c", base: base.clone(), proposal: owner_test_proposal("same-c-payload", "same-c", "same") }))
+        let pending_c = owner_handle(mut owner, owner_test_frame(OwnerRequest.Submit { request_id: "same-c", base: base.clone(), proposal: owner_test_proposal("same-c-payload", "same-c", "same")? }))
         let _ = owner_test_ticket(pending_c)?
-        let pending_d = owner_handle(mut owner, owner_test_frame(OwnerRequest.Submit { request_id: "same-d", base: base.clone(), proposal: owner_test_proposal("same-d-payload", "same-d", "same") }))
+        let pending_d = owner_handle(mut owner, owner_test_frame(OwnerRequest.Submit { request_id: "same-d", base: base.clone(), proposal: owner_test_proposal("same-d-payload", "same-d", "same")? }))
         assert pending_d == "conflict"
     }
 }
@@ -209,7 +229,7 @@ test "production owner idempotently records invalid state transitions" {
         let owner = owner_state(root)
         defer { owner_close(mut owner) }
         owner_open(mut owner)?
-        let proposal = owner_test_proposal("pending-payload", "pending", "pending")
+        let proposal = owner_test_proposal("pending-payload", "pending", "pending")?
         let submitted = owner_handle(mut owner, owner_test_frame(OwnerRequest.Submit { request_id: "submit-pending", base: base.clone(), proposal }))
         let (id, nonce) = owner_test_ticket(submitted)?
         let frame = owner_test_frame(OwnerRequest.Deliver { request_id: "deliver-early", id: id.clone(), nonce: nonce.clone() })
@@ -303,7 +323,7 @@ test "production owner allows fresh Submit after Cancel while Renew stays cancel
         let owner = owner_state(root)
         defer owner_close(mut owner)
         owner_open(mut owner)?
-        let proposal = owner_test_proposal("retry-payload", "retry", "dist")
+        let proposal = owner_test_proposal("retry-payload", "retry", "dist")?
         let first = owner_handle(mut owner, owner_test_frame(OwnerRequest.Submit { request_id: "sub-1", base: base.clone(), proposal: proposal.clone() }))
         let (id, nonce) = owner_test_ticket(first)?
         assert owner_handle(mut owner, owner_test_frame(OwnerRequest.Cancel { request_id: "can-1", id: id.clone(), nonce: nonce.clone() })) == "cancelled"
@@ -333,7 +353,7 @@ test "production owner crash-recovery matrix across finish and deliver steps" {
         // Case 1: Crash during owner_finish after staging objects, before DB COMMIT.
         let owner1 = owner_state(root)
         owner_open(mut owner1)?
-        let prop1 = owner_test_proposal("finish-crash", "f1", "d1")
+        let prop1 = owner_test_proposal("finish-crash", "f1", "d1")?
         let (id1, _) = owner_test_ticket(owner_handle(mut owner1, owner_test_frame(OwnerRequest.Submit { request_id: "c1-sub", base: base.clone(), proposal: prop1.clone() })))?
         let (job1, _) = load_job(root, id1, owner1.producer)?
         let _ = realize_tree(.Stage { root: root.clone() }, job1, validate_job(job1.proposal)?, |_| { fail Error.Unavailable })?
@@ -382,7 +402,7 @@ test "production owner crash-recovery matrix across finish and deliver steps" {
         // Case 3: Crash during owner_deliver AFTER publish_tree rename to result-$id, BEFORE delivered COMMIT.
         // Per store contract, a matching directory on disk under a non-delivered build must NEVER manufacture
         // a delivery receipt; Resume and Deliver both report "indeterminate" and leave result-$id untouched.
-        let prop3 = owner_test_proposal("deliver-rename-crash", "f3", "d3")
+        let prop3 = owner_test_proposal("deliver-rename-crash", "f3", "d3")?
         let (id3, n3) = owner_test_ticket(owner_handle(mut owner3, owner_test_frame(OwnerRequest.Submit { request_id: "c3-sub", base: base.clone(), proposal: prop3.clone() })))?
         assert owner_handle(mut owner3, owner_test_frame(OwnerRequest.Finish { request_id: "c3-fin", id: id3.clone(), nonce: n3.clone() })) == "committed"
         let (node3, dest3) = owner_verified_build(root, owner3.producer, owner3.connection, id3)?
@@ -441,7 +461,7 @@ test "production owner releases abandoned pending destination on restart and sur
         let base = std.sys.Fs.resolve(base_dir.path())?
         let owner1 = owner_state(root)
         owner_open(mut owner1)?
-        let prop_a = owner_test_proposal("abandoned-a", "a", "shared-dest")
+        let prop_a = owner_test_proposal("abandoned-a", "a", "shared-dest")?
         let (id_a, _) = owner_test_ticket(owner_handle(mut owner1, owner_test_frame(OwnerRequest.Submit { request_id: "sub-a", base: base.clone(), proposal: prop_a })))?
         // Delete snapshot object for id_a to verify startup does not brick the root on a damaged build.
         std.sys.Fs.remove(object_path(root, ObjectRef { digest: id_a, length: 0 })?)?
@@ -451,7 +471,7 @@ test "production owner releases abandoned pending destination on restart and sur
         defer owner_close(mut owner2)
         owner_open(mut owner2)?
         // A new snapshot targeting shared-dest now succeeds instead of deadlocking forever.
-        let prop_b = owner_test_proposal("fresh-b", "b", "shared-dest")
+        let prop_b = owner_test_proposal("fresh-b", "b", "shared-dest")?
         let sub_b = owner_handle(mut owner2, owner_test_frame(OwnerRequest.Submit { request_id: "sub-b", base, proposal: prop_b }))
         let _ = owner_test_ticket(sub_b)?
     }
@@ -485,5 +505,629 @@ test "production owner refuses future OWNER_FORMAT version before any mutation" 
         let reopen = owner_state(root)
         assert (try owner_open(mut reopen)) is .Err(.Storage)
         assert !reopen.ready && reopen.database == 0
+    }
+}
+
+test "production owner GC roots protect transitive artifact references" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        let base = stage_object(root, "gc-root-base")?.digest
+        let child = stage_object(root, "gc-root-child")?.digest
+        let leaf = stage_object(root, "gc-root-leaf")?.digest
+        let orphan = stage_object(root, "gc-root-orphan")?.digest
+        owner_register_root(root, "activation:gen-1", "activation", base)?
+        owner_record_refs(root, [
+            (base.clone(), child.clone(), "PrefixRef"),
+            (child.clone(), leaf.clone(), "TreeChild"),
+            (orphan.clone(), leaf.clone(), "RuntimeDep"),
+        ])?
+        // Re-recording the same edges is idempotent.
+        owner_record_refs(root, [
+            (base.clone(), child.clone(), "PrefixRef"),
+            (child.clone(), leaf.clone(), "TreeChild"),
+        ])?
+        let plan = owner_gc_plan(root)?
+        let expected: Vec<str> = [orphan.clone()]
+        assert plan == expected
+        assert !plan.any(|digest| digest == base || digest == child || digest == leaf)
+    }
+}
+
+test "production owner GC lease protects staged digests until released" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        let parent_bytes = "gc-lease-parent"
+        let child_bytes = "gc-lease-child"
+        let parent = stage_object(root, parent_bytes)?
+        let child = stage_object(root, child_bytes)?
+        owner_record_refs(root, [(parent.digest.clone(), child.digest.clone(), "RuntimeDep")])?
+        let lease = owner_acquire_lease(root, "build:1", parent.digest)?
+        assert (try owner_gc_plan(root)) is .Err(.Unavailable)
+        let owner = owner_state(root)
+        owner_open_store(mut owner)?
+        assert MVCC.execute(owner.connection, c"BEGIN CONCURRENT") == MVCC_OK
+        let disk = owner_disk_digests(root)?
+        let protected = try {
+            owner_gc_plan_read_paged(owner.connection, root.clone(), disk, OWNER_GC_PAGE)?
+        } catch {
+            error => {
+                let _ = MVCC.execute(owner.connection, c"ROLLBACK")
+                fail error
+            }
+        }
+        assert MVCC.execute(owner.connection, c"ROLLBACK") == MVCC_OK
+        owner_close(mut owner)
+        assert protected.is_empty()
+        owner_release_lease(root, move lease)?
+        let eligible = owner_gc_plan(root)?
+        let expected: Vec<str> = [parent.digest.clone(), child.digest.clone()]
+        expected.sort()
+        assert eligible == expected
+    }
+}
+
+test "production owner GC root release keeps shared dependencies protected" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        let active = stage_object(root, "gc-active")?.digest
+        let rollback = stage_object(root, "gc-rollback")?.digest
+        let shared = stage_object(root, "gc-shared")?.digest
+        let shared_leaf = stage_object(root, "gc-shared-leaf")?.digest
+        let active_only = stage_object(root, "gc-active-only")?.digest
+        let active_leaf = stage_object(root, "gc-active-leaf")?.digest
+        let rollback_only = stage_object(root, "gc-rollback-only")?.digest
+        owner_register_root(root, "activation:gen-1", "activation", active)?
+        owner_register_root(root, "rollback:gen-0", "rollback", rollback)?
+        owner_record_refs(root, [
+            (active.clone(), shared.clone(), "TreeChild"),
+            (active.clone(), active_only.clone(), "PrefixRef"),
+            (active_only.clone(), active_leaf.clone(), "RuntimeDep"),
+            (rollback.clone(), shared.clone(), "TreeChild"),
+            (rollback.clone(), rollback_only.clone(), "PrefixRef"),
+            (shared.clone(), shared_leaf.clone(), "RuntimeDep"),
+        ])?
+        assert owner_gc_plan(root)?.is_empty()
+        owner_release_root(root, "activation:gen-1")?
+        let plan = owner_gc_plan(root)?
+        let expected: Vec<str> = [active.clone(), active_only.clone(), active_leaf.clone()]
+        expected.sort()
+        assert plan == expected
+        assert !plan.any(|digest| digest == shared || digest == shared_leaf || digest == rollback || digest == rollback_only)
+    }
+}
+
+test "production owner GC protects active journal and slot references" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        let job_id = stage_object(root, "gc-journal-job")?.digest
+        let journal_bytes = stage_object(root, "gc-journal-bytes")?.digest
+        let journal_trace = stage_object(root, "gc-journal-trace")?.digest
+        let journal_nonce = owner_test_digest("gc-journal-nonce")
+        let journal_file = PublishedFile {
+            bytes: ObjectRef { digest: journal_bytes.clone(), length: 4 },
+            executable: false,
+            trace: ObjectRef { digest: journal_trace.clone(), length: 2 },
+        }
+        owner_journal_put(root, job_id, Journal {
+            generation: 1,
+            slot: Slot { attempt: 1, state: .Running, previous: .Some(journal_file.clone()) },
+            nonce: journal_nonce.clone(),
+        })?
+        let action = "gc-slot-action"
+        let first = owner_slot_claim(root, action)?
+        let slot_bytes = stage_object(root, "slot-bytes")?
+        let slot_trace = stage_object(root, "slot-trace")?
+        owner_slot_finish(root, action, first, .Some(PublishedFile {
+            bytes: slot_bytes.clone(),
+            executable: false,
+            trace: slot_trace.clone(),
+        }))?
+        let second = owner_slot_claim(root, action)?
+        assert owner_gc_plan(root)?.is_empty()
+        // Complete journal rows remain rooted for repeat requests; failed slots
+        // with no previous result leave their prior objects eligible.
+        owner_journal_put(root, job_id, Journal {
+            generation: 1,
+            slot: Slot { attempt: 1, state: .Complete, previous: .Some(journal_file) },
+            nonce: journal_nonce,
+        })?
+        owner_slot_finish(root, action, second, .None)?
+        let idle = owner_gc_plan(root)?
+        let expected: Vec<str> = [
+            slot_bytes.digest.clone(),
+            slot_trace.digest.clone(),
+        ]
+        expected.sort()
+        assert idle == expected
+    }
+}
+
+test "production owner adds GC tables when reopening a format 1 store" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        let owner = owner_state(root)
+        owner_open_store(mut owner)?
+        assert MVCC.execute(owner.connection, c"DROP TABLE gc_root") == MVCC_OK
+        assert MVCC.execute(owner.connection, c"DROP TABLE gc_lease") == MVCC_OK
+        assert MVCC.execute(owner.connection, c"DROP TABLE artifact_ref") == MVCC_OK
+        owner_close(mut owner)
+        let reopened = owner_state(root)
+        owner_open_store(mut reopened)?
+        assert owner_gc_schema_present(reopened.connection)
+        owner_close(mut reopened)
+        let target = owner_test_digest("gc-migrated-root")
+        owner_register_root(root, "pin:offline", "pin", target)?
+        assert owner_gc_plan(root)?.is_empty()
+    }
+}
+
+test "production owner GC protects build and evaluation roots" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        let snapshot = stage_object(root, "gc-build-snapshot")?.digest
+        let product_bytes = stage_object(root, "gc-build-product-bytes")?.digest
+        let product_trace = stage_object(root, "gc-build-product-trace")?.digest
+        let receipt = stage_object(root, "gc-build-receipt")?.digest
+        let cancelled = stage_object(root, "gc-build-cancelled")?.digest
+        let eval_key = owner_test_digest("gc-eval-key")
+        let eval_value = stage_object(root, "gc-eval-value")?.digest
+        let eval_manifest = stage_object(root, "gc-eval-manifest")?.digest
+        let orphan = stage_object(root, "gc-orphan")?.digest
+        let owner = owner_state(root)
+        defer owner_close(mut owner)
+        owner_open_store(mut owner)?
+        let product = PublishedFile {
+            bytes: ObjectRef { digest: product_bytes.clone(), length: 1 },
+            executable: false,
+            trace: ObjectRef { digest: product_trace.clone(), length: 1 },
+        }
+        let build_params = sql_params()
+        build_params.text(snapshot)
+        build_params.text(std.json.encode(product))
+        build_params.text(receipt)
+        build_params.text(owner_test_digest("gc-build-destination"))
+        assert sql_exec(
+            owner.connection,
+            c"INSERT INTO build(snapshot,state,product,receipt,destination) VALUES(CAST(?1 AS BLOB),'delivered',CAST(?2 AS BLOB),CAST(?3 AS BLOB),CAST(?4 AS BLOB))",
+            mut build_params,
+        ) == MVCC_OK
+        let cancelled_params = sql_params()
+        cancelled_params.text(cancelled)
+        cancelled_params.text(owner_test_digest("gc-cancel-destination"))
+        assert sql_exec(
+            owner.connection,
+            c"INSERT INTO build(snapshot,state,destination) VALUES(CAST(?1 AS BLOB),'cancelled',CAST(?2 AS BLOB))",
+            mut cancelled_params,
+        ) == MVCC_OK
+        let eval_params = sql_params()
+        eval_params.text(eval_key)
+        eval_params.text(owner_test_digest("gc-eval-hash"))
+        eval_params.text(eval_value)
+        eval_params.text("policy")
+        eval_params.text("contract")
+        assert sql_exec(
+            owner.connection,
+            c"INSERT INTO evaluation(key_digest,version,value_kind,value_hash,value_digest,value_length,value_executable,policy_digest,producer_contract) VALUES(?1,1,'File',?2,?3,1,0,?4,?5)",
+            mut eval_params,
+        ) == MVCC_OK
+        let entry_params = sql_params()
+        entry_params.text(eval_key)
+        entry_params.text(eval_manifest)
+        assert sql_exec(
+            owner.connection,
+            c"INSERT INTO evaluation_manifest_entry(key_digest,position,name,kind,digest,length,executable) VALUES(?1,0,'f','File',?2,1,0)",
+            mut entry_params,
+        ) == MVCC_OK
+        owner_close(mut owner)
+        let plan = owner_gc_plan(root)?
+        let expected: Vec<str> = [cancelled.clone(), orphan.clone()]
+        expected.sort()
+        assert plan == expected
+        assert !plan.any(|digest| digest == snapshot || digest == product_bytes || digest == product_trace ||
+            digest == receipt || digest == eval_value || digest == eval_manifest)
+    }
+}
+
+test "production owner GC paginates reads across page boundaries" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        let edges: Vec<(str, str, str)> = []
+        let leases: Vec<OwnerLease> = []
+        for i in 0..5u64 {
+            let root_digest = stage_object(root, "gc-page-root-$i")?.digest
+            let leaf_digest = stage_object(root, "gc-page-leaf-$i")?.digest
+            owner_register_root(root, "activation:page-$i", "activation", root_digest)?
+            edges.push((root_digest, leaf_digest, "TreeChild"))
+            let lease_digest = stage_object(root, "gc-page-lease-$i")?.digest
+            let lease = owner_acquire_lease(root, "lease:page-$i", lease_digest)?
+            leases.push(lease)
+            let job_id = stage_object(root, "gc-page-journal-$i")?.digest
+            let journal_bytes = stage_object(root, "gc-page-journal-bytes-$i")?.digest
+            let journal_trace = stage_object(root, "gc-page-journal-trace-$i")?.digest
+            let journal_nonce = owner_test_digest("gc-page-journal-nonce-$i")
+            owner_journal_put(root, job_id, Journal {
+                generation: 1,
+                slot: Slot {
+                    attempt: 1,
+                    state: .Queued,
+                    previous: .Some(PublishedFile {
+                        bytes: ObjectRef { digest: journal_bytes.clone(), length: 1 },
+                        executable: false,
+                        trace: ObjectRef { digest: journal_trace.clone(), length: 1 },
+                    }),
+                },
+                nonce: journal_nonce,
+            })?
+            let action = "slot:page-$i"
+            let first = owner_slot_claim(root, action)?
+            let slot_bytes = stage_object(root, "gc-page-slot-bytes-$i")?
+            let slot_trace = stage_object(root, "gc-page-slot-trace-$i")?
+            owner_slot_finish(root, action, first, .Some(PublishedFile {
+                bytes: slot_bytes.clone(),
+                executable: false,
+                trace: slot_trace.clone(),
+            }))?
+            let _ = owner_slot_claim(root, action)?
+        }
+        owner_record_refs(root, edges)?
+        let owner = owner_state(root)
+        defer owner_close(mut owner)
+        owner_open_store(mut owner)?
+        let eval_key = owner_test_digest("gc-page-eval-key")
+        for i in 0..5u64 {
+            let snapshot = stage_object(root, "gc-page-build-$i")?.digest
+            let build_params = sql_params()
+            build_params.text(snapshot)
+            build_params.text(owner_test_digest("gc-page-dest-$i"))
+            assert sql_exec(
+                owner.connection,
+                c"INSERT INTO build(snapshot,state,destination) VALUES(CAST(?1 AS BLOB),'pending',CAST(?2 AS BLOB))",
+                mut build_params,
+            ) == MVCC_OK
+            let eval_value = stage_object(root, "gc-page-eval-value-$i")?.digest
+            let eval_params = sql_params()
+            eval_params.text(owner_test_digest("gc-page-eval-key-$i"))
+            eval_params.text(owner_test_digest("gc-page-eval-hash-$i"))
+            eval_params.text(eval_value)
+            eval_params.text("policy")
+            eval_params.text("contract")
+            assert sql_exec(
+                owner.connection,
+                c"INSERT INTO evaluation(key_digest,version,value_kind,value_hash,value_digest,value_length,value_executable,policy_digest,producer_contract) VALUES(?1,1,'File',?2,?3,1,0,?4,?5)",
+                mut eval_params,
+            ) == MVCC_OK
+            let manifest_digest = stage_object(root, "gc-page-manifest-$i")?.digest
+            let entry_params = sql_params()
+            entry_params.text(eval_key)
+            entry_params.int(i.to_i64())
+            entry_params.text("f")
+            entry_params.text("File")
+            entry_params.text(manifest_digest)
+            entry_params.int(1)
+            entry_params.int(0)
+            assert sql_exec(
+                owner.connection,
+                c"INSERT INTO evaluation_manifest_entry(key_digest,position,name,kind,digest,length,executable) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                mut entry_params,
+            ) == MVCC_OK
+        }
+        let disk = owner_disk_digests(root)?
+        assert MVCC.execute(owner.connection, c"BEGIN CONCURRENT") == MVCC_OK
+        let paged = try {
+            owner_gc_plan_read_paged(owner.connection, root.clone(), disk.clone(), 2u64)?
+        } catch {
+            error => {
+                let _ = MVCC.execute(owner.connection, c"ROLLBACK")
+                fail error
+            }
+        }
+        let full = try {
+            owner_gc_plan_read_paged(owner.connection, root.clone(), disk.clone(), OWNER_GC_PAGE)?
+        } catch {
+            error => {
+                let _ = MVCC.execute(owner.connection, c"ROLLBACK")
+                fail error
+            }
+        }
+        assert MVCC.execute(owner.connection, c"ROLLBACK") == MVCC_OK
+        owner_close(mut owner)
+        assert paged == full
+        assert paged.is_empty()
+        for lease in move leases {
+            owner_release_lease(root, move lease)?
+        }
+        let expected: Vec<str> = []
+        for i in 0..5u64 {
+            expected.push(owner_test_digest("gc-page-lease-$i"))
+        }
+        expected.sort()
+        assert owner_gc_plan(root)? == expected
+    }
+}
+
+test "production owner GC protects complete artifact slots until superseded" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        let action = "slot:complete"
+        let first = owner_slot_claim(root, action)?
+        let bytes = stage_object(root, "slot-complete-bytes")?
+        let trace = stage_object(root, "slot-complete-trace")?
+        owner_slot_finish(root, action, first, .Some(PublishedFile {
+            bytes: bytes.clone(),
+            executable: false,
+            trace: trace.clone(),
+        }))?
+        assert owner_gc_plan(root)?.is_empty()
+        let second = owner_slot_claim(root, action)?
+        assert owner_gc_plan(root)?.is_empty()
+        owner_slot_finish(root, action, second, .None)?
+        let plan = owner_gc_plan(root)?
+        let expected: Vec<str> = [bytes.digest.clone(), trace.digest.clone()]
+        expected.sort()
+        assert plan == expected
+    }
+}
+
+test "production owner GC distinguishes opaque JSON payloads from damaged manifests" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        let opaque = stage_object(root, "{\"hello\":\"world\"}")?
+        owner_register_root(root, "pin:opaque", "pin", opaque.digest.clone())?
+        assert owner_gc_plan(root)?.is_empty()
+        owner_release_root(root, "pin:opaque")?
+        let noncanonical = stage_object(root, "{\"TreeV1\": {\"entries\":[]}}")?
+        owner_register_root(root, "pin:noncanonical", "pin", noncanonical.digest.clone())?
+        assert (try owner_gc_plan(root)) is .Err(.Storage)
+        owner_release_root(root, "pin:noncanonical")?
+        let truncated = stage_object(root, "{\"TreeV1\":{\"entries\":[")?
+        owner_register_root(root, "pin:truncated", "pin", truncated.digest.clone())?
+        assert (try owner_gc_plan(root)) is .Err(.Storage)
+        owner_release_root(root, "pin:truncated")?
+        let damaged = owner_test_digest("gc-damaged-manifest")
+        std.sys.write_text("$root/sha256-$damaged", "{\"TreeV1\":{\"entries\":[]}}")?
+        owner_register_root(root, "pin:damaged", "pin", damaged)?
+        assert (try owner_gc_plan(root)) is .Err(.Storage)
+        owner_release_root(root, "pin:damaged")?
+        let zero_byte = owner_test_digest("gc-zero-byte-manifest")
+        std.sys.write_text("$root/sha256-$zero_byte", "")?
+        owner_register_root(root, "pin:zero", "pin", zero_byte)?
+        assert (try owner_gc_plan(root)) is .Err(.Storage)
+        owner_release_root(root, "pin:zero")?
+        let bad_prefix = owner_test_digest("gc-bad-first-byte")
+        std.sys.write_text("$root/sha256-$bad_prefix", "X{\"TreeV1\":{\"entries\":[]}}")?
+        owner_register_root(root, "pin:bad-first", "pin", bad_prefix)?
+        assert (try owner_gc_plan(root)) is .Err(.Storage)
+    }
+}
+
+test "production owner startup sweeps object temp files only when execution is exclusive" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        std.sys.write_text("$root/.object-101-1", "partial")?
+        let owner = owner_state(root)
+        owner_open(mut owner)?
+        owner_close(mut owner)
+        assert !(std.sys.Fs.exists("$root/.object-101-1")?)
+        std.sys.write_text("$root/.object-101-2", "partial")?
+        let shared = std.sys.Fs.open("$root/execution.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+        defer std.sys.Fs.close_quiet(move shared)
+        std.sys.Fs.lock(shared, .Shared) ?? fail Error.Unavailable
+        let concurrent = owner_state(root)
+        owner_open(mut concurrent)?
+        owner_close(mut concurrent)
+        assert std.sys.Fs.exists("$root/.object-101-2")?
+    }
+}
+
+priv fn owner_test_assert_exclusive_blocks_lease(root: str, target_digest: str)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Error }
+{
+    let excl = std.sys.Fs.open("$root/execution.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move excl)
+    std.sys.Fs.lock(excl, .Exclusive) ?? fail Error.Unavailable
+    let blocked = try owner_acquire_lease(root, "lease:exclusive", target_digest)
+    if !(blocked is .Err(.Unavailable)) { fail Error.InvalidRequest }
+}
+
+test "production owner GC fences duplicate leases and reaps stale leases after all holders exit" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        owner_ensure_store(root)?
+        let parent = stage_object(root, "gc-lease-fencing-parent")?
+        let other = owner_test_digest("gc-lease-fencing-other")
+        owner_test_assert_exclusive_blocks_lease(root, parent.digest)?
+        let lease_a = owner_acquire_lease(root, "build:1", parent.digest)?
+        let duplicate = try owner_acquire_lease(root, "build:1", other.clone())
+        if !(duplicate is .Err(.InvalidRequest)) { fail Error.InvalidRequest }
+        let owner = owner_state(root)
+        owner_open_store(mut owner)?
+        assert MVCC.execute(owner.connection, c"BEGIN CONCURRENT") == MVCC_OK
+        let stale_params = sql_params()
+        stale_params.text("lease:stale")
+        stale_params.int(1)
+        stale_params.text(other.clone())
+        stale_params.int(1)
+        assert sql_exec(
+            owner.connection,
+            c"INSERT INTO gc_lease(lease_id,holder_pid,target_digest,acquired_at) VALUES(?1,?2,?3,?4)",
+            mut stale_params,
+        ) == MVCC_OK
+        assert MVCC.execute(owner.connection, c"COMMIT") == MVCC_OK
+        owner_close(mut owner)
+        let lease_b = owner_acquire_lease(root, "build:2", other.clone())?
+        // Both independent shared holders keep startup reconciliation from reaping.
+        assert owner_test_lease_rows(root)? == 3
+        let first = owner_state(root)
+        owner_open(mut first)?
+        owner_close(mut first)
+        assert owner_test_lease_rows(root)? == 3
+        owner_release_lease(root, move lease_a)?
+        // One holder exited while `lease_b` still holds execution.lock shared.
+        assert owner_test_lease_rows(root)? == 2
+        let second = owner_state(root)
+        owner_open(mut second)?
+        owner_close(mut second)
+        assert owner_test_lease_rows(root)? == 2
+        owner_release_lease(root, move lease_b)?
+        assert owner_test_lease_rows(root)? == 1
+        // Only now, with no shared holder left, does startup reap stale rows.
+        let third = owner_state(root)
+        owner_open(mut third)?
+        owner_close(mut third)
+        assert owner_test_lease_rows(root)? == 0
+    }
+}
+
+priv fn owner_test_live_build(root: str, base: str) -> (str, str, str, str, str)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Random, std.sys.Clock }
+    fails { Error }
+{
+    let owner = owner_state(root)
+    owner_open(mut owner)?
+    let execution = host_platform()?
+    let proposal = Proposal {
+        platforms: Platforms { execution: execution, target: execution },
+        instructions: [
+            Instruction.Source { path: "input.txt" },
+            Instruction.Text { content: "build-child-content" },
+            Instruction.Tree { names: ["input.txt", "output.txt"] },
+            Instruction.Materialize { destination: "gc-live" },
+        ],
+        expected: .Receipt,
+    }
+    let submitted = owner_handle(mut owner, owner_test_frame(OwnerRequest.Submit { request_id: "gc-live-submit", base: base.clone(), proposal: proposal.clone() }))
+    let (id, nonce) = owner_test_ticket(submitted)?
+    let finished = owner_handle(mut owner, owner_test_frame(OwnerRequest.Finish { request_id: "gc-live-finish", id: id.clone(), nonce: nonce.clone() }))
+    if finished != "committed" {
+        owner_close(mut owner)
+        fail Error.Storage
+    }
+    let renewed = owner_handle(mut owner, owner_test_frame(OwnerRequest.Renew { request_id: "gc-live-renew", id: id.clone(), base: base.clone(), proposal: proposal.clone() }))
+    let (renewed_id, deliver_nonce) = owner_test_ticket(renewed)?
+    if renewed_id != id {
+        owner_close(mut owner)
+        fail Error.Storage
+    }
+    let delivered = owner_handle(mut owner, owner_test_frame(OwnerRequest.Deliver { request_id: "gc-live-deliver", id: id.clone(), nonce: deliver_nonce }))
+    if delivered != "delivered" {
+        owner_close(mut owner)
+        fail Error.Storage
+    }
+    let (node, destination) = owner_verified_build(root, owner.producer.clone(), owner.connection, id.clone())?
+    let receipt = object_ref(delivery_manifest(destination.clone(), node.clone()))
+    let .Directory { manifest: product_manifest } = node else {
+        owner_close(mut owner)
+        fail Error.Storage
+    }
+    owner_close(mut owner)
+    let input = object_ref(std.bytes.of_str("live-source-input"))
+    let child = object_ref(std.bytes.of_str("build-child-content"))
+    (id, input.digest, child.digest, product_manifest.digest, receipt.digest)
+}
+
+test "production owner GC protects live build inputs and nested TreeV1 evaluations" {
+    provide { std.sys.Host, std.os.Libc, MVCC, std.mem.Arena } {
+        let root_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move root_dir)
+        let root = std.sys.Fs.resolve(root_dir.path())?
+        let base_dir = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move base_dir)
+        let base = std.sys.Fs.resolve(base_dir.path())?
+        std.sys.write_text("$base/input.txt", "live-source-input")?
+        let (snapshot_id, input_blob, child_blob, product_manifest, receipt_manifest) = owner_test_live_build(root, base)?
+        // An active work journal snapshot whose input blob appears in no tree.
+        let journal_input = stage_object(root, "gc-live-journal-input")?
+        let journal_proposal = owner_test_proposal("gc-journal-unused", "journal", "journal")?
+        let journal_snapshot = stage_object(root, std.json.encode(SnapshotV1 {
+            producer: owner_test_digest("gc-live-producer"),
+            proposal: journal_proposal,
+            inputs: [journal_input.clone()],
+        }))?
+        owner_journal_put(root, journal_snapshot.digest.clone(), Journal {
+            generation: 1,
+            slot: Slot { attempt: 1, state: .Running, previous: .None },
+            nonce: owner_test_digest("gc-live-nonce"),
+        })?
+        let execution = host_platform()?
+        let tool = stage_object(root, "#!/bin/sh\n")?
+        let sealed_req = SealedRequest {
+            operation: "gc-live-nested-tree",
+            semantics_version: 1,
+            tool: .Staged { relative_path: "run" },
+            arguments: [],
+            env: [],
+            inputs: [
+                SealedInput { path: "run", kind: .File, digest: tool.digest.clone(), length: tool.length, executable: true, target: "" },
+            ],
+            read_only_grants: [],
+            executable_grants: [],
+            declared_outputs: [SealedOutputSpec { path: "bundle", kind: .Directory }],
+            timeout_ms: 5000,
+            platforms: Platforms { execution: execution, target: execution },
+            extra_trace: [],
+        }
+        let sealed = execute_sealed(root, sealed_req, tree_budget(), |spec| {
+            let out_dir = sealed_test_env(spec, "ISOMER_OUT")?
+            std.sys.Fs.create_dir_mode("$out_dir/bundle", 0o700) ?? fail Error.Storage
+            std.sys.Fs.create_dir_mode("$out_dir/bundle/nested", 0o700) ?? fail Error.Storage
+            std.sys.write_text("$out_dir/bundle/top.txt", "gc-nested-top") ?? fail Error.Storage
+            std.sys.write_text("$out_dir/bundle/nested/deep.txt", "gc-nested-deep") ?? fail Error.Storage
+            SealedRunOutcome { exit_code: 0, fingerprint: "mock", enforced: sealed_test_enforced(), stderr: "" }
+        })?
+        let root_entries = members(root, sealed.manifest)?
+        assert root_entries.len() == 1
+        let .Directory { manifest: bundle_manifest } = root_entries[0].child else { assert false; return }
+        let bundle_entries = members(root, bundle_manifest)?
+        let nested_manifest = ""
+        for entry in bundle_entries {
+            if entry.name == "nested" {
+                let .Directory { manifest } = entry.child else { assert false; return }
+                nested_manifest = manifest.digest.clone()
+            }
+        }
+        assert canonical_hex_32(nested_manifest)
+        let top_blob = object_ref(std.bytes.of_str("gc-nested-top"))
+        let deep_blob = object_ref(std.bytes.of_str("gc-nested-deep"))
+        let orphan = stage_object(root, "gc-live-orphan")?
+        let plan = owner_gc_plan(root)?
+        assert plan.any(|digest| digest == orphan.digest)
+        assert !plan.any(|digest| digest == snapshot_id || digest == input_blob ||
+            digest == child_blob || digest == product_manifest || digest == receipt_manifest ||
+                digest == journal_input.digest || digest == journal_snapshot.digest ||
+                digest == top_blob.digest || digest == deep_blob.digest ||
+                digest == nested_manifest || digest == sealed.manifest.digest)
     }
 }

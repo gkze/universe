@@ -10,6 +10,8 @@ priv const OWNER_STAGING: str = "owner-staging"
 priv const OWNER_FILE: str = "owner.db"
 priv const OWNER_FORMAT: u8 = 1
 priv const OWNER_REQUEST_ID_LIMIT: u64 = 256
+priv const OWNER_GC_REF_BATCH: u64 = 128
+priv const OWNER_GC_PAGE: u64 = 2048
 
 @derive(std.Json)
 enum OwnerRequest {
@@ -156,6 +158,59 @@ priv fn owner_close(mut owner: OwnerState)
     }
 }
 
+priv fn owner_table_present(conn: u64, sql: std.ffi.CStr) -> bool
+    needs { MVCC }
+{
+    let params = sql_params()
+    if (try sql_query(conn, sql, mut params)) is .Ok(_) { return true }
+    false
+}
+
+priv fn owner_gc_schema_present(conn: u64) -> bool
+    needs { MVCC }
+{
+    owner_table_present(conn, c"SELECT root_id FROM gc_root LIMIT 0") &&
+        owner_table_present(conn, c"SELECT lease_id FROM gc_lease LIMIT 0") &&
+        owner_table_present(conn, c"SELECT from_digest FROM artifact_ref LIMIT 0")
+}
+
+priv fn owner_create_gc_tables(conn: u64) -> u32
+    needs { MVCC }
+{
+    if !owner_table_present(conn, c"SELECT root_id FROM gc_root LIMIT 0") {
+        let status = MVCC.execute(conn, c"CREATE TABLE gc_root(root_id TEXT NOT NULL PRIMARY KEY CHECK(length(root_id) > 0), kind TEXT NOT NULL CHECK(length(kind) > 0), target_digest TEXT NOT NULL CHECK(length(target_digest) = 64), updated_at INTEGER NOT NULL)")
+        if status != MVCC_OK { return status }
+    }
+    if !owner_table_present(conn, c"SELECT lease_id FROM gc_lease LIMIT 0") {
+        let status = MVCC.execute(conn, c"CREATE TABLE gc_lease(lease_id TEXT NOT NULL PRIMARY KEY CHECK(length(lease_id) > 0), holder_pid INTEGER NOT NULL CHECK(holder_pid > 0), target_digest TEXT NOT NULL CHECK(length(target_digest) = 64), acquired_at INTEGER NOT NULL)")
+        if status != MVCC_OK { return status }
+    }
+    if !owner_table_present(conn, c"SELECT from_digest FROM artifact_ref LIMIT 0") {
+        let status = MVCC.execute(conn, c"CREATE TABLE artifact_ref(from_digest TEXT NOT NULL CHECK(length(from_digest) = 64), to_digest TEXT NOT NULL CHECK(length(to_digest) = 64), ref_kind TEXT NOT NULL CHECK(ref_kind IN ('TreeChild','PrefixRef','RuntimeDep')), PRIMARY KEY(from_digest, to_digest, ref_kind))")
+        if status != MVCC_OK { return status }
+    }
+    MVCC_OK
+}
+
+priv fn owner_ensure_gc_schema(conn: u64) -> u32
+    needs { MVCC }
+{
+    if owner_gc_schema_present(conn) { return MVCC_OK }
+    let begin = MVCC.execute(conn, c"BEGIN")
+    if begin != MVCC_OK { return begin }
+    let created = owner_create_gc_tables(conn)
+    if created != MVCC_OK {
+        let _ = MVCC.execute(conn, c"ROLLBACK")
+        return created
+    }
+    let commit = MVCC.execute(conn, c"COMMIT")
+    if commit != MVCC_OK {
+        let _ = MVCC.execute(conn, c"ROLLBACK")
+        return commit
+    }
+    MVCC_OK
+}
+
 priv fn owner_seed_hooked(path: str)
     needs { MVCC, std.mem.Arena, OwnerHook }
     fails { Error }
@@ -185,6 +240,7 @@ priv fn owner_seed_hooked(path: str)
         if MVCC.execute(conn, c"CREATE TABLE projection_cache(tool_digest TEXT NOT NULL CHECK(length(tool_digest)=64), request_json TEXT NOT NULL CHECK(length(request_json) > 0), source TEXT NOT NULL, PRIMARY KEY(tool_digest, request_json))") != MVCC_OK { fail Error.Storage }
         if MVCC.execute(conn, c"CREATE TABLE artifact_slot(action TEXT NOT NULL PRIMARY KEY CHECK(length(action) > 0), attempt INTEGER NOT NULL CHECK(attempt > 0), state TEXT NOT NULL CHECK(state IN ('Queued','Running','Cancelled','Failed','Reconciling','Complete')), bytes_digest TEXT CHECK(bytes_digest IS NULL OR length(bytes_digest)=64), bytes_length INTEGER CHECK(bytes_length IS NULL OR bytes_length >= 0), executable INTEGER CHECK(executable IS NULL OR executable IN (0,1)), trace_digest TEXT CHECK(trace_digest IS NULL OR length(trace_digest)=64), trace_length INTEGER CHECK(trace_length IS NULL OR trace_length >= 0), CHECK((bytes_digest IS NULL AND bytes_length IS NULL AND executable IS NULL AND trace_digest IS NULL AND trace_length IS NULL) OR (bytes_digest IS NOT NULL AND bytes_length IS NOT NULL AND executable IS NOT NULL AND trace_digest IS NOT NULL AND trace_length IS NOT NULL)))") != MVCC_OK { fail Error.Storage }
         if MVCC.execute(conn, c"CREATE TABLE work_journal(id TEXT NOT NULL PRIMARY KEY CHECK(length(id)=64), generation INTEGER NOT NULL CHECK(generation > 0), attempt INTEGER NOT NULL CHECK(attempt > 0), state TEXT NOT NULL CHECK(state IN ('Queued','Running','Cancelled','Failed','Reconciling','Complete')), nonce TEXT NOT NULL CHECK(length(nonce)=64), bytes_digest TEXT CHECK(bytes_digest IS NULL OR length(bytes_digest)=64), bytes_length INTEGER CHECK(bytes_length IS NULL OR bytes_length >= 0), executable INTEGER CHECK(executable IS NULL OR executable IN (0,1)), trace_digest TEXT CHECK(trace_digest IS NULL OR length(trace_digest)=64), trace_length INTEGER CHECK(trace_length IS NULL OR trace_length >= 0), CHECK((bytes_digest IS NULL AND bytes_length IS NULL AND executable IS NULL AND trace_digest IS NULL AND trace_length IS NULL) OR (bytes_digest IS NOT NULL AND bytes_length IS NOT NULL AND executable IS NOT NULL AND trace_digest IS NOT NULL AND trace_length IS NOT NULL)))") != MVCC_OK { fail Error.Storage }
+        if owner_create_gc_tables(conn) != MVCC_OK { fail Error.Storage }
         let key: [u8; 1] = [1u8]
         let version: [u8; 1] = [OWNER_FORMAT]
         if MVCC.write(conn, c"INSERT INTO format VALUES(?1,?2)", key[..], version[..]) != MVCC_OK { fail Error.Storage }
@@ -296,6 +352,12 @@ priv fn owner_open_store_hooked(mut owner: OwnerState)
         MVCC.close(db)
         fail Error.Storage
     }
+    // Format 1 stores predating GC tracking gain the three tables on first open.
+    if owner_ensure_gc_schema(conn) != MVCC_OK {
+        let _ = MVCC.disconnect(conn)
+        MVCC.close(db)
+        fail Error.Storage
+    }
     owner.database = db
     owner.connection = conn
     owner.producer = producer
@@ -325,19 +387,26 @@ priv fn owner_reconcile_startup(mut owner: OwnerState)
     needs { MVCC, std.sys.Fs, std.os.Libc, std.sys.Clock }
     fails { Error }
 {
-    // 1. Remove abandoned stage-<hex64> directories. Only sweep sealed-<hex64>
-    //    directories when execution.lock can be acquired non-blocking, so a
-    //    concurrent live sealed-exec workspace is never deleted out from under it.
+    // 1. Remove abandoned stage-<hex64> directories and orphaned .object-*
+    //    temp files. Only sweep sealed-<hex64> directories and .object-* files
+    //    when execution.lock can be acquired non-blocking, so a concurrent live
+    //    execution's workspace or staging temp is never deleted out from under it.
     let entries = std.sys.Fs.list(owner.root) ?? fail Error.Storage
     let exec_lock = std.sys.Fs.open("${owner.root}/execution.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
     defer std.sys.Fs.close_quiet(move exec_lock)
-    let can_sweep_sealed = (try std.sys.Fs.lock(exec_lock, .ExclusiveNonBlocking)) is .Ok(_)
+    let exclusive_execution = (try std.sys.Fs.lock(exec_lock, .ExclusiveNonBlocking)) is .Ok(_)
     let removed_stage = false
     for entry in entries {
         let is_stage = (try entry.name.strip_prefix("stage-")) is .Ok(suffix) && canonical_hex_32(suffix)
-        let is_sealed = can_sweep_sealed && (try entry.name.strip_prefix("sealed-")) is .Ok(suffix2) && canonical_hex_32(suffix2)
+        let is_sealed = exclusive_execution && (try entry.name.strip_prefix("sealed-")) is .Ok(suffix2) && canonical_hex_32(suffix2)
         if is_stage || is_sealed {
             clear_stage(owner.root, entry.name)?
+            removed_stage = true
+        } else if exclusive_execution && entry.name.starts_with(OBJECT_TEMP_PREFIX) {
+            let path = "${owner.root}/${entry.name}"
+            let info = std.sys.Fs.lstat(path) ?? fail Error.Storage
+            if info.kind != .File { fail Error.Storage }
+            std.sys.Fs.remove(path) ?? fail Error.Storage
             removed_stage = true
         }
     }
@@ -364,7 +433,30 @@ priv fn owner_reconcile_startup(mut owner: OwnerState)
         if commit != MVCC_OK { fail Error.Storage }
     }
 
-    // 3. Reconcile any committed builds that still carry an active delivery claim.
+    // 3. Reap stale gc_lease rows when execution.lock is held exclusively.
+    //    Live execution holds a shared execution.lock, so exclusive ownership
+    //    proves every surviving lease belonged to a crashed epoch.
+    if exclusive_execution {
+        let lease_count_params = sql_params()
+        let lease_rows = sql_query(
+            owner.connection,
+            c"SELECT COUNT(*) FROM gc_lease",
+            mut lease_count_params,
+        )?
+        if lease_rows.rows != 1 || lease_rows.cols != 1 { fail Error.Storage }
+        if lease_rows.next_int()? > 0 {
+            let start = try { owner_begin(mut owner)? } catch { _ => fail Error.Storage }
+            let reaped = MVCC.execute(owner.connection, c"DELETE FROM gc_lease")
+            if reaped != MVCC_OK {
+                owner_rollback(mut owner, start)
+                fail Error.Storage
+            }
+            let commit = owner_commit(mut owner, start)
+            if commit != MVCC_OK { fail Error.Storage }
+        }
+    }
+
+    // 4. Reconcile any committed builds that still carry an active delivery claim.
     //    Record the crashed request_id as "indeterminate" so replay never returns
     //    "stale" and a different payload still triggers "mismatch". Clear the
     //    claim so a missing result-$id can be redelivered cleanly, while any
@@ -1021,18 +1113,6 @@ priv fn owner_deliver_hooked(mut owner: OwnerState, delivery: OwnerDelivery) -> 
     let done = owner_complete_delivery(mut owner, id, destination, claim, request_id, digest)?
     OwnerHook.on(.Complete)
     if done { "delivered" } else { "indeterminate" }
-}
-
-priv fn owner_host_platform() -> Platform {
-    if std.os.macos() { return .MacOSARM64 }
-    if std.os.linux() {
-        return match std.os.host_arch_raw() {
-            .Some(.Aarch64) => .LinuxARM64,
-            .Some(.X86_64) => .LinuxX86_64,
-            .None => .MacOSARM64,
-        }
-    }
-    .MacOSARM64
 }
 
 // Load the canonical child and parent records for one scope with keyed reads.
@@ -2056,4 +2136,766 @@ fn owner_journal_rekey(root: str)
     }
     let commit = owner_commit(mut owner, start)
     if commit != MVCC_OK { fail Error.Storage }
+}
+
+// GC roots, leases and runtime references live beside builds and journals.
+// Roots protect active/rollback generations, lock scopes and offline pins;
+// leases protect in-flight staged work; artifact_ref records the transitive
+// closure edges used by owner_gc_plan.
+priv fn owner_valid_gc_label(text: str) -> bool {
+    text.len() > 0 && text.len() <= OWNER_REQUEST_ID_LIMIT &&
+        !text.contains("\x00") && !text.contains("\n") && !text.contains("\r")
+}
+
+priv fn owner_valid_ref_kind(kind: str) -> bool {
+    kind == "TreeChild" || kind == "PrefixRef" || kind == "RuntimeDep"
+}
+
+priv fn owner_store_begin(mut owner: OwnerState) -> i64
+    needs { MVCC, std.sys.Clock }
+    fails { Error }
+{
+    let start = try { owner_begin(mut owner)? } catch {
+        OwnerFailure.Conflict | OwnerFailure.Busy | OwnerFailure.Indeterminate => fail Error.Storage,
+        error => fail error,
+    }
+    start
+}
+
+// Serialize a single-database-owner operation with the coordinator and any
+// concurrent execution. Callers that also hold execution.lock must lock it
+// first: execute_sealed and serialized_work acquire execution.lock before
+// coordinator.lock, so the reverse order would deadlock.
+priv fn owner_database_lock(root: str) -> std.os.Fd
+    needs { std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    if !(coordinator_root(root) ?? false) { fail Error.Storage }
+    let lock = std.sys.Fs.open("$root/coordinator.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    if (try database_lock(root, lock)) is .Err(error) {
+        std.sys.Fs.close_quiet(move lock)
+        fail error
+    }
+    lock
+}
+
+priv fn owner_register_root(root: str, root_id: str, kind: str, target_digest: str)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    if !owner_valid_gc_label(root_id) || !owner_valid_gc_label(kind) || !canonical_hex_32(target_digest) {
+        fail Error.InvalidRequest
+    }
+    let db_lock = owner_database_lock(root)?
+    defer std.sys.Fs.close_quiet(move db_lock)
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let start = owner_store_begin(mut owner)?
+    let params = sql_params()
+    params.text(root_id)
+    params.text(kind)
+    params.text(target_digest)
+    params.int(std.sys.Clock.now().to_i64())
+    let status = sql_exec(
+        owner.connection,
+        c"INSERT OR REPLACE INTO gc_root(root_id,kind,target_digest,updated_at) VALUES(?1,?2,?3,?4)",
+        mut params,
+    )
+    if status != MVCC_OK {
+        owner_rollback(mut owner, start)
+        fail Error.Storage
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { fail Error.Storage }
+}
+
+priv fn owner_release_root(root: str, root_id: str)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    if !owner_valid_gc_label(root_id) { fail Error.InvalidRequest }
+    let db_lock = owner_database_lock(root)?
+    defer std.sys.Fs.close_quiet(move db_lock)
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let start = owner_store_begin(mut owner)?
+    let params = sql_params()
+    params.text(root_id)
+    let status = sql_exec(owner.connection, c"DELETE FROM gc_root WHERE root_id=?1", mut params)
+    if status != MVCC_OK {
+        owner_rollback(mut owner, start)
+        fail Error.Storage
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { fail Error.Storage }
+}
+
+// A lease owns the shared execution.lock descriptor for its entire lifetime.
+// Keeping the descriptor in the returned handle makes it impossible to drop
+// the lock while the gc_lease row is still live: owner_reconcile_startup can
+// only reap rows when execution.lock is held exclusively after every handle
+// exits, and a GC plan fails closed with Error.Unavailable while any lease or
+// execution holds it shared.
+struct OwnerLease { root: str, lease_id: str, guard: i32 }
+
+priv fn owner_insert_lease_row(root: str, lease_id: str, pid: u32, target_digest: str)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    let db_lock = owner_database_lock(root)?
+    defer std.sys.Fs.close_quiet(move db_lock)
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let start = owner_store_begin(mut owner)?
+    let params = sql_params()
+    params.text(lease_id)
+    params.int(pid.to_u64().to_i64())
+    params.text(target_digest)
+    params.int(std.sys.Clock.now().to_i64())
+    let status = sql_exec(
+        owner.connection,
+        c"INSERT INTO gc_lease(lease_id,holder_pid,target_digest,acquired_at) VALUES(?1,?2,?3,?4)",
+        mut params,
+    )
+    if status != MVCC_OK {
+        owner_rollback(mut owner, start)
+        if status == MVCC_CONSTRAINT || status == MVCC_CONFLICT { fail Error.InvalidRequest }
+        fail Error.Storage
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { fail Error.Storage }
+}
+
+priv fn owner_acquire_lease(root: str, lease_id: str, target_digest: str) -> OwnerLease
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Process }
+    fails { Error }
+{
+    if !owner_valid_gc_label(lease_id) || !canonical_hex_32(target_digest) { fail Error.InvalidRequest }
+    let pid = std.sys.Process.pid()
+    if pid == 0 { fail Error.Unavailable }
+    if !(coordinator_root(root) ?? false) { fail Error.Storage }
+    let guard_fd = std.sys.Fs.open("$root/execution.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    if (try std.sys.Fs.lock(guard_fd, .SharedNonBlocking)) is .Err(_) {
+        std.sys.Fs.close_quiet(move guard_fd)
+        fail Error.Unavailable
+    }
+    if (try owner_insert_lease_row(root, lease_id, pid, target_digest)) is .Err(error) {
+        std.sys.Fs.close_quiet(move guard_fd)
+        fail error
+    }
+    OwnerLease { root: root.clone(), lease_id: lease_id.clone(), guard: std.os.into_raw(move guard_fd) }
+}
+
+priv fn owner_release_lease(root: str, move lease: OwnerLease)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    let guard = std.os.from_raw(lease.guard)
+    defer std.sys.Fs.close_quiet(move guard)
+    if root != lease.root || !owner_valid_gc_label(lease.lease_id) { fail Error.InvalidRequest }
+    let db_lock = owner_database_lock(root)?
+    defer std.sys.Fs.close_quiet(move db_lock)
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let start = owner_store_begin(mut owner)?
+    let params = sql_params()
+    params.text(lease.lease_id)
+    let status = sql_exec(owner.connection, c"DELETE FROM gc_lease WHERE lease_id=?1", mut params)
+    if status != MVCC_OK {
+        owner_rollback(mut owner, start)
+        fail Error.Storage
+    }
+    let commit = owner_commit(mut owner, start)
+    if commit != MVCC_OK { fail Error.Storage }
+}
+
+priv fn owner_record_refs(root: str, refs: Vec<(str, str, str)>)
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    for i in 0..refs.len() {
+        let edge = refs[i]
+        if !canonical_hex_32(edge.0) || !canonical_hex_32(edge.1) || !owner_valid_ref_kind(edge.2) {
+            fail Error.InvalidRequest
+        }
+    }
+    if refs.len() == 0 { return }
+    let db_lock = owner_database_lock(root)?
+    defer std.sys.Fs.close_quiet(move db_lock)
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    let offset: u64 = 0
+    while offset < refs.len() {
+        let bound = offset + OWNER_GC_REF_BATCH
+        let end = if bound < refs.len() { bound } else { refs.len() }
+        let start = owner_store_begin(mut owner)?
+        let index = offset
+        while index < end {
+            let edge = refs[index]
+            let params = sql_params()
+            params.text(edge.0)
+            params.text(edge.1)
+            params.text(edge.2)
+            let status = sql_exec(
+                owner.connection,
+                c"INSERT OR IGNORE INTO artifact_ref(from_digest,to_digest,ref_kind) VALUES(?1,?2,?3)",
+                mut params,
+            )
+            if status != MVCC_OK {
+                owner_rollback(mut owner, start)
+                fail Error.Storage
+            }
+            index += 1
+        }
+        let commit = owner_commit(mut owner, start)
+        if commit != MVCC_OK { fail Error.Storage }
+        offset = end
+    }
+}
+
+priv fn owner_disk_digests(root: str) -> Vec<str>
+    needs { std.sys.Fs }
+    fails { Error }
+{
+    let entries = std.sys.Fs.list(root) ?? fail Error.Storage
+    let digests: Vec<str> = []
+    for entry in entries {
+        if (try entry.name.strip_prefix("sha256-")) is .Ok(suffix) && canonical_hex_32(suffix) {
+            digests.push(suffix.clone())
+        }
+    }
+    digests
+}
+
+priv fn owner_query_gc_roots(conn: u64, page: u64) -> Vec<str>
+    needs { MVCC }
+    fails { Error }
+{
+    let digests: Vec<str> = []
+    let cursor = ""
+    loop {
+        let params = sql_params()
+        params.text(cursor)
+        params.int(page.to_i64())
+        let rows = sql_query(
+            conn,
+            c"SELECT root_id, target_digest FROM gc_root WHERE root_id > ?1 ORDER BY root_id ASC LIMIT ?2",
+            mut params,
+        )?
+        if rows.cols != 2 { fail Error.Storage }
+        if rows.rows == 0 {
+            if !rows.done() { fail Error.Storage }
+            break
+        }
+        let count = rows.rows
+        for _ in 0..count {
+            let key = rows.next_text()?
+            let digest = rows.next_text()?
+            if !owner_valid_gc_label(key) || !canonical_hex_32(digest) { fail Error.Storage }
+            digests.push(digest)
+            cursor = key
+        }
+        if !rows.done() { fail Error.Storage }
+        if count < page { break }
+    }
+    digests
+}
+
+priv fn owner_query_gc_leases(conn: u64, page: u64) -> Vec<str>
+    needs { MVCC }
+    fails { Error }
+{
+    let digests: Vec<str> = []
+    let cursor = ""
+    loop {
+        let params = sql_params()
+        params.text(cursor)
+        params.int(page.to_i64())
+        let rows = sql_query(
+            conn,
+            c"SELECT lease_id, target_digest FROM gc_lease WHERE lease_id > ?1 ORDER BY lease_id ASC LIMIT ?2",
+            mut params,
+        )?
+        if rows.cols != 2 { fail Error.Storage }
+        if rows.rows == 0 {
+            if !rows.done() { fail Error.Storage }
+            break
+        }
+        let count = rows.rows
+        for _ in 0..count {
+            let key = rows.next_text()?
+            let digest = rows.next_text()?
+            if !owner_valid_gc_label(key) || !canonical_hex_32(digest) { fail Error.Storage }
+            digests.push(digest)
+            cursor = key
+        }
+        if !rows.done() { fail Error.Storage }
+        if count < page { break }
+    }
+    digests
+}
+
+priv fn owner_query_gc_edges(conn: u64, page: u64) -> Vec<(str, str)>
+    needs { MVCC }
+    fails { Error }
+{
+    let edges: Vec<(str, str)> = []
+    let from_cursor = ""
+    let to_cursor = ""
+    let kind_cursor = ""
+    loop {
+        let params = sql_params()
+        params.text(from_cursor)
+        params.text(to_cursor)
+        params.text(kind_cursor)
+        params.int(page.to_i64())
+        let rows = sql_query(
+            conn,
+            c"SELECT from_digest, to_digest, ref_kind FROM artifact_ref WHERE (from_digest > ?1 OR (from_digest = ?1 AND (to_digest > ?2 OR (to_digest = ?2 AND ref_kind > ?3)))) ORDER BY from_digest ASC, to_digest ASC, ref_kind ASC LIMIT ?4",
+            mut params,
+        )?
+        if rows.cols != 3 { fail Error.Storage }
+        if rows.rows == 0 {
+            if !rows.done() { fail Error.Storage }
+            break
+        }
+        let count = rows.rows
+        for _ in 0..count {
+            let from = rows.next_text()?
+            let to = rows.next_text()?
+            let kind = rows.next_text()?
+            if !canonical_hex_32(from) || !canonical_hex_32(to) || !owner_valid_ref_kind(kind) {
+                fail Error.Storage
+            }
+            edges.push((from.clone(), to.clone()))
+            from_cursor = from
+            to_cursor = to
+            kind_cursor = kind
+        }
+        if !rows.done() { fail Error.Storage }
+        if count < page { break }
+    }
+    edges
+}
+
+priv fn owner_query_build_roots(conn: u64, page: u64) -> Vec<str>
+    needs { MVCC }
+    fails { Error }
+{
+    let roots: Vec<str> = []
+    let cursor = ""
+    loop {
+        let params = sql_params()
+        params.text(cursor)
+        params.int(page.to_i64())
+        let rows = sql_query(
+            conn,
+            c"SELECT CAST(snapshot AS TEXT), CAST(product AS TEXT), CAST(receipt AS TEXT) FROM build WHERE state IN ('pending','committed','delivered') AND CAST(snapshot AS TEXT) > ?1 ORDER BY CAST(snapshot AS TEXT) ASC LIMIT ?2",
+            mut params,
+        )?
+        if rows.cols != 3 { fail Error.Storage }
+        if rows.rows == 0 {
+            if !rows.done() { fail Error.Storage }
+            break
+        }
+        let count = rows.rows
+        for _ in 0..count {
+            let snapshot = rows.next_text()?
+            let product = rows.next_opt_text()?
+            let receipt = rows.next_opt_text()?
+            if !canonical_hex_32(snapshot) { fail Error.Storage }
+            roots.push(snapshot.clone())
+            if product is .Some(product_text) {
+                let file = std.json.decode<PublishedFile>(product_text) ?? fail Error.Storage
+                if !canonical_hex_32(file.bytes.digest) || !canonical_hex_32(file.trace.digest) {
+                    fail Error.Storage
+                }
+                roots.push(file.bytes.digest.clone())
+                roots.push(file.trace.digest.clone())
+            }
+            if receipt is .Some(receipt_digest) {
+                if !canonical_hex_32(receipt_digest) { fail Error.Storage }
+                roots.push(receipt_digest.clone())
+            }
+            cursor = snapshot
+        }
+        if !rows.done() { fail Error.Storage }
+        if count < page { break }
+    }
+    roots
+}
+
+priv fn owner_query_evaluation_roots(conn: u64, page: u64) -> Vec<str>
+    needs { MVCC }
+    fails { Error }
+{
+    let roots: Vec<str> = []
+    let key_cursor = ""
+    loop {
+        let params = sql_params()
+        params.text(key_cursor)
+        params.int(page.to_i64())
+        let rows = sql_query(
+            conn,
+            c"SELECT key_digest, value_digest FROM evaluation WHERE key_digest > ?1 ORDER BY key_digest ASC LIMIT ?2",
+            mut params,
+        )?
+        if rows.cols != 2 { fail Error.Storage }
+        if rows.rows == 0 {
+            if !rows.done() { fail Error.Storage }
+            break
+        }
+        let count = rows.rows
+        for _ in 0..count {
+            let key = rows.next_text()?
+            let value_digest = rows.next_opt_text()?
+            if !canonical_hex_32(key) { fail Error.Storage }
+            if value_digest is .Some(digest) {
+                if !canonical_hex_32(digest) { fail Error.Storage }
+                roots.push(digest.clone())
+            }
+            key_cursor = key
+        }
+        if !rows.done() { fail Error.Storage }
+        if count < page { break }
+    }
+    let manifest_key_cursor = ""
+    let manifest_position_cursor: i64 = -1
+    loop {
+        let params = sql_params()
+        params.text(manifest_key_cursor)
+        params.int(manifest_position_cursor)
+        params.int(page.to_i64())
+        let rows = sql_query(
+            conn,
+            c"SELECT key_digest, position, digest FROM evaluation_manifest_entry WHERE (key_digest > ?1 OR (key_digest = ?1 AND position > ?2)) ORDER BY key_digest ASC, position ASC LIMIT ?3",
+            mut params,
+        )?
+        if rows.cols != 3 { fail Error.Storage }
+        if rows.rows == 0 {
+            if !rows.done() { fail Error.Storage }
+            break
+        }
+        let count = rows.rows
+        for _ in 0..count {
+            let key = rows.next_text()?
+            let position = rows.next_int()?
+            let digest = rows.next_text()?
+            if !canonical_hex_32(key) || position < 0 || !canonical_hex_32(digest) { fail Error.Storage }
+            roots.push(digest)
+            manifest_key_cursor = key
+            manifest_position_cursor = position
+        }
+        if !rows.done() { fail Error.Storage }
+        if count < page { break }
+    }
+    roots
+}
+
+priv struct GCReferences {
+    digests: Vec<str>,
+    active: Vec<str>,
+}
+
+priv fn owner_query_journal_refs(conn: u64, page: u64) -> GCReferences
+    needs { MVCC }
+    fails { Error }
+{
+    let digests: Vec<str> = []
+    let active: Vec<str> = []
+    let cursor = ""
+    loop {
+        let params = sql_params()
+        params.text(cursor)
+        params.int(page.to_i64())
+        let rows = sql_query(
+            conn,
+            c"SELECT id, state, bytes_digest, trace_digest FROM work_journal WHERE id > ?1 ORDER BY id ASC LIMIT ?2",
+            mut params,
+        )?
+        if rows.cols != 4 { fail Error.Storage }
+        if rows.rows == 0 {
+            if !rows.done() { fail Error.Storage }
+            break
+        }
+        let count = rows.rows
+        for _ in 0..count {
+            let id = rows.next_text()?
+            let state = parse_attempt_state(rows.next_text()?)?
+            let bytes_digest = rows.next_opt_text()?
+            let trace_digest = rows.next_opt_text()?
+            if !canonical_hex_32(id) { fail Error.Storage }
+            let live = state == .Queued || state == .Running || state == .Reconciling
+            // A Complete journal's stored snapshot/bytes/trace are reread by
+            // admit_job/complete_job on repeat requests, so they stay rooted.
+            let rooted = live || state == .Complete
+            digests.push(id.clone())
+            if rooted { active.push(id.clone()) }
+            if bytes_digest is .Some(bytes_value) {
+                if !canonical_hex_32(bytes_value) { fail Error.Storage }
+                digests.push(bytes_value.clone())
+                if rooted { active.push(bytes_value.clone()) }
+            }
+            if trace_digest is .Some(trace_value) {
+                if !canonical_hex_32(trace_value) { fail Error.Storage }
+                digests.push(trace_value.clone())
+                if rooted { active.push(trace_value.clone()) }
+            }
+            cursor = id
+        }
+        if !rows.done() { fail Error.Storage }
+        if count < page { break }
+    }
+    GCReferences { digests, active }
+}
+
+priv fn owner_query_slot_refs(conn: u64, page: u64) -> GCReferences
+    needs { MVCC }
+    fails { Error }
+{
+    let digests: Vec<str> = []
+    let active: Vec<str> = []
+    let cursor = ""
+    loop {
+        let params = sql_params()
+        params.text(cursor)
+        params.int(page.to_i64())
+        let rows = sql_query(
+            conn,
+            c"SELECT action, state, bytes_digest, trace_digest FROM artifact_slot WHERE action > ?1 ORDER BY action ASC LIMIT ?2",
+            mut params,
+        )?
+        if rows.cols != 4 { fail Error.Storage }
+        if rows.rows == 0 {
+            if !rows.done() { fail Error.Storage }
+            break
+        }
+        let count = rows.rows
+        for _ in 0..count {
+            let action = rows.next_text()?
+            let state = parse_attempt_state(rows.next_text()?)?
+            let bytes_digest = rows.next_opt_text()?
+            let trace_digest = rows.next_opt_text()?
+            if !owner_valid_gc_label(action) { fail Error.Storage }
+            let live = state == .Queued || state == .Running || state == .Reconciling
+            // A Complete slot's stored previous result is reread by
+            // verified_result during reuse, so it remains a GC root.
+            let rooted = live || state == .Complete
+            if bytes_digest is .Some(bytes_value) {
+                if !canonical_hex_32(bytes_value) { fail Error.Storage }
+                digests.push(bytes_value.clone())
+                if rooted { active.push(bytes_value.clone()) }
+            }
+            if trace_digest is .Some(trace_value) {
+                if !canonical_hex_32(trace_value) { fail Error.Storage }
+                digests.push(trace_value.clone())
+                if rooted { active.push(trace_value.clone()) }
+            }
+            cursor = action
+        }
+        if !rows.done() { fail Error.Storage }
+        if count < page { break }
+    }
+    GCReferences { digests, active }
+}
+
+priv fn owner_digest_index(universe: Vec<str>, digest: str) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = universe.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let current = universe[mid]
+        if current == digest { return .Some(mid) }
+        if current < digest { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+// Decode one reachable disk object as a canonical TreeV1 manifest or
+// SnapshotV1 and return its direct child/input digests. Non-JSON payloads
+// stay opaque and contribute no edges; unreadable, damaged or malformed
+// manifests fail closed so live children are never misclassified as garbage.
+priv fn owner_gc_manifest_edges(root: str, digest: str) -> Vec<str>
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let edges: Vec<str> = []
+    let path = "$root/sha256-$digest"
+    let info = std.sys.Fs.lstat(path) ?? fail Error.Storage
+    if info.kind != .File { fail Error.Storage }
+    if info.len > TREE_MANIFEST_LIMIT { return edges }
+    let id = ObjectRef { digest: digest.clone(), length: info.len }
+    let bytes = verified_bytes(root, id, TREE_MANIFEST_LIMIT) ?? fail Error.Storage
+    if bytes.len() == 0 || bytes[0] != 123u8 { return edges }
+    let text = std.bytes.to_str(bytes[..]) ?? return edges
+    let tree_expected = text.starts_with("{\"TreeV1\":")
+    let snapshot_expected = text.starts_with("{\"producer\":")
+    if tree_expected {
+        let value = std.json.decode<Manifest>(text) ?? fail Error.Storage
+        if std.json.encode(value) != text { fail Error.Storage }
+        let .TreeV1 { entries } = value else { return edges }
+        for entry in entries {
+            match entry.child {
+                .File { data, .. } => {
+                    if canonical_hex_32(data.digest) { edges.push(data.digest.clone()) }
+                }
+                .Directory { manifest } => {
+                    if canonical_hex_32(manifest.digest) { edges.push(manifest.digest.clone()) }
+                }
+                .Symlink { .. } => {}
+            }
+        }
+        return edges
+    }
+    if snapshot_expected {
+        let value = std.json.decode<SnapshotV1>(text) ?? fail Error.Storage
+        if std.json.encode(value) != text { fail Error.Storage }
+        for input in value.inputs {
+            if canonical_hex_32(input.digest) { edges.push(input.digest.clone()) }
+        }
+        return edges
+    }
+    edges
+}
+
+priv fn owner_gc_plan_read(conn: u64, root: str, disk_digests: Vec<str>) -> Vec<str>
+    needs { MVCC, std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    owner_gc_plan_read_paged(conn, root, disk_digests, OWNER_GC_PAGE)?
+}
+
+// Read every GC source through deterministic keyset pages so no query can
+// overflow SQL_QUERY_CAPACITY. Callers hold one BEGIN CONCURRENT snapshot and
+// exclusive execution.lock, so disk manifest expansion stays inside the same
+// stable object set as the database reads.
+priv fn owner_gc_plan_read_paged(conn: u64, root: str, disk_digests: Vec<str>, page: u64) -> Vec<str>
+    needs { MVCC, std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    if page == 0 { fail Error.InvalidRequest }
+    let root_digests = owner_query_gc_roots(conn, page)?
+    let lease_digests = owner_query_gc_leases(conn, page)?
+    let edges = owner_query_gc_edges(conn, page)?
+    let journals = owner_query_journal_refs(conn, page)?
+    let slots = owner_query_slot_refs(conn, page)?
+    let build_digests = owner_query_build_roots(conn, page)?
+    let evaluation_digests = owner_query_evaluation_roots(conn, page)?
+
+    let all: Vec<str> = []
+    for digest in disk_digests { all.push(digest.clone()) }
+    for digest in root_digests { all.push(digest.clone()) }
+    for digest in lease_digests { all.push(digest.clone()) }
+    for edge in edges {
+        all.push(edge.0.clone())
+        all.push(edge.1.clone())
+    }
+    for digest in journals.digests { all.push(digest.clone()) }
+    for digest in slots.digests { all.push(digest.clone()) }
+    for digest in build_digests { all.push(digest.clone()) }
+    for digest in evaluation_digests { all.push(digest.clone()) }
+    all.sort()
+    let universe: Vec<str> = []
+    for i in 0..all.len() {
+        if i == 0 || all[i] != all[i - 1] { universe.push(all[i].clone()) }
+    }
+
+    let root_targets: Vec<str> = []
+    for digest in root_digests { root_targets.push(digest.clone()) }
+    for digest in lease_digests { root_targets.push(digest.clone()) }
+    for digest in journals.active { root_targets.push(digest.clone()) }
+    for digest in slots.active { root_targets.push(digest.clone()) }
+    for digest in build_digests { root_targets.push(digest.clone()) }
+    for digest in evaluation_digests { root_targets.push(digest.clone()) }
+
+    let count = universe.len()
+    let on_disk = std.Vec.filled<bool>(count, false)
+    for digest in disk_digests {
+        let index = owner_digest_index(universe, digest.clone()) ?? fail Error.Storage
+        on_disk[index] = true
+    }
+    let adjacency: Vec<Vec<u64>> = []
+    for _ in 0..count {
+        let empty: Vec<u64> = []
+        adjacency.push(empty)
+    }
+    for edge in edges {
+        let from = owner_digest_index(universe, edge.0) ?? fail Error.Storage
+        let to = owner_digest_index(universe, edge.1) ?? fail Error.Storage
+        adjacency[from].push(to)
+    }
+    let reachable = std.Vec.filled<bool>(count, false)
+    let queue: Vec<u64> = []
+    for digest in root_targets {
+        let index = owner_digest_index(universe, digest) ?? fail Error.Storage
+        if !reachable[index] {
+            reachable[index] = true
+            queue.push(index)
+        }
+    }
+    let head: u64 = 0
+    while head < queue.len() {
+        let node = queue[head]
+        head += 1
+        let neighbors = adjacency[node]
+        for neighbor in neighbors {
+            if !reachable[neighbor] {
+                reachable[neighbor] = true
+                queue.push(neighbor)
+            }
+        }
+        if on_disk[node] {
+            let children = owner_gc_manifest_edges(root, universe[node].clone())?
+            for child in children {
+                let found = owner_digest_index(universe, child.clone())
+                if found is .Some(child_index) && !reachable[child_index] {
+                    reachable[child_index] = true
+                    queue.push(child_index)
+                }
+            }
+        }
+    }
+    let plan: Vec<str> = []
+    for i in 0..count {
+        if !reachable[i] && on_disk[i] { plan.push(universe[i].clone()) }
+    }
+    plan.sort()
+    plan
+}
+
+priv fn owner_gc_plan(root: str) -> Vec<str>
+    needs { MVCC, std.mem.Arena, std.sys.Fs, std.os.Libc, std.sys.Clock }
+    fails { Error }
+{
+    // Exclude writers before the read snapshot, then scan disk inside the same
+    // snapshot so newly staged objects cannot race past collection. Acquire
+    // execution.lock before coordinator.lock to match execute_sealed and
+    // serialized_work; fail closed when a live execution or lease holds the
+    // shared lock instead of blocking behind it.
+    if !(coordinator_root(root) ?? false) { fail Error.Storage }
+    let exec_lock = std.sys.Fs.open("${root}/execution.lock", .ReadWriteCreateNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move exec_lock)
+    if (try std.sys.Fs.lock(exec_lock, .ExclusiveNonBlocking)) is .Err(_) { fail Error.Unavailable }
+    let db_lock = owner_database_lock(root)?
+    defer std.sys.Fs.close_quiet(move db_lock)
+    let owner = owner_state(root)
+    owner_open_store(mut owner)?
+    defer owner_close(mut owner)
+    if MVCC.execute(owner.connection, c"BEGIN CONCURRENT") != MVCC_OK { fail Error.Storage }
+    let plan = try {
+        let disk = owner_disk_digests(root)?
+        owner_gc_plan_read(owner.connection, root.clone(), disk)?
+    } catch {
+        error => {
+            let _ = MVCC.execute(owner.connection, c"ROLLBACK")
+            fail error
+        }
+    }
+    let _ = MVCC.execute(owner.connection, c"ROLLBACK")
+    plan
 }

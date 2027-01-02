@@ -1,0 +1,352 @@
+// Pure indexed directed-graph algorithms over node IDs `0..n`. An edge
+// `u -> v` follows `adjacency[u]` and orders `u` before `v` in topological
+// order. Dynamic rule evaluation keeps its own ordered demand trace and
+// active-stack cycle detection, because unselected branches may contain
+// dormant cycles; this library operates only on explicitly supplied graphs.
+namespace isomer
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum GraphError {
+    OutOfRange { node: u64 },
+    Cycle { node: u64 },
+}
+
+/// Adjacency list over nodes `0..adjacency.len()`. Construct with `new` so
+/// every edge endpoint is validated against the node range.
+@derive(Eq, Show, std.Json)
+pub struct DirectedGraph {
+    pub adjacency: Vec<Vec<u64>>,
+}
+
+pub fn DirectedGraph.new(move adjacency: Vec<Vec<u64>>) -> DirectedGraph
+    fails { GraphError }
+{
+    let count = adjacency.len()
+    for i in 0..count {
+        let neighbors = adjacency[i]
+        for neighbor in neighbors {
+            if neighbor >= count { fail GraphError.OutOfRange { node: neighbor } }
+        }
+    }
+    DirectedGraph { adjacency }
+}
+
+priv fn graph_len(graph: DirectedGraph) -> u64 {
+    graph.adjacency.len()
+}
+
+priv fn min_heap_push(mut heap: Vec<u64>, mut count: u64, value: u64) {
+    heap[count] = value
+    count += 1
+    let index: u64 = count - 1
+    while index > 0 {
+        let parent = (index - 1) / 2
+        if heap[parent] <= heap[index] { break }
+        heap.swap(parent, index)
+        index = parent
+    }
+}
+
+priv fn min_heap_pop(mut heap: Vec<u64>, mut count: u64) -> u64 {
+    let top = heap[0]
+    count -= 1
+    if count == 0 { return top }
+    heap[0] = heap[count]
+    let index: u64 = 0
+    loop {
+        let left = index * 2 + 1
+        if left >= count { break }
+        let right = left + 1
+        let child: u64 = if right < count && heap[right] < heap[left] { right } else { left }
+        if heap[index] <= heap[child] { break }
+        heap.swap(index, child)
+        index = child
+    }
+    top
+}
+
+/// Kahn's algorithm with a min-heap ready set. Among available nodes the
+/// smallest index is always emitted first, so equal graphs give one order.
+/// A cyclic graph fails with the smallest node that lies on a cycle.
+pub fn toposort(graph: DirectedGraph) -> Vec<u64>
+    fails { GraphError }
+{
+    let count = graph.adjacency.len()
+    let indegree = std.Vec.filled<u64>(count, 0)
+    for i in 0..count {
+        let neighbors = graph.adjacency[i]
+        for neighbor in neighbors {
+            if neighbor >= count { fail GraphError.OutOfRange { node: neighbor } }
+            indegree[neighbor] += 1
+        }
+    }
+    let ready = std.Vec.filled<u64>(count, 0)
+    let ready_count: u64 = 0
+    for i in 0..count {
+        if indegree[i] == 0 { min_heap_push(mut ready, mut ready_count, i) }
+    }
+    let order: Vec<u64> = []
+    while ready_count > 0 {
+        let node = min_heap_pop(mut ready, mut ready_count)
+        order.push(node)
+        let neighbors = graph.adjacency[node]
+        for neighbor in neighbors {
+            indegree[neighbor] -= 1
+            if indegree[neighbor] == 0 { min_heap_push(mut ready, mut ready_count, neighbor) }
+        }
+    }
+    if order.len() != count {
+        // Unfinished nodes include everything downstream of a cycle, so a
+        // leftover indegree does not locate one. Name the smallest node that
+        // lies on a cycle: the first component with several members or a
+        // self-loop, since components arrive in order of their smallest node.
+        let components = scc(graph)?
+        for component in components {
+            let first = component[0]
+            let looped = component.len() > 1
+            let neighbors = graph.adjacency[first]
+            for neighbor in neighbors {
+                if neighbor == first { looped = true }
+            }
+            if looped { fail GraphError.Cycle { node: first } }
+        }
+        let node: u64 = 0
+        while node < count && indegree[node] == 0 { node += 1 }
+        fail GraphError.Cycle { node }
+    }
+    order
+}
+
+/// Longest path from any source to each node, computed in topological order.
+/// Every predecessor contributes before its dependent is finalized, so the
+/// result does not depend on adjacency order or traversal tie-breaking.
+priv fn node_depths(graph: DirectedGraph) -> Vec<u64>
+    fails { GraphError }
+{
+    let order = toposort(graph)?
+    depths_in_order(graph, order)
+}
+
+priv fn depths_in_order(graph: DirectedGraph, order: Vec<u64>) -> Vec<u64> {
+    let count = graph.adjacency.len()
+    let depths = std.Vec.filled<u64>(count, 0)
+    for node in order {
+        let next = depths[node] + 1
+        let neighbors = graph.adjacency[node]
+        for neighbor in neighbors {
+            if next > depths[neighbor] { depths[neighbor] = next }
+        }
+    }
+    depths
+}
+
+/// Reverse every edge while keeping node indices unchanged.
+priv fn reverse_graph(graph: DirectedGraph) -> DirectedGraph
+    fails { GraphError }
+{
+    let count = graph.adjacency.len()
+    let reversed: Vec<Vec<u64>> = []
+    for _ in 0..count {
+        let empty: Vec<u64> = []
+        reversed.push(empty)
+    }
+    for node in 0..count {
+        let neighbors = graph.adjacency[node]
+        for neighbor in neighbors {
+            if neighbor >= count { fail GraphError.OutOfRange { node: neighbor } }
+            reversed[neighbor].push(node)
+        }
+    }
+    DirectedGraph { adjacency: reversed }
+}
+
+priv fn closure_mask(graph: DirectedGraph, roots: Vec<u64>) -> Vec<bool>
+    fails { GraphError }
+{
+    let count = graph.adjacency.len()
+    let seen = std.Vec.filled<bool>(count, false)
+    let queue: Vec<u64> = []
+    for root in roots {
+        if root >= count { fail GraphError.OutOfRange { node: root } }
+        if !seen[root] {
+            seen[root] = true
+            queue.push(root)
+        }
+    }
+    let head: u64 = 0
+    while head < queue.len() {
+        let node = queue[head]
+        head += 1
+        let neighbors = graph.adjacency[node]
+        for neighbor in neighbors {
+            if neighbor >= count { fail GraphError.OutOfRange { node: neighbor } }
+            if !seen[neighbor] {
+                seen[neighbor] = true
+                queue.push(neighbor)
+            }
+        }
+    }
+    seen
+}
+
+/// Transitive forward closure of `roots`, including the roots themselves.
+/// Nodes are returned in ascending index order as a canonical slice.
+priv fn closure_from(graph: DirectedGraph, roots: Vec<u64>) -> Vec<u64>
+    fails { GraphError }
+{
+    let seen = closure_mask(graph, roots)?
+    let result: Vec<u64> = []
+    for node in 0..seen.len() {
+        if seen[node] { result.push(node) }
+    }
+    result
+}
+
+/// Forward reachability closure of one node, including `start` itself.
+priv fn reachable_from(graph: DirectedGraph, start: u64) -> Vec<u64>
+    fails { GraphError }
+{
+    if start >= graph.adjacency.len() { fail GraphError.OutOfRange { node: start } }
+    closure_from(graph, [start])?
+}
+
+/// Reverse dependency closure of `node`, including `node` itself.
+priv fn rdeps_from(graph: DirectedGraph, node: u64) -> Vec<u64>
+    fails { GraphError }
+{
+    let reversed = reverse_graph(graph)?
+    reachable_from(reversed, node)?
+}
+
+@derive(Copy)
+priv struct SCCFrame {
+    node: u64,
+    edge: u64,
+}
+
+/// Iterative Tarjan strongly connected components. Each component is sorted
+/// ascending and components are emitted in ascending order of their smallest
+/// node, giving a deterministic result even when cycles are present.
+pub fn scc(graph: DirectedGraph) -> Vec<Vec<u64>>
+    fails { GraphError }
+{
+    let count = graph.adjacency.len()
+    let indices = std.Vec.filled<Option<u64>>(count, .None)
+    let lowlink = std.Vec.filled<u64>(count, 0)
+    let on_stack = std.Vec.filled<bool>(count, false)
+    let component_of = std.Vec.filled<u64>(count, 0)
+    let pending: Vec<u64> = []
+    let frames: Vec<SCCFrame> = []
+    let components: Vec<Vec<u64>> = []
+    let next_index: u64 = 0
+    for root in 0..count {
+        if indices[root] is .Some(_) { continue }
+        indices[root] = .Some(next_index)
+        lowlink[root] = next_index
+        next_index += 1
+        pending.push(root)
+        on_stack[root] = true
+        frames.push(SCCFrame { node: root, edge: 0 })
+        while frames.len() > 0 {
+            let top = frames.len() - 1
+            let node = frames[top].node
+            let edge = frames[top].edge
+            if edge < graph.adjacency[node].len() {
+                let neighbor = graph.adjacency[node][edge]
+                frames[top].edge = edge + 1
+                if neighbor >= count { fail GraphError.OutOfRange { node: neighbor } }
+                if indices[neighbor] is .None {
+                    indices[neighbor] = .Some(next_index)
+                    lowlink[neighbor] = next_index
+                    next_index += 1
+                    pending.push(neighbor)
+                    on_stack[neighbor] = true
+                    frames.push(SCCFrame { node: neighbor, edge: 0 })
+                } else if on_stack[neighbor] {
+                    if indices[neighbor] is .Some(seen) {
+                        if seen < lowlink[node] { lowlink[node] = seen }
+                    }
+                }
+            } else {
+                let finished = frames.try_pop()
+                if finished is .Some(frame) {
+                    let done_node = frame.node
+                    let rooted = false
+                    if indices[done_node] is .Some(own) {
+                        if lowlink[done_node] == own { rooted = true }
+                    }
+                    if rooted {
+                        let component: Vec<u64> = []
+                        let draining = true
+                        while draining {
+                            let next = pending.try_pop()
+                            if next is .Some(member) {
+                                on_stack[member] = false
+                                component.push(member)
+                                if member == done_node { draining = false }
+                            } else {
+                                draining = false
+                            }
+                        }
+                        component.sort()
+                        let component_index = components.len()
+                        for member in component {
+                            component_of[member] = component_index
+                        }
+                        components.push(component)
+                    }
+                    if frames.len() > 0 {
+                        let parent = frames[frames.len() - 1].node
+                        if lowlink[done_node] < lowlink[parent] { lowlink[parent] = lowlink[done_node] }
+                    }
+                }
+            }
+        }
+    }
+    let ordered: Vec<Vec<u64>> = []
+    let emitted = std.Vec.filled<bool>(components.len(), false)
+    for node in 0..count {
+        let component_index = component_of[node]
+        if !emitted[component_index] {
+            emitted[component_index] = true
+            ordered.push(components[component_index].clone())
+        }
+    }
+    ordered
+}
+
+/// A validated acyclic graph together with its canonical topological order.
+/// Fields stay private so only constructors can establish the invariant; no
+/// JSON derivation can deserialize an unvalidated order.
+@derive(Eq, Show)
+pub struct StaticDAG {
+    priv graph: DirectedGraph,
+    priv order: Vec<u64>,
+}
+
+pub fn StaticDAG.new(move graph: DirectedGraph) -> StaticDAG
+    fails { GraphError }
+{
+    let order = toposort(graph)?
+    StaticDAG { graph, order }
+}
+
+pub fn StaticDAG.from_adjacency(move adjacency: Vec<Vec<u64>>) -> StaticDAG
+    fails { GraphError }
+{
+    let graph = DirectedGraph.new(move adjacency)?
+    StaticDAG.new(move graph)?
+}
+
+priv fn dag_graph(dag: StaticDAG) -> DirectedGraph {
+    dag.graph.clone()
+}
+
+pub fn StaticDAG.order(dag: StaticDAG) -> Vec<u64> {
+    dag.order.clone()
+}
+
+/// Canonical depths for a validated DAG, reusing its stored topological order.
+priv fn dag_depths(dag: StaticDAG) -> Vec<u64> {
+    depths_in_order(dag.graph, dag.order)
+}

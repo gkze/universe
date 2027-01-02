@@ -11,9 +11,8 @@ import { plan } from "#Requests";
 
 const mac = { execution: "MacOSARM64", target: "MacOSARM64" } as const;
 const computation = (input: typeof Intent.Type) => {
-  if ("Text" in input) {
-    return Files.text(input.Text.content);
-  }
+  if ("Text" in input) return Files.text(input.Text.content);
+
   const { tool, source, destination } = input.Transform;
   const inputs = Files.tree({ input: Files.source(source) });
   const output = action({

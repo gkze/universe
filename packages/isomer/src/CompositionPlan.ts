@@ -31,9 +31,9 @@ const manifestOf = Effect.fn("Composition.manifestOf")(function* (
 ) {
   const manifest = ctx.path.join(directory, "mise.toml");
   const info = yield* statOf(ctx, manifest);
-  if (isAbsent(info) || info.type !== "File") {
+  if (isAbsent(info) || info.type !== "File")
     return yield* fail("MissingManifest", `Missing mise.toml for ${name} at ${manifest}`, [name]);
-  }
+
   return manifest;
 });
 const deviceSource = Effect.fn("Composition.deviceSource")(function* (
@@ -42,9 +42,8 @@ const deviceSource = Effect.fn("Composition.deviceSource")(function* (
   configFile: string,
 ) {
   const info = yield* statOf(ctx, configFile);
-  if (isAbsent(info) || info.type !== "File") {
-    return absent;
-  }
+  if (isAbsent(info) || info.type !== "File") return absent;
+
   const config = yield* readConfig(ctx, configFile);
   return {
     owner: "device",
@@ -61,9 +60,8 @@ const packageSource = Effect.fn("Composition.packageSource")(function* (
 ) {
   const linkPath = ctx.path.join(confDir, name);
   const info = yield* statOf(ctx, linkPath);
-  if (isAbsent(info) || info.type !== "SymbolicLink") {
-    return absent;
-  }
+  if (isAbsent(info) || info.type !== "SymbolicLink") return absent;
+
   const target = yield* guard(ctx.fs.readLink(linkPath));
   const directory = ctx.path.resolve(confDir, target);
   const manifest = yield* manifestOf(ctx, directory, name);
@@ -79,9 +77,7 @@ const collectSources = Effect.fn("Composition.collectSources")(function* (
   const sources: Source[] = [];
   for (const name of names) {
     const source = yield* packageSource(ctx, confDir, name);
-    if (!isAbsent(source)) {
-      sources.push(source);
-    }
+    if (!isAbsent(source)) sources.push(source);
   }
   return sources;
 });
@@ -108,9 +104,9 @@ const discoverSources = Effect.fn("Composition.discoverSources")(function* (
   const configDir = ctx.path.join(root, "mise-config");
   const confDir = ctx.path.join(configDir, "conf.d");
   const confInfo = yield* statOf(ctx, confDir);
-  if (isAbsent(confInfo) || confInfo.type !== "Directory") {
+  if (isAbsent(confInfo) || confInfo.type !== "Directory")
     return yield* fail("InvalidDevice", `Missing ${confDir}`);
-  }
+
   const sources = yield* resolveSources(ctx, root, order);
   return { root, configDir, sources };
 });
@@ -139,9 +135,7 @@ const sourceDotfiles = Effect.fn("Composition.sourceDotfiles")(function* (
   const values = source.config.dotfiles ?? {};
   for (const target of Object.keys(values).toSorted()) {
     const value = values[target];
-    if (value !== undefined) {
-      yield* addDotfile(ctx, dotfiles, { source, target, value });
-    }
+    if (value !== undefined) yield* addDotfile(ctx, dotfiles, { source, target, value });
   }
 });
 const composeDotfiles = Effect.fn("Composition.composeDotfiles")(function* (
@@ -149,17 +143,15 @@ const composeDotfiles = Effect.fn("Composition.composeDotfiles")(function* (
   sources: readonly Source[],
 ) {
   const dotfiles = new Map<string, ComposedDotfile>();
-  for (const source of sources) {
-    yield* sourceDotfiles(ctx, dotfiles, source);
-  }
+  for (const source of sources) yield* sourceDotfiles(ctx, dotfiles, source);
+
   return [...dotfiles.values()].toSorted((left, right) =>
     compareCodeUnits(left.target, right.target),
   );
 });
 const canonicalize = (value: Schema.Json): Schema.Json => {
-  if (Array.isArray(value)) {
-    return value.map((item: Schema.Json) => canonicalize(item));
-  }
+  if (Array.isArray(value)) return value.map((item: Schema.Json) => canonicalize(item));
+
   if (typeof value === "object" && value) {
     const entries = Object.entries(value).toSorted(([left], [right]) =>
       compareCodeUnits(left, right),
@@ -170,23 +162,20 @@ const canonicalize = (value: Schema.Json): Schema.Json => {
 };
 const composeTools = Effect.fn("Composition.composeTools")(function* (sources: readonly Source[]) {
   const tools = new Map<string, { declaration: Schema.Json; owners: string[] }>();
-  for (const source of sources) {
+  for (const source of sources)
     for (const [name, value] of Object.entries(source.config.tools ?? {})) {
       const declaration = canonicalize(value);
       const existing = tools.get(name);
-      if (existing === undefined) {
-        tools.set(name, { declaration, owners: [source.owner] });
-      } else if (JSON.stringify(existing.declaration) !== JSON.stringify(declaration)) {
+      if (existing === undefined) tools.set(name, { declaration, owners: [source.owner] });
+      else if (JSON.stringify(existing.declaration) !== JSON.stringify(declaration))
         return yield* fail(
           "ToolCollision",
           `Tool ${name} differs between ${existing.owners[0]} and ${source.owner}`,
           [existing.owners[0] ?? "", source.owner],
         );
-      } else if (!existing.owners.includes(source.owner)) {
-        existing.owners.push(source.owner);
-      }
+      else if (!existing.owners.includes(source.owner)) existing.owners.push(source.owner);
     }
-  }
+
   return [...tools.entries()]
     .toSorted(([left], [right]) => compareCodeUnits(left, right))
     .map(([name, item]) => ({
@@ -199,23 +188,20 @@ const composeVariables = Effect.fn("Composition.composeVariables")(function* (
   sources: readonly Source[],
 ) {
   const variables = new Map<string, { value: Schema.Json; owners: string[] }>();
-  for (const source of sources) {
+  for (const source of sources)
     for (const [name, raw] of Object.entries(source.config.vars ?? {})) {
       const value = canonicalize(raw);
       const existing = variables.get(name);
-      if (existing === undefined) {
-        variables.set(name, { value, owners: [source.owner] });
-      } else if (JSON.stringify(existing.value) !== JSON.stringify(value)) {
+      if (existing === undefined) variables.set(name, { value, owners: [source.owner] });
+      else if (JSON.stringify(existing.value) !== JSON.stringify(value))
         return yield* fail(
           "VariableCollision",
           `Variable ${name} differs between ${existing.owners[0]} and ${source.owner}`,
           [existing.owners[0] ?? "", source.owner],
         );
-      } else if (!existing.owners.includes(source.owner)) {
-        existing.owners.push(source.owner);
-      }
+      else if (!existing.owners.includes(source.owner)) existing.owners.push(source.owner);
     }
-  }
+
   return [...variables.entries()]
     .toSorted(([left], [right]) => compareCodeUnits(left, right))
     .map(([name, item]) => ({ name, owners: item.owners.toSorted(), value: item.value }));

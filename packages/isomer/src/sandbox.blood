@@ -137,7 +137,7 @@ priv fn profile_offered_controls(kind: ProfileKind) -> Vec<Control> {
         .MacOSHost => [.CleanEnvironment, .Descendants]
         .LinuxNamespaces => [
             .ImmutableInputs, .PrivateWrites, .CleanEnvironment, .ClosedDescriptors,
-            .NoNetwork, .NoAmbientIPC, .Descendants,
+            .NoNetwork, .NoAmbientIPC, .Descendants, .PathVirtualization,
         ]
         .LinuxLandlock | .WindowsStaged | .WindowsAppContainer => []
     }
@@ -175,6 +175,7 @@ pub extern service SeatbeltHost {
     fn exec_framed(payload: [u8]) -> i32 = "isomer_seatbelt_exec";
     fn exec_linux_ns(payload: [u8]) -> i32 = "isomer_linux_ns_exec";
     fn run_sealed(payload: [u8], mut output: [u8], @ptr mut out_len: [u64]) -> i32 = "isomer_seatbelt_run";
+    fn run_sealed_linux_ns(payload: [u8], mut output: [u8], @ptr mut out_len: [u64]) -> i32 = "isomer_linux_ns_run";
 }
 
 // Launch is serialized with durable revocation by the single journal owner.

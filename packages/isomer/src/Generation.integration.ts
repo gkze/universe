@@ -32,14 +32,13 @@ const expectCoalesced = (results: readonly (typeof report.Type)[]): void => {
   expect(results.map((item) => item.mode)).toEqual(["incremental", "incremental"]);
   const misses = results.flatMap((item) => item.projections.filter((node) => !node.reused));
   expect(misses.map((node) => node.kind).toSorted()).toEqual(["schema", "service"]);
-  for (const { bindingLaunches, projections: outputs } of results) {
+  for (const { bindingLaunches, projections: outputs } of results)
     expect(bindingLaunches).toEqual({
       engine: 1,
       observe: 1,
       direct: 0,
       worker: outputs.filter((node) => !node.reused).length,
     });
-  }
 };
 
 const privateCopy = Effect.gen(function* () {

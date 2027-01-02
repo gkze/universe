@@ -67,9 +67,9 @@ const consumer = Effect.fn(function* (destination: string, changed: boolean) {
   const modules = `${directory}/node_modules`;
   yield* fs.makeDirectory(`${modules}/@universe`, { recursive: true });
   yield* fs.symlink(destination, `${modules}/@universe/oxlint-effect`);
-  for (const name of ["effect", "oxlint"]) {
+  for (const name of ["effect", "oxlint"])
     yield* fs.symlink(yield* fs.realPath(`${peers}/${name}`), `${modules}/${name}`);
-  }
+
   yield* fs.writeFileString(
     `${directory}/consumer.ts`,
     `

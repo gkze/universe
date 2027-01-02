@@ -51,9 +51,8 @@ Testing.effect("rejects malformed messages and indices outside the safe integer 
       '{"Failure":{"error":{"Cycle":{"goal":0},"UnknownGoal":{"goal":1}}}}',
       '{"Success":{"evaluation":{"answer":false,"records":[],"tracked":false}}}',
       '{"Failure":{"error":"Storage"},"Success":{}}',
-    ]) {
+    ])
       expect((yield* Effect.flip(decodeReply(text)))._tag).toBe("SchemaError");
-    }
   }),
 );
 

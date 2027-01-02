@@ -79,18 +79,22 @@ priv fn cached(old: Snapshot, positions: Vec<Option<u64>>, goal: u64, rule: Rule
 
 /// Walk the current graph independently of the oracle. Each goal is evaluated
 /// at most once per request; shared children reuse their completed record index.
-/// Rejects legacy per-occurrence snapshots containing duplicate goal records.
+/// A snapshot is only a candidate. One whose records name a goal twice (the
+/// legacy per-occurrence layout) or a goal outside its own rules offers no
+/// hits at all, so the request proceeds as a cold evaluation and the caller
+/// can replace the snapshot with the result.
 fn incremental(goal: u64, env: Environment, old: Snapshot) -> Run
     fails { Error }
 {
     let old_seen = std.Vec.filled<bool>(old.rules.len(), false)
     let positions = std.Vec.filled<Option<u64>>(env.rules.len(), .None)
-    for i in 0..old.records.len() {
+    let usable = for i in 0..old.records.len() {
         let key = old.records[i].goal
-        if key >= old.rules.len() || old_seen[key] { fail Error.Storage }
+        if key >= old.rules.len() || old_seen[key] { break false }
         old_seen[key] = true
         if key < positions.len() { positions[key] = .Some(i) }
-    }
+    } else { true }
+    if !usable { positions = std.Vec.filled<Option<u64>>(env.rules.len(), .None) }
     let active = std.Vec.filled<bool>(env.rules.len(), false)
     let done = std.Vec.filled<Option<u64>>(env.rules.len(), .None)
     let stack: Vec<Pending> = [Pending { goal }]

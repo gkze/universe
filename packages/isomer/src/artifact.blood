@@ -5,7 +5,9 @@ namespace isomer
 
 // Store one replayable action with a single immutable binary output
 // and one trace. Run only in an exclusively owned, private directory.
-priv const OBJECT_LIMIT: u64 = 67108864
+priv const OBJECT_LIMIT: u64 = 536870912
+priv const STREAM_CHUNK: u64 = 65536
+priv const OBJECT_TEMP_PREFIX: str = ".object-"
 
 @derive(Copy, Eq, Show)
 pub enum StoreError {
@@ -30,7 +32,15 @@ struct Slot { attempt: u64, state: AttemptState, previous: Option<PublishedFile>
 priv fn object_ref(bytes: [u8]) -> ObjectRef
     ensures { r => r.digest.len() == 64 && r.length == bytes.len() }
 {
-    ObjectRef { digest: std.enc.hex_32(std.crypto.sha256(bytes)), length: bytes.len() }
+    let digest = std.crypto.Sha256.new()
+    let offset: u64 = 0
+    while offset < bytes.len() {
+        let remaining = bytes.len() - offset
+        let end = if remaining > STREAM_CHUNK { offset + STREAM_CHUNK } else { bytes.len() }
+        digest.update(bytes[offset..end])
+        offset = end
+    }
+    ObjectRef { digest: std.enc.hex_32(digest.finish()), length: bytes.len() }
 }
 
 fn canonical_hex_32(value: str) -> bool {
@@ -46,19 +56,77 @@ priv fn object_path(root: str, id: ObjectRef) -> str
     "$root/sha256-${id.digest}"
 }
 
-priv fn verified_object(root: str, id: ObjectRef) -> Vec<u8>
+priv fn valid_object_stat(info: std.sys.CStat, id: ObjectRef) -> bool {
+    (std.sys.stat_mode(info) & 0o170000) == 0o100000 && std.sys.stat_nlink(info) == 1 &&
+        id.length <= OBJECT_LIMIT && std.sys.stat_size(info) == id.length.to_i64()
+}
+
+priv fn open_object(root: str, id: ObjectRef) -> std.os.Fd
     needs { std.sys.Fs, std.os.Libc }
     fails { StoreError }
 {
     let path = object_path(root, id)?
     let info = std.os.lstat(path) ?? fail StoreError.InvalidData
-    if (std.sys.stat_mode(info) & 0o170000) != 0o100000 || std.sys.stat_nlink(info) != 1 ||
-        id.length > OBJECT_LIMIT || std.sys.stat_size(info) != id.length.to_i64() {
-        fail StoreError.InvalidData
+    if !valid_object_stat(info, id) { fail StoreError.InvalidData }
+    std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail StoreError.InvalidData
+}
+
+priv fn stream_digest_fd(fd: std.os.Fd, limit: u64) -> ObjectRef
+    needs { std.os.Libc }
+    fails { StoreError }
+{
+    let digest = std.crypto.Sha256.new()
+    let chunk = std.Vec.filled<u8>(STREAM_CHUNK, 0)
+    let total: u64 = 0
+    while true {
+        let n = fd.read(mut chunk[..]) ?? fail StoreError.InvalidData
+        if n == 0 { break }
+        if n > limit - total { fail StoreError.InvalidData }
+        digest.update(chunk[..n])
+        total += n
     }
-    let bytes = std.sys.Fs.read(path) ?? fail StoreError.InvalidData
-    if object_ref(bytes[..]) != id { fail StoreError.InvalidData }
+    ObjectRef { digest: std.enc.hex_32(digest.finish()), length: total }
+}
+
+priv fn verified_bytes(root: str, id: ObjectRef, max_length: u64) -> Vec<u8>
+    needs { std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    if id.length > max_length { fail StoreError.InvalidData }
+    let fd = open_object(root, id)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let digest = std.crypto.Sha256.new()
+    let bytes = std.bytes.Bytes.with_capacity(id.length)
+    let chunk = std.Vec.filled<u8>(STREAM_CHUNK, 0)
+    let total: u64 = 0
+    while true {
+        let n = fd.read(mut chunk[..]) ?? fail StoreError.InvalidData
+        if n == 0 { break }
+        if n > id.length - total { fail StoreError.InvalidData }
+        digest.update(chunk[..n])
+        bytes.push_bytes(chunk[..n])
+        total += n
+    }
+    if total != id.length || std.enc.hex_32(digest.finish()) != id.digest { fail StoreError.InvalidData }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn verified_object(root: str, id: ObjectRef) -> Vec<u8>
+    needs { std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    let bytes = verified_bytes(root, id, OBJECT_LIMIT)?
     bytes
+}
+
+priv fn verify_object(root: str, id: ObjectRef)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    let fd = open_object(root, id)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let computed = stream_digest_fd(fd, OBJECT_LIMIT)?
+    if computed != id { fail StoreError.InvalidData }
 }
 
 priv fn stage_object(root: str, bytes: [u8]) -> ObjectRef
@@ -76,7 +144,71 @@ priv fn stage_object(root: str, bytes: [u8]) -> ObjectRef
         }
         .Ok(_) => {}
     }
-    let _ = verified_object(root, id)?
+    verify_object(root, id)?
+    id
+}
+
+priv fn hash_regular_file(source: str) -> ObjectRef
+    needs { std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    let fd = std.sys.Fs.open(source, .ReadNonBlockNoFollow) ?? fail StoreError.InvalidInput
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = fd.fstat() ?? fail StoreError.InvalidData
+    if (std.sys.stat_mode(info) & 0o170000) != 0o100000 || std.sys.stat_nlink(info) != 1 {
+        fail StoreError.InvalidData
+    }
+    let size = std.sys.stat_size(info)
+    if size < 0 || size.to_u64() > OBJECT_LIMIT { fail StoreError.InvalidInput }
+    let id = stream_digest_fd(fd, OBJECT_LIMIT)?
+    if id.length != size.to_u64() { fail StoreError.InvalidData }
+    id
+}
+
+priv fn copy_regular_file_to(temp: str, source: str, id: ObjectRef)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    let src = std.sys.Fs.open(source, .ReadNonBlockNoFollow) ?? fail StoreError.InvalidInput
+    defer std.sys.Fs.close_quiet(move src)
+    let dst = std.sys.Fs.open(temp, .CreateNew) ?? fail StoreError.InvalidData
+    defer std.sys.Fs.close_quiet(move dst)
+    let digest = std.crypto.Sha256.new()
+    let chunk = std.Vec.filled<u8>(STREAM_CHUNK, 0)
+    let total: u64 = 0
+    while true {
+        let n = src.read(mut chunk[..]) ?? fail StoreError.InvalidData
+        if n == 0 { break }
+        if n > OBJECT_LIMIT - total { fail StoreError.InvalidInput }
+        std.sys.Fs.write_all(dst, chunk[..n]) ?? fail StoreError.InvalidData
+        digest.update(chunk[..n])
+        total += n
+    }
+    if total != id.length || std.enc.hex_32(digest.finish()) != id.digest { fail StoreError.InvalidData }
+    std.sys.Fs.sync(dst, .Stable) ?? fail StoreError.InvalidData
+}
+
+priv fn stage_file(root: str, source: str) -> ObjectRef
+    needs { std.sys.Fs, std.os.Libc }
+    fails { StoreError }
+{
+    let id = hash_regular_file(source)?
+    let path = object_path(root, id)?
+    let existing = try std.sys.Fs.lstat(path)
+    match existing {
+        .Ok(_) => {
+            verify_object(root, id)?
+            return id
+        }
+        .Err(error) => { if error.kind != .NotFound { fail StoreError.InvalidData } }
+    }
+    let (pid, nonce) = std.sys.Fs.temp_seed("$root/object")
+    let temp = "$root/$OBJECT_TEMP_PREFIX$pid-$nonce"
+    errdefer { let _ = std.sys.Fs.remove(temp) ?? () }
+    copy_regular_file_to(temp, source, id)?
+    std.sys.Fs.rename(temp, path) ?? fail StoreError.InvalidData
+    std.os.sync_dir(root) ?? fail StoreError.InvalidData
+    verify_object(root, id)?
     id
 }
 
@@ -99,8 +231,8 @@ priv fn verify_file(root: str, file: PublishedFile)
     needs { std.sys.Fs, std.os.Libc }
     fails { StoreError }
 {
-    let _ = verified_object(root, file.bytes)?
-    let _ = verified_object(root, file.trace)?
+    verify_object(root, file.bytes)?
+    verify_object(root, file.trace)?
 }
 
 // The same owner lock must span the reread, closure check and transaction.

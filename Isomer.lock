@@ -1,0 +1,191 @@
+{
+  "$schema": "./packages/isomer/schemas/isomer-lock.v1.schema.json",
+  "ingest_semantics_version": 1,
+  "mirrors": [
+    {
+      "ecosystem": "CargoVendor",
+      "manifest_digest": "65a6e71d986ece50ab76d80ba457cef3f7ad03832f820d97be1530e8c75f6818",
+      "manifest_rel_path": ".",
+      "supported_targets": [
+        "MacOSARM64",
+        "LinuxARM64",
+        "LinuxX86_64",
+        "Portable"
+      ],
+      "tree_digest": "59a5c37f6622b580ad6c87e47732aa33520480693f25825f7847e92d1c29a8d6"
+    },
+    {
+      "ecosystem": "SwiftGitCache",
+      "manifest_digest": "7b70583949c68b7b397b9407442d474d9e119590e8b53aae56545de22f3e37a3",
+      "manifest_rel_path": "packages/meerkat",
+      "supported_targets": [
+        "MacOSARM64",
+        "LinuxARM64",
+        "LinuxX86_64",
+        "Portable"
+      ],
+      "tree_digest": "3a0bec28d83fbb186442ca93d3d1635def004563ff3ab66d8becaa4cdba1b215"
+    },
+    {
+      "ecosystem": "BunNodeModules",
+      "manifest_digest": "c46b99a77d028cded6b0b6c4db220d83c69556f98bfd0f4c3c698a79c2957bcf",
+      "manifest_rel_path": ".",
+      "supported_targets": [
+        "MacOSARM64",
+        "LinuxARM64",
+        "LinuxX86_64",
+        "Portable"
+      ],
+      "tree_digest": "562ea1f78ae5eefe7d0fb8fa49f5131aab13c84fcbc28cc4cbd490033ff86f4c"
+    },
+    {
+      "ecosystem": "BloodPackages",
+      "manifest_digest": "4066e1f56e6debde4bba9d203de4fb1e62f8df55409dd82fcca5ba71b85a3b9d",
+      "manifest_rel_path": ".",
+      "supported_targets": [
+        "MacOSARM64",
+        "LinuxARM64",
+        "LinuxX86_64",
+        "Portable"
+      ],
+      "tree_digest": "6f0e2cfa14de3b9d02b2e22e110cdc1e22104cac8308ef44fa6f0075afad45da"
+    }
+  ],
+  "pins": [
+    {
+      "fetch_digest": "37dc883a2d77a5331526331da3afc10ed796ebaae739c5d676e05614f3cd4d92",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "blood",
+      "state": "Resolved",
+      "target": "MacOSARM64"
+    },
+    {
+      "requires": [],
+      "slot": "blood",
+      "state": "Unsupported",
+      "target": "LinuxARM64"
+    },
+    {
+      "fetch_digest": "84c56ebaf9043debfb346ecb1e1463bfe58f95ad533884f2b26b890d7d7d91c7",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "blood",
+      "state": "Resolved",
+      "target": "LinuxX86_64"
+    },
+    {
+      "requires": [],
+      "slot": "blood",
+      "state": "Unsupported",
+      "target": "Portable"
+    },
+    {
+      "fetch_digest": "0097d6f033cf6579462ffc5d0ee15610b78cb947a1d940cc835adc85b0e94756",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "bloodfmt",
+      "state": "Resolved",
+      "target": "MacOSARM64"
+    },
+    {
+      "requires": [],
+      "slot": "bloodfmt",
+      "state": "Unsupported",
+      "target": "LinuxARM64"
+    },
+    {
+      "fetch_digest": "c1b73dc6924ffe1243c97c4887d5ecd8521324f115b7a1100ffb76cf50437f9b",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "bloodfmt",
+      "state": "Resolved",
+      "target": "LinuxX86_64"
+    },
+    {
+      "requires": [],
+      "slot": "bloodfmt",
+      "state": "Unsupported",
+      "target": "Portable"
+    },
+    {
+      "fetch_digest": "f194c2c97c18cf3b1e55b5be86bcc6f31d8fb614e196da266986df44027e6e67",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "bun",
+      "state": "Resolved",
+      "target": "MacOSARM64"
+    },
+    {
+      "requires": [],
+      "slot": "bun",
+      "state": "Unsupported",
+      "target": "LinuxARM64"
+    },
+    {
+      "fetch_digest": "a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "bun",
+      "state": "Resolved",
+      "target": "LinuxX86_64"
+    },
+    {
+      "requires": [],
+      "slot": "bun",
+      "state": "Unsupported",
+      "target": "Portable"
+    },
+    {
+      "fetch_digest": "0df6123af7fc756bd9f5688afebf700f1bf6412d997e581b27e341afb45c8a75",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "lean",
+      "state": "Resolved",
+      "target": "MacOSARM64"
+    },
+    {
+      "requires": [],
+      "slot": "lean",
+      "state": "Unsupported",
+      "target": "LinuxARM64"
+    },
+    {
+      "fetch_digest": "dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "lean",
+      "state": "Resolved",
+      "target": "LinuxX86_64"
+    },
+    {
+      "requires": [],
+      "slot": "lean",
+      "state": "Unsupported",
+      "target": "Portable"
+    },
+    {
+      "fetch_digest": "de149b18b579d7e97650ef1cad8879e58ee133916ce7096dac46eb0bd019ba42",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "oxfmt",
+      "state": "Resolved",
+      "target": "Portable"
+    },
+    {
+      "fetch_digest": "4f2c66647eaa77b280fabe81587e78b4b5b60092400338898062abf270dde725",
+      "provider_provenance": "mise@2027.01",
+      "requires": [],
+      "slot": "oxlint",
+      "state": "Resolved",
+      "target": "Portable"
+    }
+  ],
+  "schema_version": 1,
+  "supported_targets": [
+    "MacOSARM64",
+    "LinuxARM64",
+    "LinuxX86_64",
+    "Portable"
+  ]
+}

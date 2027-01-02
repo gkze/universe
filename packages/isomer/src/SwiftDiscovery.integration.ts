@@ -48,13 +48,11 @@ const proposalFor = (artifact: Declaration<Kind>) =>
 
 const restrictedRequest = Effect.fn(function* (root: string, name: string) {
   const { value } = yield* manifest(root, name);
-  if (!(value instanceof Declaration)) {
-    return yield* invalid("Expected an artifact declaration");
-  }
+  if (!(value instanceof Declaration)) return yield* invalid("Expected an artifact declaration");
+
   const proposal = proposalFor(value);
-  if (proposal === undefined) {
-    return yield* invalid("Expected a bounded declaration");
-  }
+  if (proposal === undefined) return yield* invalid("Expected a bounded declaration");
+
   return proposal;
 });
 
@@ -93,9 +91,8 @@ export const app = invoke({
         executable: product,
         resources: Files.tree({ LICENSE: Files.source("LICENSE") }),
       });
-      for (const [name, direct] of Object.entries({ product, target, app })) {
+      for (const [name, direct] of Object.entries({ product, target, app }))
         expect(proposalFor(direct)).toEqual(yield* restrictedRequest(root, name));
-      }
     }),
 );
 

@@ -25,11 +25,11 @@ const names = Schema.decodeEffect(Schema.Array(nativeName).check(Schema.isUnique
 
 const discover = Effect.fn("SwiftDiscovery.discover")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
-  if ((yield* fs.lstat(`${root}/Package.swift`)).type !== "File") {
+  if ((yield* fs.lstat(`${root}/Package.swift`)).type !== "File")
     return yield* new InvalidProjection({
       message: "Expected a regular Package.swift at the project root",
     });
-  }
+
   const scratch = yield* fs.makeTempDirectoryScoped();
   const dump = ChildProcess.make(
     "swift",
@@ -97,12 +97,10 @@ const status = Effect.fn(function* (file: string, root: string, source: string) 
       () => Effect.void,
     ),
   );
-  if (current === undefined) {
-    return "missing";
-  }
-  if (!current.truncated && expected.equals(current.bytes)) {
-    return "current";
-  }
+  if (current === undefined) return "missing";
+
+  if (!current.truncated && expected.equals(current.bytes)) return "current";
+
   const prefix = Buffer.from(`${banner}\n`);
   return prefix.equals(current.bytes.subarray(0, prefix.length)) ? "stale" : "unowned";
 });
@@ -125,11 +123,11 @@ export const swiftExecutables = Effect.fn("SwiftDiscovery.swiftExecutables")(fun
 ) {
   const { root, file, source } = yield* prepare(directory);
   const previous = yield* status(file, root, source);
-  if (previous === "unowned" || (mode !== "write" && previous !== "current")) {
+  if (previous === "unowned" || (mode !== "write" && previous !== "current"))
     yield* new InvalidProjection({
       message: `Missing, stale or unowned Swift handles at ${file}`,
     });
-  }
+
   if (previous !== "current") {
     yield* AtomicFile.makeParents(file, { confineTo: root });
     yield* AtomicFile.write(file, source, { confineTo: root });

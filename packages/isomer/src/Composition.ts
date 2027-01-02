@@ -2,7 +2,7 @@
  * Compose only reads a device's mise config and linked packages, produces a
  * deterministic plan, and materializes that plan through activation.
  */
-import type { ActivationResult, GenerationEntry } from "#Activation";
+import type { ActivationOptions, ActivationResult, GenerationEntry } from "#Activation";
 import type {
   ComposedDotfile,
   CompositionError,
@@ -35,6 +35,7 @@ export { composeDevice } from "#CompositionPlan";
 export type MaterializeResult = ActivationResult & {
   readonly unsupported: readonly UnsupportedDotfile[];
 };
+export type MaterializeDeviceOptions = MaterializeOptions & ActivationOptions;
 type FileInfo = FileSystem.File.Info;
 type ResolvedSource = { readonly path: string; readonly info: FileInfo };
 type TreeState = {
@@ -77,9 +78,9 @@ const resolveSource = (
     const present = yield* lstatSource(ctx, candidate);
     const root = yield* guard(ctx.fs.realPath(base));
     const resolved = yield* guard(ctx.fs.realPath(candidate));
-    if (!confined(ctx, root, resolved)) {
+    if (!confined(ctx, root, resolved))
       return yield* fail("UnsafeSource", `Dotfile source ${candidate} escapes ${base}`);
-    }
+
     const info = present.type === "SymbolicLink" ? yield* lstatSource(ctx, resolved) : present;
     return { path: resolved, info } satisfies ResolvedSource;
   });
@@ -101,9 +102,9 @@ const treeEntries = (
   state: TreeState,
 ): Effect.Effect<readonly GenerationEntry[], CompositionError> =>
   Effect.gen(function* () {
-    if (state.visited.has(state.source.path)) {
+    if (state.visited.has(state.source.path))
       return yield* fail("UnsafeSource", `Dotfile source directory loop at ${state.source.path}`);
-    }
+
     const visited = new Set([...state.visited, state.source.path]);
     const next = { ...state, visited };
     const listed = yield* guard(ctx.fs.readDirectoryEntries(state.source.path));
@@ -113,12 +114,12 @@ const treeEntries = (
       const candidate = ctx.path.join(state.source.path, name);
       return resolveSource(ctx, base, candidate).pipe(
         Effect.flatMap((resolved) => {
-          if (resolved.info.type === "Directory") {
+          if (resolved.info.type === "Directory")
             return treeEntries(ctx, base, { ...next, source: resolved, target: relative });
-          }
-          if (resolved.info.type === "File") {
+
+          if (resolved.info.type === "File")
             return readEntry(ctx, resolved, relative).pipe(Effect.map((entry) => [entry]));
-          }
+
           return fail("MissingSource", `Unsupported dotfile source entry ${resolved.path}`);
         }),
       );
@@ -131,24 +132,19 @@ const unsupportedReason = (
   ctx: Ctx,
   dotfile: ComposedDotfile,
 ): UnsupportedDotfileReason | undefined => {
-  if (dotfile.source !== undefined && externalSource(ctx, dotfile.source)) {
-    return "external-source";
-  }
-  if (!standardModes.has(dotfile.mode)) {
-    return "unsupported-mode";
-  }
-  if (dotfile.merge === true) {
-    return "unsupported-merge";
-  }
+  if (dotfile.source !== undefined && externalSource(ctx, dotfile.source)) return "external-source";
+
+  if (!standardModes.has(dotfile.mode)) return "unsupported-mode";
+
+  if (dotfile.merge === true) return "unsupported-merge";
+
   return undefined;
 };
 const unsupportedOf = (ctx: Ctx, plan: DevicePlan): readonly UnsupportedDotfile[] => {
   const unsupported: UnsupportedDotfile[] = [];
   for (const dotfile of plan.dotfiles) {
     const reason = unsupportedReason(ctx, dotfile);
-    if (reason !== undefined) {
-      unsupported.push({ target: dotfile.target, reason });
-    }
+    if (reason !== undefined) unsupported.push({ target: dotfile.target, reason });
   }
   return unsupported;
 };
@@ -173,26 +169,26 @@ const sourceFiles = Effect.fn("Composition.sourceFiles")(function* (
   base: string,
   dotfile: ComposedDotfile,
 ) {
-  if (dotfile.source === undefined || dotfile.resolvedSource === undefined) {
+  if (dotfile.source === undefined || dotfile.resolvedSource === undefined)
     return yield* fail("InvalidConfig", `Dotfile ${dotfile.target} has no package source`);
-  }
-  if (dotfile.source.split("/").includes("..")) {
+
+  if (dotfile.source.split("/").includes(".."))
     return yield* fail(
       "UnsafeSource",
       `Dotfile source ${dotfile.source} traverses parent directories`,
     );
-  }
+
   const resolved = yield* resolveSource(ctx, base, dotfile.resolvedSource);
-  if (resolved.info.type === "Directory") {
+  if (resolved.info.type === "Directory")
     return yield* treeEntries(ctx, base, {
       source: resolved,
       target: dotfile.path,
       visited: new Set(),
     });
-  }
-  if (resolved.info.type !== "File") {
+
+  if (resolved.info.type !== "File")
     return yield* fail("MissingSource", `Unsupported dotfile source ${resolved.path}`);
-  }
+
   return [yield* readEntry(ctx, resolved, dotfile.path)] satisfies readonly GenerationEntry[];
 });
 const materializeDotfile = Effect.fn("Composition.materializeDotfile")(function* (
@@ -200,11 +196,11 @@ const materializeDotfile = Effect.fn("Composition.materializeDotfile")(function*
   base: string,
   dotfile: ComposedDotfile,
 ) {
-  if (dotfile.content !== undefined) {
+  if (dotfile.content !== undefined)
     return [
       { path: dotfile.path, content: dotfile.content, executable: false },
     ] satisfies readonly GenerationEntry[];
-  }
+
   return yield* sourceFiles(ctx, base, dotfile);
 });
 const supportedEntries = Effect.fn("Composition.supportedEntries")(function* (
@@ -218,12 +214,12 @@ const supportedEntries = Effect.fn("Composition.supportedEntries")(function* (
   const entries: GenerationEntry[] = [];
   for (const dotfile of supported) {
     const directory = directories.get(dotfile.owner);
-    if (directory === undefined) {
+    if (directory === undefined)
       return yield* fail(
         "InvalidConfig",
         `Dotfile ${dotfile.target} has unknown owner ${dotfile.owner}`,
       );
-    }
+
     entries.push(...(yield* materializeDotfile(ctx, directory, dotfile)));
   }
   return entries;
@@ -231,14 +227,15 @@ const supportedEntries = Effect.fn("Composition.supportedEntries")(function* (
 export const materializeDevicePlan = Effect.fn("Composition.materializeDevicePlan")(function* (
   plan: DevicePlan,
   targetRoot: string,
-  options?: MaterializeOptions,
+  options?: MaterializeDeviceOptions,
 ) {
   const ctx = yield* context;
+  const { skipUnsupported, ...activationOptions } = options ?? {};
   const unsupported = unsupportedOf(ctx, plan);
-  if (options?.skipUnsupported !== true && unsupported.length > 0) {
+  if (skipUnsupported !== true && unsupported.length > 0)
     return yield* failUnsupported(unsupported);
-  }
+
   const entries = yield* supportedEntries(ctx, plan);
-  const activation = yield* activate(targetRoot, { entries });
+  const activation = yield* activate(targetRoot, { entries }, activationOptions);
   return { ...activation, unsupported } satisfies MaterializeResult;
 });

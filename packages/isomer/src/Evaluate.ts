@@ -14,9 +14,9 @@ const call = Effect.fn("Isomer.call")(function* (frame: typeof Frame.Type) {
   const api = yield* Native;
   const output = new Uint8Array(yield* api.isomer_frame_limit());
   const count = yield* api.isomer_call({ ...frame, output });
-  if (count === 0 || count >= output.length) {
+  if (count === 0 || count >= output.length)
     return yield* new BloodError({ operation: "read reply", cause: "Invalid frame length" });
-  }
+
   return yield* Effect.try({
     try: () => new TextDecoder("utf-8", { fatal: true }).decode(output.subarray(0, count)),
     catch: (cause) => new BloodError({ operation: "read reply", cause }),

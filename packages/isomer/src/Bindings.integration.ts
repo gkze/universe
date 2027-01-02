@@ -30,9 +30,8 @@ const fixture = Effect.gen(function* () {
   const emit = Effect.fn(function* (requests: readonly Emission[], expected?: number) {
     const worker = yield* session;
     const results = yield* worker.emit(requests);
-    if (expected !== undefined) {
-      expect(worker.workerEmissions()).toBe(expected);
-    }
+    if (expected !== undefined) expect(worker.workerEmissions()).toBe(expected);
+
     return results;
   }, Effect.scoped);
   const service = {

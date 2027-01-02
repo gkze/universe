@@ -12,9 +12,8 @@ export const plan = (artifact: Declaration<Kind>, platforms: Environment): PlanR
 const immutableReads = (reads: NonNullable<RealizeRequest["reads"]>) =>
   Object.freeze(
     structuredClone(reads).map((read) => {
-      for (const fields of Object.values(read)) {
-        Object.freeze(fields);
-      }
+      for (const fields of Object.values(read)) Object.freeze(fields);
+
       return Object.freeze(read);
     }),
   );

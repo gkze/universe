@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Isomer.lock v1",
+  "description": "Canonical Isomer.lock v1 schema. Decoders enforce strictly sorted arrays and exact canonical 2-space pretty JSON byte equality in addition to these structural and state constraints",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "ingest_semantics_version",
+    "supported_targets",
+    "pins",
+    "mirrors"
+  ],
+  "patternProperties": {
+    "^\\$schema$": {
+      "type": "string",
+      "description": "Optional relative or absolute path to this schema"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "ingest_semantics_version": {
+      "const": 1
+    },
+    "supported_targets": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/ResolutionTarget"
+      },
+      "description": "Strictly sorted in MacOSARM64, LinuxARM64, LinuxX86_64, Portable order"
+    },
+    "pins": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LockPin"
+      },
+      "description": "Strictly sorted by slot code units, then MacOSARM64, LinuxARM64, LinuxX86_64, Portable. Requires must resolve to an exact-target pin or the Portable fallback, and requires must be acyclic"
+    },
+    "mirrors": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/LockMirror"
+      },
+      "description": "Strictly sorted by ecosystem order CargoVendor, SwiftGitCache, BunNodeModules, BloodPackages, then manifest_rel_path code units"
+    }
+  },
+  "examples": [
+    {
+      "$schema": "./packages/isomer/schemas/isomer-lock.v1.schema.json",
+      "schema_version": 1,
+      "ingest_semantics_version": 1,
+      "supported_targets": ["MacOSARM64"],
+      "pins": [
+        {
+          "slot": "tool",
+          "target": "MacOSARM64",
+          "state": "Resolved",
+          "fetch_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+          "requires": []
+        }
+      ],
+      "mirrors": []
+    }
+  ],
+  "$defs": {
+    "ResolutionTarget": {
+      "enum": ["MacOSARM64", "LinuxARM64", "LinuxX86_64", "Portable"]
+    },
+    "TargetState": {
+      "enum": ["Unsupported", "Resolved", "Realized"]
+    },
+    "MirrorEcosystem": {
+      "enum": ["CargoVendor", "SwiftGitCache", "BunNodeModules", "BloodPackages"]
+    },
+    "Slot": {
+      "type": "string",
+      "pattern": "^[\\u0020-\\u007E]+$"
+    },
+    "PrefixId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "LockPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slot", "target", "state", "requires"],
+      "properties": {
+        "slot": {
+          "$ref": "#/$defs/Slot"
+        },
+        "target": {
+          "$ref": "#/$defs/ResolutionTarget"
+        },
+        "state": {
+          "$ref": "#/$defs/TargetState"
+        },
+        "fetch_digest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "tree_digest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "prefix_id": {
+          "$ref": "#/$defs/PrefixId"
+        },
+        "requires": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Slot"
+          },
+          "description": "Strictly sorted and deduplicated slot names"
+        },
+        "provider_provenance": {
+          "type": "string",
+          "description": "Informational provider origin; excluded from NodeKey"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "Realized"
+              }
+            },
+            "required": ["state"]
+          },
+          "then": {
+            "properties": {
+              "fetch_digest": {
+                "$ref": "#/$defs/Digest"
+              },
+              "tree_digest": {
+                "$ref": "#/$defs/Digest"
+              }
+            },
+            "required": ["fetch_digest", "tree_digest"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "Resolved"
+              }
+            },
+            "required": ["state"]
+          },
+          "then": {
+            "properties": {
+              "fetch_digest": {
+                "$ref": "#/$defs/Digest"
+              },
+              "tree_digest": false
+            },
+            "required": ["fetch_digest"]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "Unsupported"
+              }
+            },
+            "required": ["state"]
+          },
+          "then": {
+            "properties": {
+              "fetch_digest": false,
+              "tree_digest": false,
+              "prefix_id": false
+            }
+          }
+        }
+      ]
+    },
+    "LockMirror": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ecosystem",
+        "manifest_rel_path",
+        "manifest_digest",
+        "tree_digest",
+        "supported_targets"
+      ],
+      "properties": {
+        "ecosystem": {
+          "$ref": "#/$defs/MirrorEcosystem"
+        },
+        "manifest_rel_path": {
+          "type": "string",
+          "pattern": "^(?:\\.|(?![.]{1,2}(?:/|$))[\\u0020-\\u002E\\u0030-\\u007E]+(?:/(?![.]{1,2}(?:/|$))[\\u0020-\\u002E\\u0030-\\u007E]+)*)$"
+        },
+        "manifest_digest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "tree_digest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "supported_targets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ResolutionTarget"
+          },
+          "description": "Strictly sorted in target order and contained in the top-level supported_targets"
+        }
+      }
+    }
+  }
+}

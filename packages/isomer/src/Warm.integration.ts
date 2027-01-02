@@ -102,9 +102,7 @@ const expectTieBoundary = (size: Scorecard.SampleSize) => {
   expect(viewInterval(rejected.wall)).toMatchObject({ high: 1, met: false });
 };
 test("the upper rank accepts an exact budget tie and rejects one extra slow pair", () => {
-  for (const size of [shortPairs, longPairs] as const) {
-    expectTieBoundary(size);
-  }
+  for (const size of [shortPairs, longPairs] as const) expectTieBoundary(size);
 });
 
 Testing.effect("warm requests report wall and CPU ratios against direct execution", () =>

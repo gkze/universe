@@ -1,0 +1,317 @@
+// Exercise the shared pure graph library with explicit hand-built graphs.
+// Check validation, deterministic ordering, cycle rejection, SCCs, reachability,
+// reverse dependencies, closure slicing and canonical depths.
+namespace isomer
+
+priv fn graph(adjacency: Vec<Vec<u64>>) -> DirectedGraph
+    fails { GraphError }
+{
+    DirectedGraph.new(adjacency.clone())?
+}
+
+test "empty graphs validate and produce empty results" {
+    let empty: Vec<Vec<u64>> = []
+    let g = graph(empty)?
+    assert graph_len(g) == 0
+    assert toposort(g)? == []
+    assert node_depths(g)? == []
+    assert scc(g)? == []
+    assert closure_from(g, [])? == []
+    assert (try reachable_from(g, 0)) is .Err(.OutOfRange { node: 0 })
+    assert (try rdeps_from(g, 0)) is .Err(.OutOfRange { node: 0 })
+    let dag = StaticDAG.new(g.clone())?
+    assert dag.order() == []
+    assert graph_len(dag_graph(dag)) == 0
+    assert dag_depths(dag) == []
+}
+
+test "directed graph validation rejects out-of-range edges" {
+    assert (try DirectedGraph.new([[1], [], [3]])) is .Err(.OutOfRange { node: 3 })
+    assert (try StaticDAG.from_adjacency([[2]])) is .Err(.OutOfRange { node: 2 })
+    let self_loop = DirectedGraph.new([[0]])?
+    assert graph_len(self_loop) == 1
+    assert (try toposort(self_loop)) is .Err(.Cycle { node: 0 })
+    assert (try node_depths(self_loop)) is .Err(.Cycle { node: 0 })
+    assert (try StaticDAG.new(self_loop.clone())) is .Err(.Cycle { node: 0 })
+    let expected: Vec<Vec<u64>> = [[0]]
+    assert scc(self_loop)? == expected
+}
+
+test "chain orders deepen and reverse cleanly" {
+    let chain = graph([[1], [2], [3], []])?
+    assert graph_len(chain) == 4
+    assert toposort(chain)? == [0, 1, 2, 3]
+    assert node_depths(chain)? == [0, 1, 2, 3]
+    assert reachable_from(chain, 0)? == [0, 1, 2, 3]
+    assert reachable_from(chain, 2)? == [2, 3]
+    assert reachable_from(chain, 3)? == [3]
+    assert rdeps_from(chain, 3)? == [0, 1, 2, 3]
+    assert rdeps_from(chain, 1)? == [0, 1]
+    assert rdeps_from(chain, 0)? == [0]
+    let reversed = reverse_graph(chain)?
+    let expected_adjacency: Vec<Vec<u64>> = [[], [0], [1], [2]]
+    assert reversed.adjacency == expected_adjacency
+    assert toposort(reversed)? == [3, 2, 1, 0]
+    let expected_sccs: Vec<Vec<u64>> = [[0], [1], [2], [3]]
+    assert scc(chain)? == expected_sccs
+}
+
+test "diamond graphs compute reachability, depths, and reverse dependencies" {
+    let diamond = graph([[1, 2], [3], [3], []])?
+    assert toposort(diamond)? == [0, 1, 2, 3]
+    assert node_depths(diamond)? == [0, 1, 1, 2]
+    assert reachable_from(diamond, 0)? == [0, 1, 2, 3]
+    assert reachable_from(diamond, 1)? == [1, 3]
+    assert reachable_from(diamond, 2)? == [2, 3]
+    assert reachable_from(diamond, 3)? == [3]
+    assert rdeps_from(diamond, 3)? == [0, 1, 2, 3]
+    assert rdeps_from(diamond, 1)? == [0, 1]
+    assert rdeps_from(diamond, 2)? == [0, 2]
+    assert rdeps_from(diamond, 0)? == [0]
+    assert closure_from(diamond, [1, 2])? == [1, 2, 3]
+    let expected: Vec<Vec<u64>> = [[0], [1], [2], [3]]
+    assert scc(diamond)? == expected
+}
+
+test "topological sort breaks ties by smallest index and ignores edge order" {
+    // Edges 2->0 and 3->1 start with ready set {2,3,4}. Min-index Kahn pops
+    // 2, then newly ready 0, then 3, 1 and 4 rather than a FIFO queue.
+    let tied = graph([[], [], [0], [1], []])?
+    assert toposort(tied)? == [2, 0, 3, 1, 4]
+    assert node_depths(tied)? == [1, 1, 0, 0, 0]
+    let diamond_a = graph([[1, 2], [3], [3], []])?
+    let diamond_b = graph([[2, 1], [3], [3], []])?
+    assert toposort(diamond_a)? == toposort(diamond_b)?
+    assert node_depths(diamond_a)? == node_depths(diamond_b)?
+    assert toposort(diamond_a)? == [0, 1, 2, 3]
+}
+
+test "cycle graphs reject toposort and depths while scc finds components" {
+    let cycle = graph([[1], [2], [0]])?
+    assert (try toposort(cycle)) is .Err(.Cycle { node: 0 })
+    assert (try node_depths(cycle)) is .Err(.Cycle { node: 0 })
+    assert (try StaticDAG.new(cycle.clone())) is .Err(.Cycle { node: 0 })
+    let expected_cycle: Vec<Vec<u64>> = [[0, 1, 2]]
+    assert scc(cycle)? == expected_cycle
+    assert reachable_from(cycle, 0)? == [0, 1, 2]
+    assert rdeps_from(cycle, 1)? == [0, 1, 2]
+    // Node 0 precedes a cycle on {1,2}; node 3 is isolated.
+    let mixed = graph([[1], [2], [1], []])?
+    assert (try toposort(mixed)) is .Err(.Cycle { node: 1 })
+    let expected_mixed: Vec<Vec<u64>> = [[0], [1, 2], [3]]
+    assert scc(mixed)? == expected_mixed
+    assert reachable_from(mixed, 0)? == [0, 1, 2]
+    assert rdeps_from(mixed, 1)? == [0, 1, 2]
+}
+
+test "scc separates mutual cycles and is deterministic across edge order" {
+    let g = graph([[1], [2], [0, 3], [4], [3], []])?
+    let expected: Vec<Vec<u64>> = [[0, 1, 2], [3, 4], [5]]
+    assert scc(g)? == expected
+    let permuted = graph([[1], [2], [3, 0], [4], [3], []])?
+    assert scc(permuted)? == expected
+    let dag = graph([[1, 2], [3], [3], []])?
+    let singletons: Vec<Vec<u64>> = [[0], [1], [2], [3]]
+    assert scc(dag)? == singletons
+}
+
+test "closure slicing includes roots, deduplicates and avoids unreachable nodes" {
+    let g = graph([[1, 2], [3], [4], [], [2], [0]])?
+    assert closure_from(g, [0, 2])? == [0, 1, 2, 3, 4]
+    assert closure_from(g, [2, 2])? == [2, 4]
+    assert closure_from(g, [3, 2])? == [2, 3, 4]
+    assert reachable_from(g, 5)? == [0, 1, 2, 3, 4, 5]
+    assert rdeps_from(g, 0)? == [0, 5]
+    assert rdeps_from(g, 4)? == [0, 2, 4, 5]
+    assert (try reachable_from(g, 6)) is .Err(.OutOfRange { node: 6 })
+    assert (try closure_from(g, [0, 6])) is .Err(.OutOfRange { node: 6 })
+    let expected: Vec<Vec<u64>> = [[0], [1], [2, 4], [3], [5]]
+    assert scc(g)? == expected
+}
+
+test "node_depths is canonical and accounts for shared diamonds" {
+    let a = graph([[1, 2], [3], [3], [4], []])?
+    let b = graph([[2, 1], [3], [3], [4], []])?
+    assert node_depths(a)? == [0, 1, 1, 2, 3]
+    assert node_depths(a)? == node_depths(b)?
+    let mixed = graph([[2, 3], [2], [3], [4], []])?
+    assert node_depths(mixed)? == [0, 0, 1, 2, 3]
+    let isolated = graph([[], [], []])?
+    assert node_depths(isolated)? == [0, 0, 0]
+}
+
+test "duplicate edges preserve validation and acyclic ordering" {
+    let g = graph([[1, 1], [2], []])?
+    assert toposort(g)? == [0, 1, 2]
+    assert node_depths(g)? == [0, 1, 2]
+    assert reachable_from(g, 0)? == [0, 1, 2]
+    assert rdeps_from(g, 2)? == [0, 1, 2]
+    let expected: Vec<Vec<u64>> = [[0], [1], [2]]
+    assert scc(g)? == expected
+}
+
+test "StaticDAG exposes validated order and canonical depths" {
+    let dag = StaticDAG.from_adjacency([[1, 2], [3], [3], []])?
+    assert graph_len(dag_graph(dag)) == 4
+    assert dag.order() == [0, 1, 2, 3]
+    assert dag_depths(dag) == [0, 1, 1, 2]
+    assert (try StaticDAG.from_adjacency([[1], [0]])) is .Err(.Cycle { node: 0 })
+    assert (try StaticDAG.from_adjacency([[0]])) is .Err(.Cycle { node: 0 })
+}
+
+// A fixed-seed generator keeps the randomized tests here and in
+// reuse_tests.blood reproducible. Products stay below 2^62.
+priv fn fuzz_next(mut state: u64) -> u64 {
+    state = (state * 1103515245 + 12345) % 2147483648
+    state / 65536
+}
+
+priv fn fuzz_graph(mut state: u64, n: u64, density: u64) -> Vec<Vec<u64>> {
+    let adjacency: Vec<Vec<u64>> = []
+    for _ in 0..n {
+        let row: Vec<u64> = []
+        for target in 0..n {
+            if fuzz_next(mut state) % 100 < density { row.push(target) }
+            if fuzz_next(mut state) % 100 < 5 { row.push(target) }
+        }
+        adjacency.push(row)
+    }
+    adjacency
+}
+
+// Floyd-Warshall reference. reach[i][j]: a path of length >= 1 from i to j.
+priv fn fuzz_reach(adjacency: Vec<Vec<u64>>) -> Vec<Vec<bool>> {
+    let n = adjacency.len()
+    let reach: Vec<Vec<bool>> = []
+    for i in 0..n {
+        let row = std.Vec.filled<bool>(n, false)
+        let neighbors = adjacency[i]
+        for neighbor in neighbors { row[neighbor] = true }
+        reach.push(row)
+    }
+    for k in 0..n {
+        for i in 0..n {
+            for j in 0..n {
+                if reach[i][k] && reach[k][j] { reach[i][j] = true }
+            }
+        }
+    }
+    reach
+}
+
+test "graph algorithms agree with a brute-force reference on random graphs" {
+    let state: u64 = 20261231
+    let cyclic: u64 = 0
+    let acyclic: u64 = 0
+    for _ in 0..4000 {
+        let n = fuzz_next(mut state) % 8
+        let density = 5 + fuzz_next(mut state) % 40
+        let adjacency = fuzz_graph(mut state, n, density)
+        let g = DirectedGraph.new(adjacency.clone())?
+        let reach = fuzz_reach(adjacency)
+        let has_cycle = false
+        for i in 0..n { if reach[i][i] { has_cycle = true } }
+        let sorted = try toposort(g)
+        match sorted {
+            .Ok(order) => {
+                assert !has_cycle
+                acyclic += 1
+                assert order.len() == n
+                let position = std.Vec.filled<u64>(n, 0)
+                let seen = std.Vec.filled<bool>(n, false)
+                for i in 0..n {
+                    assert !seen[order[i]]
+                    seen[order[i]] = true
+                    position[order[i]] = i
+                }
+                for u in 0..n {
+                    let neighbors = adjacency[u]
+                    for v in neighbors { assert position[u] < position[v] }
+                }
+                // Lexicographically smallest: at each step the emitted node is the
+                // smallest node whose predecessors were all emitted.
+                let emitted = std.Vec.filled<bool>(n, false)
+                for i in 0..n {
+                    let smallest: u64 = n
+                    for candidate in 0..n {
+                        if emitted[candidate] || smallest != n { continue }
+                        let free = true
+                        for p in 0..n {
+                            if !emitted[p] && p != candidate && reach[p][candidate] { free = false }
+                        }
+                        if free { smallest = candidate }
+                    }
+                    assert smallest == order[i]
+                    emitted[order[i]] = true
+                }
+                // Depth = longest path length ending at the node.
+                let depths = node_depths(g)?
+                let expect = std.Vec.filled<u64>(n, 0)
+                for node in order {
+                    let neighbors = adjacency[node]
+                    for v in neighbors { if expect[node] + 1 > expect[v] { expect[v] = expect[node] + 1 } }
+                }
+                assert depths == expect
+                let dag = StaticDAG.new(g.clone())?
+                assert dag.order() == order && dag_depths(dag) == depths
+            }
+            .Err(error) => {
+                assert has_cycle
+                cyclic += 1
+                let .Cycle { node } = error else { assert false; continue }
+                // The reported node is the smallest one that lies on a cycle.
+                assert node < n && reach[node][node]
+                for smaller in 0..node { assert !reach[smaller][smaller] }
+                assert (try StaticDAG.new(g.clone())) is .Err(_)
+            }
+        }
+        // SCC: same component iff mutually reachable.
+        let components = scc(g)?
+        let owner = std.Vec.filled<u64>(n, n)
+        let previous_min: Option<u64> = .None
+        for c in 0..components.len() {
+            let members = components[c]
+            assert members.len() > 0
+            for m in 1..members.len() { assert members[m - 1] < members[m] }
+            if previous_min is .Some(p) { assert p < members[0] }
+            previous_min = .Some(members[0])
+            for member in members {
+                assert owner[member] == n
+                owner[member] = c
+            }
+        }
+        for i in 0..n {
+            assert owner[i] != n
+            for j in 0..n {
+                let mutual = i == j || (reach[i][j] && reach[j][i])
+                assert mutual == (owner[i] == owner[j])
+            }
+        }
+        // Closures.
+        for start in 0..n {
+            let forward = reachable_from(g, start)?
+            let backward = rdeps_from(g, start)?
+            let expect_forward: Vec<u64> = []
+            let expect_backward: Vec<u64> = []
+            for j in 0..n {
+                if j == start || reach[start][j] { expect_forward.push(j) }
+                if j == start || reach[j][start] { expect_backward.push(j) }
+            }
+            assert forward == expect_forward
+            assert backward == expect_backward
+        }
+    }
+    assert acyclic > 200 && cyclic > 200
+}
+
+test "a cycle error names a node on the cycle, not one downstream of it" {
+    // 1 <-> 2 is the cycle. Node 0 only hangs off it and keeps an indegree.
+    let trailing = graph([[], [2, 0], [1]])?
+    assert (try toposort(trailing)) is .Err(.Cycle { node: 1 })
+    assert (try StaticDAG.new(trailing.clone())) is .Err(.Cycle { node: 1 })
+    // A self-loop behind a longer cycle still loses to the smaller node.
+    let both = graph([[], [2], [1], [3, 0]])?
+    assert (try toposort(both)) is .Err(.Cycle { node: 1 })
+    let looped = graph([[], [0], [2, 1]])?
+    assert (try toposort(looped)) is .Err(.Cycle { node: 2 })
+}

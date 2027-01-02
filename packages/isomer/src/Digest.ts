@@ -16,11 +16,9 @@ export const sha256Hex = (input: string | Uint8Array): Digest => {
 const before = -1;
 const after = 1;
 export const compareCodeUnits = (left: string, right: string): number => {
-  if (left < right) {
-    return before;
-  }
-  if (left > right) {
-    return after;
-  }
+  if (left < right) return before;
+
+  if (left > right) return after;
+
   return 0;
 };

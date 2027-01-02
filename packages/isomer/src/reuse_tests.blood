@@ -81,10 +81,16 @@ test "a shared condition is evaluated once per request without becoming a cycle"
     let saved = Snapshot { rules: env.rules.clone(), records: fresh.records.clone() }
     let warm = incremental(1, env, saved)?
     assert warm.evaluation == evaluate(1, env)? && warm.reused == 2
-    // Legacy per-occurrence snapshots containing duplicate goal records fail closed.
+    // A legacy per-occurrence snapshot with duplicate goal records offers no
+    // hits. The request still succeeds and returns a replacement.
     let legacy_records: Vec<Record> = [fresh.records[0].clone(), fresh.records[0].clone(), fresh.records[1].clone()]
     let legacy = Snapshot { rules: env.rules.clone(), records: legacy_records }
-    assert (try incremental(1, env, legacy)) is .Err(.Storage)
+    let healed = incremental(1, env, legacy)?
+    assert healed.evaluation == fresh && healed.reused == 0
+    // So does one whose record names a goal outside its own rules.
+    let short = Snapshot { rules: [env.rules[0]], records: fresh.records.clone() }
+    let cold = incremental(1, env, short)?
+    assert cold.evaluation == fresh && cold.reused == 0
     env.inputs[0].input = .Flag { value: false }
     assert (try incremental(1, env, saved)) is .Err(.Cycle { goal: 1 })
     assert (try evaluate(1, env)) is .Err(.Cycle { goal: 1 })
@@ -146,4 +152,104 @@ test "inconsistent stored answers cannot change a fresh observation" {
         assert result.evaluation == expected
         assert result.reused < expected.records.len()
     }
+}
+
+// Mostly well-formed rules over a few slots, with rare dangling children and
+// wrong-kind slots so errors and cycles are covered too.
+priv fn fuzz_env(mut state: u64, n: u64, slots: u64) -> Environment {
+    let rules: Vec<Rule> = []
+    for _ in 0..n {
+        let pick = fuzz_next(mut state) % 10
+        let wild = fuzz_next(mut state) % 40 == 0
+        let span = if wild { n + 1 } else { n }
+        let a = fuzz_next(mut state) % span
+        let b = fuzz_next(mut state) % span
+        let c = fuzz_next(mut state) % span
+        // Even slots hold flags, odd slots hold files, except for rare mismatches.
+        let slot = (fuzz_next(mut state) % slots) * 2 + (if pick < 2 { 0 } else { 1 })
+        let skew = if fuzz_next(mut state) % 40 == 0 { 1 } else { 0 }
+        let rule: Rule = if pick < 2 { .Flag { slot: slot + skew } }
+            else if pick < 4 { .Present { slot: slot + skew } }
+            else if pick < 6 { .Negate { child: a } }
+            else { .Select { condition: a, yes: b, no: c } }
+        rules.push(rule)
+    }
+    let inputs: Vec<Observation> = []
+    for i in 0..(slots * 2) {
+        let pick = fuzz_next(mut state) % 40
+        let input: Input = if pick == 0 { .Denied }
+            else if pick == 1 { .Failed }
+            else if i % 2 == 0 { .Flag { value: pick % 2 == 0 } }
+            else if pick < 14 { .Missing }
+            else if pick < 28 { .Content { text: "red" } }
+            else { .Content { text: "blue" } }
+        inputs.push(Observation { input, tracked: fuzz_next(mut state) % 50 != 0 })
+    }
+    Environment { rules, inputs }
+}
+
+// Damage one record or rule the way a stale or corrupt store row could.
+priv fn fuzz_corrupt(mut state: u64, mut snapshot: Snapshot) {
+    if snapshot.records.len() == 0 { return }
+    let index = fuzz_next(mut state) % snapshot.records.len()
+    let pick = fuzz_next(mut state) % 6
+    let other = fuzz_next(mut state) % (snapshot.records.len() + 2)
+    if pick == 0 { snapshot.records[index].answer = !snapshot.records[index].answer }
+    if pick == 1 { snapshot.records[index].evidence = .Negate { child: other } }
+    if pick == 2 { snapshot.records[index].evidence = .Select { condition: other, selected: index } }
+    if pick == 3 { snapshot.records[index].evidence = .Read { slot: other, input: .Flag { value: true }, tracked: true } }
+    if pick == 4 && snapshot.rules.len() > 0 { snapshot.rules[other % snapshot.rules.len()] = .Negate { child: other } }
+    if pick == 5 { snapshot.records[index].goal = snapshot.records[other % snapshot.records.len()].goal }
+}
+
+test "incremental equals fresh on random rules with honest, stale and corrupted snapshots" {
+    let state: u64 = 977
+    let agreed_ok: u64 = 0
+    let agreed_err: u64 = 0
+    let reused_total: u64 = 0
+    for _ in 0..30000 {
+        let n = 1 + fuzz_next(mut state) % 7
+        let slots = 1 + fuzz_next(mut state) % 4
+        let before = fuzz_env(mut state, n, slots)
+        let after = if fuzz_next(mut state) % 3 == 0 { fuzz_env(mut state, n, slots) } else {
+            let copy = Environment { rules: before.rules.clone(), inputs: before.inputs.clone() }
+            let edits = fuzz_next(mut state) % 3
+            let other = fuzz_env(mut state, n, slots)
+            for _ in 0..edits {
+                if fuzz_next(mut state) % 2 == 0 {
+                    let i = fuzz_next(mut state) % n
+                    copy.rules[i] = other.rules[i]
+                } else {
+                    let i = fuzz_next(mut state) % (slots * 2)
+                    copy.inputs[i] = Observation { input: other.inputs[i].input.clone(), tracked: other.inputs[i].tracked }
+                }
+            }
+            copy
+        }
+        let goal = fuzz_next(mut state) % n
+        let old = Snapshot { rules: [], records: [] }
+        let prior = try evaluate(fuzz_next(mut state) % n, before)
+        if prior is .Ok(evaluation) {
+            old = Snapshot { rules: before.rules.clone(), records: evaluation.records.clone() }
+        }
+        let corrupted = fuzz_next(mut state) % 4 == 0
+        if corrupted { fuzz_corrupt(mut state, mut old) }
+        let fresh = try evaluate(goal, after)
+        let warm = try incremental(goal, after, old)
+        // A snapshot never changes the outcome, whatever it holds.
+        match fresh {
+            .Ok(expected) => {
+                let .Ok(run) = warm else { assert false; continue }
+                assert run.evaluation == expected
+                reused_total += run.reused
+                agreed_ok += 1
+            }
+            .Err(expected) => {
+                let .Err(error) = warm else { assert false; continue }
+                assert error == expected
+                agreed_err += 1
+            }
+        }
+    }
+    assert agreed_ok > 4000 && agreed_err > 1000 && reused_total > 500
 }

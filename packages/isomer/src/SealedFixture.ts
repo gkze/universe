@@ -133,9 +133,8 @@ export const makeSealedRunner = (engine: string, root: string): SealedRunner => 
   expectFail: (request: unknown, expectedError?: string) =>
     Effect.gen(function* () {
       const err = yield* Effect.flip(execSealed({ engine, root }, request));
-      if (expectedError !== undefined) {
-        expect(err.stdout).toContain(`"${expectedError}"`);
-      }
+      if (expectedError !== undefined) expect(err.stdout).toContain(`"${expectedError}"`);
+
       return err;
     }),
 });
@@ -209,4 +208,32 @@ export const setupSealedRoot = Effect.gen(function* () {
     ...makeSealedRunner(engine, root),
     sh: makeShBuilder(tools.shPath, tools.shDigest),
   };
+});
+
+const collectRegularFiles = (
+  target: string,
+): Effect.Effect<readonly string[], PlatformError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const info = yield* fs.stat(target);
+    if (info.type === "File") return [yield* fs.realPath(target)];
+
+    if (info.type !== "Directory") return [];
+
+    const names = (yield* fs.readDirectory(target)).toSorted();
+    const nested = yield* Effect.forEach(names, (name) =>
+      collectRegularFiles(path.join(target, name)),
+    );
+    return nested.flat();
+  });
+
+export const resolveBloodToolchain = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const raw = yield* Run.text(ChildProcess.make("mise", ["which", "blood"], { stdin: "ignore" }));
+  const bloodPath = yield* fs.realPath(raw.trim());
+  const stdStoreDir = path.join(path.dirname(bloodPath), "std-store");
+  const stdStoreFiles = yield* collectRegularFiles(stdStoreDir);
+  return { bloodPath, stdStoreFiles };
 });

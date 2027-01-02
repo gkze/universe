@@ -162,17 +162,13 @@ export const deduplicateCohort = (requests: readonly CohortRequest[]): readonly 
   for (const request of requests) {
     const key = request.unit.keyDigest;
     const existing = grouped.get(key);
-    if (existing === undefined) {
-      grouped.set(key, [request]);
-    } else {
-      existing.push(request);
-    }
+    if (existing === undefined) grouped.set(key, [request]);
+    else existing.push(request);
   }
   const groups = [...grouped.entries()].flatMap(([keyDigest, members]) => {
     const [first] = members;
-    if (first === undefined) {
-      return [];
-    }
+    if (first === undefined) return [];
+
     const canonical = members.map((member) => member.unit).toSorted(compareUnits)[0] ?? first.unit;
     const eligible = members.every((member) => sameRequirements(member.unit, canonical));
     return [

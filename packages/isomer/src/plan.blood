@@ -175,6 +175,25 @@ fn plan(proposal: Proposal) -> Vec<Step>
         steps.push(move step)
     }
     if stack.len() != 1 || steps[stack[0]].kind != proposal.expected { fail Error.InvalidRequest }
+    // Rebuild the dependency edges through the shared graph library. Each
+    // dependency precedes its dependent, so a valid plan is one StaticDAG.
+    let adjacency: Vec<Vec<u64>> = []
+    for _ in 0..steps.len() {
+        let empty: Vec<u64> = []
+        adjacency.push(empty)
+    }
+    for dependent in 0..steps.len() {
+        let dependencies = steps[dependent].dependencies
+        for dependency in dependencies {
+            if dependency >= steps.len() { fail Error.InvalidRequest }
+            adjacency[dependency].push(dependent)
+        }
+    }
+    let dag = StaticDAG.from_adjacency(move adjacency) ?? fail Error.InvalidRequest
+    let order = dag.order()
+    for i in 0..steps.len() {
+        if order[i] != i { fail Error.InvalidRequest }
+    }
     steps
 }
 

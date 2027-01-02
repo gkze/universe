@@ -156,6 +156,41 @@ const projects: readonly Project[] = [
   { unit: "xdg", goals: tsTestPackageGoals },
 ];
 
+// Every package directory either declares an Isomer manifest (`projects`
+// above) or is listed here with its reason. Configuration-only packages own
+// dotfiles, tools, and fonts; the remaining tool/library packages are not yet
+// covered by Isomer integration. Keep this list explicit so a new package
+// forces a decision about whether it earns a manifest.
+const nonIsomer = [
+  // Configuration and dotfile packages.
+  "appearance",
+  "cli-tools",
+  "coding-agents",
+  "display-notify",
+  "git",
+  "gnu-userland",
+  "macos-desktop",
+  "mise-apple-sdk",
+  "mise-sparkle",
+  "mise-zed",
+  "mise-zeron",
+  "mise-zoom",
+  "neovim",
+  "runtimes",
+  "secrets",
+  "shell",
+  "ssh",
+  "unix-userland",
+  "zed",
+  "zeron",
+  // Tool and library packages without a manifest yet.
+  "hyperjump-effect",
+  "schema-codegen",
+  "starship",
+  "tsrs-effect",
+  "xcode",
+] as const;
+
 type PlanResult = {
   readonly proposal: { readonly expected: string };
   readonly steps: readonly { readonly kind: string }[];
@@ -166,11 +201,11 @@ const fingerprint = (value: unknown) => Bun.SHA256.hash(JSON.stringify(value), "
 const declarationNames = (
   declaration: NonNullable<ExportNamedDeclaration["declaration"]>,
 ): readonly string[] => {
-  if (declaration.type === "VariableDeclaration") {
+  if (declaration.type === "VariableDeclaration")
     return declaration.declarations.flatMap((declarator) =>
       declarator.id.type === "Identifier" ? [declarator.id.name] : [],
     );
-  }
+
   return declaration.type === "FunctionDeclaration" ? [declaration.id.name] : [];
 };
 
@@ -228,10 +263,12 @@ const discover = Effect.fn("UniverseManifests.discover")(function* (packages: st
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const units = yield* fs.readDirectory(packages);
-  const present = yield* Effect.filter(units, (unit) =>
+  const expected = [...projects.map(({ unit }) => unit), ...nonIsomer];
+  expect(units.toSorted()).toEqual(expected.toSorted());
+  const exempt = yield* Effect.filter(nonIsomer, (unit) =>
     fs.exists(path.join(packages, unit, "Isomer.ts")),
   );
-  expect(present.toSorted()).toEqual(projects.map(({ unit }) => unit).toSorted());
+  expect(exempt).toEqual([]);
 });
 
 const checkProject = (packages: string) =>
@@ -241,9 +278,7 @@ const checkProject = (packages: string) =>
     const directory = path.join(packages, unit);
     const source = yield* fs.readFileString(path.join(directory, "Isomer.ts"));
     expect(exportedNames(source)).toEqual(Object.keys(goals).toSorted());
-    for (const [name, expected] of Object.entries(goals)) {
-      yield* check(directory, name, expected);
-    }
+    for (const [name, expected] of Object.entries(goals)) yield* check(directory, name, expected);
   });
 
 const manifestConcurrency = 8;

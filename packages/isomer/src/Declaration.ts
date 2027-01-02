@@ -61,9 +61,8 @@ export class Declaration<Output extends Kind> extends Pipeable.Class {
 
   public static request(goal: PlanRequest, limit: number): typeof Proposal.Type | undefined {
     const { artifact, platforms } = goal;
-    if (artifact.#minimum >= limit) {
-      return undefined;
-    }
+    if (artifact.#minimum >= limit) return undefined;
+
     return {
       expected: artifact.kind,
       instructions: structuredClone(Chunk.toReadonlyArray(artifact.#operations)),

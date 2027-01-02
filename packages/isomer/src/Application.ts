@@ -23,9 +23,9 @@ export const MacOS = {
       !hasKind(bundler, "Tool") ||
       !hasKind(executable, "Executable") ||
       !hasKind(resources, "Directory")
-    ) {
+    )
       return Effect.fail(new InvalidApplication());
-    }
+
     return Effect.succeed(
       invoke({
         tool: bundler,

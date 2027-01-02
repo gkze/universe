@@ -5,6 +5,7 @@ Use this guide to trace a request, explain a rebuild or check a change to
 the reuse rules.
 
 <!-- TOC -->
+
 - [Choose a goal](#choose-a-goal)
 - [Load a declaration](#load-a-declaration)
 - [Native build reuse](#native-build-reuse)
@@ -29,12 +30,13 @@ the reuse rules.
 - [Check a change](#check-a-change)
   - [Bindings and native products](#bindings-and-native-products)
   - [Model and worker experiments](#model-and-worker-experiments)
+
 <!-- /TOC -->
 
 ## Choose a goal
 
 The [Effect](https://effect.website) [client](src/Client.ts) takes a
-*goal*, a description of the result you want. Compose artifacts with
+_goal_, a description of the result you want. Compose artifacts with
 [Goals](src/Goals.ts). Import `plan` and `realize` from
 [Requests](src/Requests.ts) to choose how to evaluate them.
 
@@ -276,7 +278,7 @@ match, invalidating a Blood input or triggering activation.
 ### Cargo and overlapping requests
 
 Every standalone build runs Cargo. For each local
-[Rust](https://www.rust-lang.org/) crate, the driver saves a *receipt*
+[Rust](https://www.rust-lang.org/) crate, the driver saves a _receipt_
 that ties the source inventory, manifests and lockfile to the product's
 bytes and file mode. The host receipt also covers the freshly bundled
 declaration. The driver checks that the
@@ -813,15 +815,15 @@ and live `hk` replacement remain held for approval.
 - **Input closure (`Sealed` / `Open`):** Whether Isomer stages and
   enforces every read of a run (`Sealed`, reusable) or lets a tool read
   outside the key (`Open`, always run).
-- **Owner:** Always qualify — *store owner* (`owner.blood` /
-  `store/owner.db`), *build owner* (the process holding `coordinator.lock`),
-  or *owning package* (the workspace package that declares a target).
-- **Fresh:** Always qualify — *fresh evaluation* (independent recomputation
-  from scratch), `--fresh` CLI flag (force rebuild), or *Cargo up-to-date*
+- **Owner:** Always qualify — _store owner_ (`owner.blood` /
+  `store/owner.db`), _build owner_ (the process holding `coordinator.lock`),
+  or _owning package_ (the workspace package that declares a target).
+- **Fresh:** Always qualify — _fresh evaluation_ (independent recomputation
+  from scratch), `--fresh` CLI flag (force rebuild), or _Cargo up-to-date_
   (native driver reported no rebuild).
-- **Generation:** Always qualify — *binding generation* (`Bindings.ts`),
-  *saved slot* (`.build/generations/`), *owner epoch* (`OwnerState.epoch`),
-  or *activation generation* (`Activation.ts`).
+- **Generation:** Always qualify — _binding generation_ (`Bindings.ts`),
+  _saved slot_ (`.build/generations/`), _owner epoch_ (`OwnerState.epoch`),
+  or _activation generation_ (`Activation.ts`).
 
 ### Shared reuse boundary
 
@@ -836,12 +838,46 @@ Wiring `SharedCache` into the live
 [evaluate.blood](src/evaluate.blood) / [tree.blood](src/tree.blood)
 paths remains open before cutover.
 
+`validate_trace` takes the authorities its caller accepts. It refuses a
+record whose trace names any other authority before it asks the oracle a
+single question. A child observation must ask for the key it names.
+
+`Sealed` execution accepts three authorities: `sealed-admission` for the
+pinned tool, `staged-closure` for inputs verified in the object store, and
+`owner-store` for child results. Before a hit or a run, the executor reads
+each declared child back from the owner store and returns `Unavailable`
+when the child is absent or has another value. A request that declares
+any other observation is `Unavailable`: the executor has no oracle for an
+environment variable, lookup or tool choice, and an unchecked answer must
+not decide reuse. A stored result is reused only when `validate_trace`
+accepts it against the request's expected trace.
+
+The [lock check](src/lock.blood) and its [TypeScript twin](src/Lock.ts)
+reject a pin for a target outside `supported_targets`, and a `Resolved` or
+`Realized` pin whose requirement resolves to an `Unsupported` pin. The
+exact target wins over the `Portable` fallback even when it is
+`Unsupported`. `pin_node_key_input` covers one pin, so key a consumer with
+`pin_closure_key_input`, which covers every pin in its `requires` closure.
+
 The `SharedReuse` namespace in [Reuse.lean](src/Reuse.lean) proves
 `sharedSoundnessRule`, `sharedSoundnessTransform`, `crossEvaluatorReuse`,
 `equalOutputEarlyCutoff` and `policyMismatchRefusesReuse` with 0 `sorry`
-and only Lean's standard axioms. The development also includes
+and only Lean's standard axioms. Those theorems assume the cache
+invariant for one environment. `reachable_sound` discharges it: every
+cache the evaluators build from the empty cache, across any sequence of
+environments, policies and authorities, satisfies the invariant in every
+coherent environment. `reachableSoundnessRule` and
+`reachableSoundnessTransform` restate soundness with no assumption about
+the cache beyond how it was built. The development also includes
 supporting lemmas for cache lookup and insertion, trace validity and
-authority checking.
+authority checking. [Lock.lean](src/Lock.lean) models pin state
+(`TargetState`), canonical lock encoding uniqueness (`canonical_unique`),
+demanded-closure node keys with slot and provider-provenance
+non-interference (`select_noninterference`, `provider_irrelevant`), target
+allowlisting, cross-lock agreement (`pinsAgree`), and `checkLock` /
+`checkLockTargets` soundness (`check_sound`, `checkLockTargets_allowed`), so
+the `Unsupported` and canonicalization rules are checked both in Lean and
+by tests.
 
 ### Platform descriptors
 
@@ -851,10 +887,13 @@ targets, linker flags, Darwin-only capabilities and the advisory lock
 strategy (`O_SHLOCK`/`O_EXLOCK` on Darwin, `flock(2)` on Linux). It is
 wired into [Generation.ts](src/Generation.ts),
 [Bindings.ts](src/Bindings.ts), [Build.ts](src/Build.ts) and
-[IsomerTiming.ts](../../apps/cli-universe/src/IsomerTiming.ts). The
-[platform tests](src/Platform.test.ts) have 10 tests. The Linux `flock(2)`
-FFI path in [Generation.ts](src/Generation.ts) is statically checked and
-unexecuted on Linux.
+[IsomerTiming.ts](../../apps/cli-universe/src/IsomerTiming.ts).
+[FileLock.ts](src/FileLock.ts) implements both strategies for pre-bootstrap
+build ownership; the Linux path
+loads `flock(2)` from host libc, fails closed if it cannot, and is not yet
+executed on native Linux. The [platform tests](src/Platform.test.ts) have
+10 tests, and native Linux `flock(2)` qualification belongs to the parallel
+M5a hardware track.
 
 ## Evaluation contract
 
@@ -884,6 +923,9 @@ also agree on which dependencies the computation used. The
    Publish the answer and its supporting evidence together. A failure or
    interruption before publication leaves the last complete record intact.
    The next caller must validate that record against its own inputs.
+   A stored record is only a candidate. One that names a goal twice or
+   names a goal outside its own rules offers no hits. The request runs
+   cold and its result replaces the record.
 
 The [candidate algebra](../../docs/isomer-algebra.md) explores extending
 dynamic demand to other computations. Today's artifact evaluator walks a

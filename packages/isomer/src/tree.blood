@@ -18,6 +18,13 @@ struct Member { name: str, child: Node }
 @derive(std.Json)
 enum Manifest { TreeV1 { entries: Vec<Member> } }
 
+// Widen TreeV1 for real toolchains without changing the encoding of any
+// already-valid tree. A single manifest is bounded so JSON decoding stays
+// bounded while the full tree budget covers 100k+ nodes and multi-GiB trees.
+priv const TREE_NODE_LIMIT: u64 = 1048576
+priv const TREE_BYTE_LIMIT: u64 = 4294967296
+priv const TREE_MANIFEST_LIMIT: u64 = 67108864
+
 // Reconstruct the same canonical bytes on replay without staging an object.
 priv fn manifest_bytes(entries: Vec<Member>) -> str {
     std.json.encode(Manifest.TreeV1 { entries: entries.clone() })
@@ -46,28 +53,54 @@ fn tree(objects: TreeObjects, mut entries: Vec<Member>) -> Node
     fails { Error }
 {
     entries.sort_by(|a, b| a.name.cmp(b.name))
-    let manifest = tree_object(objects, manifest_bytes(entries))?
-    .Directory { manifest }
+    let manifest = manifest_bytes(entries)
+    if manifest.len() > TREE_MANIFEST_LIMIT { fail Error.Storage }
+    let reference = tree_object(objects, manifest)?
+    .Directory { manifest: reference }
+}
+
+// Restrict TreeV1 names to printable ASCII bytes (`0x20..=0x7E`), which
+// accepts `@scope`, `c++`, spaces, `=`, `,`, `~`, while rejecting path
+// separators, NUL, control bytes, dot names, overlong components and every
+// non-ASCII byte. Rejecting non-ASCII closes APFS Unicode NFC/NFD and
+// non-ASCII case-folding symlink aliases until Blood carries Unicode tables.
+priv fn valid_tree_name(name: str) -> bool {
+    if name == "" || name == "." || name == ".." || name.len() > 255 { return false }
+    let bytes: [u8] = name
+    for c in bytes {
+        if c < 32u8 || c > 126u8 || c == 47u8 { return false }
+    }
+    true
+}
+
+// Deterministic ASCII case folding: A-Z -> a-z. Accepted names are printable
+// ASCII, so this covers every byte without locale-dependent Unicode folding.
+priv fn fold_tree_name(name: str) -> str {
+    std.text.ascii_lower_str(name)
 }
 
 fn members(root: str, manifest: ObjectRef) -> Vec<Member>
     needs { std.sys.Fs, std.os.Libc }
     fails { Error }
 {
-    if manifest.length > FRAME_LIMIT * 2 { fail Error.Storage }
-    let bytes = verified_object(root, manifest) ?? fail Error.Storage
+    if manifest.length > TREE_MANIFEST_LIMIT { fail Error.Storage }
+    let bytes = verified_bytes(root, manifest, TREE_MANIFEST_LIMIT) ?? fail Error.Storage
     let text = std.bytes.to_str(bytes[..]) ?? fail Error.Storage
     let value = std.json.decode<Manifest>(text) ?? fail Error.Storage
     if std.json.encode(value) != text { fail Error.Storage }
     let .TreeV1 { entries } = value else { fail Error.Storage }
     let previous = ""
-    let aliases: Vec<str> = []
+    let folded: Vec<str> = []
     for entry in entries {
-        if !component(entry.name) || entry.name <= previous { fail Error.Storage }
+        if !valid_tree_name(entry.name) || entry.name <= previous { fail Error.Storage }
         previous = entry.name.clone()
-        let key = std.text.ascii_lower_str(entry.name)
-        if aliases.any(|name| name == key) { fail Error.Storage }
-        aliases.push(key)
+        folded.push(fold_tree_name(entry.name))
+    }
+    folded.sort()
+    let i: u64 = 1
+    while i < folded.len() {
+        if folded[i] == folded[i - 1] { fail Error.Storage }
+        i += 1
     }
     entries.clone()
 }
@@ -136,7 +169,7 @@ struct VisitBudget { nodes: u64, bytes: u64 }
 priv fn tree_budget() -> VisitBudget
     ensures { b => b.nodes > 0 && b.bytes > 0 }
 {
-    VisitBudget { nodes: MAX_STEPS * 2, bytes: OBJECT_LIMIT * 2 }
+    VisitBudget { nodes: TREE_NODE_LIMIT, bytes: TREE_BYTE_LIMIT }
 }
 
 // Observe only durable writes and publication. Tests can stop the writer
@@ -162,50 +195,116 @@ priv fn valid_symlink_target(target: str, parent_depth: u64) -> bool
             level -= 1
             if level < 0 { return false }
         } else {
+            if !valid_tree_name(part) { return false }
             level += 1
         }
     }
     true
 }
 
+priv fn symlink_path_key(parts: Vec<str>) -> str {
+    std.text.join(parts, "/")
+}
+
+struct LinkIndex {
+    exact: Vec<(str, str)>,
+    folded: Vec<str>,
+    max_depth: u64,
+}
+
+priv fn build_link_index(links: Vec<(Vec<str>, str)>) -> LinkIndex {
+    let exact: Vec<(str, str)> = []
+    let folded: Vec<str> = []
+    let max_depth: u64 = 0
+    for item in links {
+        if item.0.len() > max_depth { max_depth = item.0.len() }
+        let key = symlink_path_key(item.0)
+        folded.push(fold_tree_name(key))
+        exact.push((key, item.1.clone()))
+    }
+    exact.sort_by(|a, b| a.0.cmp(b.0))
+    folded.sort()
+    LinkIndex { exact, folded, max_depth }
+}
+
+priv fn lookup_exact_link(entries: Vec<(str, str)>, key: str) -> Option<str> {
+    let lo: u64 = 0
+    let hi: u64 = entries.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let current = entries[mid].0
+        if current == key { return .Some(entries[mid].1.clone()) }
+        if current < key { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+priv fn folded_link_exists(keys: Vec<str>, folded: str) -> bool {
+    let lo: u64 = 0
+    let hi: u64 = keys.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let current = keys[mid]
+        if current == folded { return true }
+        if current < folded { lo = mid + 1 } else { hi = mid }
+    }
+    false
+}
+
 // Walk symlink resolution component-by-component in POSIX filesystem order so
 // `..` is evaluated AFTER expanding any preceding symlink component (e.g.
 // `hop -> .` + `link -> hop/../outside` escapes and fails).
-priv fn resolve_symlink_chain(links: Vec<(Vec<str>, str)>, start_parent: Vec<str>, target: str)
+priv fn resolve_symlink_chain_indexed(index: LinkIndex, start_parent: Vec<str>, target: str)
     fails { Error }
 {
     if target.len() == 0 || target.len() > SYMLINK_TARGET_LIMIT || target.contains("\x00") || target.starts_with("/") {
         fail Error.Storage
     }
     let cur = start_parent.clone()
+    // Reverse the segment stack so the next component is at the end: popping
+    // costs O(1) and expanding a symlink pushes its segments in reverse.
     let rem = target.split("/")
+    rem.reverse()
     let hops: u64 = 0
     while rem.len() > 0 {
-        let part = rem[0].clone()
-        rem = rem[1..].to_vec()
+        let part = rem.pop() ?? ""
         if part == "" || part == "." { continue }
         if part == ".." {
             if cur.is_empty() { fail Error.Storage }
             let _ = cur.pop() ?? fail Error.Storage
             continue
         }
-        cur.push(std.text.ascii_lower_str(part))
-        if links.find_index(|link| link.0 == cur) is .Some(idx) {
+        if !valid_tree_name(part) { fail Error.Storage }
+        cur.push(part)
+        // No indexed symlink lives deeper than max_depth, so skip index lookup
+        // beyond that depth instead of building unbounded path keys.
+        if cur.len() > index.max_depth { continue }
+        let key = symlink_path_key(cur)
+        if lookup_exact_link(index.exact, key) is .Some(next_target) {
             hops += 1
             if hops > MAX_SYMLINK_HOPS { fail Error.Storage }
-            let next_target = links[idx].1.clone()
             if next_target.len() == 0 || next_target.len() > SYMLINK_TARGET_LIMIT ||
                 next_target.contains("\x00") || next_target.starts_with("/") {
                 fail Error.Storage
             }
             let _ = cur.pop() ?? fail Error.Storage
             let expanded = next_target.split("/")
-            for tail in rem {
-                expanded.push(tail.clone())
+            expanded.reverse()
+            for segment in move expanded {
+                rem.push(segment)
             }
-            rem = expanded
+        } else if folded_link_exists(index.folded, fold_tree_name(key)) {
+            // Case differences must not silently resolve to a different entry.
+            fail Error.Storage
         }
     }
+}
+
+priv fn resolve_symlink_chain(links: Vec<(Vec<str>, str)>, start_parent: Vec<str>, target: str)
+    fails { Error }
+{
+    let index = build_link_index(links)
+    resolve_symlink_chain_indexed(index, start_parent, target)?
 }
 
 priv fn collect_symlinks(root: str, node: Node, prefix: Vec<str>, depth: u64, mut budget: VisitBudget, mut out: Vec<(Vec<str>, str)>)
@@ -225,7 +324,7 @@ priv fn collect_symlinks(root: str, node: Node, prefix: Vec<str>, depth: u64, mu
             let entries = members(root, manifest)?
             for entry in entries {
                 let next = prefix.clone()
-                next.push(std.text.ascii_lower_str(entry.name))
+                next.push(entry.name.clone())
                 collect_symlinks(root, entry.child, next, depth + 1, mut budget, mut out)?
             }
         }
@@ -241,11 +340,140 @@ priv fn verify_tree_symlinks(root: str, node: Node)
     let links: Vec<(Vec<str>, str)> = []
     let budget = tree_budget()
     collect_symlinks(root, node, [], 0, mut budget, mut links)?
+    if links.len() == 0 { return }
+    let index = build_link_index(links)
     for item in links {
         let current = item.0.clone()
         let first_parent = if current.len() > 0 { current[..current.len() - 1].to_vec() } else { [] }
-        resolve_symlink_chain(links, first_parent, item.1)?
+        resolve_symlink_chain_indexed(index, first_parent, item.1)?
     }
+}
+
+// Version 1 of the internal absolute->relative symlink normalization policy.
+// Only targets whose lexical segments start with `root_prefix` are rewritten;
+// every other target keeps its original bytes and TreeV1 identity.
+priv const SYMLINK_NORM_VERSION: u64 = 1
+
+@derive(std.Json)
+struct SymlinkNormalization {
+    version: u64,
+    node: Node,
+    changed: bool,
+}
+
+priv fn normalize_internal_symlink(root_prefix: str, parent_depth: u64, target: str) -> Option<str> {
+    if !root_prefix.starts_with("/") || !target.starts_with("/") || target.contains("\x00") { return .None }
+    let root_parts: Vec<str> = []
+    for part in root_prefix.split("/") {
+        if part == "" || part == "." { continue }
+        if part == ".." { return .None }
+        root_parts.push(part.clone())
+    }
+    let target_parts: Vec<str> = []
+    for part in target.split("/") {
+        if part == "" || part == "." { continue }
+        // Never collapse `..` lexically: an intervening symlink may make the
+        // runtime path differ from the lexically shortened one.
+        if part == ".." { return .None }
+        target_parts.push(part.clone())
+    }
+    if target_parts.len() < root_parts.len() { return .None }
+    for i in 0..root_parts.len() {
+        if target_parts[i] != root_parts[i] { return .None }
+    }
+    let relative: Vec<str> = []
+    for _ in 0..parent_depth { relative.push("..") }
+    for i in root_parts.len()..target_parts.len() {
+        relative.push(target_parts[i].clone())
+    }
+    if relative.is_empty() { return .Some(".") }
+    let normalized = std.text.join(relative, "/")
+    if normalized == target { return .None }
+    .Some(normalized)
+}
+
+priv fn normalize_tree_node(root: str, objects: TreeObjects, root_prefix: str, node: Node, depth: u64, mut budget: VisitBudget) -> (Node, bool)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    if depth > MAX_DEPTH || budget.nodes == 0 { fail Error.Limit }
+    budget.nodes -= 1
+    match node {
+        .File { .. } => (node.clone(), false),
+        .Symlink { target } => {
+            let parent_depth = if depth > 0 { depth - 1 } else { 0 }
+            if normalize_internal_symlink(root_prefix, parent_depth, target) is .Some(normalized) {
+                if !valid_symlink_target(normalized, parent_depth) { fail Error.Storage }
+                (.Symlink { target: normalized }, true)
+            } else {
+                (node.clone(), false)
+            }
+        }
+        .Directory { manifest } => {
+            let entries = members(root, manifest)?
+            let changed = false
+            let updated: Vec<Member> = []
+            for entry in entries {
+                let (child, child_changed) = normalize_tree_node(root, objects, root_prefix, entry.child, depth + 1, mut budget)?
+                if child_changed { changed = true }
+                updated.push(Member { name: entry.name.clone(), child })
+            }
+            if !changed { return (node.clone(), false) }
+            let rebuilt = tree(objects, mut updated)?
+            (rebuilt, true)
+        }
+    }
+}
+
+// Normalize internal absolute symlink targets in a tree. Unchanged trees keep
+// their exact original Node/manifest references and digest; changed targets
+// are committed through rebuilt TreeV1 manifests and the version is recorded.
+priv fn normalize_internal_symlinks(root: str, objects: TreeObjects, root_prefix: str, node: Node) -> SymlinkNormalization
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let budget = tree_budget()
+    let (normalized, changed) = normalize_tree_node(root, objects, root_prefix, node, 0, mut budget)?
+    SymlinkNormalization { version: SYMLINK_NORM_VERSION, node: normalized, changed }
+}
+
+priv fn stream_write_object(root: str, data: ObjectRef, path: str, executable: bool, durable: bool)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let source = open_object(root, data) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move source)
+    let dest = std.sys.Fs.open(path, .CreateNew) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move dest)
+    let digest = std.crypto.Sha256.new()
+    let chunk = std.Vec.filled<u8>(STREAM_CHUNK, 0)
+    let total: u64 = 0
+    while true {
+        let n = source.read(mut chunk[..]) ?? fail Error.Storage
+        if n == 0 { break }
+        if n > OBJECT_LIMIT - total { fail Error.Storage }
+        std.sys.Fs.write_all(dest, chunk[..n]) ?? fail Error.Storage
+        digest.update(chunk[..n])
+        total += n
+    }
+    if total != data.length || std.enc.hex_32(digest.finish()) != data.digest { fail Error.Storage }
+    if executable { std.os.fchmod(dest.borrow().raw_fd(), 0o700) ?? fail Error.Storage }
+    if durable { std.sys.Fs.sync(dest, .Stable) ?? fail Error.Storage }
+}
+
+priv fn verify_live_file(path: str, data: ObjectRef, executable: bool)
+    needs { std.sys.Fs, std.os.Libc }
+    fails { Error }
+{
+    let info = std.os.lstat(path) ?? fail Error.Storage
+    let mode_bits = std.sys.stat_mode(info)
+    let expected_mode: u32 = if executable { 0o100100 } else { 0o100000 }
+    if (mode_bits & 0o177111) != expected_mode || (mode_bits & 0o000022) != 0 ||
+        std.sys.stat_nlink(info) != 1 || std.sys.stat_size(info) != data.length.to_i64() { fail Error.Storage }
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) ?? fail Error.Storage
+    defer std.sys.Fs.close_quiet(move fd)
+    let live = stream_digest_fd(fd, OBJECT_LIMIT) ?? fail Error.Storage
+    if live != data { fail Error.Storage }
 }
 
 priv fn set_executable(path: str)
@@ -273,29 +501,17 @@ fn visit_tree(root: str, node: Node, path: str, mode: Visit, depth: u64, mut bud
         .File { data, executable } => {
             if data.length > budget.bytes { fail Error.Storage }
             budget.bytes -= data.length
-            let bytes = verified_object(root, data) ?? fail Error.Storage
-            if mode == .Write {
-                std.sys.Fs.write_durable(path, bytes[..], .Stable) ?? fail Error.Storage
-                if executable { set_executable(path)? }
+            if mode == .Verify {
+                verify_object(root, data) ?? fail Error.Storage
+            } else if mode == .Write {
+                stream_write_object(root, data, path, executable, true)?
                 if !proceed(.FileWritten) { fail Error.Storage }
             } else if mode == .Expand {
                 // No journal or result refers to this private copy. Close
                 // each new file and compare the full tree before reading it.
-                let fd = std.sys.Fs.open(path, .CreateNew) ?? fail Error.Storage
-                let written = try {
-                    std.sys.Fs.write_all(fd, bytes[..])?
-                    if executable { std.os.fchmod(fd.borrow().raw_fd(), 0o700) ?? fail std.sys.IoError { kind: .Invalid, path: path.clone() } }
-                }
-                std.sys.Fs.close(move fd) ?? fail Error.Storage
-                if written is .Err(_) { fail Error.Storage }
+                stream_write_object(root, data, path, executable, false)?
             } else if mode == .Compare {
-                let info = std.os.lstat(path) ?? fail Error.Storage
-                let mode_bits = std.sys.stat_mode(info)
-                let expected_mode: u32 = if executable { 0o100100 } else { 0o100000 }
-                if (mode_bits & 0o177111) != expected_mode || (mode_bits & 0o000022) != 0 ||
-                    std.sys.stat_nlink(info) != 1 || std.sys.stat_size(info) != data.length.to_i64() { fail Error.Storage }
-                let live = std.sys.Fs.read(path) ?? fail Error.Storage
-                if object_ref(live[..]) != data { fail Error.Storage }
+                verify_live_file(path, data, executable)?
             }
         }
         .Symlink { target } => {

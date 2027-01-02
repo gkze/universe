@@ -31,9 +31,8 @@ const frameBytes = Effect.fn("Isomer.frameBytes")(function* (
 ) {
   const observation =
     command[0] === "service" ? yield* runEmitter(["observe"], input, program) : input;
-  if (observation.length >= limit) {
-    return Option.none();
-  }
+  if (observation.length >= limit) return Option.none();
+
   const request = yield* encode({ arguments: command, input: observation });
   const bytes = new TextEncoder().encode(`${request}\n`);
   return bytes.length <= limit ? Option.some(bytes) : Option.none();
@@ -52,14 +51,13 @@ const decodeProjection = Effect.fn("Isomer.decodeProjection")(function* (
   request: Emission,
   program: string,
 ) {
-  if (result === "EmissionLimit" || ("Failure" in result && result.Failure.error === "Limit")) {
+  if (result === "EmissionLimit" || ("Failure" in result && result.Failure.error === "Limit"))
     // The transport bound is not a restriction on valid source. Replay
     // the independent tool on the original input, without publishing a hit.
     return yield* fallback(request, program);
-  }
-  if ("Success" in result) {
-    return result.Success;
-  }
+
+  if ("Success" in result) return result.Success;
+
   const diagnostic =
     "Rejected" in result ? result.Rejected.diagnostic : JSON.stringify(result.Failure.error);
   return yield* new InvalidExport({ message: diagnostic });
@@ -99,16 +97,15 @@ const openSession = Effect.fn("Isomer.openSession")(function* (
   );
   const close = Effect.gen(function* () {
     yield* Queue.end(inputQueue);
-    if ((yield* read) !== "") {
+    if ((yield* read) !== "")
       yield* new InvalidExport({ message: "Expected the end of the binding batch" });
-    }
+
     const extra = yield* pull.pipe(
       Effect.as(true),
       Effect.catchTag("Done", () => Effect.succeed(false)),
     );
-    if (extra || (yield* child.exitCode) !== 0) {
+    if (extra || (yield* child.exitCode) !== 0)
       yield* new InvalidExport({ message: "Unexpected binding worker output or exit" });
-    }
   }).pipe(Effect.timeout(turnTimeout));
   return { inputQueue, read, close };
 });
@@ -134,14 +131,13 @@ export const projections = Effect.fn("Isomer.projections")(function* (
         requests,
         Effect.fn(function* (emission: Emission) {
           const bytes = yield* frameBytes(emission, program, limit);
-          if (Option.isNone(bytes)) {
-            return yield* fallback(emission, program);
-          }
+          if (Option.isNone(bytes)) return yield* fallback(emission, program);
+
           yield* Queue.offer(inputQueue, bytes.value).pipe(Effect.timeout(turnTimeout));
           const { reply, index: received } = yield* decode(yield* read);
-          if (received !== index) {
+          if (received !== index)
             return yield* new InvalidExport({ message: "Out-of-order binding reply" });
-          }
+
           index += 1;
           workerEmissions += Number(
             reply === "EmissionLimit" || ("Success" in reply && !reply.Success.reused),

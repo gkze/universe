@@ -77,18 +77,17 @@ test("pairedInterval uses exact 15- and 31-pair order statistics", () => {
   expect(success(Scorecard.pairedInterval(reduced, 0.8)).passed).toBe(false);
 });
 test("pairedInterval rejects invalid cohorts, ratios and limits with ScorecardError", () => {
-  for (const count of [0, 14, 16, 30, 32]) {
+  for (const count of [0, 14, 16, 30, 32])
     expectFailure(Scorecard.pairedInterval(sequence(count, 1 / 64), 0.8), "InvalidSampleCount");
-  }
+
   const invalidRatios = [0, -0.25, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
   for (const invalid of invalidRatios) {
     const ratios = [...sequence(14, 1 / 64), invalid];
     expectFailure(Scorecard.pairedInterval(ratios, 0.8), "InvalidRatio");
   }
   const ratios = sequence(15, 1 / 64);
-  for (const limit of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+  for (const limit of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
     expectFailure(Scorecard.pairedInterval(ratios, limit), "InvalidLimit");
-  }
 });
 test("evaluatePairs applies workload limits and computes wall and CPU independently", () => {
   const pairs = pairsFor(sequence(15, 1 / 32));
