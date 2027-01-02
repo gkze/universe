@@ -106,6 +106,9 @@ neovim = "latest"
 # byte-identical to this pinned release (its fixer copies it from here).
 "http:distilled-lua" = { version = "0.1.0", url = "https://github.com/dmmulroy/distilled-lua/releases/download/v{{ version }}/distilled-{{ version }}.tar.gz", checksum = "sha256:4fce6b5f2f7563fcaa21bd8c64a6c1575c4be0201c729393129bc4927fa68d09" }
 "http:codex-config-schema" = { version = "645597510c0bb1b8190dcc04c8b1913ee3a3544d", url = "https://raw.githubusercontent.com/openai/codex/{{ version }}/codex-rs/core/config.schema.json", checksum = "sha256:c9e394a44a7834559de7578b7781f8bd1b7d3ff1eb34a2279311dcc0d61507c3" }
+# Starship's own JSON Schema, pinned to the release tag (starship.rs serves
+# the unversioned file, which changes independently of this pin).
+"http:starship-config-schema" = { version = "1.28.1", url = "https://raw.githubusercontent.com/starship/starship/v{{ version }}/.github/config-schema.json", checksum = "sha256:db572c0b25540a0a601520067bbdd1e96798f686dad3c1453bf3f4b5f88010ee" }
 # Tree-sitter queries (packages/neovim's queries/*/*.scm): ts_query_ls formats
 # them, lints them, and checks every node, field, and capture against the real
 # parsers (.tsqueryrc.json), and is their language server (Neovim, Zed).
@@ -146,15 +149,16 @@ yamllint = "latest"
 cmake = { version = "4.4.3", os = ["macos"] }
 # Cargo builds in a scratch directory where mise cannot see this project.
 # Carry the same version into any shim invoked by mimalloc.
-"cargo:tsrs_lint" = { version = "7.1.0-beta.tsrs5", os = [
+"cargo:tsrs_lint" = { version = "7.1.1", os = [
   "macos",
 ], depends = [
   "cmake",
 ], install_env = { MISE_CMAKE_VERSION = "4.4.3" } }
 # tsrs provides the compiler, type-aware lint engine and language server.
-# Keep both Rust tools on the same release. Test Oxlint's rules against
-# that version before changing any of the three pins.
-"npm:tsrs" = "7.1.0-beta.tsrs5"
+# Keep both mise tools on the same release as each other and as the crates
+# pinned by packages/tsrs-effect (crates.io tsrs_* = 7.1.1). Test Oxlint's
+# rules against that version before changing any pin.
+"npm:tsrs" = "7.1.1"
 # Rust (the Cargo workspace in Cargo.toml: oxlint-effect,
 # sequoia-secure-enclave, zed-efm): rustfmt formats, Clippy lints, cargo test
 # serves the editor. napi-rs's CLI builds
@@ -247,7 +251,7 @@ sources = [
 ]
 outputs = [
   ".mise/bin/apps/cli-universe/universe",
-  ".mise/bin/packages/isomer/isomer",
+  ".mise/bin/packages/isomer/isomer"
 ]
 run = "bun run apps/cli-universe/src/Bin.ts sync-bins"
 
@@ -264,6 +268,8 @@ run = [
   "mise run repository-policy:grammars",
   "universe meerkat bundle-effect",
   "mise run oxlint-effect:build",
+  "mise run tsrs-effect:build",
+  "mise run schema-codegen:build",
   "mise run isomer:build",
   "swift package --package-path packages/macos-tcc resolve",
   "swift package --package-path packages/meerkat resolve",
@@ -308,6 +314,20 @@ run = "bun packages/repository-policy/src/Bin.ts grammars"
 [tasks."oxlint-effect:build"]
 description = "Build oxlint-effect's Node-API module; napi-rs regenerates its loader and types"
 run = "bun --no-install packages/oxlint-effect/src/Bin.ts build"
+
+[tasks."tsrs-effect:build"]
+description = "Build tsrs-effect's Node-API module; napi-rs regenerates its loader and types"
+run = [
+  "napi build --cwd packages/tsrs-effect --platform --release --no-const-enum --output-dir src --js native.js --dts native.d.ts -- --locked",
+  "oxfmt packages/tsrs-effect/src/native.js packages/tsrs-effect/src/native.d.ts",
+]
+
+[tasks."schema-codegen:build"]
+description = "Build schema-codegen's Node-API module; napi-rs regenerates its loader and types"
+run = [
+  "napi build --cwd packages/schema-codegen --platform --release --no-const-enum --output-dir src --js native.js --dts native.d.ts -- --locked",
+  "oxfmt packages/schema-codegen/src/native.js packages/schema-codegen/src/native.d.ts",
+]
 
 [tasks."isomer:build"]
 description = "Build Isomer and independently verify the generated modules"

@@ -82,6 +82,28 @@
       "entry": ["src/**/*.test.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
     },
+    "packages/hyperjump-effect": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+    },
+    "packages/schema-codegen": {
+      "entry": ["src/**/*.{test,integration}.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"],
+      // napi-rs generates the loader (mise run schema-codegen:build); it
+      // requires every platform's optional binary package by name.
+      "ignore": ["src/native.js"]
+    },
+    "packages/starship": {
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.test.ts!"]
+    },
+    "packages/tsrs-effect": {
+      "entry": ["src/**/*.{test,integration}.ts"],
+      "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"],
+      // napi-rs generates the loader (mise run tsrs-effect:build); it
+      // requires every platform's optional binary package by name.
+      "ignore": ["src/native.js"]
+    },
     "packages/antfly": {
       "entry": ["src/**/*.{test,integration}.ts"],
       "project": ["src/**/*.ts!", "!src/**/*.{test,integration}.ts!"]

@@ -1,0 +1,18 @@
+{
+  "name": "@universe/starship",
+  "private": true,
+  "description": "Starship prompt configuration and generated Effect Schema",
+  "type": "module",
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*.test": null,
+    "./*.integration": null,
+    ".": "./src/StarshipConfigSchema.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1"
+  }
+}

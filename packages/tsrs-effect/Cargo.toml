@@ -1,0 +1,29 @@
+# tsrs (oxc-project/tsrs) type-checker as a Node-API module for Effect.
+# Supports in-memory virtual file overlays so generated TypeScript can be
+# type-checked against tsconfig.json before any bytes hit disk.
+[package]
+name = "tsrs-effect"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/native.rs"
+
+[dependencies]
+napi = { version = "3", default-features = false, features = ["napi4"] }
+napi-derive = "3"
+rustc-hash = "2"
+tsrs_ast = "=7.1.1"
+tsrs_compiler = "=7.1.1"
+tsrs_core = "=7.1.1"
+tsrs_diagnostics = "=7.1.1"
+tsrs_execute = "=7.1.1"
+tsrs_vfs = "=7.1.1"
+
+[build-dependencies]
+napi-build = "2"
+
+[lints]
+workspace = true

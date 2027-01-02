@@ -140,6 +140,10 @@ steps {
         "apps/*/mise-config/conf.d/**",
         "packages/oxlint-effect/src/native.js",
         "packages/oxlint-effect/src/native.d.ts",
+        "packages/schema-codegen/src/native.js",
+        "packages/schema-codegen/src/native.d.ts",
+        "packages/tsrs-effect/src/native.js",
+        "packages/tsrs-effect/src/native.d.ts",
       )
     check =
       "harper-cli lint -u /dev/null --format compact --quiet --ignore SpellCheck --ignore SplitWords --ignore SentenceCapitalization --ignore OrthographicConsistency --ignore ExpandConfiguration --ignore ExpandDirectory --ignore ExpandStandardInputAndOutput --ignore ExpandDependencies --ignore ExpandArgument --ignore Dashes --ignore UseEllipsisCharacter --ignore EllipsisLength --ignore NumericRangeEnDash --ignore DisjointPrefixes --ignore Spaces {{files}}"
@@ -490,6 +494,38 @@ steps {
     profiles = List("slow")
     check = "bun --no-install packages/oxlint-effect/src/Bin.ts verify"
     fix = "mise run --force oxlint-effect:build"
+  }
+  // Generated Effect Schemas from pinned mise http: JSON Schema inputs.
+  ["schema-codegen-check"] {
+    glob =
+      List(
+        "mise.toml",
+        "mise.lock",
+        "packages/schema-codegen/src/**",
+        "packages/appearance/src/CodexConfigSchema.ts",
+        "packages/starship/src/StarshipConfigSchema.ts",
+      )
+    profiles = List("slow")
+    depends = List("oxlint-effect-codegen")
+    check = "bun --no-install packages/schema-codegen/src/Bin.ts sync --check"
+    fix = "bun --no-install packages/schema-codegen/src/Bin.ts sync"
+  }
+  // Native in-memory codegen and type-checking suites; they need the
+  // napi-rs modules built by setup (mise run tsrs-effect:build and
+  // schema-codegen:build).
+  ["codegen-integration"] {
+    glob =
+      List(
+        "packages/{hyperjump-effect,oxlint-effect,schema-codegen,tsrs-effect}/**",
+        "mise.toml",
+        "mise.lock",
+        "bun.lock",
+        "tsconfig.json",
+      )
+    profiles = List("slow")
+    depends = List("oxlint-effect-codegen", "schema-codegen-check")
+    check =
+      "bun --no-install test --timeout 120000 ./packages/tsrs-effect/src/Tsrs.integration.ts ./packages/schema-codegen/src/Pipeline.integration.ts"
   }
   // Tests run under `hk check --slow` (pre-push, `mise run check`). bun test
   // finds *.test.ts files and passes when there are none yet.

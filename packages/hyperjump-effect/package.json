@@ -1,0 +1,23 @@
+{
+  "name": "@universe/hyperjump-effect",
+  "private": true,
+  "description": "Effect bindings for @hyperjump/json-schema (scoped schema registration, multi-draft validation, validator compilation, and bundling)",
+  "bin": {
+    "universe-hyperjump-effect": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*.test": null,
+    "./*.integration": null,
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@hyperjump/json-schema": "1.18.1",
+    "effect": "4.2.1",
+    "effected": "catalog:"
+  }
+}

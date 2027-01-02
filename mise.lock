@@ -101,9 +101,9 @@ backend = "cargo:kani-verifier"
 specifiers = ["latest"]
 
 [[tools."cargo:tsrs_lint"]]
-version = "7.1.0-beta.tsrs5"
+version = "7.1.1"
 backend = "cargo:tsrs_lint"
-specifiers = ["7.1.0-beta.tsrs5"]
+specifiers = ["7.1.1"]
 
 [[tools.cmake]]
 version = "4.4.3"
@@ -480,6 +480,19 @@ url = "https://raw.githubusercontent.com/jdx/mise-tool-plugin-template/21aa0ffc6
 checksum = "sha256:ddb29290462bfe0e669153861af0dbc80d6848237370c149e02783c144fcd962"
 url = "https://raw.githubusercontent.com/jdx/mise-tool-plugin-template/21aa0ffc63287d4ef94193ea7082d5273da6d0b2/types/mise-plugin.lua"
 
+[[tools."http:starship-config-schema"]]
+version = "1.28.1"
+backend = "http:starship-config-schema"
+specifiers = ["1.28.1"]
+
+[tools."http:starship-config-schema"."platforms.linux-x64"]
+checksum = "sha256:db572c0b25540a0a601520067bbdd1e96798f686dad3c1453bf3f4b5f88010ee"
+url = "https://raw.githubusercontent.com/starship/starship/v1.28.1/.github/config-schema.json"
+
+[tools."http:starship-config-schema"."platforms.macos-arm64"]
+checksum = "sha256:db572c0b25540a0a601520067bbdd1e96798f686dad3c1453bf3f4b5f88010ee"
+url = "https://raw.githubusercontent.com/starship/starship/v1.28.1/.github/config-schema.json"
+
 [[tools.java]]
 version = "27.0.1.1+4"
 backend = "core:java"
@@ -651,10 +664,10 @@ specifiers = ["latest"]
 repository = "github.com/oxc-project/oxc"
 
 [[tools."npm:tsrs"]]
-version = "7.1.0-beta.tsrs5"
-aube = { path = ".mise/locks/npm-tsrs/7.1.0-beta.tsrs5", digest = "sha256:b9b771db7cfdf69a1080cbe4f47b7bc9afb0f4a7adfb131a1a00615b5621e840" }
+version = "7.1.1"
+aube = { path = ".mise/locks/npm-tsrs/7.1.1", digest = "sha256:d4e4c825ab5381ff7c916c8093fbf7841a436e468006087aaccd41c07ba101f3" }
 backend = "npm:tsrs"
-specifiers = ["7.1.0-beta.tsrs5"]
+specifiers = ["7.1.1"]
 
 [tools."npm:tsrs".provenance]
 repository = "github.com/oxc-project/tsrs"

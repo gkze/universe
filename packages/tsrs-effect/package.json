@@ -1,0 +1,30 @@
+{
+  "name": "@universe/tsrs-effect",
+  "private": true,
+  "description": "In-memory TypeScript type-checking via oxc-project/tsrs as an Effect API through napi-rs",
+  "bin": {
+    "universe-tsrs-effect": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#native": "./src/native.js",
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*.test": null,
+    "./*.integration": null,
+    ".": "./src/index.ts",
+    "./Cli": "./src/Cli.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1",
+    "effected": "catalog:"
+  },
+  "napi": {
+    "binaryName": "tsrs-effect",
+    "targets": [
+      "aarch64-apple-darwin"
+    ]
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "name": "@universe/schema-codegen",
+  "private": true,
+  "description": "In-memory JSON Schema to Effect Schema AST codegen pipeline (Hyperjump -> SchemaPlan -> Oxc AST -> oxfmt -> oxlint -> tsrs)",
+  "bin": {
+    "universe-schema-codegen": "./src/Bin.ts"
+  },
+  "type": "module",
+  "imports": {
+    "#native": "./src/native.js",
+    "#*": "./src/*.ts"
+  },
+  "exports": {
+    "./*.test": null,
+    "./*.integration": null,
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@universe/hyperjump-effect": "workspace:*",
+    "@universe/oxlint-effect": "workspace:*",
+    "@universe/tsrs-effect": "workspace:*",
+    "effect": "4.2.1",
+    "effected": "catalog:",
+    "oxfmt": "0.80.0"
+  },
+  "napi": {
+    "binaryName": "schema-codegen",
+    "targets": [
+      "aarch64-apple-darwin"
+    ]
+  }
+}

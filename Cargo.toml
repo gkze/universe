@@ -9,7 +9,9 @@ members = [
   "packages/isomer",
   "packages/openpgp-card",
   "packages/oxlint-effect",
+  "packages/schema-codegen",
   "packages/sequoia-secure-enclave",
+  "packages/tsrs-effect",
   "packages/zed-blood",
   "packages/zed-efm",
 ]

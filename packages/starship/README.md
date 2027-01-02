@@ -15,6 +15,7 @@ flavor.
   dotfiles apply.
 - **Zsh completions**, in [`completions.toml`](completions.toml).
 
-The configs land in `~/.config/catppuccin/{latte,frappe}/starship.toml`;
-[catppuccin](../catppuccin) picks one for the appearance, and `.zshrc`
-([shell](../shell)) reads it through `current`.
+The per-appearance configs land in
+`~/.local/state/appearance/{light,dark}/starship.toml`, exposed at Starship's
+standard XDG path `~/.config/starship.toml` through
+`~/.local/state/appearance/current` (switched by [appearance](../appearance)).
